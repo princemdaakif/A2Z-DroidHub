@@ -341,7 +341,7 @@
         </div>
         <div class="metric">
           <div class="metric-label">Minimum Android</div>
-          <div class="metric-value" id="metric-android">Android 8.0+ (API 26)</div>
+          <div class="metric-value" id="metric-android">Android 9.0+ (API 28)</div>
         </div>
       </div>
 
@@ -478,7 +478,7 @@
 
       function renderData(info) {
         els.appName.textContent = info.appName || "A2Z DroidHub";
-        els.android.textContent = info.minAndroid || "Android 8.0+ (API 26)";
+        els.android.textContent = info.minAndroid || "Android 9.0+ (API 28)";
         els.metaPkg.textContent = info.applicationId || "com.deviceinfo.aakif";
         els.metaFilename.textContent = info.apkFileName || "app-release.apk";
 
@@ -562,7 +562,7 @@
                 const merged = Object.assign({}, localInfo || {}, {
                   appName: "A2Z DroidHub",
                   applicationId: (localInfo && localInfo.applicationId) || "com.deviceinfo.aakif",
-                  minAndroid: (localInfo && localInfo.minAndroid) || "Android 8.0+ (API 26)",
+                  minAndroid: (localInfo && localInfo.minAndroid) || "Android 9.0+ (API 28)",
                   versionName: (localInfo && localInfo.tag === release.tag_name && localInfo.versionName)
                     ? localInfo.versionName
                     : (release.tag_name || "").replace(/^v/, ""),

@@ -297,7 +297,7 @@ class ExampleUnitTest {
     fun automationRegistry_hasAllTriggersConditionsActionsTemplatesAndRoundTripsJson() {
         assertEquals(15, com.example.feature.automation.AutomationRegistry.triggers.size)
         assertEquals(6, com.example.feature.automation.AutomationRegistry.conditions.size)
-        assertEquals(16, com.example.feature.automation.AutomationRegistry.actions.size)
+        assertEquals(17, com.example.feature.automation.AutomationRegistry.actions.size)
         assertEquals(12, com.example.feature.automation.AutomationRegistry.readyMadeTemplates.size)
 
         val rule = com.example.feature.automation.AutomationRule(

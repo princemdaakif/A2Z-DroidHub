@@ -68,22 +68,6 @@ By **Mohammed Aakif** (`@princemdaakif`)
 - Force Stop, App Freeze & Batch Permission Grant with protected-app safeguards
 - Wireless ADB pairing helper, Hidden Settings launcher, Pro actions log & one-tap Undo snapshots, Pro & Install Tutorials
 
-## Build & Release
-```bash
-# Build Lite & Full debug APKs
-./gradlew assembleDebug
-
-# Run unit tests
-./gradlew :app:testDebugUnitTest
-```
-
-### GitHub Actions Release Signing
-`.github/workflows/release.yml` builds `A2Z-DroidHub-lite.apk` and `A2Z-DroidHub-full.apk` on release publish or manual dispatch. Configure these repository secrets in **GitHub -> Settings -> Secrets and variables -> Actions**:
-- `KEYSTORE_BASE64`: single-line base64-encoded `.jks` keystore
-- `KEYSTORE_PASSWORD`: keystore password
-- `KEY_ALIAS`: signing key alias (`a2z`)
-- `KEY_PASSWORD`: key password
-
 ## Credits
 - **By Mohammed Aakif** (`@princemdaakif`)
 - WhatsApp Community available inside **Settings -> About & Community**.

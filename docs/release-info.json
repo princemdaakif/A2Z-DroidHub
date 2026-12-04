@@ -1,7 +1,7 @@
 {
   "appName": "A2Z DroidHub",
   "applicationId": "com.deviceinfo.aakif",
-  "minAndroid": "Android 8.0+ (API 26)",
+  "minAndroid": "Android 9.0+ (API 28)",
   "versionName": "1.0.0",
   "versionCode": 1,
   "tag": "",
