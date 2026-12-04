@@ -1,0 +1,604 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>A2Z DroidHub — Official Android APK Download</title>
+  <meta name="description" content="Download the latest automatically built Android APK for A2Z DroidHub directly from GitHub Releases." />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <style>
+    :root {
+      --bg: #0b141a;
+      --surface: #122029;
+      --surface-elevated: #172a36;
+      --border: #233c4c;
+      --text: #eef6f9;
+      --muted: #9bb3bf;
+      --primary: #26c6da;
+      --primary-hover: #4dd0e1;
+      --on-primary: #06252c;
+      --success-bg: #103527;
+      --success-fg: #6ee7b7;
+      --warn-bg: #3b2a10;
+      --warn-fg: #fcd34d;
+      --error-bg: #3f181c;
+      --error-fg: #fca5a5;
+      --radius: 20px;
+    }
+
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #f3f7f9;
+        --surface: #ffffff;
+        --surface-elevated: #eef5f7;
+        --border: #d5e2e8;
+        --text: #0d1f29;
+        --muted: #4b6572;
+        --primary: #0e6f84;
+        --primary-hover: #0b5a6c;
+        --on-primary: #ffffff;
+        --success-bg: #e3f7ee;
+        --success-fg: #0b6b45;
+        --warn-bg: #fef5e0;
+        --warn-fg: #8c5a00;
+        --error-bg: #fdecec;
+        --error-fg: #a11a24;
+      }
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+      min-height: 100vh;
+      padding: 24px 16px 48px;
+    }
+
+    .container {
+      max-width: 760px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 24px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.14);
+    }
+
+    .hero {
+      display: flex;
+      gap: 20px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+
+    .app-icon {
+      width: 84px;
+      height: 84px;
+      border-radius: 20px;
+      flex-shrink: 0;
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25);
+    }
+
+    .hero-info {
+      flex: 1;
+      min-width: 220px;
+    }
+
+    .title-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 1.75rem;
+      letter-spacing: -0.02em;
+    }
+
+    .subtitle {
+      margin: 4px 0 0;
+      color: var(--muted);
+      font-size: 0.95rem;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      padding: 5px 12px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+
+    .badge-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+
+    .badge-success { background: var(--success-bg); color: var(--success-fg); }
+    .badge-warn { background: var(--warn-bg); color: var(--warn-fg); }
+    .badge-error { background: var(--error-bg); color: var(--error-fg); }
+
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 12px;
+      margin-top: 22px;
+    }
+
+    .metric {
+      background: var(--surface-elevated);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px 16px;
+    }
+
+    .metric-label {
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+      font-weight: 600;
+    }
+
+    .metric-value {
+      margin-top: 4px;
+      font-size: 1.05rem;
+      font-weight: 700;
+      word-break: break-word;
+    }
+
+    .actions {
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-top: 22px;
+    }
+
+    .btn-primary, .btn-secondary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      padding: 14px 22px;
+      border-radius: 14px;
+      font-size: 1rem;
+      font-weight: 700;
+      text-decoration: none;
+      border: none;
+      cursor: pointer;
+      transition: transform 0.12s ease, background-color 0.15s ease, opacity 0.15s ease;
+    }
+
+    .btn-primary {
+      background: var(--primary);
+      color: var(--on-primary);
+      flex: 1 1 240px;
+    }
+
+    .btn-primary:hover:not([aria-disabled="true"]) {
+      background: var(--primary-hover);
+      transform: translateY(-1px);
+    }
+
+    .btn-primary[aria-disabled="true"] {
+      opacity: 0.5;
+      pointer-events: none;
+      cursor: not-allowed;
+    }
+
+    .btn-secondary {
+      background: var(--surface-elevated);
+      color: var(--text);
+      border: 1px solid var(--border);
+      flex: 0 1 auto;
+    }
+
+    .btn-secondary:hover {
+      border-color: var(--primary);
+    }
+
+    .section-title {
+      margin: 0 0 12px;
+      font-size: 1.1rem;
+      font-weight: 700;
+    }
+
+    .release-notes {
+      background: var(--surface-elevated);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px 16px;
+      font-size: 0.93rem;
+      white-space: pre-wrap;
+      word-break: break-word;
+      margin: 0;
+    }
+
+    .checksum-box {
+      margin-top: 14px;
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      flex-wrap: wrap;
+      background: var(--surface-elevated);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 14px;
+    }
+
+    .checksum-text {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.8rem;
+      color: var(--muted);
+      word-break: break-all;
+      flex: 1;
+    }
+
+    .copy-btn {
+      padding: 7px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 0.82rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .copy-btn:hover {
+      border-color: var(--primary);
+    }
+
+    .meta-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 10px 18px;
+      margin: 14px 0 0;
+      padding: 0;
+      list-style: none;
+      font-size: 0.9rem;
+      color: var(--muted);
+    }
+
+    .meta-list strong {
+      color: var(--text);
+    }
+
+    .steps {
+      margin: 0;
+      padding-left: 20px;
+      color: var(--muted);
+      font-size: 0.92rem;
+    }
+
+    .steps li {
+      margin-bottom: 6px;
+    }
+
+    .footer {
+      text-align: center;
+      color: var(--muted);
+      font-size: 0.83rem;
+      margin-top: 4px;
+    }
+
+    .footer a {
+      color: var(--primary);
+      text-decoration: none;
+    }
+
+    .hidden {
+      display: none !important;
+    }
+  </style>
+</head>
+<body>
+  <main class="container">
+    <section class="card" aria-labelledby="app-name">
+      <div class="hero">
+        <img src="./icon.svg" alt="A2Z DroidHub icon" class="app-icon" width="84" height="84" />
+        <div class="hero-info">
+          <div class="title-row">
+            <h1 id="app-name">A2Z DroidHub</h1>
+            <span id="status-badge" class="badge badge-warn">
+              <span class="badge-dot" aria-hidden="true"></span>
+              <span id="status-text">Checking latest build…</span>
+            </span>
+          </div>
+          <p class="subtitle">Device info, open-source apps, easy phone transfer, automation &amp; pro Android tools.</p>
+        </div>
+      </div>
+
+      <div class="metrics">
+        <div class="metric">
+          <div class="metric-label">App Version</div>
+          <div class="metric-value" id="metric-version">—</div>
+        </div>
+        <div class="metric">
+          <div class="metric-label">APK File Size</div>
+          <div class="metric-value" id="metric-size">—</div>
+        </div>
+        <div class="metric">
+          <div class="metric-label">Signing / Type</div>
+          <div class="metric-value" id="metric-type">—</div>
+        </div>
+        <div class="metric">
+          <div class="metric-label">Minimum Android</div>
+          <div class="metric-value" id="metric-android">Android 8.0+ (API 26)</div>
+        </div>
+      </div>
+
+      <div class="actions">
+        <a id="download-btn" class="btn-primary" href="#" aria-disabled="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M5 20h14v-2H5v2zm7-18v10.17l3.59-3.58L17 10l-5 5-5-5 1.41-1.41L11 12.17V2h2z"/>
+          </svg>
+          <span id="download-btn-label">Download APK</span>
+        </a>
+        <a id="release-link" class="btn-secondary hidden" href="#" target="_blank" rel="noopener noreferrer">
+          View GitHub Release
+        </a>
+        <a id="actions-link" class="btn-secondary hidden" href="#" target="_blank" rel="noopener noreferrer">
+          Build Log
+        </a>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="release-heading">
+      <h2 class="section-title" id="release-heading">Latest Release Information</h2>
+      <p id="release-notes" class="release-notes">Loading release notes…</p>
+
+      <div id="checksum-wrapper" class="checksum-box hidden">
+        <span class="checksum-text" id="checksum-text"></span>
+        <button id="copy-sha-btn" type="button" class="copy-btn">Copy SHA-256</button>
+      </div>
+
+      <ul class="meta-list">
+        <li><strong>Release Tag:</strong> <span id="meta-tag">—</span></li>
+        <li><strong>Published:</strong> <span id="meta-date">—</span></li>
+        <li><strong>Package ID:</strong> <span id="meta-pkg">com.deviceinfo.aakif</span></li>
+        <li><strong>File Name:</strong> <span id="meta-filename">app-release.apk</span></li>
+      </ul>
+    </section>
+
+    <section class="card" aria-labelledby="install-heading">
+      <h2 class="section-title" id="install-heading">How to Install on Android</h2>
+      <ol class="steps">
+        <li>Tap <strong>Download APK</strong> above to download the official build directly from GitHub Releases.</li>
+        <li>Open the downloaded <code>app-release.apk</code> file from your browser or Files app.</li>
+        <li>If prompted, allow <strong>Install unknown apps</strong> for your browser, then tap <strong>Install</strong>.</li>
+      </ol>
+    </section>
+
+    <footer class="footer">
+      Powered by automated GitHub Actions &amp; GitHub Releases · <span id="repo-footer">A2Z DroidHub</span>
+    </footer>
+  </main>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const els = {
+        appName: document.getElementById("app-name"),
+        statusBadge: document.getElementById("status-badge"),
+        statusText: document.getElementById("status-text"),
+        version: document.getElementById("metric-version"),
+        size: document.getElementById("metric-size"),
+        type: document.getElementById("metric-type"),
+        android: document.getElementById("metric-android"),
+        downloadBtn: document.getElementById("download-btn"),
+        downloadBtnLabel: document.getElementById("download-btn-label"),
+        releaseLink: document.getElementById("release-link"),
+        actionsLink: document.getElementById("actions-link"),
+        releaseNotes: document.getElementById("release-notes"),
+        checksumWrapper: document.getElementById("checksum-wrapper"),
+        checksumText: document.getElementById("checksum-text"),
+        copyShaBtn: document.getElementById("copy-sha-btn"),
+        metaTag: document.getElementById("meta-tag"),
+        metaDate: document.getElementById("meta-date"),
+        metaPkg: document.getElementById("meta-pkg"),
+        metaFilename: document.getElementById("meta-filename"),
+        repoFooter: document.getElementById("repo-footer")
+      };
+
+      function formatBytes(bytes) {
+        if (!bytes || bytes <= 0) return "Unavailable";
+        const mb = bytes / (1024 * 1024);
+        return mb >= 1 ? mb.toFixed(2) + " MB" : (bytes / 1024).toFixed(1) + " KB";
+      }
+
+      function formatDate(iso) {
+        if (!iso) return "—";
+        const d = new Date(iso);
+        if (Number.isNaN(d.getTime())) return iso;
+        return d.toLocaleString(undefined, {
+          year: "numeric", month: "short", day: "numeric",
+          hour: "2-digit", minute: "2-digit"
+        });
+      }
+
+      function isSafeGithubUrl(url) {
+        if (typeof url !== "string" || !url) return false;
+        try {
+          const parsed = new URL(url);
+          return parsed.protocol === "https:" && (
+            parsed.hostname === "github.com" ||
+            parsed.hostname.endsWith(".githubusercontent.com")
+          );
+        } catch {
+          return false;
+        }
+      }
+
+      function detectRepoFromLocation(fallbackRepo) {
+        const params = new URLSearchParams(window.location.search);
+        const queryRepo = params.get("repo");
+        if (queryRepo && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(queryRepo)) {
+          return queryRepo;
+        }
+        const host = window.location.hostname || "";
+        if (host.endsWith(".github.io")) {
+          const owner = host.slice(0, -".github.io".length);
+          const segments = window.location.pathname.split("/").filter(Boolean);
+          if (owner && segments.length > 0) {
+            return owner + "/" + segments[0];
+          }
+        }
+        if (fallbackRepo && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(fallbackRepo)) {
+          return fallbackRepo;
+        }
+        return "";
+      }
+
+      function setStatus(kind, label) {
+        els.statusBadge.className = "badge " + (
+          kind === "passing" ? "badge-success" :
+          kind === "error" ? "badge-error" : "badge-warn"
+        );
+        els.statusText.textContent = label;
+      }
+
+      function renderData(info) {
+        els.appName.textContent = info.appName || "A2Z DroidHub";
+        els.android.textContent = info.minAndroid || "Android 8.0+ (API 26)";
+        els.metaPkg.textContent = info.applicationId || "com.deviceinfo.aakif";
+        els.metaFilename.textContent = info.apkFileName || "app-release.apk";
+
+        const hasDownload = isSafeGithubUrl(info.downloadUrl);
+
+        if (info.buildStatus === "passing" && hasDownload) {
+          setStatus("passing", "Passing · Ready to Download");
+          els.version.textContent = info.versionName
+            ? "v" + info.versionName + (info.buildNumber ? " (Build #" + info.buildNumber + ")" : "")
+            : (info.tag || "Latest");
+          els.size.textContent = info.apkSizeFormatted || formatBytes(info.apkSizeBytes);
+          els.type.textContent = info.buildType || "Signed Android APK";
+          els.downloadBtn.href = info.downloadUrl;
+          els.downloadBtn.setAttribute("aria-disabled", "false");
+          els.downloadBtnLabel.textContent = "Download APK (" + (info.apkSizeFormatted || formatBytes(info.apkSizeBytes)) + ")";
+        } else {
+          setStatus("warn", "Pending First Cloud Build");
+          els.version.textContent = info.versionName ? "v" + info.versionName : "1.0.0";
+          els.size.textContent = "Pending build";
+          els.type.textContent = info.buildType || "Push to GitHub to build";
+          els.downloadBtn.href = "#";
+          els.downloadBtn.setAttribute("aria-disabled", "true");
+          els.downloadBtnLabel.textContent = "Waiting for First GitHub Release";
+        }
+
+        els.metaTag.textContent = info.tag || "Not published yet";
+        els.metaDate.textContent = formatDate(info.builtAtUtc);
+        els.releaseNotes.textContent = info.releaseNotes || "No release notes provided.";
+
+        if (info.sha256) {
+          els.checksumWrapper.classList.remove("hidden");
+          els.checksumText.textContent = "SHA-256: " + info.sha256;
+          els.copyShaBtn.onclick = function () {
+            if (navigator.clipboard) {
+              navigator.clipboard.writeText(info.sha256).then(function () {
+                els.copyShaBtn.textContent = "Copied";
+                setTimeout(function () { els.copyShaBtn.textContent = "Copy SHA-256"; }, 1800);
+              });
+            }
+          };
+        } else {
+          els.checksumWrapper.classList.add("hidden");
+        }
+
+        if (isSafeGithubUrl(info.releaseUrl)) {
+          els.releaseLink.href = info.releaseUrl;
+          els.releaseLink.classList.remove("hidden");
+        }
+        if (isSafeGithubUrl(info.actionsUrl)) {
+          els.actionsLink.href = info.actionsUrl;
+          els.actionsLink.classList.remove("hidden");
+        }
+        if (info.repository) {
+          els.repoFooter.textContent = info.repository;
+        }
+      }
+
+      async function loadReleaseData() {
+        let localInfo = null;
+        try {
+          const res = await fetch("./release-info.json?t=" + Date.now(), { cache: "no-store" });
+          if (res.ok) {
+            localInfo = await res.json();
+          }
+        } catch {
+          // Ignore local fetch errors and try GitHub Releases API below
+        }
+
+        const repo = detectRepoFromLocation(localInfo && localInfo.repository);
+        if (repo) {
+          try {
+            const ghRes = await fetch("https://api.github.com/repos/" + repo + "/releases/latest", {
+              headers: { "Accept": "application/vnd.github+json" }
+            });
+            if (ghRes.ok) {
+              const release = await ghRes.json();
+              const apkAsset = Array.isArray(release.assets)
+                ? release.assets.find(function (a) { return a.name && a.name.endsWith(".apk"); })
+                : null;
+              if (apkAsset && isSafeGithubUrl(apkAsset.browser_download_url)) {
+                const merged = Object.assign({}, localInfo || {}, {
+                  appName: "A2Z DroidHub",
+                  applicationId: (localInfo && localInfo.applicationId) || "com.deviceinfo.aakif",
+                  minAndroid: (localInfo && localInfo.minAndroid) || "Android 8.0+ (API 26)",
+                  versionName: (localInfo && localInfo.tag === release.tag_name && localInfo.versionName)
+                    ? localInfo.versionName
+                    : (release.tag_name || "").replace(/^v/, ""),
+                  tag: release.tag_name || "",
+                  buildStatus: "passing",
+                  buildType: (localInfo && localInfo.tag === release.tag_name && localInfo.buildType)
+                    ? localInfo.buildType
+                    : "Verified GitHub Release APK",
+                  apkFileName: apkAsset.name,
+                  apkSizeBytes: apkAsset.size,
+                  apkSizeFormatted: formatBytes(apkAsset.size),
+                  builtAtUtc: release.published_at || release.created_at || "",
+                  repository: repo,
+                  downloadUrl: "https://github.com/" + repo + "/releases/latest/download/" + encodeURIComponent(apkAsset.name),
+                  releaseUrl: release.html_url || "",
+                  releaseNotes: (release.body || "").trim() || (localInfo && localInfo.releaseNotes) || ""
+                });
+                renderData(merged);
+                return;
+              }
+            }
+          } catch {
+            // Fall back to localInfo written by GitHub Actions
+          }
+        }
+
+        if (localInfo) {
+          renderData(localInfo);
+        } else {
+          setStatus("warn", "Pending First Cloud Build");
+          els.releaseNotes.textContent = "Push this repository to GitHub and enable GitHub Actions to generate your first downloadable APK release.";
+        }
+      }
+
+      loadReleaseData();
+    })();
+  </script>
+</body>
+</html>

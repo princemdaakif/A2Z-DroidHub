@@ -1,0 +1,329 @@
+name: Build & Release Android APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - "v*"
+    paths-ignore:
+      - "app-release.apk"
+      - "docs/release-info.json"
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: "Build variant (auto uses release when signing secrets are set, otherwise signed debug)"
+        required: false
+        default: "auto"
+        type: choice
+        options:
+          - auto
+          - release
+          - debug
+      release_notes:
+        description: "Optional custom release notes"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: android-apk-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    name: Build, Sign & Publish APK
+    runs-on: ubuntu-latest
+    if: "!contains(github.event.head_commit.message, '[skip ci]')"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Accept Android SDK licenses & install required SDK components
+        run: |
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager "platform-tools" "build-tools;36.0.0" "platforms;android-36.1" || \
+            sdkmanager "platform-tools" "build-tools;36.0.0" "platforms;android-36"
+
+      - name: Set up Gradle 9.3.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 9.3.1
+
+      - name: Prepare Android signing configuration
+        id: signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          REQUESTED_TYPE: ${{ github.event.inputs.build_type || 'auto' }}
+        run: |
+          set -euo pipefail
+          HAS_RELEASE_SECRETS="false"
+          if [ -n "${KEYSTORE_BASE64:-}" ] && [ -n "${STORE_PASSWORD:-}" ] && [ -n "${KEY_PASSWORD:-}" ]; then
+            HAS_RELEASE_SECRETS="true"
+          fi
+
+          if [ "$REQUESTED_TYPE" = "release" ] && [ "$HAS_RELEASE_SECRETS" != "true" ]; then
+            echo "::error::Release build was explicitly requested, but KEYSTORE_BASE64, STORE_PASSWORD, and KEY_PASSWORD secrets are not all configured."
+            exit 1
+          fi
+
+          if [ "$REQUESTED_TYPE" != "debug" ] && [ "$HAS_RELEASE_SECRETS" = "true" ]; then
+            KEYSTORE_FILE="${RUNNER_TEMP}/my-upload-key.jks"
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '\n\r ' | base64 --decode > "$KEYSTORE_FILE"
+            chmod 600 "$KEYSTORE_FILE"
+            echo "KEYSTORE_PATH=${KEYSTORE_FILE}" >> "$GITHUB_ENV"
+            echo "mode=release" >> "$GITHUB_OUTPUT"
+            echo "label=Release (Upload Key Signed)" >> "$GITHUB_OUTPUT"
+            echo "gradle_task=:app:assembleRelease" >> "$GITHUB_OUTPUT"
+            echo "apk_source=app/build/outputs/apk/release/app-release.apk" >> "$GITHUB_OUTPUT"
+          else
+            if [ -f "debug.keystore.base64" ]; then
+              tr -d '\n\r ' < debug.keystore.base64 | base64 --decode > debug.keystore
+            elif [ ! -f "debug.keystore" ]; then
+              keytool -genkeypair -v \
+                -keystore debug.keystore \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
+            echo "mode=debug" >> "$GITHUB_OUTPUT"
+            echo "label=Signed Debug APK (Add GitHub signing secrets for Release signing)" >> "$GITHUB_OUTPUT"
+            echo "gradle_task=:app:assembleDebug" >> "$GITHUB_OUTPUT"
+            echo "apk_source=app/build/outputs/apk/debug/app-debug.apk" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run JVM unit tests
+        run: gradle :app:testDebugUnitTest --tests "com.example.ExampleUnitTest" --stacktrace
+
+      - name: Build Android APK
+        env:
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: gradle ${{ steps.signing.outputs.gradle_task }} --stacktrace
+
+      - name: Copy APK to root as app-release.apk & extract verified metadata
+        id: metadata
+        run: |
+          set -euo pipefail
+          SRC="${{ steps.signing.outputs.apk_source }}"
+          if [ ! -f "$SRC" ]; then
+            echo "::error::Expected APK not found at $SRC"
+            exit 1
+          fi
+
+          cp "$SRC" ./app-release.apk
+
+          # Verify ZIP/APK integrity and signature
+          unzip -tq ./app-release.apk
+          APKSIGNER="$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --verbose ./app-release.apk
+          fi
+
+          VERSION_NAME="$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')"
+          VERSION_CODE="$(grep -E 'versionCode\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/[^0-9]*([0-9]+).*/\1/')"
+          APP_ID="$(grep -E 'applicationId\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')"
+
+          SIZE_BYTES="$(stat -c%s ./app-release.apk)"
+          SIZE_MB="$(awk -v b="$SIZE_BYTES" 'BEGIN { printf "%.2f MB", b / 1048576 }')"
+          SHA256="$(sha256sum ./app-release.apk | awk '{print $1}')"
+          printf '%s  app-release.apk\n' "$SHA256" > ./app-release.apk.sha256
+
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            RELEASE_TAG="${GITHUB_REF#refs/tags/}"
+          else
+            RELEASE_TAG="v${VERSION_NAME}-build.${GITHUB_RUN_NUMBER}"
+          fi
+
+          BUILT_AT_UTC="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          PERMANENT_DOWNLOAD_URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/app-release.apk"
+          TAGGED_DOWNLOAD_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}/app-release.apk"
+          RELEASE_PAGE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/tag/${RELEASE_TAG}"
+          ACTIONS_RUN_URL="https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+
+          {
+            echo "version_name=${VERSION_NAME}"
+            echo "version_code=${VERSION_CODE}"
+            echo "app_id=${APP_ID}"
+            echo "size_bytes=${SIZE_BYTES}"
+            echo "size_mb=${SIZE_MB}"
+            echo "sha256=${SHA256}"
+            echo "release_tag=${RELEASE_TAG}"
+            echo "built_at_utc=${BUILT_AT_UTC}"
+            echo "short_sha=${SHORT_SHA}"
+            echo "permanent_download_url=${PERMANENT_DOWNLOAD_URL}"
+            echo "tagged_download_url=${TAGGED_DOWNLOAD_URL}"
+            echo "release_page_url=${RELEASE_PAGE_URL}"
+            echo "actions_run_url=${ACTIONS_RUN_URL}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Clean up temporary signing keystores
+        if: always()
+        run: |
+          rm -f "${RUNNER_TEMP}/my-upload-key.jks"
+          rm -f ./debug.keystore
+
+      - name: Upload APK build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: A2Z-DroidHub-APK-${{ steps.metadata.outputs.release_tag }}
+          path: |
+            app-release.apk
+            app-release.apk.sha256
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Generate release notes
+        id: notes
+        env:
+          CUSTOM_NOTES: ${{ github.event.inputs.release_notes || '' }}
+          COMMIT_MSG: ${{ github.event.head_commit.message || 'Automated build' }}
+        run: |
+          cat <<EOF > "${RUNNER_TEMP}/release-notes.md"
+          ## A2Z DroidHub ${{ steps.metadata.outputs.release_tag }}
+
+          - **App Version:** \`${{ steps.metadata.outputs.version_name }}\` (code \`${{ steps.metadata.outputs.version_code }}\`)
+          - **Application ID:** \`${{ steps.metadata.outputs.app_id }}\`
+          - **Build Type:** ${{ steps.signing.outputs.label }}
+          - **APK File Size:** ${{ steps.metadata.outputs.size_mb }} (${{ steps.metadata.outputs.size_bytes }} bytes)
+          - **SHA-256:** \`${{ steps.metadata.outputs.sha256 }}\`
+          - **Commit:** \`${{ steps.metadata.outputs.short_sha }}\`
+
+          ### Direct APK Download
+          - **Permanent Latest APK URL:** ${{ steps.metadata.outputs.permanent_download_url }}
+          - **This Release APK URL:** ${{ steps.metadata.outputs.tagged_download_url }}
+
+          ### Changes
+          ${CUSTOM_NOTES:-$COMMIT_MSG}
+          EOF
+
+      - name: Publish GitHub Release with APK
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.metadata.outputs.release_tag }}
+          name: "A2Z DroidHub ${{ steps.metadata.outputs.release_tag }}"
+          body_path: ${{ runner.temp }}/release-notes.md
+          make_latest: true
+          fail_on_unmatched_files: true
+          files: |
+            app-release.apk
+            app-release.apk.sha256
+
+      - name: Update download page release metadata (docs/release-info.json)
+        env:
+          CUSTOM_NOTES: ${{ github.event.inputs.release_notes || '' }}
+          COMMIT_MSG: ${{ github.event.head_commit.message || 'Automated build' }}
+        run: |
+          mkdir -p docs
+          python3 - <<'PYEOF'
+          import json, os
+
+          notes = (os.environ.get("CUSTOM_NOTES") or "").strip() or (os.environ.get("COMMIT_MSG") or "").strip()
+          data = {
+              "appName": "A2Z DroidHub",
+              "applicationId": "${{ steps.metadata.outputs.app_id }}",
+              "minAndroid": "Android 8.0+ (API 26)",
+              "versionName": "${{ steps.metadata.outputs.version_name }}",
+              "versionCode": int("${{ steps.metadata.outputs.version_code }}"),
+              "tag": "${{ steps.metadata.outputs.release_tag }}",
+              "buildNumber": int("${{ github.run_number }}"),
+              "buildMode": "${{ steps.signing.outputs.mode }}",
+              "buildType": "${{ steps.signing.outputs.label }}",
+              "buildStatus": "passing",
+              "apkFileName": "app-release.apk",
+              "apkSizeBytes": int("${{ steps.metadata.outputs.size_bytes }}"),
+              "apkSizeFormatted": "${{ steps.metadata.outputs.size_mb }}",
+              "sha256": "${{ steps.metadata.outputs.sha256 }}",
+              "builtAtUtc": "${{ steps.metadata.outputs.built_at_utc }}",
+              "commitSha": "${{ steps.metadata.outputs.short_sha }}",
+              "repository": "${{ github.repository }}",
+              "downloadUrl": "${{ steps.metadata.outputs.permanent_download_url }}",
+              "taggedDownloadUrl": "${{ steps.metadata.outputs.tagged_download_url }}",
+              "releaseUrl": "${{ steps.metadata.outputs.release_page_url }}",
+              "actionsUrl": "${{ steps.metadata.outputs.actions_run_url }}",
+              "releaseNotes": notes
+          }
+          with open("docs/release-info.json", "w", encoding="utf-8") as f:
+              json.dump(data, f, indent=2)
+              f.write("\n")
+          PYEOF
+
+      - name: Commit app-release.apk and release metadata back to repository
+        if: github.event_name != 'pull_request' && startsWith(github.ref, 'refs/heads/')
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add docs/release-info.json
+          SIZE_BYTES="${{ steps.metadata.outputs.size_bytes }}"
+          if [ "$SIZE_BYTES" -lt 99614720 ]; then
+            git add -f app-release.apk
+          else
+            echo "::notice::app-release.apk exceeds GitHub's 95 MB repository file limit; available permanently via GitHub Releases."
+          fi
+
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(release): update app-release.apk (${{ steps.metadata.outputs.release_tag }}) [skip ci]"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
+
+      - name: Upload GitHub Pages artifact for Download Page
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+
+      - name: Write build summary with direct download link
+        run: |
+          {
+            echo "## A2Z DroidHub APK Build Complete"
+            echo ""
+            echo "| Field | Value |"
+            echo "|---|---|"
+            echo "| **Version** | \`${{ steps.metadata.outputs.version_name }}\` (Build #${{ github.run_number }}) |"
+            echo "| **Build Type** | ${{ steps.signing.outputs.label }} |"
+            echo "| **APK File Size** | ${{ steps.metadata.outputs.size_mb }} |"
+            echo "| **Root APK Path** | \`/app-release.apk\` |"
+            echo "| **SHA-256** | \`${{ steps.metadata.outputs.sha256 }}\` |"
+            echo "| **Permanent Direct APK URL** | ${{ steps.metadata.outputs.permanent_download_url }} |"
+            echo "| **GitHub Release** | ${{ steps.metadata.outputs.release_page_url }} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  deploy-download-page:
+    name: Deploy APK Download Page (GitHub Pages)
+    needs: build-and-release
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

@@ -1,0 +1,589 @@
+package com.example.feature.store
+
+import android.os.Build
+import com.example.data.remote.GitHubAssetDto
+import com.example.data.remote.GitHubReleaseDto
+
+enum class VersionDecision {
+    UPDATE_AVAILABLE,
+    UP_TO_DATE,
+    UNKNOWN
+}
+
+data class VersionEvaluation(
+    val decision: VersionDecision,
+    val installedNormalized: String,
+    val remoteNormalized: String,
+    val parsedInstalled: String,
+    val parsedRemote: String,
+    val sourceUsed: String,
+    val reason: String
+)
+
+data class ExtractedRemoteVersion(
+    val version: String?,
+    val buildTag: String,
+    val sourceUsed: String,
+    val versionCode: Long? = null
+)
+
+object VersionComparator {
+    private val sha256Regex = Regex("\\b([a-fA-F0-9]{64})\\b")
+    private val installableExtensions = listOf(".apk", ".apks", ".xapk", ".apkm")
+    private val defaultVersionRegex = Regex("v?(\\d+(?:\\.\\d+)+(?:-[A-Za-z0-9.]+)?)")
+    private val versionCodeRegex = Regex("(?:vc|version[_-]?code|code)[=:\\s_-]*(\\d{4,})", RegexOption.IGNORE_CASE)
+    private val pureDate8Regex = Regex("^(20\\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\\d|3[01])$")
+
+    sealed class VersionToken : Comparable<VersionToken> {
+        data class Num(val value: Long) : VersionToken() {
+            override fun compareTo(other: VersionToken): Int = when (other) {
+                is Num -> value.compareTo(other.value)
+                is PreRelease -> 1 // Numeric component beats pre-release qualifier
+                is PostRelease -> -1
+                is Word -> 1
+            }
+        }
+
+        data class PreRelease(val rank: Int, val raw: String) : VersionToken() {
+            override fun compareTo(other: VersionToken): Int = when (other) {
+                is PreRelease -> {
+                    val r = rank.compareTo(other.rank)
+                    if (r != 0) r else raw.compareTo(other.raw, ignoreCase = true)
+                }
+                is Num -> -1
+                is PostRelease -> -1
+                is Word -> -1
+            }
+        }
+
+        data class PostRelease(val rank: Int, val raw: String) : VersionToken() {
+            override fun compareTo(other: VersionToken): Int = when (other) {
+                is PostRelease -> {
+                    val r = rank.compareTo(other.rank)
+                    if (r != 0) r else raw.compareTo(other.raw, ignoreCase = true)
+                }
+                else -> 1
+            }
+        }
+
+        data class Word(val raw: String) : VersionToken() {
+            override fun compareTo(other: VersionToken): Int = when (other) {
+                is Word -> raw.compareTo(other.raw, ignoreCase = true)
+                is PreRelease -> 1
+                is PostRelease -> -1
+                is Num -> -1
+            }
+        }
+    }
+
+    data class ParsedVersion(
+        val raw: String,
+        val normalized: String,
+        val tokens: List<VersionToken>,
+        val isDateScheme: Boolean
+    ) {
+        val isValid: Boolean
+            get() = tokens.any { it is VersionToken.Num }
+
+        fun summary(): String {
+            if (!isValid) return "unparseable"
+            return tokens.joinToString(".") { token ->
+                when (token) {
+                    is VersionToken.Num -> token.value.toString()
+                    is VersionToken.PreRelease -> token.raw
+                    is VersionToken.PostRelease -> token.raw
+                    is VersionToken.Word -> token.raw
+                }
+            }
+        }
+    }
+
+    fun normalize(raw: String?): String {
+        if (raw.isNullOrBlank()) return ""
+        return raw.trim()
+            .removePrefix("v")
+            .removePrefix("V")
+            .substringBefore("+")
+            .trim()
+    }
+
+    fun parseVersion(raw: String?): ParsedVersion? {
+        val norm = normalize(raw)
+        if (norm.isBlank()) return null
+
+        // Split on separators (., -, _, /, whitespace) and letter<->digit boundaries
+        val rawParts = norm
+            .replace(Regex("([a-zA-Z])([0-9])"), "$1.$2")
+            .replace(Regex("([0-9])([a-zA-Z])"), "$1.$2")
+            .split(Regex("[._\\-/\\s]+"))
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+
+        if (rawParts.isEmpty()) return null
+
+        val expanded = mutableListOf<VersionToken>()
+        var isDate = false
+        for (part in rawParts) {
+            val dateMatch = pureDate8Regex.matchEntire(part)
+            if (dateMatch != null) {
+                isDate = true
+                expanded += VersionToken.Num(dateMatch.groupValues[1].toLong())
+                expanded += VersionToken.Num(dateMatch.groupValues[2].toLong())
+                expanded += VersionToken.Num(dateMatch.groupValues[3].toLong())
+                continue
+            }
+            val num = part.toLongOrNull()
+            if (num != null) {
+                expanded += VersionToken.Num(num)
+            } else {
+                val lower = part.lowercase()
+                val preRank = qualifierPreRank(lower)
+                val postRank = qualifierPostRank(lower)
+                when {
+                    preRank != null -> expanded += VersionToken.PreRelease(preRank, lower)
+                    postRank != null -> expanded += VersionToken.PostRelease(postRank, lower)
+                    else -> expanded += VersionToken.Word(lower)
+                }
+            }
+        }
+
+        // Detect YYYY.MM.DD date-style scheme
+        if (!isDate && expanded.size >= 3) {
+            val n0 = (expanded[0] as? VersionToken.Num)?.value
+            val n1 = (expanded[1] as? VersionToken.Num)?.value
+            val n2 = (expanded[2] as? VersionToken.Num)?.value
+            if (n0 != null && n1 != null && n2 != null &&
+                n0 in 2015L..2100L && n1 in 1L..12L && n2 in 1L..31L
+            ) {
+                isDate = true
+            }
+        }
+
+        val parsed = ParsedVersion(
+            raw = raw.orEmpty(),
+            normalized = norm,
+            tokens = expanded,
+            isDateScheme = isDate
+        )
+        return if (parsed.isValid) parsed else null
+    }
+
+    private fun qualifierPreRank(token: String): Int? = when {
+        token in setOf("dev", "devel", "nightly", "snapshot", "canary", "ci") -> -4
+        token in setOf("a", "alpha", "prealpha") -> -3
+        token in setOf("b", "beta") -> -2
+        token in setOf("rc", "pre", "prerelease", "preview") -> -1
+        else -> null
+    }
+
+    private fun qualifierPostRank(token: String): Int? = when {
+        token in setOf("p", "patch", "fix", "hotfix", "rev") -> 1
+        else -> null
+    }
+
+    /**
+     * Standard comparison between version [leftRaw] and [rightRaw].
+     * Returns negative if left < right, positive if left > right, 0 if equal, null if unparseable/incompatible.
+     */
+    fun compareVersions(leftRaw: String?, rightRaw: String?): Int? {
+        val left = parseVersion(leftRaw) ?: return null
+        val right = parseVersion(rightRaw) ?: return null
+        if (left.isDateScheme != right.isDateScheme) return null
+
+        val maxLen = maxOf(left.tokens.size, right.tokens.size)
+        for (i in 0 until maxLen) {
+            val a = left.tokens.getOrNull(i)
+            val b = right.tokens.getOrNull(i)
+            if (a == null && b == null) return 0
+            if (a == null) {
+                // left ended, right continues:
+                // 7.4.1 vs 7.4.1-dev.7 -> left (stable) > right (dev), return +1
+                // 7.4.1 vs 7.4.1-hotfix.1 -> left < right, return -1
+                // 7.4.1 vs 7.4.1.0 -> equal if remaining are zeros
+                // 7.4.1 vs 7.4.1.2 -> left < right, return -1
+                return when (b) {
+                    is VersionToken.PreRelease -> 1
+                    is VersionToken.PostRelease -> -1
+                    is VersionToken.Num -> {
+                        val rightTailHasNonZero = (i until right.tokens.size).any { idx ->
+                            val tk = right.tokens[idx]
+                            tk is VersionToken.Num && tk.value > 0L
+                        }
+                        val rightTailPre = right.tokens[i] is VersionToken.PreRelease
+                        when {
+                            rightTailPre -> 1
+                            rightTailHasNonZero -> -1
+                            else -> 0
+                        }
+                    }
+                    is VersionToken.Word -> {
+                        // Neutral tag suffix like "-foss" vs no suffix: compare as older or equal?
+                        // If only trailing word differs with no number, treat word suffix as minor/non-numeric
+                        -1
+                    }
+                    null -> 0
+                }
+            }
+            if (b == null) {
+                return when (a) {
+                    is VersionToken.PreRelease -> -1
+                    is VersionToken.PostRelease -> 1
+                    is VersionToken.Num -> {
+                        val leftTailHasNonZero = (i until left.tokens.size).any { idx ->
+                            val tk = left.tokens[idx]
+                            tk is VersionToken.Num && tk.value > 0L
+                        }
+                        if (leftTailHasNonZero) 1 else 0
+                    }
+                    is VersionToken.Word -> 1
+                }
+            }
+            val cmp = a.compareTo(b)
+            if (cmp != 0) return cmp
+        }
+        return 0
+    }
+
+    fun evaluate(
+        installedRaw: String?,
+        remoteRaw: String?,
+        installedVersionCode: Long = 0L,
+        remoteVersionCode: Long? = null,
+        versionSourceUsed: String = "release_tag",
+        installedBuildTag: String? = null,
+        remoteBuildTag: String? = null
+    ): VersionEvaluation {
+        val instNorm = normalize(installedRaw)
+        val remoteNorm = normalize(remoteRaw)
+        val parsedInst = parseVersion(installedRaw)
+        val parsedRemote = parseVersion(remoteRaw)
+
+        if (installedRaw.isNullOrBlank()) {
+            return VersionEvaluation(
+                decision = VersionDecision.UP_TO_DATE,
+                installedNormalized = "",
+                remoteNormalized = remoteNorm,
+                parsedInstalled = "none",
+                parsedRemote = parsedRemote?.summary() ?: remoteNorm.ifBlank { "none" },
+                sourceUsed = versionSourceUsed,
+                reason = "App is not installed"
+            )
+        }
+
+        if (remoteRaw.isNullOrBlank() && (remoteVersionCode == null || remoteVersionCode <= 0L)) {
+            return VersionEvaluation(
+                decision = VersionDecision.UNKNOWN,
+                installedNormalized = instNorm,
+                remoteNormalized = "",
+                parsedInstalled = parsedInst?.summary() ?: "unparseable",
+                parsedRemote = "none",
+                sourceUsed = versionSourceUsed,
+                reason = "Remote version could not be read"
+            )
+        }
+
+        if (parsedInst == null || parsedRemote == null) {
+            if (installedVersionCode > 0L && remoteVersionCode != null && remoteVersionCode > 0L) {
+                val vcNewer = remoteVersionCode > installedVersionCode
+                return VersionEvaluation(
+                    decision = if (vcNewer) VersionDecision.UPDATE_AVAILABLE else VersionDecision.UP_TO_DATE,
+                    installedNormalized = instNorm,
+                    remoteNormalized = remoteNorm,
+                    parsedInstalled = "vc:$installedVersionCode",
+                    parsedRemote = "vc:$remoteVersionCode",
+                    sourceUsed = "version_code",
+                    reason = if (vcNewer) {
+                        "Version code $remoteVersionCode > $installedVersionCode"
+                    } else {
+                        "Version code $remoteVersionCode <= $installedVersionCode"
+                    }
+                )
+            }
+            return VersionEvaluation(
+                decision = VersionDecision.UNKNOWN,
+                installedNormalized = instNorm,
+                remoteNormalized = remoteNorm,
+                parsedInstalled = parsedInst?.summary() ?: "unparseable ($instNorm)",
+                parsedRemote = parsedRemote?.summary() ?: "unparseable ($remoteNorm)",
+                sourceUsed = versionSourceUsed,
+                reason = "Version could not be parsed (${installedRaw} vs ${remoteRaw ?: "null"})"
+            )
+        }
+
+        // Check scheme mismatch (e.g. date scheme vs semver, or huge major version divergence when versionCode exists)
+        val schemeDiffers = parsedInst.isDateScheme != parsedRemote.isDateScheme
+        if (schemeDiffers) {
+            if (installedVersionCode > 0L && remoteVersionCode != null && remoteVersionCode > 0L) {
+                val vcNewer = remoteVersionCode > installedVersionCode
+                return VersionEvaluation(
+                    decision = if (vcNewer) VersionDecision.UPDATE_AVAILABLE else VersionDecision.UP_TO_DATE,
+                    installedNormalized = instNorm,
+                    remoteNormalized = remoteNorm,
+                    parsedInstalled = "${parsedInst.summary()} (vc:$installedVersionCode)",
+                    parsedRemote = "${parsedRemote.summary()} (vc:$remoteVersionCode)",
+                    sourceUsed = "version_code",
+                    reason = if (vcNewer) {
+                        "Version scheme differs; versionCode $remoteVersionCode > $installedVersionCode"
+                    } else {
+                        "Version scheme differs; versionCode $remoteVersionCode <= $installedVersionCode"
+                    }
+                )
+            }
+            return VersionEvaluation(
+                decision = VersionDecision.UNKNOWN,
+                installedNormalized = instNorm,
+                remoteNormalized = remoteNorm,
+                parsedInstalled = parsedInst.summary(),
+                parsedRemote = parsedRemote.summary(),
+                sourceUsed = versionSourceUsed,
+                reason = "Version scheme differs (${parsedInst.summary()} vs ${parsedRemote.summary()})"
+            )
+        }
+
+        val cmp = compareVersions(installedRaw, remoteRaw)
+        if (cmp == null) {
+            return VersionEvaluation(
+                decision = VersionDecision.UNKNOWN,
+                installedNormalized = instNorm,
+                remoteNormalized = remoteNorm,
+                parsedInstalled = parsedInst.summary(),
+                parsedRemote = parsedRemote.summary(),
+                sourceUsed = versionSourceUsed,
+                reason = "Unable to compare parsed tokens"
+            )
+        }
+
+        if (cmp < 0) {
+            return VersionEvaluation(
+                decision = VersionDecision.UPDATE_AVAILABLE,
+                installedNormalized = instNorm,
+                remoteNormalized = remoteNorm,
+                parsedInstalled = parsedInst.summary(),
+                parsedRemote = parsedRemote.summary(),
+                sourceUsed = versionSourceUsed,
+                reason = "Remote ${parsedRemote.summary()} > installed ${parsedInst.summary()}"
+            )
+        }
+
+        if (cmp == 0 && !installedBuildTag.isNullOrBlank() && !remoteBuildTag.isNullOrBlank()) {
+            val buildCmp = compareVersions(installedBuildTag, remoteBuildTag)
+            if (buildCmp != null && buildCmp < 0) {
+                return VersionEvaluation(
+                    decision = VersionDecision.UPDATE_AVAILABLE,
+                    installedNormalized = instNorm,
+                    remoteNormalized = remoteNorm,
+                    parsedInstalled = "${parsedInst.summary()} [build ${normalize(installedBuildTag)}]",
+                    parsedRemote = "${parsedRemote.summary()} [build ${normalize(remoteBuildTag)}]",
+                    sourceUsed = versionSourceUsed,
+                    reason = "Same app version ${parsedInst.summary()}, newer build tag ${normalize(remoteBuildTag)} > ${normalize(installedBuildTag)}"
+                )
+            }
+        }
+
+        val reason = when {
+            cmp == 0 && !installedBuildTag.isNullOrBlank() && !remoteBuildTag.isNullOrBlank() ->
+                "Matches app ${parsedInst.summary()} and build ${normalize(remoteBuildTag)}"
+            cmp == 0 -> "Same version (${parsedInst.summary()})"
+            else -> "Installed ${parsedInst.summary()} >= remote ${parsedRemote.summary()}"
+        }
+
+        return VersionEvaluation(
+            decision = VersionDecision.UP_TO_DATE,
+            installedNormalized = instNorm,
+            remoteNormalized = remoteNorm,
+            parsedInstalled = parsedInst.summary(),
+            parsedRemote = parsedRemote.summary(),
+            sourceUsed = versionSourceUsed,
+            reason = reason
+        )
+    }
+
+    fun isNewer(installedRaw: String?, latestRaw: String?): Boolean {
+        val cmp = compareVersions(installedRaw, latestRaw) ?: return false
+        return cmp < 0
+    }
+
+    fun extractVersionFromSource(
+        release: GitHubReleaseDto,
+        bestAsset: GitHubAssetDto?,
+        versionSource: String,
+        versionRegexPattern: String
+    ): ExtractedRemoteVersion {
+        val compiledRegex = versionRegexPattern.takeIf { it.isNotBlank() }?.let {
+            runCatching { Regex(it) }.getOrNull()
+        } ?: defaultVersionRegex
+
+        val buildTag = release.tagName.ifBlank { release.name.orEmpty() }.trim()
+        val parsedVc = findVersionCode(bestAsset?.name, release.name, release.body)
+
+        fun applyRegex(candidate: String?): String? {
+            if (candidate.isNullOrBlank()) return null
+            val matches = compiledRegex.findAll(candidate).mapNotNull { m ->
+                (m.groupValues.getOrNull(1)?.takeIf { it.isNotBlank() } ?: m.value).trim()
+            }.toList()
+            if (matches.isEmpty()) return null
+            if (matches.size == 1) return normalize(matches.first())
+            // If filename/title contains both a small patch version (e.g. 2.4.0) and a larger app version (e.g. 21.35.448), pick largest major or last
+            return normalize(
+                matches.maxByOrNull { m ->
+                    val major = m.substringBefore(".").toLongOrNull() ?: 0L
+                    major
+                } ?: matches.last()
+            )
+        }
+
+        val sourceOrder: List<Pair<String, String?>> = when (versionSource.lowercase()) {
+            "asset_name" -> listOf(
+                "asset_name" to bestAsset?.name,
+                "release_name" to release.name,
+                "release_notes" to release.body,
+                "release_tag" to release.tagName
+            )
+            "release_name" -> listOf(
+                "release_name" to release.name,
+                "release_tag" to release.tagName,
+                "asset_name" to bestAsset?.name
+            )
+            "version_code" -> listOf(
+                "version_code" to (parsedVc?.toString()),
+                "asset_name" to bestAsset?.name,
+                "release_tag" to release.tagName
+            )
+            else -> listOf(
+                "release_tag" to release.tagName,
+                "release_name" to release.name,
+                "asset_name" to bestAsset?.name
+            )
+        }
+
+        for ((sourceLabel, text) in sourceOrder) {
+            if (sourceLabel == "version_code" && parsedVc != null) {
+                return ExtractedRemoteVersion(
+                    version = parsedVc.toString(),
+                    buildTag = buildTag,
+                    sourceUsed = "version_code",
+                    versionCode = parsedVc
+                )
+            }
+            val extracted = applyRegex(text)
+            if (!extracted.isNullOrBlank()) {
+                return ExtractedRemoteVersion(
+                    version = extracted,
+                    buildTag = buildTag,
+                    sourceUsed = sourceLabel,
+                    versionCode = parsedVc
+                )
+            }
+        }
+
+        // Fall back to raw release tag if nothing matched regex
+        val rawFallback = normalize(release.tagName.ifBlank { release.name })
+        return ExtractedRemoteVersion(
+            version = rawFallback.takeIf { it.isNotBlank() },
+            buildTag = buildTag,
+            sourceUsed = versionSource.ifBlank { "release_tag" },
+            versionCode = parsedVc
+        )
+    }
+
+    private fun findVersionCode(vararg inputs: String?): Long? {
+        for (input in inputs) {
+            if (input.isNullOrBlank()) continue
+            val m = versionCodeRegex.find(input)
+            val vc = m?.groupValues?.getOrNull(1)?.toLongOrNull()
+            if (vc != null && vc > 0L) return vc
+        }
+        return null
+    }
+
+    fun isInstallableAssetName(name: String): Boolean {
+        val lower = name.lowercase()
+        return installableExtensions.any { lower.endsWith(it) }
+    }
+
+    /**
+     * Ranks all installable APK / split bundle assets from best device ABI match to fallback builds.
+     */
+    fun rankApkAssets(
+        assets: List<GitHubAssetDto>,
+        keyword: String? = null,
+        supportedAbis: Array<String> = Build.SUPPORTED_ABIS
+    ): List<GitHubAssetDto> {
+        var candidates = assets.filter {
+            isInstallableAssetName(it.name) && !it.name.contains("debug", ignoreCase = true)
+        }
+        if (candidates.isEmpty()) {
+            candidates = assets.filter { isInstallableAssetName(it.name) }
+        }
+        if (candidates.isEmpty()) return emptyList()
+
+        if (!keyword.isNullOrBlank()) {
+            val matchingKeyword = candidates.filter { it.name.contains(keyword, ignoreCase = true) }
+            if (matchingKeyword.isNotEmpty()) {
+                candidates = matchingKeyword
+            } else {
+                // Exclude mismatched sibling apps when searching for a specific variant (e.g. YouTube vs Music)
+                val kwLower = keyword.lowercase()
+                if (kwLower == "youtube") {
+                    val nonMusic = candidates.filterNot { it.name.contains("music", ignoreCase = true) }
+                    if (nonMusic.isNotEmpty()) candidates = nonMusic
+                } else if (kwLower == "music") {
+                    // For "music" keyword, don't accidentally pick plain YouTube if no music asset exists
+                    return emptyList()
+                }
+            }
+        }
+
+        val normalizedAbis = supportedAbis.map { it.lowercase() }
+
+        fun abiPriorityScore(asset: GitHubAssetDto): Int {
+            val n = asset.name.lowercase()
+            val plainApkBonus = if (n.endsWith(".apk")) 20 else 0
+
+            normalizedAbis.forEachIndexed { idx, abi ->
+                val matchesAbi = when (abi) {
+                    "arm64-v8a" -> n.contains("arm64") || n.contains("aarch64") || n.contains("v8a")
+                    "armeabi-v7a" -> n.contains("armeabi") || n.contains("armv7") || n.contains("v7a")
+                    "x86_64" -> n.contains("x86_64") || n.contains("x64")
+                    "x86" -> n.contains("x86") && !n.contains("x86_64")
+                    else -> n.contains(abi)
+                }
+                if (matchesAbi) {
+                    return 1000 - (idx * 100) + plainApkBonus
+                }
+            }
+
+            val isUniversal = n.contains("universal") ||
+                (!n.contains("arm") && !n.contains("aarch64") && !n.contains("x86") && !n.contains("x64") && !n.contains("v7a") && !n.contains("v8a"))
+            if (isUniversal) {
+                return 500 + plainApkBonus
+            }
+
+            return 100 + plainApkBonus
+        }
+
+        return candidates.sortedByDescending { abiPriorityScore(it) }
+    }
+
+    fun selectBestApkAsset(
+        assets: List<GitHubAssetDto>,
+        keyword: String? = null,
+        supportedAbis: Array<String> = Build.SUPPORTED_ABIS
+    ): GitHubAssetDto? = rankApkAssets(assets, keyword, supportedAbis).firstOrNull()
+
+    fun extractSha256(releaseNotes: String?, apkName: String?): String? {
+        if (releaseNotes.isNullOrBlank()) return null
+        if (!apkName.isNullOrBlank()) {
+            val matchingLine = releaseNotes.lines().firstOrNull { it.contains(apkName, ignoreCase = true) }
+            if (matchingLine != null) {
+                sha256Regex.find(matchingLine)?.groupValues?.getOrNull(1)?.let { return it.lowercase() }
+            }
+        }
+        return sha256Regex.find(releaseNotes)?.groupValues?.getOrNull(1)?.lowercase()
+    }
+
+    fun formatBuildDate(isoDate: String?): String? {
+        if (isoDate.isNullOrBlank()) return null
+        return isoDate.substringBefore("T").takeIf { it.length >= 10 }
+    }
+}

@@ -1,0 +1,574 @@
+package com.example.data.local
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Update
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface CatalogDao {
+    @Query("SELECT * FROM catalog_apps ORDER BY name ASC")
+    fun observeAll(): Flow<List<CatalogAppEntity>>
+
+    @Query("SELECT * FROM catalog_apps")
+    suspend fun getAll(): List<CatalogAppEntity>
+
+    @Query("SELECT * FROM catalog_apps WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): CatalogAppEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(apps: List<CatalogAppEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(app: CatalogAppEntity)
+
+    @Query("UPDATE catalog_apps SET isFavorite = :favorite WHERE id = :id")
+    suspend fun setFavorite(id: String, favorite: Boolean)
+
+    @Query("DELETE FROM catalog_apps")
+    suspend fun clearAll()
+}
+
+@Dao
+interface BatteryHistoryDao {
+    @Query("SELECT * FROM battery_history WHERE timestampMs >= :sinceMs ORDER BY timestampMs ASC")
+    fun observeSince(sinceMs: Long): Flow<List<BatteryHistoryEntity>>
+
+    @Query("SELECT * FROM battery_history ORDER BY timestampMs DESC LIMIT 240")
+    fun observeRecent(): Flow<List<BatteryHistoryEntity>>
+
+    @Query("SELECT MIN(temperatureC) FROM battery_history WHERE temperatureC > 0")
+    fun observeMinTemp(): Flow<Float?>
+
+    @Query("SELECT MAX(temperatureC) FROM battery_history")
+    fun observeMaxTemp(): Flow<Float?>
+
+    @Query("SELECT MAX(ABS(currentMa)) FROM battery_history WHERE isCharging = 1")
+    fun observePeakChargeCurrentMa(): Flow<Int?>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(sample: BatteryHistoryEntity)
+
+    @Query("DELETE FROM battery_history WHERE timestampMs < :cutoffMs")
+    suspend fun pruneOlderThan(cutoffMs: Long)
+}
+
+@Dao
+interface ChargeSessionDao {
+    @Query("SELECT * FROM charge_sessions ORDER BY startTimeMs DESC LIMIT 50")
+    fun observeSessions(): Flow<List<ChargeSessionEntity>>
+
+    @Query("SELECT * FROM charge_sessions WHERE endTimeMs IS NULL ORDER BY startTimeMs DESC LIMIT 1")
+    suspend fun getActiveSession(): ChargeSessionEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(session: ChargeSessionEntity): Long
+
+    @Update
+    suspend fun update(session: ChargeSessionEntity)
+}
+
+@Dao
+interface ClipboardDao {
+    @Query("SELECT * FROM clipboard_entries ORDER BY pinned DESC, timestampMs DESC LIMIT 50")
+    fun observeAll(): Flow<List<ClipboardEntryEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(entry: ClipboardEntryEntity)
+
+    @Query("UPDATE clipboard_entries SET pinned = :pinned WHERE id = :id")
+    suspend fun setPinned(id: Long, pinned: Boolean)
+
+    @Query("DELETE FROM clipboard_entries WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM clipboard_entries WHERE pinned = 0")
+    suspend fun clearUnpinned()
+}
+
+@Dao
+interface RecentSearchDao {
+    @Query("SELECT * FROM recent_searches ORDER BY timestampMs DESC LIMIT 8")
+    fun observeRecent(): Flow<List<RecentSearchEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entry: RecentSearchEntity)
+
+    @Query("DELETE FROM recent_searches WHERE `query` = :query")
+    suspend fun delete(query: String)
+
+    @Query("DELETE FROM recent_searches")
+    suspend fun clearAll()
+}
+
+@Dao
+interface TransferHistoryDao {
+    @Query("SELECT * FROM transfer_history ORDER BY timestampMs DESC LIMIT 50")
+    fun observeAll(): Flow<List<TransferHistoryEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(entry: TransferHistoryEntity)
+
+    @Query("DELETE FROM transfer_history")
+    suspend fun clearAll()
+}
+
+@Dao
+interface ThermalLogDao {
+    @Query("SELECT * FROM thermal_logs WHERE timestampMs >= :sinceMs ORDER BY timestampMs ASC")
+    fun observeSince(sinceMs: Long): Flow<List<ThermalLogEntity>>
+
+    @Query("SELECT * FROM thermal_logs ORDER BY batteryTempC DESC LIMIT 10")
+    fun observeHottestMoments(): Flow<List<ThermalLogEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(entry: ThermalLogEntity)
+
+    @Query("DELETE FROM thermal_logs WHERE timestampMs < :cutoffMs")
+    suspend fun pruneOlderThan(cutoffMs: Long)
+}
+
+@Dao
+interface DnsRuleDao {
+    @Query("SELECT * FROM dns_rules ORDER BY domain ASC")
+    fun observeAll(): Flow<List<DnsRuleEntity>>
+
+    @Query("SELECT domain FROM dns_rules WHERE ruleType = 'ALLOW'")
+    suspend fun getAllowedDomains(): List<String>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(rule: DnsRuleEntity)
+
+    @Query("DELETE FROM dns_rules WHERE domain = :domain")
+    suspend fun delete(domain: String)
+}
+
+@Dao
+interface QuickNoteDao {
+    @Query("SELECT * FROM quick_notes ORDER BY updatedAtMs DESC")
+    fun observeAll(): Flow<List<QuickNoteEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(note: QuickNoteEntity): Long
+
+    @Query("DELETE FROM quick_notes WHERE id = :id")
+    suspend fun deleteById(id: Long)
+}
+
+@Dao
+interface QrHistoryDao {
+    @Query("SELECT * FROM qr_history ORDER BY timestampMs DESC LIMIT 50")
+    fun observeAll(): Flow<List<QrHistoryEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(entry: QrHistoryEntity)
+
+    @Query("DELETE FROM qr_history WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM qr_history")
+    suspend fun clearAll()
+}
+
+@Dao
+interface AppUsageLimitDao {
+    @Query("SELECT * FROM app_usage_limits ORDER BY appName ASC")
+    fun observeAll(): Flow<List<AppUsageLimitEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(limit: AppUsageLimitEntity)
+
+    @Query("DELETE FROM app_usage_limits WHERE packageName = :packageName")
+    suspend fun delete(packageName: String)
+}
+
+@Dao
+interface FDroidAppDao {
+    @Query(
+        "SELECT * FROM fdroid_index_apps WHERE name LIKE '%' || :query || '%' " +
+            "OR summary LIKE '%' || :query || '%' OR packageName LIKE '%' || :query || '%' " +
+            "ORDER BY lastUpdatedMs DESC LIMIT :limit"
+    )
+    suspend fun search(query: String, limit: Int = 20): List<FDroidAppEntity>
+
+    @Query("SELECT * FROM fdroid_index_apps WHERE packageName = :packageName LIMIT 1")
+    suspend fun getByPackage(packageName: String): FDroidAppEntity?
+
+    @Query("SELECT COUNT(*) FROM fdroid_index_apps")
+    suspend fun count(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(apps: List<FDroidAppEntity>)
+
+    @Query("DELETE FROM fdroid_index_apps")
+    suspend fun clearAll()
+}
+
+@Dao
+interface SavedUserAppDao {
+    @Query("SELECT * FROM saved_user_apps ORDER BY savedAtMs DESC")
+    fun observeAll(): Flow<List<SavedUserAppEntity>>
+
+    @Query("SELECT * FROM saved_user_apps ORDER BY savedAtMs DESC")
+    suspend fun getAll(): List<SavedUserAppEntity>
+
+    @Query("SELECT * FROM saved_user_apps WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): SavedUserAppEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(app: SavedUserAppEntity)
+
+    @Query("DELETE FROM saved_user_apps WHERE id = :id")
+    suspend fun delete(id: String)
+}
+
+@Dao
+interface WidgetConfigDao {
+    @Query("SELECT * FROM widget_configs WHERE appWidgetId = :widgetId LIMIT 1")
+    suspend fun getByWidgetId(widgetId: Int): WidgetConfigEntity?
+
+    @Query("SELECT * FROM widget_configs")
+    suspend fun getAll(): List<WidgetConfigEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(config: WidgetConfigEntity)
+
+    @Query("DELETE FROM widget_configs WHERE appWidgetId = :widgetId")
+    suspend fun delete(widgetId: Int)
+}
+
+@Dao
+interface AppUpdateStateDao {
+    @Query("SELECT * FROM app_update_state")
+    fun observeAll(): Flow<List<AppUpdateStateEntity>>
+
+    @Query("SELECT * FROM app_update_state")
+    suspend fun getAll(): List<AppUpdateStateEntity>
+
+    @Query("SELECT * FROM app_update_state WHERE packageName = :packageName LIMIT 1")
+    suspend fun getByPackage(packageName: String): AppUpdateStateEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(state: AppUpdateStateEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(states: List<AppUpdateStateEntity>)
+
+    @Query("UPDATE app_update_state SET lastNotifiedVersion = NULL, lastNotifiedBuildTag = NULL WHERE packageName = :packageName")
+    suspend fun clearNotifiedVersion(packageName: String)
+
+    @Query("DELETE FROM app_update_state")
+    suspend fun clearAll()
+}
+
+@Dao
+interface InstalledBuildRecordDao {
+    @Query("SELECT * FROM installed_build_records")
+    fun observeAll(): Flow<List<InstalledBuildRecordEntity>>
+
+    @Query("SELECT * FROM installed_build_records")
+    suspend fun getAll(): List<InstalledBuildRecordEntity>
+
+    @Query("SELECT * FROM installed_build_records WHERE packageName = :packageName LIMIT 1")
+    suspend fun getByPackage(packageName: String): InstalledBuildRecordEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(record: InstalledBuildRecordEntity)
+
+    @Query("DELETE FROM installed_build_records WHERE packageName = :packageName")
+    suspend fun deleteByPackage(packageName: String)
+}
+
+@Dao
+interface UpdateCheckLogDao {
+    @Query("SELECT * FROM update_check_logs ORDER BY checkedAtMs DESC, sortOrder ASC, appName ASC")
+    fun observeAll(): Flow<List<UpdateCheckLogEntity>>
+
+    @Query("SELECT * FROM update_check_logs ORDER BY checkedAtMs DESC, sortOrder ASC, appName ASC")
+    suspend fun getAll(): List<UpdateCheckLogEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entry: UpdateCheckLogEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(entries: List<UpdateCheckLogEntity>)
+
+    @Query("DELETE FROM update_check_logs")
+    suspend fun clearAll()
+}
+
+@Dao
+interface AutomationDao {
+    @Query("SELECT * FROM automations ORDER BY updatedAtMs DESC")
+    fun observeAll(): Flow<List<AutomationEntity>>
+
+    @Query("SELECT * FROM automations ORDER BY updatedAtMs DESC")
+    suspend fun getAll(): List<AutomationEntity>
+
+    @Query("SELECT * FROM automations WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): AutomationEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: AutomationEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(entities: List<AutomationEntity>)
+
+    @Query("UPDATE automations SET enabled = :enabled, updatedAtMs = :updatedAtMs WHERE id = :id")
+    suspend fun setEnabled(id: String, enabled: Boolean, updatedAtMs: Long = System.currentTimeMillis())
+
+    @Query("UPDATE automations SET lastRunAtMs = :runAtMs, lastRunStatus = :status, lastRunReason = :reason WHERE id = :id")
+    suspend fun updateLastRun(id: String, runAtMs: Long, status: String, reason: String)
+
+    @Query("DELETE FROM automations WHERE id = :id")
+    suspend fun delete(id: String)
+
+    @Query("DELETE FROM automations")
+    suspend fun clearAll()
+}
+
+@Dao
+interface AutomationHistoryDao {
+    @Query("SELECT * FROM automation_history ORDER BY timestampMs DESC LIMIT 200")
+    fun observeRecent(): Flow<List<AutomationHistoryEntity>>
+
+    @Insert
+    suspend fun insert(entry: AutomationHistoryEntity)
+
+    @Query("DELETE FROM automation_history")
+    suspend fun clearAll()
+}
+
+@Dao
+interface ChargeGuardDao {
+    @Query("SELECT * FROM charge_guard_events ORDER BY timestampMs DESC LIMIT 200")
+    fun observeHistory(): Flow<List<ChargeGuardEventEntity>>
+
+    @Query("SELECT COUNT(*) FROM charge_guard_events WHERE action = 'ALERT_TRIGGERED'")
+    fun observeAlertCount(): Flow<Int>
+
+    @Query("SELECT AVG(timeAboveTargetMs) FROM charge_guard_events WHERE action = 'UNPLUGGED' AND timeAboveTargetMs > 0")
+    fun observeAvgTimeAboveTargetMs(): Flow<Long?>
+
+    @Query("SELECT COUNT(*) FROM charge_guard_events WHERE action = 'UNPLUGGED' AND endedAtOrBelowTarget = 1")
+    fun observeSessionsAtOrBelowTargetCount(): Flow<Int>
+
+    @Insert
+    suspend fun insert(event: ChargeGuardEventEntity)
+
+    @Query("DELETE FROM charge_guard_events")
+    suspend fun clearAll()
+}
+
+@Dao
+interface NotificationLogDao {
+    @Query("SELECT * FROM notification_logs ORDER BY timestampMs DESC LIMIT 500")
+    fun observeAll(): Flow<List<NotificationLogEntity>>
+
+    @Query("SELECT * FROM notification_logs WHERE postponedForDigest = 1 ORDER BY timestampMs DESC LIMIT 100")
+    suspend fun getPendingDigestItems(): List<NotificationLogEntity>
+
+    @Query("UPDATE notification_logs SET postponedForDigest = 0 WHERE postponedForDigest = 1")
+    suspend fun clearPendingDigestFlags()
+
+    @Query("UPDATE notification_logs SET wasRemoved = 1 WHERE notificationKey = :key")
+    suspend fun markRemoved(key: String)
+
+    @Query("SELECT COUNT(*) FROM notification_logs WHERE wasBlocked = 1")
+    fun observeBlockedCount(): Flow<Int>
+
+    @Insert
+    suspend fun insert(entry: NotificationLogEntity)
+
+    @Query("DELETE FROM notification_logs WHERE timestampMs < :cutoffMs")
+    suspend fun pruneOlderThan(cutoffMs: Long)
+
+    @Query("DELETE FROM notification_logs")
+    suspend fun clearAll()
+}
+
+@Dao
+interface PerformanceSessionDao {
+    @Query("SELECT * FROM performance_sessions ORDER BY startTimeMs DESC LIMIT 50")
+    fun observeRecent(): Flow<List<PerformanceSessionEntity>>
+
+    @Insert
+    suspend fun insert(session: PerformanceSessionEntity)
+
+    @Query("DELETE FROM performance_sessions")
+    suspend fun clearAll()
+}
+
+@Dao
+interface HapticPatternDao {
+    @Query("SELECT * FROM haptic_patterns ORDER BY createdAtMs DESC")
+    fun observeAll(): Flow<List<HapticPatternEntity>>
+
+    @Query("SELECT * FROM haptic_patterns WHERE name = :name LIMIT 1")
+    suspend fun findByName(name: String): HapticPatternEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(pattern: HapticPatternEntity)
+
+    @Query("DELETE FROM haptic_patterns WHERE id = :id")
+    suspend fun deleteById(id: Long)
+}
+
+@Dao
+interface SoundProfileDao {
+    @Query("SELECT * FROM sound_profiles ORDER BY name ASC")
+    fun observeAll(): Flow<List<SoundProfileEntity>>
+
+    @Query("SELECT * FROM sound_profiles WHERE id = :id OR LOWER(name) = LOWER(:id) LIMIT 1")
+    suspend fun findByIdOrName(id: String): SoundProfileEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(profile: SoundProfileEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(profiles: List<SoundProfileEntity>)
+
+    @Query("DELETE FROM sound_profiles WHERE id = :id")
+    suspend fun deleteById(id: String)
+}
+
+@Dao
+interface CloneCheckpointDao {
+    @Query("SELECT * FROM clone_session_checkpoints WHERE status != 'COMPLETED' ORDER BY updatedAtMs DESC LIMIT 1")
+    fun observeLatestResumable(): Flow<CloneSessionCheckpointEntity?>
+
+    @Query("SELECT * FROM clone_session_checkpoints WHERE status != 'COMPLETED' ORDER BY updatedAtMs DESC LIMIT 1")
+    suspend fun getLatestResumable(): CloneSessionCheckpointEntity?
+
+    @Query("SELECT * FROM clone_session_checkpoints WHERE sessionId = :sessionId LIMIT 1")
+    suspend fun getById(sessionId: String): CloneSessionCheckpointEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(checkpoint: CloneSessionCheckpointEntity)
+
+    @Query("UPDATE clone_session_checkpoints SET status = :status, updatedAtMs = :updatedAtMs WHERE sessionId = :sessionId")
+    suspend fun updateStatus(sessionId: String, status: String, updatedAtMs: Long = System.currentTimeMillis())
+
+    @Query("DELETE FROM clone_session_checkpoints WHERE sessionId = :sessionId")
+    suspend fun delete(sessionId: String)
+
+    @Query("DELETE FROM clone_session_checkpoints")
+    suspend fun clearAll()
+}
+
+@Dao
+interface DownloadItemDao {
+    @Query("SELECT * FROM download_items ORDER BY createdAtMs DESC")
+    fun observeAll(): Flow<List<DownloadItemEntity>>
+
+    @Query("SELECT * FROM download_items WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): DownloadItemEntity?
+
+    @Query("SELECT * FROM download_items WHERE status IN ('QUEUED', 'DOWNLOADING') ORDER BY createdAtMs ASC")
+    suspend fun getActiveDownloads(): List<DownloadItemEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(item: DownloadItemEntity)
+
+    @Query(
+        "UPDATE download_items SET downloadedBytes = :downloaded, totalBytes = :total, " +
+            "speedBytesPerSec = :speed, status = :status, updatedAtMs = :updatedAtMs WHERE id = :id"
+    )
+    suspend fun updateProgress(
+        id: String,
+        downloaded: Long,
+        total: Long,
+        speed: Long,
+        status: String,
+        updatedAtMs: Long = System.currentTimeMillis()
+    )
+
+    @Query(
+        "UPDATE download_items SET status = :status, errorMessage = :errorMessage, " +
+            "speedBytesPerSec = 0, updatedAtMs = :updatedAtMs WHERE id = :id"
+    )
+    suspend fun updateStatus(
+        id: String,
+        status: String,
+        errorMessage: String? = null,
+        updatedAtMs: Long = System.currentTimeMillis()
+    )
+
+    @Query(
+        "UPDATE download_items SET status = 'COMPLETED', savedPath = :savedPath, savedUri = :savedUri, " +
+            "downloadedBytes = :finalBytes, totalBytes = :finalBytes, speedBytesPerSec = 0, " +
+            "errorMessage = NULL, updatedAtMs = :updatedAtMs WHERE id = :id"
+    )
+    suspend fun markCompleted(
+        id: String,
+        savedPath: String?,
+        savedUri: String?,
+        finalBytes: Long,
+        updatedAtMs: Long = System.currentTimeMillis()
+    )
+
+    @Query("DELETE FROM download_items WHERE id = :id")
+    suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM download_items WHERE status IN ('COMPLETED', 'FAILED', 'CANCELLED')")
+    suspend fun clearFinished()
+
+    @Query("SELECT * FROM download_items WHERE status IN ('WAITING_NETWORK', 'WAITING_WIFI', 'PAUSED') ORDER BY createdAtMs ASC")
+    suspend fun getRetryableItems(): List<DownloadItemEntity>
+}
+
+@Dao
+interface TransferJournalDao {
+    @Query("SELECT * FROM transfer_journal WHERE sessionId = :sessionId")
+    suspend fun getForSession(sessionId: String): List<TransferJournalEntity>
+
+    @Query("SELECT * FROM transfer_journal WHERE sessionId = :sessionId AND status = 'VERIFIED'")
+    suspend fun getVerifiedForSession(sessionId: String): List<TransferJournalEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entry: TransferJournalEntity)
+
+    @Query("DELETE FROM transfer_journal WHERE sessionId = :sessionId")
+    suspend fun clearSession(sessionId: String)
+
+    @Query("DELETE FROM transfer_journal")
+    suspend fun clearAll()
+}
+
+@Dao
+interface TransferLogDao {
+    @Query("SELECT * FROM transfer_logs ORDER BY timestampMs DESC LIMIT :limit")
+    fun observeRecent(limit: Int = 200): Flow<List<TransferLogEntity>>
+
+    @Query("SELECT * FROM transfer_logs ORDER BY timestampMs DESC LIMIT 300")
+    suspend fun getRecent(): List<TransferLogEntity>
+
+    @Insert
+    suspend fun insert(entry: TransferLogEntity)
+
+    @Query("DELETE FROM transfer_logs")
+    suspend fun clearAll()
+}
+
+@Dao
+interface ChargerBenchmarkDao {
+    @Query("SELECT * FROM charger_benchmarks ORDER BY peakWatts DESC, avgWatts DESC")
+    fun observeRanked(): Flow<List<ChargerBenchmarkEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(entry: ChargerBenchmarkEntity)
+
+    @Query("DELETE FROM charger_benchmarks WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM charger_benchmarks")
+    suspend fun clearAll()
+}
+
+
+
+
+
+

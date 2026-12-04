@@ -1,0 +1,19 @@
+# Gradle & build outputs
+build/
+app/build/
+.gradle/
+.kotlin/
+
+# Local & IDE files
+local.properties
+*.iml
+.idea/
+captures/
+.externalNativeBuild/
+.cxx/
+.DS_Store
+
+# Keystores & secrets
+*.keystore
+*.jks
+.env

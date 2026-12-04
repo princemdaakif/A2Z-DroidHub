@@ -1,0 +1,311 @@
+package com.example.feature.settings
+
+import android.content.Context
+import android.net.Uri
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.work.WorkManager
+import com.example.core.display.DisplayRefreshInfo
+import com.example.core.display.RefreshRateManager
+import com.example.data.local.ClipboardDao
+import com.example.data.local.PreferencesRepository
+import com.example.data.local.QrHistoryDao
+import com.example.data.local.UserSettings
+import com.example.feature.home.LiveMonitorService
+import com.example.feature.home.formatBytes
+import com.example.feature.home.widget.WidgetRefreshWorker
+import com.example.feature.store.ApkDownloadInstallManager
+import com.example.feature.store.AppUpdateNotificationManager
+import com.example.feature.store.StoreRepository
+import com.example.feature.store.UpdateCheckWorker
+import com.example.feature.tools.ToolsRepository
+import com.example.feature.tools.device.LiveOverlayService
+import com.example.ui.theme.AppAccent
+import com.example.ui.theme.AppThemeMode
+import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import javax.inject.Inject
+
+@HiltViewModel
+class SettingsViewModel @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val preferencesRepository: PreferencesRepository,
+    private val workManager: WorkManager,
+    private val toolsRepository: ToolsRepository,
+    private val apkDownloadInstallManager: ApkDownloadInstallManager,
+    private val storeRepository: StoreRepository,
+    private val updateNotificationManager: AppUpdateNotificationManager,
+    private val clipboardDao: ClipboardDao,
+    private val qrHistoryDao: QrHistoryDao
+) : ViewModel() {
+
+    val settings: StateFlow<UserSettings> = preferencesRepository.settingsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserSettings())
+
+    private val _refreshInfo = MutableStateFlow(RefreshRateManager.readRefreshInfo(context))
+    val refreshInfo: StateFlow<DisplayRefreshInfo> = _refreshInfo.asStateFlow()
+
+    private val _cacheSizeFormatted = MutableStateFlow("0 B")
+    val cacheSizeFormatted: StateFlow<String> = _cacheSizeFormatted.asStateFlow()
+
+    private val _isCheckingUpdates = MutableStateFlow(false)
+    val isCheckingUpdates: StateFlow<Boolean> = _isCheckingUpdates.asStateFlow()
+
+    private val _statusMessage = MutableStateFlow<String?>(null)
+    val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
+
+    init {
+        refreshCacheSize()
+    }
+
+    fun refreshDisplayModes(ctx: Context) {
+        _refreshInfo.value = RefreshRateManager.readRefreshInfo(ctx)
+    }
+
+    fun refreshCacheSize() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val bytes = toolsRepository.dirSize(context.cacheDir) +
+                toolsRepository.dirSize(context.externalCacheDir) +
+                toolsRepository.dirSize(apkDownloadInstallManager.getApkCacheDir())
+            _cacheSizeFormatted.value = formatBytes(bytes)
+        }
+    }
+
+    // 1. Appearance
+    fun setThemeMode(mode: AppThemeMode) { viewModelScope.launch { preferencesRepository.setThemeMode(mode) } }
+    fun setDynamicColorEnabled(enabled: Boolean) { viewModelScope.launch { preferencesRepository.setDynamicColorEnabled(enabled) } }
+    fun setAccent(accent: AppAccent) {
+        viewModelScope.launch {
+            preferencesRepository.setDynamicColorEnabled(false)
+            preferencesRepository.setAccent(accent)
+        }
+    }
+    fun setTextScaleLevel(level: String) { viewModelScope.launch { preferencesRepository.setTextScaleLevel(level) } }
+    fun setIconStyle(style: String) { viewModelScope.launch { preferencesRepository.setIconStyle(style) } }
+
+    // 2. Display & Performance
+    fun setPreferredRefreshRateHz(hz: Int) {
+        viewModelScope.launch {
+            preferencesRepository.setPreferredRefreshRateHz(hz)
+            _statusMessage.value = if (hz <= 0) "Refresh rate set to Auto" else "Refresh rate set to $hz Hz"
+        }
+    }
+    fun setReduceAnimations(enabled: Boolean) { viewModelScope.launch { preferencesRepository.setReduceAnimations(enabled) } }
+    fun setDataSaverLists(enabled: Boolean) { viewModelScope.launch { preferencesRepository.setDataSaverLists(enabled) } }
+
+    // 3. Updates & Notifications
+    fun setUpdateNotifications(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setUpdateNotificationsEnabled(enabled)
+            if (!enabled) updateNotificationManager.cancelNotification()
+        }
+    }
+
+    fun setUpdateIntervalHours(hours: Int) {
+        viewModelScope.launch {
+            preferencesRepository.setUpdateIntervalHours(hours)
+            val snap = preferencesRepository.getSnapshot()
+            UpdateCheckWorker.schedule(workManager, hours, snap.updateWifiOnly, snap.updateChargingOnly)
+            _statusMessage.value = if (hours > 0) {
+                "Background update checks every ${hours}h"
+            } else {
+                "Background update checks disabled"
+            }
+        }
+    }
+
+    fun setUpdateConstraints(wifiOnly: Boolean, chargingOnly: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setUpdateConstraints(wifiOnly, chargingOnly)
+            val snap = preferencesRepository.getSnapshot()
+            UpdateCheckWorker.schedule(workManager, snap.updateIntervalHours, wifiOnly, chargingOnly)
+        }
+    }
+
+    fun setQuietHours(enabled: Boolean? = null, startHour: Int? = null, endHour: Int? = null) {
+        viewModelScope.launch { preferencesRepository.setQuietHours(enabled, startHour, endHour) }
+    }
+
+    fun checkUpdatesNow() {
+        if (_isCheckingUpdates.value) return
+        viewModelScope.launch {
+            _isCheckingUpdates.value = true
+            runCatching {
+                storeRepository.syncLatestReleases(forceAll = true)
+                preferencesRepository.setLastUpdateCheckMs(System.currentTimeMillis())
+                val count = updateNotificationManager.reconcilePendingUpdates(forceNotify = true)
+                _statusMessage.value = if (count == 0) {
+                    "All apps are up to date"
+                } else {
+                    "$count app update${if (count == 1) "" else "s"} available"
+                }
+            }.onFailure {
+                _statusMessage.value = "Update check failed offline"
+            }
+            _isCheckingUpdates.value = false
+        }
+    }
+
+    // 4. Apps & Downloads
+    fun setDownloadLocation(location: String) {
+        viewModelScope.launch {
+            preferencesRepository.setDownloadLocation(location)
+            _statusMessage.value = "Download location updated"
+        }
+    }
+    fun setAskBeforeInstall(enabled: Boolean) { viewModelScope.launch { preferencesRepository.setAskBeforeInstall(enabled) } }
+    fun setDeleteApkAfterInstall(enabled: Boolean) { viewModelScope.launch { preferencesRepository.setDeleteApkAfterInstall(enabled) } }
+    fun saveGitHubToken(token: String) {
+        viewModelScope.launch {
+            preferencesRepository.setGitHubToken(token)
+            _statusMessage.value = if (token.isBlank()) {
+                "Personal GitHub token cleared"
+            } else {
+                "Personal GitHub token encrypted & saved"
+            }
+        }
+    }
+
+    // 5. Battery & Device
+    fun setBatteryAlerts(
+        levelPct: Int? = null,
+        levelEnabled: Boolean? = null,
+        fullEnabled: Boolean? = null,
+        highTempEnabled: Boolean? = null,
+        highTempThresholdC: Float? = null
+    ) {
+        viewModelScope.launch {
+            preferencesRepository.setBatteryAlerts(
+                levelPct = levelPct,
+                levelEnabled = levelEnabled,
+                fullEnabled = fullEnabled,
+                highTempEnabled = highTempEnabled,
+                highTempThresholdC = highTempThresholdC
+            )
+        }
+    }
+
+    fun setOverlayEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setOverlayConfig(enabled = enabled)
+            runCatching {
+                if (enabled) LiveOverlayService.start(context) else LiveOverlayService.stop(context)
+            }
+        }
+    }
+
+    fun setLiveMonitor(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setLiveMonitorEnabled(enabled)
+            runCatching {
+                if (enabled) LiveMonitorService.start(context) else LiveMonitorService.stop(context)
+            }
+        }
+    }
+
+    fun setWidgetRefreshMinutes(minutes: Int) {
+        viewModelScope.launch {
+            val snap = preferencesRepository.getSnapshot()
+            preferencesRepository.setWidgetConfig(minutes, snap.widgetThemeMode)
+            runCatching { WidgetRefreshWorker.schedule(workManager, minutes) }
+            _statusMessage.value = "Widgets refresh every $minutes min"
+        }
+    }
+
+    // 6. Network & Privacy
+    fun setAdBlockVpnPreference(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setVpnConfig(enabled = enabled) }
+    }
+
+    fun toggleFavoriteDns(hostname: String) {
+        viewModelScope.launch { preferencesRepository.toggleFavoriteDnsHostname(hostname) }
+    }
+
+    fun clearHistory() {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { clipboardDao.clearUnpinned() }
+            runCatching { qrHistoryDao.clearAll() }
+            preferencesRepository.clearToolHistory()
+            _statusMessage.value = "Cleared clipboard, QR scan & recent tool history"
+        }
+    }
+
+    // 7. Storage & Data
+    fun clearAllCaches() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val freedCache = toolsRepository.clearAppCache()
+            val apkDir = apkDownloadInstallManager.getApkCacheDir()
+            val freedApks = toolsRepository.dirSize(apkDir)
+            apkDir.listFiles()?.forEach { it.deleteRecursively() }
+            refreshCacheSize()
+            _statusMessage.value = "Cleared ${formatBytes(freedCache + freedApks)} of cached files"
+        }
+    }
+
+    fun exportBackupToUri(uri: Uri) {
+        viewModelScope.launch {
+            runCatching {
+                val json = preferencesRepository.exportSettingsJson()
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(json.toByteArray(Charsets.UTF_8))
+                    }
+                }
+            }.onSuccess {
+                _statusMessage.value = "Settings backup exported as JSON"
+            }.onFailure { err ->
+                _statusMessage.value = "Backup export failed: ${err.localizedMessage}"
+            }
+        }
+    }
+
+    fun importBackupFromUri(uri: Uri) {
+        viewModelScope.launch {
+            runCatching {
+                val json = withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                        ?: throw IllegalStateException("Could not read selected file")
+                }
+                preferencesRepository.importSettingsJson(json).getOrThrow()
+            }.onSuccess {
+                _statusMessage.value = "Settings restored from backup"
+            }.onFailure { err ->
+                _statusMessage.value = "Restore failed: ${err.localizedMessage}"
+            }
+        }
+    }
+
+    fun resetApp() {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferencesRepository.resetAllPreferences()
+            runCatching { clipboardDao.clearUnpinned() }
+            runCatching { qrHistoryDao.clearAll() }
+            toolsRepository.clearAppCache()
+            apkDownloadInstallManager.getApkCacheDir().listFiles()?.forEach { it.deleteRecursively() }
+            updateNotificationManager.cancelNotification()
+            UpdateCheckWorker.schedule(workManager, 6, wifiOnly = true, chargingOnly = false)
+            refreshCacheSize()
+            _statusMessage.value = "All settings and caches reset to defaults"
+        }
+    }
+
+    // 8. Language
+    fun setLanguage(code: String) {
+        viewModelScope.launch {
+            preferencesRepository.setLanguage(code)
+            _statusMessage.value = "Language preference saved (${code.uppercase()})"
+        }
+    }
+
+    fun dismissMessage() {
+        _statusMessage.value = null
+    }
+}

@@ -1,0 +1,77 @@
+name: Build and Release
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Prepare signing keystore
+        id: signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -n "${KEYSTORE_BASE64:-}" ] && [ -n "${KEYSTORE_PASSWORD:-}" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '\n\r ' | base64 --decode > "${RUNNER_TEMP}/release.keystore"
+            chmod 600 "${RUNNER_TEMP}/release.keystore"
+            echo "KEYSTORE_FILE=${RUNNER_TEMP}/release.keystore" >> "$GITHUB_ENV"
+            echo "KEYSTORE_PATH=${RUNNER_TEMP}/release.keystore" >> "$GITHUB_ENV"
+            echo "STORE_PASSWORD=${KEYSTORE_PASSWORD}" >> "$GITHUB_ENV"
+          fi
+          if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
+            tr -d '\n\r ' < debug.keystore.base64 | base64 --decode > debug.keystore
+          fi
+
+      - name: Build Debug APKs
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew assembleDebug --stacktrace
+
+      - name: Collect APKs
+        run: |
+          set -euo pipefail
+          mkdir -p release-apks
+          find app/build/outputs/apk -type f -name "*.apk" ! -name "*androidTest*" | while read -r apk; do
+            case "$apk" in
+              *lite* ) cp "$apk" release-apks/A2Z-DroidHub-lite.apk ;;
+              *full* ) cp "$apk" release-apks/A2Z-DroidHub-full.apk ;;
+            esac
+          done
+          ls -lh release-apks
+
+      - name: Clean up temporary keystores
+        if: always()
+        run: |
+          rm -f "${RUNNER_TEMP}/release.keystore"
+          rm -f debug.keystore
+
+      - name: Upload Build Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: A2Z-DroidHub-APKs
+          path: release-apks/*.apk
+          if-no-files-found: error
+
+      - name: Attach APKs to Release
+        if: github.event_name == 'release'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release-apks/A2Z-DroidHub-lite.apk
+            release-apks/A2Z-DroidHub-full.apk

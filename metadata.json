@@ -1,0 +1,6 @@
+{
+  "name": "A2Z DroidHub",
+  "description": "Device info, open-source apps, phone clone and pro tools in one dashboard.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

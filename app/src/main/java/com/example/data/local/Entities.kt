@@ -1,0 +1,396 @@
+package com.example.data.local
+
+import androidx.room.Entity
+import androidx.room.PrimaryKey
+
+@Entity(tableName = "catalog_apps")
+data class CatalogAppEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val packageName: String,
+    val githubRepo: String,
+    val repo: String = "",
+    val channel: String = "stable", // stable, prerelease, both
+    val versionSource: String = "release_tag", // asset_name, release_name, release_tag, version_code
+    val versionRegex: String = "",
+    val category: String,
+    val group: String = "ESSENTIALS", // YOUTUBE, ESSENTIALS, MICROG
+    val description: String,
+    val iconCode: String,
+    val requiresMicroG: Boolean = false,
+    val isMicroG: Boolean = false,
+    val microGId: String? = null,
+    val apkFilterKeyword: String? = null,
+    val hiddenFromMainList: Boolean = false,
+    val isFavorite: Boolean = false,
+    val latestVersion: String? = null,
+    val remoteBuildTag: String? = null,
+    val remoteVersionCode: Long? = null,
+    val isPrerelease: Boolean = false,
+    val versionSourceUsed: String? = null,
+    val releaseNotes: String? = null,
+    val apkDownloadUrl: String? = null,
+    val apkFileName: String? = null,
+    val apkSizeBytes: Long = 0L,
+    val expectedSha256: String? = null,
+    val releasePublishedAt: String? = null,
+    val releaseHtmlUrl: String? = null,
+    val lastSyncedEpochMs: Long = 0L,
+    val sourceUnavailable: Boolean = false
+) {
+    val effectiveRepo: String
+        get() = repo.ifBlank { githubRepo }
+}
+
+@Entity(tableName = "battery_history")
+data class BatteryHistoryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val timestampMs: Long = System.currentTimeMillis(),
+    val percentage: Int,
+    val temperatureC: Float,
+    val voltageMv: Int,
+    val currentMa: Int = 0,
+    val isCharging: Boolean
+)
+
+@Entity(tableName = "charge_sessions")
+data class ChargeSessionEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val startTimeMs: Long,
+    val endTimeMs: Long? = null,
+    val startLevelPct: Int,
+    val endLevelPct: Int,
+    val plugType: String,
+    val avgCurrentMa: Int = 0,
+    val peakCurrentMa: Int = 0,
+    val minTempC: Float = 0f,
+    val maxTempC: Float = 0f
+) {
+    val percentGained: Int get() = (endLevelPct - startLevelPct).coerceAtLeast(0)
+    val durationMs: Long get() = ((endTimeMs ?: System.currentTimeMillis()) - startTimeMs).coerceAtLeast(0L)
+}
+
+@Entity(tableName = "clipboard_entries")
+data class ClipboardEntryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val content: String,
+    val timestampMs: Long = System.currentTimeMillis(),
+    val pinned: Boolean = false
+)
+
+@Entity(tableName = "recent_searches")
+data class RecentSearchEntity(
+    @PrimaryKey val query: String,
+    val timestampMs: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "transfer_history")
+data class TransferHistoryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val direction: String, // SEND or RECEIVE
+    val mode: String,      // PHONE_CLONE or FILE_TRANSFER
+    val peerName: String,
+    val fileCount: Int,
+    val totalBytes: Long,
+    val status: String,    // COMPLETED, PARTIAL, FAILED
+    val timestampMs: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "thermal_logs")
+data class ThermalLogEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val timestampMs: Long = System.currentTimeMillis(),
+    val batteryTempC: Float,
+    val thermalStatusCode: Int,
+    val thermalStatusLabel: String,
+    val foregroundApp: String
+)
+
+@Entity(tableName = "dns_rules")
+data class DnsRuleEntity(
+    @PrimaryKey val domain: String,
+    val ruleType: String // ALLOW or BLOCK
+)
+
+@Entity(tableName = "quick_notes")
+data class QuickNoteEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val title: String,
+    val body: String,
+    val updatedAtMs: Long = System.currentTimeMillis(),
+    val pinned: Boolean = false,
+    val checklistJson: String = "",
+    val reminderAtMs: Long = 0L
+)
+
+@Entity(tableName = "qr_history")
+data class QrHistoryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val content: String,
+    val kind: String, // SCANNED, TEXT, VCARD
+    val timestampMs: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "app_usage_limits")
+data class AppUsageLimitEntity(
+    @PrimaryKey val packageName: String,
+    val appName: String,
+    val dailyLimitMinutes: Int,
+    val overlayWarningEnabled: Boolean = false
+)
+
+@Entity(tableName = "fdroid_index_apps")
+data class FDroidAppEntity(
+    @PrimaryKey val packageName: String,
+    val name: String,
+    val summary: String,
+    val iconUrl: String? = null,
+    val versionName: String,
+    val versionCode: Long = 0L,
+    val apkUrl: String,
+    val apkFileName: String,
+    val sha256: String? = null,
+    val sizeBytes: Long = 0L,
+    val lastUpdatedMs: Long = 0L
+)
+
+@Entity(tableName = "saved_user_apps")
+data class SavedUserAppEntity(
+    @PrimaryKey val id: String,
+    val source: String, // GITHUB or FDROID
+    val name: String,
+    val packageName: String,
+    val description: String,
+    val repoOrPkg: String, // owner/repo for GitHub, packageName for F-Droid
+    val iconUrl: String? = null,
+    val latestVersion: String? = null,
+    val apkDownloadUrl: String? = null,
+    val apkFileName: String? = null,
+    val apkSizeBytes: Long = 0L,
+    val expectedSha256: String? = null,
+    val savedAtMs: Long = System.currentTimeMillis(),
+    val lastCheckedMs: Long = 0L
+)
+
+@Entity(tableName = "widget_configs")
+data class WidgetConfigEntity(
+    @PrimaryKey val appWidgetId: Int,
+    val widgetTypeId: String = "battery",
+    val refreshMinutes: Int = 30, // 15, 30, 60
+    val themeMode: String = "SYSTEM", // SYSTEM, LIGHT, DARK, TRANSPARENT
+    val cornerStyle: String = "ROUNDED" // COMPACT, ROUNDED, PILL
+)
+
+@Entity(tableName = "app_update_state")
+data class AppUpdateStateEntity(
+    @PrimaryKey val packageName: String,
+    val appId: String,
+    val appName: String,
+    val lastNotifiedVersion: String? = null,
+    val lastNotifiedBuildTag: String? = null,
+    val ignoredVersion: String? = null,
+    val muted: Boolean = false,
+    val updatedAtMs: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "installed_build_records")
+data class InstalledBuildRecordEntity(
+    @PrimaryKey val packageName: String,
+    val appId: String,
+    val installedAppVersion: String,
+    val installedVersionCode: Long = 0L,
+    val buildTag: String,
+    val buildDate: String = "",
+    val installedAtMs: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "update_check_logs")
+data class UpdateCheckLogEntity(
+    @PrimaryKey val appId: String,
+    val appName: String,
+    val packageName: String,
+    val installedVersion: String,
+    val remoteVersion: String,
+    val parsedValues: String,
+    val sourceUsed: String,
+    val channel: String,
+    val decision: String, // Update, Up to date, Unknown, Skipped
+    val reason: String,
+    val checkedAtMs: Long = System.currentTimeMillis(),
+    val sortOrder: Int = 0
+)
+
+@Entity(tableName = "automations")
+data class AutomationEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val enabled: Boolean = true,
+    val templateId: String? = null,
+    val schemaVersion: Int = 1,
+    val triggersJson: String = "[]",
+    val conditionsJson: String = "[]",
+    val actionsJson: String = "[]",
+    val createdAtMs: Long = System.currentTimeMillis(),
+    val updatedAtMs: Long = System.currentTimeMillis(),
+    val lastRunAtMs: Long = 0L,
+    val lastRunStatus: String? = null,
+    val lastRunReason: String? = null
+)
+
+@Entity(tableName = "automation_history")
+data class AutomationHistoryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val automationId: String,
+    val automationName: String,
+    val timestampMs: Long = System.currentTimeMillis(),
+    val result: String, // DONE, NEEDS_PERMISSION, NEEDS_USER_TAP, FAILED
+    val reason: String
+)
+
+@Entity(tableName = "charge_guard_events")
+data class ChargeGuardEventEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val timestampMs: Long = System.currentTimeMillis(),
+    val levelPct: Int,
+    val targetPct: Int,
+    val action: String, // ALERT_TRIGGERED, SNOOZED, STOPPED, UNPLUGGED, ROOT_STOPPED, ROOT_RESUMED, ROOT_VERIFY_OK, ROOT_VERIFY_FAIL, LOW_REMINDER
+    val result: String,
+    val timeAboveTargetMs: Long = 0L,
+    val endedAtOrBelowTarget: Boolean = false
+)
+
+@Entity(tableName = "notification_logs")
+data class NotificationLogEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val notificationKey: String,
+    val packageName: String,
+    val appName: String,
+    val title: String,
+    val text: String,
+    val timestampMs: Long = System.currentTimeMillis(),
+    val wasRemoved: Boolean = false,
+    val wasBlocked: Boolean = false,
+    val postponedForDigest: Boolean = false
+)
+
+@Entity(tableName = "performance_sessions")
+data class PerformanceSessionEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val startTimeMs: Long,
+    val endTimeMs: Long,
+    val avgFpsEstimate: Int,
+    val peakTempC: Float,
+    val batteryUsedPct: Int,
+    val peakCpuMhz: Int = 0
+)
+
+@Entity(tableName = "haptic_patterns")
+data class HapticPatternEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val name: String,
+    val timingsCsv: String,
+    val amplitudesCsv: String,
+    val createdAtMs: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "sound_profiles")
+data class SoundProfileEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val ringerMode: String, // NORMAL, VIBRATE, SILENT
+    val ringPct: Int,
+    val mediaPct: Int,
+    val alarmPct: Int,
+    val notificationPct: Int
+)
+
+/**
+ * Persisted Phone Clone checkpoint so users can safely resume an interrupted
+ * migration ("Continue Clone") after an app restart or connection drop.
+ */
+@Entity(tableName = "clone_session_checkpoints")
+data class CloneSessionCheckpointEntity(
+    @PrimaryKey val sessionId: String,
+    val role: String, // "SEND" or "RECEIVE"
+    val mode: String, // "QUICK_SHARE" or "PHONE_CLONE"
+    val peerName: String,
+    val totalFiles: Int,
+    val completedFiles: Int,
+    val totalBytes: Long,
+    val completedBytes: Long,
+    val completedRelativePathsJson: String, // JSON array of verified relative paths
+    val pendingManifestJson: String, // JSON array of pending categories / paths
+    val saveDirPath: String,
+    val status: String, // "IN_PROGRESS", "PAUSED", "INTERRUPTED", "COMPLETED"
+    val updatedAtMs: Long = System.currentTimeMillis()
+)
+
+/**
+ * Persisted download entry for DroidHub Downloader (active queue + history).
+ */
+@Entity(tableName = "download_items")
+data class DownloadItemEntity(
+    @PrimaryKey val id: String,
+    val sourceUrl: String,
+    val resolvedMediaUrl: String,
+    val platform: String, // YOUTUBE, INSTAGRAM, FACEBOOK, TIKTOK, X_TWITTER, PINTEREST, REDDIT, DIRECT_MEDIA, WEBSITE
+    val title: String,
+    val thumbnailUrl: String?,
+    val mediaType: String, // VIDEO, PHOTO, AUDIO
+    val qualityLabel: String, // e.g., "1080p", "720p", "Original", "MP3 Audio"
+    val fileName: String,
+    val relativeFolder: String, // "Download/A2Z DroidHub/Videos", ".../Photos", ".../Audio"
+    val savedPath: String?,
+    val savedUri: String?,
+    val totalBytes: Long = 0L,
+    val downloadedBytes: Long = 0L,
+    val speedBytesPerSec: Long = 0L,
+    val status: String = "QUEUED", // QUEUED, DOWNLOADING, PAUSED, COMPLETED, FAILED, CANCELLED
+    val errorMessage: String? = null,
+    val supportsRange: Boolean = true,
+    val createdAtMs: Long = System.currentTimeMillis(),
+    val updatedAtMs: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "transfer_journal")
+data class TransferJournalEntity(
+    @PrimaryKey val key: String,
+    val sessionId: String,
+    val relativePath: String,
+    val fileSize: Long,
+    val expectedSha256: String,
+    val bytesTransferred: Long,
+    val chunkSize: Int,
+    val partFilePath: String,
+    val status: String,
+    val updatedAtMs: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "transfer_logs")
+data class TransferLogEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val sessionId: String = "",
+    val timestampMs: Long = System.currentTimeMillis(),
+    val state: String,
+    val transport: String,
+    val errorCode: String = "",
+    val message: String
+)
+
+@Entity(tableName = "charger_benchmarks")
+data class ChargerBenchmarkEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val testName: String,
+    val peakWatts: Float,
+    val avgWatts: Float,
+    val peakCurrentMa: Int,
+    val voltageMv: Int,
+    val chargeSource: String,
+    val timestampMs: Long = System.currentTimeMillis()
+)
+
+
+
+
+
+

@@ -1,0 +1,188 @@
+package com.example.feature.settings
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.core.ui.DsCard
+import com.example.core.ui.DsSectionHeader
+import com.example.core.ui.DsType
+import com.example.core.ui.SubtleStatusChip
+import com.example.feature.store.PlayProtectBlockedSheet
+
+data class TutorialEntry(
+    val id: String,
+    val title: String,
+    val badge: String?,
+    val summary: String,
+    val steps: List<String>,
+    val targetRoute: String? = null
+)
+
+@Composable
+fun TutorialsScreen(
+    onOpenToolRoute: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var query by remember { mutableStateOf("") }
+    var showPlayProtectSheet by remember { mutableStateOf(false) }
+
+    val entries = remember {
+        listOf(
+            TutorialEntry(
+                id = "play_protect",
+                title = "Fix: Play Protect blocked this install",
+                badge = "All phones",
+                summary = "How to safely finish installing APKs when Google Play Protect blocks verification.",
+                steps = listOf(
+                    "1. If the Play Protect prompt shows 'More details', tap it and choose 'Install anyway' or 'Install without scanning'.",
+                    "2. Otherwise open Play Store -> Profile icon -> Play Protect -> Gear icon -> temporarily turn off 'Scan apps with Play Protect'.",
+                    "3. Return to DroidHub, tap Retry, and turn Play Protect scanning back on (a 10-minute reminder is scheduled automatically).",
+                    "4. Pro mode: turn on 'Skip the install scan for this install (Pro)' in Advanced Installer or Apps Store — DroidHub automatically restores your exact previous scan setting in a finally block."
+                )
+            ),
+            TutorialEntry(
+                id = "component_blocker",
+                title = "Component Blocker",
+                badge = "PRO",
+                summary = "Turn off boot receivers, background services, or ad/tracker components per app.",
+                steps = listOf(
+                    "1. Open Component Blocker and choose a non-protected app.",
+                    "2. Review the danger level (Low risk for ads/trackers, High risk for activities/providers).",
+                    "3. Use 'Stop auto-start' or 'Block ads & trackers', or toggle items one by one. Every change saves an undo snapshot and verifies the result.",
+                    "4. Use 'Restore all for this app' anytime if the app behaves unexpectedly."
+                ),
+                targetRoute = "tool/shizuku_component_blocker"
+            ),
+            TutorialEntry(
+                id = "advanced_installer",
+                title = "Advanced Installer",
+                badge = "PRO",
+                summary = "Install single APKs, split bundles (.apks/.xapk/.apkm), or cached DroidHub catalog builds in batches.",
+                steps = listOf(
+                    "1. Pick one or multiple APKs / split bundles from storage or queue cached DroidHub APKs.",
+                    "2. Choose options: Grant all permissions (-g), Keep data (-r), Allow downgrade (-d), Bypass low target SDK on Android 14+, or Skip install scan (Pro).",
+                    "3. Tap Install and review the per-item command log."
+                ),
+                targetRoute = "tool/shizuku_advanced_installer"
+            ),
+            TutorialEntry(
+                id = "doze_standby",
+                title = "Doze & Standby Manager",
+                badge = "PRO",
+                summary = "Limit background drain with Standby Buckets, deep-sleep whitelist, and Automation presets.",
+                steps = listOf(
+                    "1. Select apps or tap Aggressive / Balanced / Relaxed presets (essential Phone, Messages, Settings, Keyboard & Launcher apps remain protected).",
+                    "2. Use 'Force deep sleep test' to verify idle behavior and tap Undo when finished.",
+                    "3. Optionally enable the 6-hour schedule or trigger Doze presets inside Automation rules."
+                ),
+                targetRoute = "tool/shizuku_doze_standby"
+            ),
+            TutorialEntry(
+                id = "wakeup_inspector",
+                title = "Wakeup Inspector",
+                badge = "PRO",
+                summary = "Spot apps waking up the CPU while your screen is off.",
+                steps = listOf(
+                    "1. Open Wakeup Inspector to inspect recent dumpsys alarm and wakelock holders.",
+                    "2. Switch between 'Last report' and 'Weekly report' to compare long-term drainers.",
+                    "3. Tap Restrict BG, Set Rare, or Force Stop right on high-impact apps."
+                ),
+                targetRoute = "tool/shizuku_wakeup_inspector"
+            ),
+            TutorialEntry(
+                id = "job_manager",
+                title = "Background Job Manager",
+                badge = "PRO",
+                summary = "View, trigger, or cancel scheduled JobScheduler tasks.",
+                steps = listOf(
+                    "1. Search scheduled jobs by app name or service class.",
+                    "2. Jobs marked 'may reschedule' (periodic/persisted/WorkManager) may restart unless you tap Restrict.",
+                    "3. Tap 'Cancel job' or 'Run now' and verify the live result."
+                ),
+                targetRoute = "tool/shizuku_job_manager"
+            ),
+            TutorialEntry(
+                id = "auto_charge",
+                title = "Auto Charge Turn-off & Alert Mode",
+                badge = "PRO",
+                summary = "Hardware-verified charging stop at your chosen battery percentage.",
+                steps = listOf(
+                    "1. Plug in your charger and tap 'Stop Charging Now' to test for 10 seconds.",
+                    "2. DroidHub checks actual battery status and charging mA current after 10 seconds.",
+                    "3. If your phone kernel blocks hardware charge stop, DroidHub restores the node, switches the toggle off, and enables Alert Mode automatically."
+                ),
+                targetRoute = "tool/shizuku_pro_tools"
+            )
+        )
+    }
+
+    val filtered = remember(entries, query) {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) entries else entries.filter {
+            it.title.lowercase().contains(q) || it.summary.lowercase().contains(q)
+        }
+    }
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize().testTag("tutorials_screen"),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item { DsSectionHeader("Guides & Pro Tutorials") }
+        item {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                label = { Text("Search tutorials") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        items(filtered, key = { it.id }) { entry ->
+            DsCard {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(entry.title, style = DsType.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        entry.badge?.let { SubtleStatusChip(it) }
+                    }
+                    Text(entry.summary, style = DsType.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    entry.steps.forEach { step ->
+                        Text(step, style = DsType.bodySmall)
+                    }
+                    if (entry.id == "play_protect") {
+                        Button(onClick = { showPlayProtectSheet = true }) {
+                            Text("Open Play Protect help sheet")
+                        }
+                    } else if (entry.targetRoute != null) {
+                        Button(onClick = { onOpenToolRoute(entry.targetRoute) }) {
+                            Text("Open tool")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showPlayProtectSheet) {
+        PlayProtectBlockedSheet(onDismiss = { showPlayProtectSheet = false })
+    }
+}

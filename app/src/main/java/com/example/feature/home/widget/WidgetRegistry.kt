@@ -1,0 +1,395 @@
+package com.example.feature.home.widget
+
+import android.app.AppOpsManager
+import android.app.usage.NetworkStatsManager
+import android.app.usage.UsageStatsManager
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.Build
+import android.os.Process
+import android.provider.Settings
+import androidx.compose.runtime.Immutable
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
+import androidx.glance.appwidget.GlanceAppWidgetReceiver
+import com.example.data.local.AppDatabase
+import com.example.feature.home.DeviceStatsCollector
+import com.example.feature.home.formatBytes
+import com.example.feature.store.PackageSignatureHelper
+import com.example.feature.store.VersionComparator
+import com.example.feature.store.VersionDecision
+import java.util.Calendar
+import java.util.Locale
+import kotlin.math.abs
+
+enum class WidgetSizeTier(val label: String, val gridLabel: String, val size: DpSize) {
+    SMALL("Small", "2x2", DpSize(120.dp, 110.dp)),
+    MEDIUM("Medium", "4x2", DpSize(250.dp, 110.dp)),
+    LARGE("Large", "4x4", DpSize(250.dp, 220.dp))
+}
+
+@Immutable
+data class WidgetDefinition(
+    val id: String,
+    val name: String,
+    val description: String,
+    val targetRoute: String,
+    val supportedSizes: List<WidgetSizeTier> = listOf(
+        WidgetSizeTier.SMALL,
+        WidgetSizeTier.MEDIUM,
+        WidgetSizeTier.LARGE
+    ),
+    val receiverClass: Class<out GlanceAppWidgetReceiver>
+)
+
+@Immutable
+data class WidgetAppUsageEntry(
+    val appName: String,
+    val durationLabel: String
+)
+
+@Immutable
+data class WidgetSnapshot(
+    val batteryPct: Int = 0,
+    val batteryStatus: String = "Unknown",
+    val batteryPlugType: String = "Battery",
+    val batteryTempC: Float = 0f,
+    val batteryHealth: String = "Good",
+    val batteryTimeEstimate: String = "Estimating…",
+    val recentBatteryLevels: List<Int> = emptyList(),
+    val ramUsedBytes: Long = 0L,
+    val ramTotalBytes: Long = 1L,
+    val ramUsedPct: Float = 0f,
+    val storageUsedBytes: Long = 0L,
+    val storageTotalBytes: Long = 1L,
+    val storageUsedPct: Float = 0f,
+    val cpuCurrentFreqMhz: Int = 0,
+    val cpuMaxFreqMhz: Int = 0,
+    val cpuModel: String = "CPU",
+    val networkType: String = "Offline",
+    val localIp: String = "Unavailable",
+    val privateDnsHost: String = "Automatic",
+    val appUpdatesCount: Int = 0,
+    val screenTimeAvailable: Boolean = false,
+    val screenTimeTodayLabel: String = "Grant usage access",
+    val topScreenTimeApps: List<WidgetAppUsageEntry> = emptyList(),
+    val dataUsageAvailable: Boolean = false,
+    val todayMobileLabel: String = "—",
+    val todayWifiLabel: String = "—",
+    val monthMobileLabel: String = "—",
+    val monthWifiLabel: String = "—"
+)
+
+/**
+ * Central future-proof registry of every home-screen widget.
+ * Adding a new widget requires adding one entry here and its receiver in AndroidManifest.xml.
+ */
+object WidgetRegistry {
+    const val ID_BATTERY = "battery"
+    const val ID_RAM_STORAGE = "ram_storage"
+    const val ID_CPU_TEMP = "cpu_temp"
+    const val ID_NETWORK = "network"
+    const val ID_COMBINED = "combined_dashboard"
+    const val ID_QUICK_ACTIONS = "quick_actions"
+    const val ID_APP_UPDATES = "app_updates"
+    const val ID_SCREEN_TIME = "screen_time"
+    const val ID_DATA_USAGE = "data_usage"
+
+    val allWidgets: List<WidgetDefinition> = listOf(
+        WidgetDefinition(
+            id = ID_BATTERY,
+            name = "Battery",
+            description = "Percentage, charging state, temperature, health and time estimate.",
+            targetRoute = "tool/battery_tools",
+            receiverClass = SmallBatteryWidgetReceiver::class.java
+        ),
+        WidgetDefinition(
+            id = ID_RAM_STORAGE,
+            name = "RAM & Storage",
+            description = "Live memory and storage usage with clean progress bars.",
+            targetRoute = "device_info",
+            receiverClass = RamStorageWidgetReceiver::class.java
+        ),
+        WidgetDefinition(
+            id = ID_CPU_TEMP,
+            name = "CPU & Temperature",
+            description = "Current processor frequency and live battery temperature.",
+            targetRoute = "device_info",
+            receiverClass = CpuTempWidgetReceiver::class.java
+        ),
+        WidgetDefinition(
+            id = ID_NETWORK,
+            name = "Network & Private DNS",
+            description = "Connection type, local IP address and active Private DNS host.",
+            targetRoute = "tool/private_dns",
+            receiverClass = NetworkWidgetReceiver::class.java
+        ),
+        WidgetDefinition(
+            id = ID_COMBINED,
+            name = "Combined Dashboard",
+            description = "At-a-glance battery, RAM, storage and temperature summary.",
+            targetRoute = "device_info",
+            receiverClass = MediumStatsWidgetReceiver::class.java
+        ),
+        WidgetDefinition(
+            id = ID_QUICK_ACTIONS,
+            name = "Quick Actions",
+            description = "One-tap buttons for Flashlight, Private DNS, Phone Health and Junk Cleaner.",
+            targetRoute = "dashboard",
+            receiverClass = QuickActionsWidgetReceiver::class.java
+        ),
+        WidgetDefinition(
+            id = ID_APP_UPDATES,
+            name = "App Updates",
+            description = "Count of open-source app updates ready with quick Update all.",
+            targetRoute = "apps",
+            receiverClass = AppUpdatesWidgetReceiver::class.java
+        ),
+        WidgetDefinition(
+            id = ID_SCREEN_TIME,
+            name = "Screen Time",
+            description = "Today's total screen time and your top 3 most-used apps.",
+            targetRoute = "tool/screen_time",
+            receiverClass = ScreenTimeWidgetReceiver::class.java
+        ),
+        WidgetDefinition(
+            id = ID_DATA_USAGE,
+            name = "Data Usage",
+            description = "Today's and this month's Mobile and Wi-Fi data usage.",
+            targetRoute = "tool/data_usage",
+            receiverClass = DataUsageWidgetReceiver::class.java
+        )
+    )
+
+    fun findById(id: String): WidgetDefinition =
+        allWidgets.firstOrNull { it.id == id } ?: allWidgets.first()
+
+    fun findIdByReceiverName(className: String?): String {
+        if (className.isNullOrBlank()) return ID_BATTERY
+        return allWidgets.firstOrNull { it.receiverClass.name == className }?.id ?: ID_BATTERY
+    }
+
+    /**
+     * Collects a complete, crash-safe snapshot of live system stats for Glance rendering or in-app previews.
+     */
+    suspend fun collectSnapshot(context: Context, db: AppDatabase? = null): WidgetSnapshot {
+        val collector = DeviceStatsCollector(context)
+        val snap = runCatching { collector.collectSnapshot() }.getOrNull()
+        val battery = snap?.battery
+        val ram = snap?.ram
+        val storage = snap?.storage
+        val cpu = snap?.cpu
+        val net = snap?.network
+
+        val currentFreqMhz = cpu?.coreFrequenciesMhz?.maxOrNull()?.takeIf { it > 0 } ?: 0
+        val maxFreqMhz = currentFreqMhz
+
+        val timeEst = when {
+            battery == null -> "Unavailable"
+            battery.isCharging -> {
+                val remainPct = (100 - battery.percentage).coerceAtLeast(0)
+                val ma = abs(battery.currentMa)
+                if (remainPct == 0) "Fully charged"
+                else if (ma > 100) {
+                    val estMin = (remainPct * 40 / (ma / 100f)).toInt().coerceIn(5, 360)
+                    "~${estMin / 60}h ${estMin % 60}m to full"
+                } else "Charging (${battery.plugTypeText})"
+            }
+            else -> {
+                val ma = abs(battery.currentMa)
+                if (ma > 80) {
+                    val hrs = (battery.percentage * 40f / ma).coerceIn(0.5f, 48f)
+                    String.format(Locale.US, "~%.1fh left", hrs)
+                } else "On battery"
+            }
+        }
+
+        val privateDnsMode = runCatching {
+            Settings.Global.getString(context.contentResolver, "private_dns_mode")
+        }.getOrNull()
+        val privateDnsSpec = runCatching {
+            Settings.Global.getString(context.contentResolver, "private_dns_specifier")
+        }.getOrNull()
+        val privateDnsLabel = when (privateDnsMode) {
+            "hostname" -> privateDnsSpec?.takeIf { it.isNotBlank() } ?: "Custom hostname"
+            "off" -> "Off"
+            else -> "Automatic"
+        }
+
+        val updatesCount = if (db != null) {
+            runCatching {
+                val builds = db.installedBuildRecordDao().getAll().associateBy { it.packageName }
+                val catalogCount = db.catalogDao().getAll()
+                    .filterNot { it.hiddenFromMainList }
+                    .count { entity ->
+                        val inspection = PackageSignatureHelper.inspect(context, entity.packageName)
+                        if (inspection.hasSystemConflict || !inspection.isInstalled || inspection.versionName == null) {
+                            false
+                        } else {
+                            val buildRec = builds[entity.packageName]
+                            VersionComparator.evaluate(
+                                installedRaw = inspection.versionName,
+                                remoteRaw = entity.latestVersion,
+                                installedVersionCode = inspection.versionCode,
+                                remoteVersionCode = entity.remoteVersionCode,
+                                versionSourceUsed = entity.versionSourceUsed ?: entity.versionSource,
+                                installedBuildTag = buildRec?.buildTag,
+                                remoteBuildTag = entity.remoteBuildTag
+                            ).decision == VersionDecision.UPDATE_AVAILABLE
+                        }
+                    }
+                val savedCount = db.savedUserAppDao().getAll().count { entity ->
+                    if (entity.packageName.startsWith("github.")) false
+                    else {
+                        val inspection = PackageSignatureHelper.inspect(context, entity.packageName)
+                        !inspection.hasSystemConflict && inspection.isInstalled && inspection.versionName != null &&
+                            VersionComparator.evaluate(
+                                installedRaw = inspection.versionName,
+                                remoteRaw = entity.latestVersion,
+                                installedVersionCode = inspection.versionCode
+                            ).decision == VersionDecision.UPDATE_AVAILABLE
+                    }
+                }
+                catalogCount + savedCount
+            }.getOrDefault(0)
+        } else 0
+
+        val recentLevels = emptyList<Int>()
+
+        val hasUsageAccess = hasUsageStatsPermission(context)
+        val (screenTotalLabel, topApps) = if (hasUsageAccess) {
+            readTodayScreenTime(context)
+        } else {
+            "Grant Usage Access" to emptyList()
+        }
+
+        val dataStats = if (hasUsageAccess) {
+            readDataUsageSummary(context)
+        } else {
+            null
+        }
+
+        return WidgetSnapshot(
+            batteryPct = battery?.percentage ?: 0,
+            batteryStatus = battery?.statusText ?: "Unknown",
+            batteryPlugType = battery?.plugTypeText ?: "Battery",
+            batteryTempC = battery?.temperatureC ?: 0f,
+            batteryHealth = battery?.healthText ?: "Unknown",
+            batteryTimeEstimate = timeEst,
+            recentBatteryLevels = recentLevels,
+            ramUsedBytes = ram?.usedBytes ?: 0L,
+            ramTotalBytes = (ram?.totalBytes ?: 1L).coerceAtLeast(1L),
+            ramUsedPct = (ram?.usedFraction ?: 0f) * 100f,
+            storageUsedBytes = storage?.internalUsedBytes ?: 0L,
+            storageTotalBytes = (storage?.internalTotalBytes ?: 1L).coerceAtLeast(1L),
+            storageUsedPct = (storage?.internalUsedFraction ?: 0f) * 100f,
+            cpuCurrentFreqMhz = currentFreqMhz,
+            cpuMaxFreqMhz = maxFreqMhz,
+            cpuModel = cpu?.socName?.ifBlank { "CPU" }?.take(22) ?: "CPU",
+            networkType = net?.transportType ?: "Offline",
+            localIp = net?.localIpAddress ?: "Not connected",
+            privateDnsHost = privateDnsLabel,
+            appUpdatesCount = updatesCount,
+            screenTimeAvailable = hasUsageAccess,
+            screenTimeTodayLabel = screenTotalLabel,
+            topScreenTimeApps = topApps,
+            dataUsageAvailable = dataStats != null,
+            todayMobileLabel = dataStats?.todayMobile ?: "Grant access",
+            todayWifiLabel = dataStats?.todayWifi ?: "—",
+            monthMobileLabel = dataStats?.monthMobile ?: "Grant access",
+            monthWifiLabel = dataStats?.monthWifi ?: "—"
+        )
+    }
+
+    private fun hasUsageStatsPermission(context: Context): Boolean {
+        return runCatching {
+            val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
+            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                appOps.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), context.packageName)
+            } else {
+                @Suppress("DEPRECATION")
+                appOps.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), context.packageName)
+            }
+            mode == AppOpsManager.MODE_ALLOWED
+        }.getOrDefault(false)
+    }
+
+    private fun readTodayScreenTime(context: Context): Pair<String, List<WidgetAppUsageEntry>> {
+        return runCatching {
+            val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
+            val cal = Calendar.getInstance().apply {
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            val stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, cal.timeInMillis, System.currentTimeMillis())
+                .orEmpty()
+                .groupBy { it.packageName }
+                .mapValues { (_, list) -> list.sumOf { it.totalTimeInForeground } }
+                .filterValues { it > 60_000L }
+
+            val totalMs = stats.values.sum()
+            val pm = context.packageManager
+            val top3 = stats.entries
+                .sortedByDescending { it.value }
+                .take(3)
+                .map { (pkg, ms) ->
+                    val label = runCatching {
+                        pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+                    }.getOrDefault(pkg.substringAfterLast('.'))
+                    WidgetAppUsageEntry(label, formatDurationShort(ms))
+                }
+            formatDurationShort(totalMs) to top3
+        }.getOrDefault("Unavailable" to emptyList())
+    }
+
+    private data class DataUsageQuad(
+        val todayMobile: String,
+        val todayWifi: String,
+        val monthMobile: String,
+        val monthWifi: String
+    )
+
+    private fun readDataUsageSummary(context: Context): DataUsageQuad? {
+        return runCatching {
+            val nsm = context.getSystemService(Context.NETWORK_STATS_SERVICE) as NetworkStatsManager
+            val now = System.currentTimeMillis()
+            val startOfDay = Calendar.getInstance().apply {
+                set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+            val startOfMonth = Calendar.getInstance().apply {
+                set(Calendar.DAY_OF_MONTH, 1); set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+
+            fun queryBytes(type: Int, from: Long): Long = runCatching {
+                val bucket = nsm.querySummaryForDevice(type, null, from, now)
+                (bucket.rxBytes + bucket.txBytes).coerceAtLeast(0L)
+            }.getOrDefault(0L)
+
+            @Suppress("DEPRECATION")
+            val mobileType = ConnectivityManager.TYPE_MOBILE
+            @Suppress("DEPRECATION")
+            val wifiType = ConnectivityManager.TYPE_WIFI
+
+            DataUsageQuad(
+                todayMobile = formatBytes(queryBytes(mobileType, startOfDay)),
+                todayWifi = formatBytes(queryBytes(wifiType, startOfDay)),
+                monthMobile = formatBytes(queryBytes(mobileType, startOfMonth)),
+                monthWifi = formatBytes(queryBytes(wifiType, startOfMonth))
+            )
+        }.getOrNull()
+    }
+
+    private fun formatDurationShort(ms: Long): String {
+        val totalMin = (ms / 60_000L).toInt()
+        val hrs = totalMin / 60
+        val mins = totalMin % 60
+        return when {
+            hrs > 0 -> "${hrs}h ${mins}m"
+            mins > 0 -> "${mins}m"
+            else -> "0m"
+        }
+    }
+}
