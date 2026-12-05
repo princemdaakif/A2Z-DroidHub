@@ -626,6 +626,34 @@ internal fun SettingsCategorySubScreen(
                         ) {
                             Text("Open Permission Center")
                         }
+                        Spacer(Modifier.height(DsSpace.md))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        Spacer(Modifier.height(DsSpace.md))
+                        SettingsSwitchRow(
+                            title = "Offline mode (Pause remote fetches)",
+                            subtitle = "Pauses background Price Tracker & catalog downloads. Storage Cleaner and Scanner & PDF Tools always work 100% offline.",
+                            checked = settings.offlineModeEnabled,
+                            onCheckedChange = viewModel::setOfflineModeEnabled,
+                            modifier = Modifier.testTag("settings_offline_mode_row")
+                        )
+                        Spacer(Modifier.height(DsSpace.sm))
+                        Text(
+                            text = "Privacy — Storage Cleaner: Scans files, duplicates (SHA-256), and app sizes strictly on your device via MediaStore & StorageStatsManager. Never uploads filenames or media.",
+                            style = DsType.bodySecondary,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(DsSpace.xs))
+                        Text(
+                            text = "Privacy — Scanner & PDF Tools: Scans, crops, signatures, OCR text, and PDF edits run 100% offline using bundled ML Kit and PdfBox. Files stay in your chosen Documents folder.",
+                            style = DsType.bodySecondary,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(DsSpace.xs))
+                        Text(
+                            text = "Privacy — Price Tracker: Only fetches the shopping URLs you explicitly add. Optional affiliate keys stay local, and enabling Offline Mode pauses all price checks.",
+                            style = DsType.bodySecondary,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
                 item(key = "net_dns_favs") {
@@ -676,7 +704,6 @@ internal fun SettingsCategorySubScreen(
 
             SettingsCategory.STORAGE_DATA -> {
                 item(key = "stor_backup") {
-                    var showResetDialog by remember { mutableStateOf(false) }
                     DsSectionHeader("Backup & restore")
                     Spacer(Modifier.height(DsSpace.sm))
                     DsSurfaceCard {
@@ -699,7 +726,67 @@ internal fun SettingsCategorySubScreen(
                             }
                         }
                     }
-                    Spacer(Modifier.height(DsSpace.lg))
+                }
+                item(key = "stor_cleaner_pdf_price_prefs") {
+                    DsSectionHeader("Cleaner, PDF & Price Tracker defaults")
+                    Spacer(Modifier.height(DsSpace.sm))
+                    DsSurfaceCard {
+                        SettingsSwitchRow(
+                            title = "Weekly Storage Cleaner scan alert",
+                            subtitle = "Notify once a week when at least 25 MB of reclaimable items are found",
+                            checked = settings.cleanerWeeklyNotifEnabled,
+                            onCheckedChange = { viewModel.setCleanerSettings(weeklyNotifEnabled = it) }
+                        )
+                        Spacer(Modifier.height(DsSpace.sm))
+                        Text("Old screenshots & WhatsApp media threshold", style = DsType.body.copy(fontWeight = FontWeight.Medium))
+                        Spacer(Modifier.height(DsSpace.xs))
+                        Row(horizontalArrangement = Arrangement.spacedBy(DsSpace.sm)) {
+                            listOf(30, 90, 180).forEach { days ->
+                                val selected = settings.cleanerAgeThresholdDays == days
+                                FilledTonalButton(
+                                    onClick = { viewModel.setCleanerSettings(ageDays = days) },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(if (selected) "✓ ${days}d" else "${days}d", style = DsType.label)
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(DsSpace.md))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        Spacer(Modifier.height(DsSpace.md))
+                        Text("Scanner & PDF default quality (${settings.pdfDefaultFolder})", style = DsType.body.copy(fontWeight = FontWeight.Medium))
+                        Spacer(Modifier.height(DsSpace.xs))
+                        Row(horizontalArrangement = Arrangement.spacedBy(DsSpace.sm)) {
+                            listOf("LOW" to "Low", "MEDIUM" to "Medium", "HIGH" to "High").forEach { (key, label) ->
+                                val selected = settings.pdfDefaultQuality == key
+                                FilledTonalButton(
+                                    onClick = { viewModel.setPdfSettings(defaultQuality = key) },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(if (selected) "✓ $label" else label, style = DsType.label)
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(DsSpace.md))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        Spacer(Modifier.height(DsSpace.md))
+                        Text("Price Tracker background check interval", style = DsType.body.copy(fontWeight = FontWeight.Medium))
+                        Spacer(Modifier.height(DsSpace.xs))
+                        Row(horizontalArrangement = Arrangement.spacedBy(DsSpace.xs)) {
+                            listOf(15 to "15m", 30 to "30m", 60 to "1h", 360 to "6h").forEach { (mins, label) ->
+                                val selected = settings.priceCheckIntervalMinutes == mins
+                                FilledTonalButton(
+                                    onClick = { viewModel.setPriceTrackerInterval(mins) },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(if (selected) "✓ $label" else label, style = DsType.label)
+                                }
+                            }
+                        }
+                    }
+                }
+                item(key = "stor_cache_reset") {
+                    var showResetDialog by remember { mutableStateOf(false) }
                     DsSectionHeader("Cache & reset")
                     Spacer(Modifier.height(DsSpace.sm))
                     DsSurfaceCard {
@@ -853,7 +940,8 @@ internal fun SettingsCategorySubScreen(
                             title = { Text("Open-source licenses & credits") },
                             text = {
                                 Text(
-                                    "Built with Jetpack Compose, Material 3, Room, Hilt, WorkManager, Glance, Retrofit, OkHttp, Moshi, Coil, ZXing, ML Kit, Apache Commons Compress & XZ (Apache 2.0 / MIT / Public Domain).\n\n" +
+                                    "Built with Jetpack Compose, Material 3, Room, Hilt, WorkManager, Glance, Retrofit, OkHttp, Moshi, Coil, ZXing, ML Kit, LiteRT, MediaPipe Tasks, ONNX Runtime Mobile, Apache Commons Compress & XZ (Apache 2.0 / MIT).\n\n" +
+                                        "AI Photo Studio Open-Source Models: Anime4K (bloc97, MIT), U-2-Net / ISNet (Apache 2.0), MODNet (ZHKKKe, Apache 2.0), NAFNet (Megvii, MIT), SCUNet (cszn, MIT), MI-GAN (Picsart, MIT weights), LaMa (advimman, Apache 2.0), MobileSAM (ChaoningZhang, Apache 2.0), GFPGAN v1.4 (TencentARC, Apache 2.0), DDColor (piddnad, Apache 2.0), Depth Anything V2 (Apache 2.0), Magenta Style Transfer & MediaPipe Selfie Segmentation (Apache 2.0), PaddleOCR PP-OCRv4 (Apache 2.0).\n\n" +
                                         "Debloater package descriptions & recommendations include data from Universal Android Debloater Next Generation (UAD-ng), licensed under GPL-3.0."
                                 )
                             },

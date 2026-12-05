@@ -579,8 +579,70 @@ interface ChargerBenchmarkDao {
     suspend fun clearAll()
 }
 
+@Dao
+interface ScanPdfHistoryDao {
+    @Query("SELECT * FROM scan_pdf_history ORDER BY createdAtMs DESC LIMIT 200")
+    fun observeAll(): Flow<List<ScanPdfHistoryEntity>>
 
+    @Query("SELECT * FROM scan_pdf_history ORDER BY createdAtMs DESC LIMIT 200")
+    suspend fun getAll(): List<ScanPdfHistoryEntity>
 
+    @Query("SELECT * FROM scan_pdf_history ORDER BY createdAtMs DESC LIMIT :limit")
+    suspend fun getRecent(limit: Int = 3): List<ScanPdfHistoryEntity>
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(entry: ScanPdfHistoryEntity): Long
+
+    @Query("UPDATE scan_pdf_history SET name = :newName WHERE id = :id")
+    suspend fun rename(id: Long, newName: String)
+
+    @Query("DELETE FROM scan_pdf_history WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM scan_pdf_history")
+    suspend fun clearAll()
+}
+
+@Dao
+interface PriceTrackerDao {
+    @Query("SELECT * FROM tracked_products ORDER BY createdAtMs DESC")
+    fun observeProducts(): Flow<List<TrackedProductEntity>>
+
+    @Query("SELECT * FROM tracked_products ORDER BY createdAtMs DESC")
+    suspend fun getProducts(): List<TrackedProductEntity>
+
+    @Query("SELECT * FROM tracked_products WHERE id = :id LIMIT 1")
+    fun observeProduct(id: String): Flow<TrackedProductEntity?>
+
+    @Query("SELECT * FROM tracked_products WHERE id = :id LIMIT 1")
+    suspend fun getProduct(id: String): TrackedProductEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertProduct(product: TrackedProductEntity)
+
+    @Query("DELETE FROM tracked_products WHERE id = :id")
+    suspend fun deleteProduct(id: String)
+
+    @Query("SELECT * FROM price_points WHERE productId = :productId ORDER BY timestampMs ASC")
+    fun observePricePoints(productId: String): Flow<List<PricePointEntity>>
+
+    @Query("SELECT * FROM price_points WHERE productId = :productId ORDER BY timestampMs ASC")
+    suspend fun getPricePoints(productId: String): List<PricePointEntity>
+
+    @Insert
+    suspend fun insertPricePoint(point: PricePointEntity)
+}
+
+@Dao
+interface StorageScanSnapshotDao {
+    @Query("SELECT * FROM storage_scan_snapshot WHERE id = 'latest' LIMIT 1")
+    fun observeLatest(): Flow<StorageScanSnapshotEntity?>
+
+    @Query("SELECT * FROM storage_scan_snapshot WHERE id = 'latest' LIMIT 1")
+    suspend fun getLatest(): StorageScanSnapshotEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(snapshot: StorageScanSnapshotEntity)
+}
 
 

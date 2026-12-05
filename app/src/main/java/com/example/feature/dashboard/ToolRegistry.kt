@@ -164,13 +164,9 @@ object ToolRegistry {
         ToolRegistryEntry("thermal_log", "Thermal log", "Minute-by-minute temperature timeline & hottest apps", Icons.Rounded.Thermostat, ToolCategory.BATTERY_POWER),
 
         // =========================================================================
-        // 6. STORAGE AND CLEANER (includes Cleaner tools)
+        // 6. STORAGE AND CLEANER (merged Storage Cleaner)
         // =========================================================================
-        ToolRegistryEntry("junk_cleaner", "Junk cleaner", "Brush clean cache, empty folders, temp files & logs", Icons.Rounded.CleaningServices, ToolCategory.STORAGE_CLEANER),
-        ToolRegistryEntry("leftover_cleaner", "Leftover cleaner", "Find empty folders & leftover uninstalled app folders", Icons.Rounded.FolderDelete, ToolCategory.STORAGE_CLEANER),
-        ToolRegistryEntry("storage_analyzer", "Storage analyzer", "Category breakdown & read/write storage speed test", Icons.Rounded.Storage, ToolCategory.STORAGE_CLEANER),
-        ToolRegistryEntry("large_files", "Large files finder", "Locate, sort, filter, share or delete large files", Icons.Rounded.Folder, ToolCategory.STORAGE_CLEANER),
-        ToolRegistryEntry("duplicate_files", "Duplicate finder", "SHA-256 verified duplicates — keeps newest by default", Icons.Rounded.ContentCopy, ToolCategory.STORAGE_CLEANER),
+        ToolRegistryEntry("junk_cleaner", "Storage Cleaner", "Animated ring, cache, WhatsApp media, large files & SHA-256 duplicates", Icons.Rounded.CleaningServices, ToolCategory.STORAGE_CLEANER),
         ToolRegistryEntry("file_manager", "File manager (zip / 7z)", "Browse storage, zip, extract zip/7z & media preview", Icons.Rounded.Folder, ToolCategory.STORAGE_CLEANER),
         ToolRegistryEntry("secure_delete", "Secure delete", "Overwrite files with random bytes before deleting", Icons.Rounded.DeleteForever, ToolCategory.STORAGE_CLEANER),
 
@@ -219,9 +215,9 @@ object ToolRegistry {
         // =========================================================================
         // 11. UTILITIES
         // =========================================================================
+        ToolRegistryEntry("document_scanner", "Scanner & PDF Tools", "Offline document & ID scanner, PDF merge/split/compress/sign & OCR", Icons.Rounded.DocumentScanner, ToolCategory.UTILITIES),
+        ToolRegistryEntry("price_tracker", "Price Tracker", "Track Amazon, Flipkart, Meesho, Myntra & Ajio prices with drop alerts", Icons.Rounded.Speed, ToolCategory.UTILITIES),
         ToolRegistryEntry("qr_scanner", "QR scanner & generator", "ML Kit scanner, Room history, Text & vCard QR creator", Icons.Rounded.QrCodeScanner, ToolCategory.UTILITIES),
-        ToolRegistryEntry("ocr_scanner", "Text scanner (OCR)", "ML Kit text recognition from camera or gallery image", Icons.Rounded.DocumentScanner, ToolCategory.UTILITIES),
-        ToolRegistryEntry("document_scanner", "Document Scanner", "CameraX capture & crop saved cleanly as JPEG", Icons.Rounded.DocumentScanner, ToolCategory.UTILITIES),
         ToolRegistryEntry("clipboard", "Clipboard history", "Pin, search, copy & manage saved text snippets", Icons.Rounded.ContentPaste, ToolCategory.UTILITIES),
         ToolRegistryEntry("quick_notes", "Quick notes", "Simple offline Room-backed notes with instant search", Icons.Rounded.EditNote, ToolCategory.UTILITIES),
         ToolRegistryEntry("text_tools", "Text tools", "Word/char counter, case changer & MD5/SHA-1/SHA-256", Icons.Rounded.TextFields, ToolCategory.UTILITIES),

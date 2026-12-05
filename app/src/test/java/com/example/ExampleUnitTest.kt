@@ -150,7 +150,7 @@ class ExampleUnitTest {
         )
 
         val tools = ToolRegistry.allTools
-        assertTrue(tools.size >= 68)
+        assertTrue(tools.size >= 64)
         assertEquals(tools.size, tools.map { it.id }.toSet().size)
         ToolCategory.entries.forEach { cat ->
             assertTrue("Category $cat must not be empty", ToolRegistry.byCategory(cat).isNotEmpty())
@@ -158,19 +158,24 @@ class ExampleUnitTest {
         assertEquals(ToolCategory.APPS_PACKAGES, ToolRegistry.findById("shizuku_debloater")?.category)
         assertEquals(ToolCategory.APPS_PACKAGES, ToolRegistry.findById("shizuku_freezer")?.category)
         assertEquals(ToolCategory.STORAGE_CLEANER, ToolRegistry.findById("junk_cleaner")?.category)
+        assertEquals(ToolCategory.UTILITIES, ToolRegistry.findById("document_scanner")?.category)
+        assertEquals(ToolCategory.UTILITIES, ToolRegistry.findById("price_tracker")?.category)
         assertEquals(ToolCategory.NETWORK_PRIVACY, ToolRegistry.findById("shizuku_firewall")?.category)
         assertEquals(ToolCategory.NETWORK_PRIVACY, ToolRegistry.findById("local_vpn_blocker")?.category)
         assertEquals(ToolCategory.CUSTOMIZE, ToolRegistry.findById("widgets")?.category)
         assertEquals(com.example.feature.dashboard.ToolTier.PRO, ToolRegistry.findById("shizuku_debloater")?.tier)
         assertEquals(com.example.feature.dashboard.ToolTier.PRO, ToolRegistry.findById("shizuku_freezer")?.tier)
         assertEquals(com.example.feature.dashboard.ToolTier.PRO, ToolRegistry.findById("shizuku_firewall")?.tier)
-        assertEquals(12, com.example.data.local.AppDatabaseMigrations.ALL.size)
+        assertEquals(13, com.example.data.local.AppDatabaseMigrations.ALL.size)
     }
 
     @Test
     fun widgetRegistry_andSettingsCategories_haveAllRequiredEntries() {
-        assertEquals(9, WidgetRegistry.allWidgets.size)
-        assertEquals(9, WidgetRegistry.allWidgets.map { it.id }.toSet().size)
+        assertEquals(12, WidgetRegistry.allWidgets.size)
+        assertEquals(12, WidgetRegistry.allWidgets.map { it.id }.toSet().size)
+        assertNotNull(WidgetRegistry.allWidgets.firstOrNull { it.id == WidgetRegistry.ID_STORAGE_CLEANER })
+        assertNotNull(WidgetRegistry.allWidgets.firstOrNull { it.id == WidgetRegistry.ID_SCAN_PDF })
+        assertNotNull(WidgetRegistry.allWidgets.firstOrNull { it.id == WidgetRegistry.ID_PRICE_TRACKER })
 
         val expectedSettings = listOf(
             "Appearance",
@@ -631,5 +636,79 @@ class ExampleUnitTest {
             pref = com.example.data.local.MicroGPreferenceEntity(selectionMode = "AUTO")
         )
         assertEquals("revanced-gmscore", selectedRevancedId)
+    }
+
+    @Test
+    fun storageCleanerRules_whatsappAgeDuplicatesAndProtectedPathsWork() {
+        val rules = com.example.feature.tools.storage.StorageCleanerRules
+        assertEquals(
+            com.example.feature.tools.storage.CleanerItemCategory.WHATSAPP_VOICE,
+            rules.classifyWhatsAppSubfolder("/storage/emulated/0/android/media/com.whatsapp/whatsapp/media/whatsapp voice notes/202601/ptt.opus")
+        )
+        assertEquals(
+            com.example.feature.tools.storage.CleanerItemCategory.WHATSAPP_STATUS,
+            rules.classifyWhatsAppSubfolder("/storage/emulated/0/whatsapp/media/.statuses/img.jpg")
+        )
+        val now = 1_800_000_000_000L
+        assertTrue(rules.isOlderThanDays(now - 95L * rules.MS_PER_DAY, 90, now))
+        assertFalse(rules.isOlderThanDays(now - 10L * rules.MS_PER_DAY, 90, now))
+
+        val dupCandidates = listOf(
+            com.example.feature.tools.storage.CleanerCandidateItem("1", "copy_old.jpg", "/a", 50_000L, 1000L, com.example.feature.tools.storage.CleanerItemCategory.DUPLICATE),
+            com.example.feature.tools.storage.CleanerCandidateItem("2", "copy_new.jpg", "/b", 50_000L, 2000L, com.example.feature.tools.storage.CleanerItemCategory.DUPLICATE)
+        )
+        val grouped = rules.buildDuplicateGroups(dupCandidates) { "sha256-same" }
+        assertEquals(2, grouped.size)
+        // Newest copy stays locked/protected ("keep one")
+        assertTrue(grouped.first { it.id == "2" }.isKeepOneProtected)
+        assertFalse(grouped.first { it.id == "1" }.isKeepOneProtected)
+    }
+
+    @Test
+    fun pdfRangeParser_validatesRangesAndRejectsInvalidInput() {
+        val ok = com.example.feature.tools.scanner.PdfRangeParser.parsePageRanges("1-3, 5", totalPages = 6).getOrThrow()
+        assertEquals(listOf(0, 1, 2, 4), ok)
+        assertTrue(com.example.feature.tools.scanner.PdfRangeParser.parsePageRanges("4-2", totalPages = 6).isFailure)
+        assertTrue(com.example.feature.tools.scanner.PdfRangeParser.parsePageRanges("8", totalPages = 6).isFailure)
+    }
+
+    @Test
+    fun priceParsingAndAlertRules_parsesAllStoresAndPreventsDuplicateAlerts() {
+        val rules = com.example.feature.tools.pricetracker.PriceParsingAndAlertRules
+        assertEquals(com.example.feature.tools.pricetracker.ShoppingPlatform.AMAZON, rules.detectPlatform("https://amzn.in/d/abc123"))
+        assertEquals(com.example.feature.tools.pricetracker.ShoppingPlatform.FLIPKART, rules.detectPlatform("https://www.flipkart.com/item/p/123"))
+        assertEquals(com.example.feature.tools.pricetracker.ShoppingPlatform.MEESHO, rules.detectPlatform("https://www.meesho.com/item/p/123"))
+        assertEquals(com.example.feature.tools.pricetracker.ShoppingPlatform.MYNTRA, rules.detectPlatform("https://www.myntra.com/shoes/123/buy"))
+        assertEquals(com.example.feature.tools.pricetracker.ShoppingPlatform.AJIO, rules.detectPlatform("https://www.ajio.com/item/p/123"))
+        assertTrue(rules.isShoppingUrl("Check this deal: https://amzn.in/d/xyz987!"))
+        assertFalse(rules.isShoppingUrl("https://www.youtube.com/watch?v=dQw4w9WgXcQ"))
+
+        val fakeHtml = """
+            <html><head>
+            <script type="application/ld+json">
+            {"@type":"Product","name":"Sony Headphones","offers":{"@type":"Offer","price":"14,990","priceCurrency":"INR","availability":"https://schema.org/InStock"}}
+            </script>
+            </head></html>
+        """.trimIndent()
+        val parsed = rules.parseFromHtmlDocument(fakeHtml, "https://www.amazon.in/dp/B001", com.example.feature.tools.pricetracker.ShoppingPlatform.AMAZON)
+        assertNotNull(parsed)
+        assertEquals("Sony Headphones", parsed?.title)
+        assertEquals(14990.0, parsed?.price ?: 0.0, 0.01)
+
+        val product = com.example.data.local.TrackedProductEntity(
+            id = "p1",
+            url = "https://www.amazon.in/dp/B001",
+            resolvedUrl = "https://www.amazon.in/dp/B001",
+            platform = "AMAZON",
+            title = "Sony Headphones",
+            currentPrice = 15000.0,
+            targetPrice = 12000.0,
+            alertMode = "TARGET_ONLY",
+            lastNotifiedPrice = 12000.0
+        )
+        assertFalse(rules.shouldNotifyDrop(product, 14000.0)) // above target
+        assertTrue(rules.shouldNotifyDrop(product, 11500.0)) // at/below target & new price
+        assertFalse(rules.shouldNotifyDrop(product, 12000.0)) // already notified at this exact price
+        assertEquals(20, rules.computeDropPercent(15000.0, 12000.0))
     }
 }

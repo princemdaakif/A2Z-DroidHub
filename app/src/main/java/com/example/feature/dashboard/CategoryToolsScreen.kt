@@ -483,12 +483,10 @@ private fun groupToolsForCategory(
             listOf("Battery, Charging & Thermal" to tools)
         }
         ToolCategory.STORAGE_CLEANER -> {
-            val cleanIds = setOf("junk_cleaner", "leftover_cleaner", "secure_delete")
-            val findIds = setOf("storage_analyzer", "large_files", "duplicate_files")
+            val cleanIds = setOf("junk_cleaner", "secure_delete")
             listOf(
                 "Clean & Shred" to tools.filter { it.id in cleanIds },
-                "Analyze & Find" to tools.filter { it.id in findIds },
-                "Files & Archives" to tools.filter { it.id !in cleanIds && it.id !in findIds }
+                "Files & Archives" to tools.filter { it.id !in cleanIds }
             ).filter { it.second.isNotEmpty() }
         }
         ToolCategory.MEDIA_DOWNLOADER -> {
@@ -520,10 +518,10 @@ private fun groupToolsForCategory(
             ).filter { it.second.isNotEmpty() }
         }
         ToolCategory.UTILITIES -> {
-            val scanIds = setOf("qr_scanner", "ocr_scanner", "document_scanner")
+            val scanIds = setOf("document_scanner", "qr_scanner", "price_tracker")
             val textIds = setOf("clipboard", "quick_notes", "text_tools", "password_tools")
             listOf(
-                "Scanners" to tools.filter { it.id in scanIds },
+                "Scanners, PDF & Price Tracker" to tools.filter { it.id in scanIds },
                 "Notes & Clipboard" to tools.filter { it.id in textIds },
                 "Everyday Tools" to tools.filter { it.id !in scanIds && it.id !in textIds }
             ).filter { it.second.isNotEmpty() }

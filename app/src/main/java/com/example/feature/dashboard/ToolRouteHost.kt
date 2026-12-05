@@ -80,15 +80,20 @@ import com.example.feature.tools.network.WhoisSslCheckerScreen
 import com.example.feature.tools.network.WifiAnalyzerScreen
 import com.example.feature.tools.network.WifiInfoSection
 import com.example.feature.tools.network.WifiQrShareSection
-import com.example.feature.tools.storage.DuplicateFilesFinderSection
+import androidx.compose.material.icons.rounded.Widgets
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import com.example.feature.home.widget.WidgetPinHelper
+import com.example.feature.home.widget.WidgetRegistry
+import com.example.feature.tools.pricetracker.PriceTrackerScreen
+import com.example.feature.tools.scanner.ScannerPdfScreen
 import com.example.feature.tools.storage.FileManagerSection
 import com.example.feature.tools.storage.ImageCompressorScreen
-import com.example.feature.tools.storage.JunkCleanerSection
-import com.example.feature.tools.storage.LargeFilesFinderSection
-import com.example.feature.tools.storage.LeftoverCleanerScreen
 import com.example.feature.tools.storage.PrivateVaultScreen
 import com.example.feature.tools.storage.SecureDeleteScreen
-import com.example.feature.tools.storage.StorageAnalyzerSection
+import com.example.feature.tools.storage.StorageCleanerScreen
 import com.example.feature.tools.storage.StorageExtendedViewModel
 import com.example.feature.tools.storage.VideoCompressorScreen
 import com.example.feature.tools.utilities.ClockToolsScreen
@@ -99,7 +104,6 @@ import com.example.feature.tools.utilities.PasswordToolsScreen
 import com.example.feature.tools.utilities.QuickNotesScreen
 import com.example.feature.tools.utilities.ScreenFilterScreen
 import com.example.feature.tools.utilities.ScreenMirrorSection
-import com.example.feature.tools.utilities.TextScannerOcrScreen
 import com.example.feature.tools.utilities.TextToolsScreen
 import com.example.feature.tools.utilities.UnitConverterCalcScreen
 import com.example.feature.tools.utilities.UtilitiesExtendedViewModel
@@ -109,7 +113,6 @@ import com.example.feature.diagnostics.OfflinePhoneSpecsScreen
 import com.example.feature.downloader.DownloaderDiagnosticsScreen
 import com.example.feature.downloader.DownloaderScreen
 import com.example.feature.media.BackgroundRemoverScreen
-import com.example.feature.media.DocumentScannerScreen
 import com.example.feature.media.GifAndVideoTrimmerScreen
 import com.example.feature.pclink.PcLinkScreen
 import com.example.feature.settings.PermissionCenterScreen
@@ -120,19 +123,25 @@ import com.example.feature.shizuku.FirewallToolScreen
 import com.example.feature.shizuku.ShizukuProToolsScreen
 import com.example.feature.transfer.TransferDiagnosticsSubScreen
 import com.example.feature.transfer.TransferViewModel
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ToolRouteHost(
     toolId: String,
+    initialTab: Int = -1,
+    initialUrl: String? = null,
+    initialProductId: String? = null,
+    initialRefresh: Boolean = false,
     onBack: () -> Unit,
     onOpenToolRoute: (String) -> Unit = {},
     modifier: Modifier = Modifier,
     toolsViewModel: ToolsViewModel = hiltViewModel()
 ) {
-    if (toolId == "automation_hub" || toolId == "automation_builder" || toolId == "automation_history") {
+    val baseToolId = remember(toolId) { toolId.substringBefore("?") }
+    if (baseToolId == "automation_hub" || baseToolId == "automation_builder" || baseToolId == "automation_history") {
         val autoVm: AutomationViewModel = hiltViewModel()
-        val initial = when (toolId) {
+        val initial = when (baseToolId) {
             "automation_builder" -> AutomationSubScreen.BUILDER
             "automation_history" -> AutomationSubScreen.HISTORY
             else -> AutomationSubScreen.HOME
@@ -147,7 +156,31 @@ fun ToolRouteHost(
         }
         return
     }
-    val entry = remember(toolId) { ToolRegistry.findById(toolId) }
+    val entry = remember(baseToolId) { ToolRegistry.findById(baseToolId) }
+    val resolvedTitle = remember(baseToolId, entry) {
+        entry?.name ?: when (baseToolId) {
+            "storage_cleaner", "leftover_cleaner", "storage_analyzer", "large_files", "duplicate_files" -> "Storage Cleaner"
+            "scanner_pdf", "ocr_scanner" -> "Scanner & PDF Tools"
+            "price_tracker" -> "Price Tracker"
+            else -> "Tool"
+        }
+    }
+    val pinnableWidgetId = remember(baseToolId) {
+        when (baseToolId) {
+            "junk_cleaner", "storage_cleaner", "leftover_cleaner", "storage_analyzer", "large_files", "duplicate_files" ->
+                WidgetRegistry.ID_STORAGE_CLEANER
+            "document_scanner", "scanner_pdf", "ocr_scanner" ->
+                WidgetRegistry.ID_SCAN_PDF
+            "price_tracker" ->
+                WidgetRegistry.ID_PRICE_TRACKER
+            else -> null
+        }
+    }
+
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var manualPinSteps by remember { mutableStateOf<String?>(null) }
+
     val state by toolsViewModel.uiState.collectAsStateWithLifecycle()
     val settings by toolsViewModel.settings.collectAsStateWithLifecycle()
     val clipboardEntries by toolsViewModel.clipboardEntries.collectAsStateWithLifecycle()
@@ -155,11 +188,11 @@ fun ToolRouteHost(
     val hottestThermalLogs by toolsViewModel.hottestThermalLogs.collectAsStateWithLifecycle()
     val dnsRules by toolsViewModel.dnsRules.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
-    var subRoute by remember(toolId) { mutableStateOf<String?>(null) }
+    var subRoute by remember(baseToolId) { mutableStateOf<String?>(null) }
     BackHandler(enabled = subRoute != null) { subRoute = null }
 
-    LaunchedEffect(toolId) {
-        when (toolId) {
+    LaunchedEffect(baseToolId) {
+        when (baseToolId) {
             "app_manager", "permission_audit", "apk_backup", "app_lock", "local_vpn_blocker" ->
                 if (state.apps.isEmpty()) toolsViewModel.refreshApps()
             "network_speed" ->
@@ -174,6 +207,17 @@ fun ToolRouteHost(
         toolsViewModel.dismissBanner()
     }
 
+    manualPinSteps?.let { steps ->
+        AlertDialog(
+            onDismissRequest = { manualPinSteps = null },
+            title = { Text("Add widget manually") },
+            text = { Text(steps) },
+            confirmButton = {
+                TextButton(onClick = { manualPinSteps = null }) { Text("Got it") }
+            }
+        )
+    }
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -182,13 +226,34 @@ fun ToolRouteHost(
             TopAppBar(
                 title = {
                     Text(
-                        text = entry?.name ?: "Tool",
+                        text = resolvedTitle,
                         style = MaterialTheme.typography.titleLarge
                     )
                 },
                 navigationIcon = {
                     IconButton(onClick = onBack, modifier = Modifier.testTag("tool_top_back_btn")) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.cd_back))
+                    }
+                },
+                actions = {
+                    if (pinnableWidgetId != null) {
+                        IconButton(
+                            onClick = {
+                                val def = WidgetRegistry.findById(pinnableWidgetId)
+                                val outcome = WidgetPinHelper.requestPin(context, def)
+                                if (outcome.pinnedRequestSent) {
+                                    scope.launch { snackbarHostState.showSnackbar(outcome.message) }
+                                } else {
+                                    manualPinSteps = outcome.manualSteps ?: outcome.message
+                                }
+                            },
+                            modifier = Modifier.testTag("tool_add_widget_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Widgets,
+                                contentDescription = "Add to home screen"
+                            )
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
@@ -201,7 +266,7 @@ fun ToolRouteHost(
         ) {
             val contentModifier = Modifier.widthIn(max = 760.dp).fillMaxSize()
 
-            when (toolId) {
+            when (baseToolId) {
                 // =============================================================
                 // 1. DEVICE (15 tools)
                 // =============================================================
@@ -356,16 +421,18 @@ fun ToolRouteHost(
                 }
 
                 // =============================================================
-                // 4. STORAGE (10 tools)
+                // 4. STORAGE (Merged Storage Cleaner + File Manager + Secure Delete)
                 // =============================================================
-                "storage_analyzer" -> StorageAnalyzerSection(collector = toolsViewModel.deviceStatsCollector, modifier = contentModifier)
-                "junk_cleaner" -> JunkCleanerSection(onNotify = toolsViewModel::postBanner, modifier = contentModifier)
-                "leftover_cleaner" -> {
-                    val vm: StorageExtendedViewModel = hiltViewModel()
-                    LeftoverCleanerScreen(viewModel = vm, modifier = contentModifier)
-                }
-                "large_files" -> LargeFilesFinderSection(onNotify = toolsViewModel::postBanner, modifier = contentModifier)
-                "duplicate_files" -> DuplicateFilesFinderSection(onNotify = toolsViewModel::postBanner, modifier = contentModifier)
+                "junk_cleaner", "storage_cleaner", "storage_analyzer", "leftover_cleaner" -> StorageCleanerScreen(
+                    initialTab = if (initialTab >= 0) initialTab else 0,
+                    onNotify = toolsViewModel::postBanner,
+                    modifier = contentModifier
+                )
+                "large_files", "duplicate_files" -> StorageCleanerScreen(
+                    initialTab = if (initialTab >= 0) initialTab else 2,
+                    onNotify = toolsViewModel::postBanner,
+                    modifier = contentModifier
+                )
                 "file_manager" -> FileManagerSection(onNotify = toolsViewModel::postBanner, modifier = contentModifier)
                 "image_compressor" -> {
                     val vm: StorageExtendedViewModel = hiltViewModel()
@@ -404,10 +471,11 @@ fun ToolRouteHost(
                     val vm: UtilitiesExtendedViewModel = hiltViewModel()
                     QuickNotesScreen(viewModel = vm, modifier = contentModifier)
                 }
-                "ocr_scanner" -> {
-                    val vm: UtilitiesExtendedViewModel = hiltViewModel()
-                    TextScannerOcrScreen(viewModel = vm, modifier = contentModifier)
-                }
+                "ocr_scanner" -> ScannerPdfScreen(
+                    initialTab = if (initialTab >= 0) initialTab else 3,
+                    onNotify = toolsViewModel::postBanner,
+                    modifier = contentModifier
+                )
                 "color_picker" -> {
                     val vm: UtilitiesExtendedViewModel = hiltViewModel()
                     ColorPickerScreen(viewModel = vm, modifier = contentModifier)
@@ -482,7 +550,18 @@ fun ToolRouteHost(
                     val tvm: TransferViewModel = hiltViewModel()
                     TransferDiagnosticsSubScreen(transferLogDao = tvm.transferLogDao, modifier = contentModifier)
                 }
-                "document_scanner" -> DocumentScannerScreen(modifier = contentModifier)
+                "document_scanner", "scanner_pdf" -> ScannerPdfScreen(
+                    initialTab = if (initialTab >= 0) initialTab else 0,
+                    onNotify = toolsViewModel::postBanner,
+                    modifier = contentModifier
+                )
+                "price_tracker" -> PriceTrackerScreen(
+                    initialSharedUrl = initialUrl,
+                    initialProductId = initialProductId,
+                    initialRefreshNow = initialRefresh,
+                    onNotify = toolsViewModel::postBanner,
+                    modifier = contentModifier
+                )
                 "gif_video_trimmer" -> GifAndVideoTrimmerScreen(modifier = contentModifier)
                 "bg_remover" -> BackgroundRemoverScreen(modifier = contentModifier)
 

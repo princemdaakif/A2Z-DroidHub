@@ -195,6 +195,12 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- 2b-price. Live 1-minute Price Tracker Foreground Service (dataSync) -->
+        <service
+            android:name=".feature.tools.pricetracker.PriceTrackerLiveService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
         <!-- 2c. Local Web Receive & PC Link Foreground Services (dataSync) -->
         <service
             android:name=".feature.transfer.WebReceiveForegroundService"
@@ -551,6 +557,45 @@
             android:name=".feature.home.widget.DataUsageWidgetReceiver"
             android:exported="true"
             android:label="@string/widget_data_usage_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_responsive_info" />
+        </receiver>
+
+        <!-- Storage Cleaner Responsive Glance Widget -->
+        <receiver
+            android:name=".feature.home.widget.StorageCleanerWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_storage_cleaner_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_responsive_info" />
+        </receiver>
+
+        <!-- Scan & PDF Responsive Glance Widget -->
+        <receiver
+            android:name=".feature.home.widget.ScanPdfWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_scan_pdf_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_responsive_info" />
+        </receiver>
+
+        <!-- Price Tracker Responsive Glance Widget -->
+        <receiver
+            android:name=".feature.home.widget.PriceTrackerWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_price_tracker_name">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>

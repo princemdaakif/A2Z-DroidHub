@@ -66,7 +66,8 @@ interface WidgetHiltEntryPoint {
 
 /**
  * Single responsive Glance widget engine driven by WidgetRegistry.
- * Supports Small (2x2), Medium (4x2), and Large (4x4) sizes with per-widget theme, corners & deep-links.
+ * Supports Small (2x2), Medium (4x2), and Large (4x4) sizes plus v2.0 styles:
+ * Transparent (0-100%), Glass, Solid, Outline, and Dynamic Color.
  */
 open class DroidHubResponsiveWidget(
     private val widgetTypeId: String
@@ -89,13 +90,19 @@ open class DroidHubResponsiveWidget(
             GlanceAppWidgetManager(context).getAppWidgetId(id)
         }.getOrDefault(-1)
 
-        val config = if (db != null && appWidgetId >= 0) {
+        val savedConfig = if (db != null && appWidgetId >= 0) {
             runCatching { db.widgetConfigDao().getByWidgetId(appWidgetId) }.getOrNull()
         } else null
 
-        val effectiveConfig = config ?: WidgetConfigEntity(
+        val prefs = context.getSharedPreferences("widget_style_defaults", Context.MODE_PRIVATE)
+        val effectiveConfig = savedConfig ?: WidgetConfigEntity(
             appWidgetId = appWidgetId,
-            widgetTypeId = widgetTypeId
+            widgetTypeId = widgetTypeId,
+            refreshMinutes = prefs.getInt("refresh_$widgetTypeId", 30),
+            stylePreset = prefs.getString("preset_$widgetTypeId", "SOLID") ?: "SOLID",
+            transparencyPct = prefs.getInt("alpha_$widgetTypeId", 35),
+            textColorMode = prefs.getString("text_$widgetTypeId", "AUTO") ?: "AUTO",
+            cornerRadiusDp = prefs.getInt("radius_$widgetTypeId", 20)
         )
         val snapshot = WidgetRegistry.collectSnapshot(context, db)
         val def = WidgetRegistry.findById(widgetTypeId)
@@ -127,61 +134,122 @@ private fun ResponsiveWidgetHost(
         else -> WidgetSizeTier.SMALL
     }
 
-    val radius: Dp = when (config.cornerStyle) {
-        "COMPACT" -> 10.dp
-        "PILL" -> 26.dp
-        else -> 18.dp
+    val radius: Dp = if (config.cornerRadiusDp in 4..32) {
+        config.cornerRadiusDp.dp
+    } else {
+        when (config.cornerStyle) {
+            "COMPACT" -> 10.dp
+            "PILL" -> 26.dp
+            else -> 20.dp
+        }
     }
 
-    val surfaceBg: ColorProvider = when (config.themeMode) {
-        "LIGHT" -> ColorProvider(Color(0xFFF6F8FA))
-        "DARK" -> ColorProvider(Color(0xFF14181C))
-        "TRANSPARENT" -> ColorProvider(Color(0x9912161A))
-        else -> GlanceTheme.colors.widgetBackground
+    val effectivePreset = when {
+        config.themeMode == "TRANSPARENT" && config.stylePreset == "SOLID" -> "TRANSPARENT"
+        else -> config.stylePreset
     }
-    val primaryText: ColorProvider = when (config.themeMode) {
-        "LIGHT" -> ColorProvider(Color(0xFF111827))
-        "DARK", "TRANSPARENT" -> ColorProvider(Color(0xFFF3F4F6))
-        else -> GlanceTheme.colors.onSurface
+
+    val alphaFraction = ((100 - config.transparencyPct.coerceIn(0, 100)) / 100f).coerceIn(0.05f, 1f)
+    val baseDarkSurface = Color(0xFF14181E)
+    val baseLightSurface = Color(0xFFF6F8FC)
+
+    val isDarkStyle = when (effectivePreset) {
+        "DYNAMIC" -> config.themeMode == "DARK"
+        else -> config.themeMode != "LIGHT"
     }
-    val secondaryText: ColorProvider = when (config.themeMode) {
-        "LIGHT" -> ColorProvider(Color(0xFF4B5563))
-        "DARK", "TRANSPARENT" -> ColorProvider(Color(0xFFCBD5E1))
-        else -> GlanceTheme.colors.onSurfaceVariant
+
+    val surfaceBg: ColorProvider = when (effectivePreset) {
+        "TRANSPARENT" -> ColorProvider(
+            (if (config.themeMode == "LIGHT") baseLightSurface else baseDarkSurface).copy(alpha = alphaFraction)
+        )
+        "GLASS" -> ColorProvider(
+            (if (config.themeMode == "LIGHT") Color(0xCCFFFFFF) else Color(0xB8182230))
+        )
+        "OUTLINE" -> ColorProvider(
+            (if (config.themeMode == "LIGHT") Color(0x22FFFFFF) else Color(0x330F172A))
+        )
+        "DYNAMIC" -> GlanceTheme.colors.widgetBackground
+        else -> when (config.themeMode) {
+            "LIGHT" -> ColorProvider(baseLightSurface)
+            "DARK" -> ColorProvider(baseDarkSurface)
+            else -> GlanceTheme.colors.widgetBackground
+        }
     }
-    val accentText: ColorProvider = when (config.themeMode) {
-        "LIGHT" -> ColorProvider(Color(0xFF0E7490))
-        "DARK", "TRANSPARENT" -> ColorProvider(Color(0xFF5EEAD4))
-        else -> GlanceTheme.colors.primary
+
+    val useDarkText = when (config.textColorMode) {
+        "DARK" -> true
+        "LIGHT" -> false
+        else -> effectivePreset != "DYNAMIC" && !isDarkStyle
     }
-    val chipBg: ColorProvider = when (config.themeMode) {
-        "LIGHT" -> ColorProvider(Color(0xFFE0F2FE))
-        "DARK" -> ColorProvider(Color(0xFF1F2937))
-        "TRANSPARENT" -> ColorProvider(Color(0xCC1E293B))
-        else -> GlanceTheme.colors.secondaryContainer
+
+    val primaryText: ColorProvider = if (effectivePreset == "DYNAMIC" && config.textColorMode == "AUTO") {
+        GlanceTheme.colors.onSurface
+    } else if (useDarkText) {
+        ColorProvider(Color(0xFF111827))
+    } else {
+        ColorProvider(Color(0xFFF8FAFC))
+    }
+
+    val secondaryText: ColorProvider = if (effectivePreset == "DYNAMIC" && config.textColorMode == "AUTO") {
+        GlanceTheme.colors.onSurfaceVariant
+    } else if (useDarkText) {
+        ColorProvider(Color(0xFF4B5563))
+    } else {
+        ColorProvider(Color(0xFFCBD5E1))
+    }
+
+    val accentText: ColorProvider = if (effectivePreset == "DYNAMIC" && config.textColorMode == "AUTO") {
+        GlanceTheme.colors.primary
+    } else if (useDarkText) {
+        ColorProvider(Color(0xFF0E7490))
+    } else {
+        ColorProvider(Color(0xFF5EEAD4))
+    }
+
+    val chipBg: ColorProvider = if (effectivePreset == "DYNAMIC" && config.textColorMode == "AUTO") {
+        GlanceTheme.colors.secondaryContainer
+    } else if (useDarkText) {
+        ColorProvider(Color(0xFFE0F2FE))
+    } else {
+        ColorProvider(Color(0xCC1E293B))
     }
 
     val openTargetAction = routeAction(context, definition.targetRoute)
 
-    Box(
-        modifier = GlanceModifier
+    val outerModifier = if (effectivePreset == "OUTLINE") {
+        GlanceModifier
             .fillMaxSize()
             .cornerRadius(radius)
-            .background(surfaceBg)
-            .clickable(openTargetAction)
-            .padding(14.dp)
-    ) {
-        when (definition.id) {
-            WidgetRegistry.ID_BATTERY -> BatteryWidgetBody(tier, snapshot, primaryText, secondaryText, accentText)
-            WidgetRegistry.ID_RAM_STORAGE -> RamStorageWidgetBody(tier, snapshot, primaryText, secondaryText, accentText, chipBg)
-            WidgetRegistry.ID_CPU_TEMP -> CpuTempWidgetBody(tier, snapshot, primaryText, secondaryText, accentText)
-            WidgetRegistry.ID_NETWORK -> NetworkWidgetBody(tier, snapshot, primaryText, secondaryText, accentText)
-            WidgetRegistry.ID_COMBINED -> CombinedWidgetBody(tier, snapshot, primaryText, secondaryText, accentText)
-            WidgetRegistry.ID_QUICK_ACTIONS -> QuickActionsWidgetBody(context, tier, primaryText, secondaryText, accentText, chipBg)
-            WidgetRegistry.ID_APP_UPDATES -> AppUpdatesWidgetBody(context, tier, snapshot, primaryText, secondaryText, accentText, chipBg)
-            WidgetRegistry.ID_SCREEN_TIME -> ScreenTimeWidgetBody(tier, snapshot, primaryText, secondaryText, accentText)
-            WidgetRegistry.ID_DATA_USAGE -> DataUsageWidgetBody(tier, snapshot, primaryText, secondaryText, accentText)
-            else -> BatteryWidgetBody(tier, snapshot, primaryText, secondaryText, accentText)
+            .background(if (useDarkText) ColorProvider(Color(0xFF94A3B8)) else ColorProvider(Color(0xFF475569)))
+            .padding(1.5.dp)
+    } else {
+        GlanceModifier.fillMaxSize()
+    }
+
+    Box(modifier = outerModifier) {
+        Box(
+            modifier = GlanceModifier
+                .fillMaxSize()
+                .cornerRadius(if (effectivePreset == "OUTLINE") (radius - 1.5.dp).coerceAtLeast(4.dp) else radius)
+                .background(surfaceBg)
+                .clickable(openTargetAction)
+                .padding(14.dp)
+        ) {
+            when (definition.id) {
+                WidgetRegistry.ID_BATTERY -> BatteryWidgetBody(tier, snapshot, primaryText, secondaryText, accentText)
+                WidgetRegistry.ID_RAM_STORAGE -> RamStorageWidgetBody(tier, snapshot, primaryText, secondaryText, accentText, chipBg)
+                WidgetRegistry.ID_CPU_TEMP -> CpuTempWidgetBody(tier, snapshot, primaryText, secondaryText, accentText)
+                WidgetRegistry.ID_NETWORK -> NetworkWidgetBody(tier, snapshot, primaryText, secondaryText, accentText)
+                WidgetRegistry.ID_COMBINED -> CombinedWidgetBody(tier, snapshot, primaryText, secondaryText, accentText)
+                WidgetRegistry.ID_QUICK_ACTIONS -> QuickActionsWidgetBody(context, tier, primaryText, secondaryText, accentText, chipBg)
+                WidgetRegistry.ID_APP_UPDATES -> AppUpdatesWidgetBody(context, tier, snapshot, primaryText, secondaryText, accentText, chipBg)
+                WidgetRegistry.ID_SCREEN_TIME -> ScreenTimeWidgetBody(tier, snapshot, primaryText, secondaryText, accentText)
+                WidgetRegistry.ID_DATA_USAGE -> DataUsageWidgetBody(tier, snapshot, primaryText, secondaryText, accentText)
+                WidgetRegistry.ID_STORAGE_CLEANER -> StorageCleanerWidgetBody(context, tier, snapshot, primaryText, secondaryText, accentText, chipBg)
+                WidgetRegistry.ID_SCAN_PDF -> ScanPdfWidgetBody(context, tier, snapshot, primaryText, secondaryText, accentText, chipBg)
+                WidgetRegistry.ID_PRICE_TRACKER -> PriceTrackerWidgetBody(context, tier, snapshot, primaryText, secondaryText, accentText, chipBg)
+                else -> BatteryWidgetBody(tier, snapshot, primaryText, secondaryText, accentText)
+            }
         }
     }
 }
@@ -243,20 +311,20 @@ private fun RamStorageWidgetBody(
         Text("RAM & Storage", style = TextStyle(color = secondary, fontSize = 11.sp))
         Spacer(GlanceModifier.height(4.dp))
         Text(
-            "RAM ${(s.ramUsedPct * 100).toInt()}% · ${formatBytes(s.ramUsedBytes)}/${formatBytes(s.ramTotalBytes)}",
+            "RAM ${s.ramUsedPct.toInt()}% · ${formatBytes(s.ramUsedBytes)}/${formatBytes(s.ramTotalBytes)}",
             style = TextStyle(color = primary, fontSize = 12.sp, fontWeight = FontWeight.Medium),
             maxLines = 1
         )
         Spacer(GlanceModifier.height(4.dp))
-        GlanceProgressTrack(fraction = s.ramUsedPct, fillColor = accent, trackColor = chipBg)
+        GlanceProgressTrack(fraction = s.ramUsedPct / 100f, fillColor = accent, trackColor = chipBg)
         Spacer(GlanceModifier.height(8.dp))
         Text(
-            "Storage ${(s.storageUsedPct * 100).toInt()}% · ${formatBytes(s.storageUsedBytes)}/${formatBytes(s.storageTotalBytes)}",
+            "Storage ${s.storageUsedPct.toInt()}% · ${formatBytes(s.storageUsedBytes)}/${formatBytes(s.storageTotalBytes)}",
             style = TextStyle(color = primary, fontSize = 12.sp, fontWeight = FontWeight.Medium),
             maxLines = 1
         )
         Spacer(GlanceModifier.height(4.dp))
-        GlanceProgressTrack(fraction = s.storageUsedPct, fillColor = accent, trackColor = chipBg)
+        GlanceProgressTrack(fraction = s.storageUsedPct / 100f, fillColor = accent, trackColor = chipBg)
         if (tier == WidgetSizeTier.LARGE) {
             Spacer(GlanceModifier.height(8.dp))
             val freeStorage = (s.storageTotalBytes - s.storageUsedBytes).coerceAtLeast(0L)
@@ -334,8 +402,8 @@ private fun CombinedWidgetBody(
                 Text(String.format(Locale.US, "%.1f°C", s.batteryTempC), style = TextStyle(color = secondary, fontSize = 11.sp))
             }
             Column(modifier = GlanceModifier.defaultWeight()) {
-                Text("RAM ${(s.ramUsedPct * 100).toInt()}%", style = TextStyle(color = primary, fontSize = 13.sp, fontWeight = FontWeight.Medium))
-                Text("Storage ${(s.storageUsedPct * 100).toInt()}%", style = TextStyle(color = secondary, fontSize = 12.sp))
+                Text("RAM ${s.ramUsedPct.toInt()}%", style = TextStyle(color = primary, fontSize = 13.sp, fontWeight = FontWeight.Medium))
+                Text("Storage ${s.storageUsedPct.toInt()}%", style = TextStyle(color = secondary, fontSize = 12.sp))
             }
         }
         if (tier == WidgetSizeTier.LARGE) {
@@ -368,29 +436,9 @@ private fun QuickActionsWidgetBody(
             Row(modifier = GlanceModifier.fillMaxWidth()) {
                 WidgetActionChip("Phone Health", chipBg, accent, routeAction(context, "tool/phone_health"), GlanceModifier.defaultWeight())
                 Spacer(GlanceModifier.width(6.dp))
-                WidgetActionChip("Junk Cleaner", chipBg, accent, routeAction(context, "tool/junk_cleaner"), GlanceModifier.defaultWeight())
+                WidgetActionChip("Cleaner", chipBg, accent, routeAction(context, "tool/junk_cleaner"), GlanceModifier.defaultWeight())
             }
         }
-    }
-}
-
-@Composable
-private fun WidgetActionChip(
-    label: String,
-    bg: ColorProvider,
-    fg: ColorProvider,
-    action: Action,
-    modifier: GlanceModifier = GlanceModifier
-) {
-    Box(
-        modifier = modifier
-            .cornerRadius(12.dp)
-            .background(bg)
-            .clickable(action)
-            .padding(horizontal = 8.dp, vertical = 8.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(label, style = TextStyle(color = fg, fontSize = 11.sp, fontWeight = FontWeight.Medium), maxLines = 1)
     }
 }
 
@@ -474,6 +522,209 @@ private fun DataUsageWidgetBody(
     }
 }
 
+// =========================================================================
+// NEW v2.0 WIDGETS: STORAGE CLEANER, SCAN & PDF, PRICE TRACKER
+// =========================================================================
+
+@Composable
+private fun StorageCleanerWidgetBody(
+    context: Context,
+    tier: WidgetSizeTier,
+    s: WidgetSnapshot,
+    primary: ColorProvider,
+    secondary: ColorProvider,
+    accent: ColorProvider,
+    chipBg: ColorProvider
+) {
+    Column(modifier = GlanceModifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+        Text("Storage Cleaner", style = TextStyle(color = secondary, fontSize = 11.sp))
+        Spacer(GlanceModifier.height(2.dp))
+        Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = GlanceModifier.defaultWeight()) {
+                Text(
+                    "${s.storageFreeLabel} free",
+                    style = TextStyle(color = accent, fontSize = if (tier == WidgetSizeTier.SMALL) 18.sp else 20.sp, fontWeight = FontWeight.Bold),
+                    maxLines = 1
+                )
+                Text("${s.storageUsedPct.toInt()}% used", style = TextStyle(color = primary, fontSize = 11.sp), maxLines = 1)
+            }
+            if (tier == WidgetSizeTier.MEDIUM || tier == WidgetSizeTier.LARGE) {
+                WidgetActionChip(
+                    label = "Clean",
+                    bg = chipBg,
+                    fg = accent,
+                    action = routeAction(context, "tool/junk_cleaner")
+                )
+            }
+        }
+        Spacer(GlanceModifier.height(4.dp))
+        GlanceProgressTrack(fraction = s.storageUsedPct / 100f, fillColor = accent, trackColor = chipBg)
+        if (tier == WidgetSizeTier.LARGE) {
+            Spacer(GlanceModifier.height(8.dp))
+            val canFreeLabel = if (s.storageCanFreeBytes > 0L) "Can free ${formatBytes(s.storageCanFreeBytes)}" else "Tap Clean to scan junk"
+            Text(canFreeLabel, style = TextStyle(color = primary, fontSize = 12.sp, fontWeight = FontWeight.Bold), maxLines = 1)
+            Spacer(GlanceModifier.height(4.dp))
+            val bars = s.storageCategoryBars.take(3)
+            if (bars.isEmpty()) {
+                Text("Used: ${formatBytes(s.storageUsedBytes)} / ${formatBytes(s.storageTotalBytes)}", style = TextStyle(color = secondary, fontSize = 11.sp), maxLines = 1)
+            } else {
+                bars.forEach { (cat, bytes) ->
+                    Text("$cat · ${formatBytes(bytes)}", style = TextStyle(color = secondary, fontSize = 11.sp), maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScanPdfWidgetBody(
+    context: Context,
+    tier: WidgetSizeTier,
+    s: WidgetSnapshot,
+    primary: ColorProvider,
+    secondary: ColorProvider,
+    accent: ColorProvider,
+    chipBg: ColorProvider
+) {
+    Column(modifier = GlanceModifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+        Text("Scan & PDF", style = TextStyle(color = secondary, fontSize = 11.sp))
+        Spacer(GlanceModifier.height(6.dp))
+        if (tier == WidgetSizeTier.SMALL) {
+            WidgetActionChip(
+                label = "Scan",
+                bg = chipBg,
+                fg = accent,
+                action = routeAction(context, "tool/document_scanner?tab=0"),
+                modifier = GlanceModifier.fillMaxWidth()
+            )
+            Spacer(GlanceModifier.height(6.dp))
+            Text(
+                if (s.recentScans.isEmpty()) "Offline PDF & OCR" else s.recentScans.first().first,
+                style = TextStyle(color = primary, fontSize = 11.sp),
+                maxLines = 1
+            )
+        } else {
+            Row(modifier = GlanceModifier.fillMaxWidth()) {
+                WidgetActionChip("Scan", chipBg, accent, routeAction(context, "tool/document_scanner?tab=0"), GlanceModifier.defaultWeight())
+                Spacer(GlanceModifier.width(6.dp))
+                WidgetActionChip("ID card", chipBg, primary, routeAction(context, "tool/document_scanner?tab=0"), GlanceModifier.defaultWeight())
+            }
+            Spacer(GlanceModifier.height(6.dp))
+            Row(modifier = GlanceModifier.fillMaxWidth()) {
+                WidgetActionChip("Images to PDF", chipBg, primary, routeAction(context, "tool/document_scanner?tab=1"), GlanceModifier.defaultWeight())
+                Spacer(GlanceModifier.width(6.dp))
+                WidgetActionChip("Merge", chipBg, primary, routeAction(context, "tool/document_scanner?tab=2"), GlanceModifier.defaultWeight())
+            }
+            if (tier == WidgetSizeTier.LARGE) {
+                Spacer(GlanceModifier.height(8.dp))
+                Text("Recent files", style = TextStyle(color = secondary, fontSize = 11.sp))
+                if (s.recentScans.isEmpty()) {
+                    Text("No scans or PDFs saved yet", style = TextStyle(color = primary, fontSize = 11.sp))
+                } else {
+                    s.recentScans.take(3).forEach { (name, meta) ->
+                        Text("$name · $meta", style = TextStyle(color = primary, fontSize = 11.sp), maxLines = 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PriceTrackerWidgetBody(
+    context: Context,
+    tier: WidgetSizeTier,
+    s: WidgetSnapshot,
+    primary: ColorProvider,
+    secondary: ColorProvider,
+    accent: ColorProvider,
+    chipBg: ColorProvider
+) {
+    Column(modifier = GlanceModifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+        Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Price Tracker", style = TextStyle(color = secondary, fontSize = 11.sp), modifier = GlanceModifier.defaultWeight())
+            if (tier == WidgetSizeTier.LARGE) {
+                WidgetActionChip(
+                    label = "Check now",
+                    bg = chipBg,
+                    fg = accent,
+                    action = routeAction(context, "tool/price_tracker?refresh=1")
+                )
+            }
+        }
+        Spacer(GlanceModifier.height(4.dp))
+        if (s.topTrackedProducts.isEmpty()) {
+            Text("No tracked links", style = TextStyle(color = primary, fontSize = 13.sp, fontWeight = FontWeight.Medium))
+            Text("Share or paste a product URL", style = TextStyle(color = secondary, fontSize = 11.sp), maxLines = 1)
+        } else if (tier == WidgetSizeTier.SMALL) {
+            val top = s.topTrackedProducts.first()
+            val priceStr = top.currentPrice?.let { "${top.currencySymbol}${it.toInt()}" } ?: "—"
+            val arrow = when {
+                top.currentPrice != null && top.previousPrice != null && top.currentPrice < top.previousPrice -> "↓"
+                top.currentPrice != null && top.previousPrice != null && top.currentPrice > top.previousPrice -> "↑"
+                else -> "•"
+            }
+            val arrowColor = when (arrow) {
+                "↓" -> ColorProvider(Color(0xFF4ADE80))
+                "↑" -> ColorProvider(Color(0xFFF87171))
+                else -> accent
+            }
+            Text(top.title.take(18), style = TextStyle(color = primary, fontSize = 12.sp, fontWeight = FontWeight.Medium), maxLines = 1)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(priceStr, style = TextStyle(color = accent, fontSize = 20.sp, fontWeight = FontWeight.Bold))
+                Spacer(GlanceModifier.width(4.dp))
+                Text(arrow, style = TextStyle(color = arrowColor, fontSize = 18.sp, fontWeight = FontWeight.Bold))
+            }
+        } else {
+            val limit = if (tier == WidgetSizeTier.LARGE) 5 else 3
+            if (tier == WidgetSizeTier.LARGE && s.biggestDropProduct != null) {
+                val drop = s.biggestDropProduct
+                val cur = drop.currentPrice?.toInt() ?: 0
+                Text(
+                    "Drop: ${drop.title.take(20)} → ${drop.currencySymbol}$cur",
+                    style = TextStyle(color = ColorProvider(Color(0xFF4ADE80)), fontSize = 11.sp, fontWeight = FontWeight.Bold),
+                    maxLines = 1
+                )
+                Spacer(GlanceModifier.height(4.dp))
+            }
+            s.topTrackedProducts.take(limit).forEach { p ->
+                val curStr = p.currentPrice?.let { "${p.currencySymbol}${it.toInt()}" } ?: "—"
+                val lowStr = p.lowestPrice?.let { "Low ${p.currencySymbol}${it.toInt()}" } ?: ""
+                val arrow = when {
+                    p.currentPrice != null && p.previousPrice != null && p.currentPrice < p.previousPrice -> "↓"
+                    p.currentPrice != null && p.previousPrice != null && p.currentPrice > p.previousPrice -> "↑"
+                    else -> ""
+                }
+                Text(
+                    "${p.title.take(18)} · $curStr $arrow $lowStr",
+                    style = TextStyle(color = primary, fontSize = 11.sp),
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun WidgetActionChip(
+    label: String,
+    bg: ColorProvider,
+    fg: ColorProvider,
+    action: Action,
+    modifier: GlanceModifier = GlanceModifier
+) {
+    Box(
+        modifier = modifier
+            .cornerRadius(12.dp)
+            .background(bg)
+            .clickable(action)
+            .padding(horizontal = 8.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(label, style = TextStyle(color = fg, fontSize = 11.sp, fontWeight = FontWeight.Medium), maxLines = 1)
+    }
+}
+
 @Composable
 private fun GlanceProgressTrack(
     fraction: Float,
@@ -496,7 +747,7 @@ private fun GlanceProgressTrack(
     }
 }
 
-// 9 GlanceAppWidget & Receiver implementations backed by the single DroidHubResponsiveWidget
+// 12 GlanceAppWidget & Receiver implementations backed by DroidHubResponsiveWidget
 class BatteryResponsiveWidget : DroidHubResponsiveWidget(WidgetRegistry.ID_BATTERY)
 class RamStorageResponsiveWidget : DroidHubResponsiveWidget(WidgetRegistry.ID_RAM_STORAGE)
 class CpuTempResponsiveWidget : DroidHubResponsiveWidget(WidgetRegistry.ID_CPU_TEMP)
@@ -506,8 +757,10 @@ class QuickActionsResponsiveWidget : DroidHubResponsiveWidget(WidgetRegistry.ID_
 class AppUpdatesResponsiveWidget : DroidHubResponsiveWidget(WidgetRegistry.ID_APP_UPDATES)
 class ScreenTimeResponsiveWidget : DroidHubResponsiveWidget(WidgetRegistry.ID_SCREEN_TIME)
 class DataUsageResponsiveWidget : DroidHubResponsiveWidget(WidgetRegistry.ID_DATA_USAGE)
+class StorageCleanerResponsiveWidget : DroidHubResponsiveWidget(WidgetRegistry.ID_STORAGE_CLEANER)
+class ScanPdfResponsiveWidget : DroidHubResponsiveWidget(WidgetRegistry.ID_SCAN_PDF)
+class PriceTrackerResponsiveWidget : DroidHubResponsiveWidget(WidgetRegistry.ID_PRICE_TRACKER)
 
-// Keep legacy receiver names for Battery & Combined so existing launcher pins continue working seamlessly
 class SmallBatteryWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = BatteryResponsiveWidget()
 }
@@ -535,6 +788,15 @@ class ScreenTimeWidgetReceiver : GlanceAppWidgetReceiver() {
 class DataUsageWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = DataUsageResponsiveWidget()
 }
+class StorageCleanerWidgetReceiver : GlanceAppWidgetReceiver() {
+    override val glanceAppWidget: GlanceAppWidget = StorageCleanerResponsiveWidget()
+}
+class ScanPdfWidgetReceiver : GlanceAppWidgetReceiver() {
+    override val glanceAppWidget: GlanceAppWidget = ScanPdfResponsiveWidget()
+}
+class PriceTrackerWidgetReceiver : GlanceAppWidgetReceiver() {
+    override val glanceAppWidget: GlanceAppWidget = PriceTrackerResponsiveWidget()
+}
 
 @HiltWorker
 class WidgetRefreshWorker @AssistedInject constructor(
@@ -560,7 +822,10 @@ class WidgetRefreshWorker @AssistedInject constructor(
                 QuickActionsResponsiveWidget(),
                 AppUpdatesResponsiveWidget(),
                 ScreenTimeResponsiveWidget(),
-                DataUsageResponsiveWidget()
+                DataUsageResponsiveWidget(),
+                StorageCleanerResponsiveWidget(),
+                ScanPdfResponsiveWidget(),
+                PriceTrackerResponsiveWidget()
             )
             all.forEach { widget ->
                 runCatching { widget.updateAll(context) }

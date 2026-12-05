@@ -290,6 +290,99 @@ object AppDatabaseMigrations {
         }
     }
 
+    /**
+     * Schema v14: extends widget_configs for v2.0 styles and adds non-destructive tables
+     * for Scanner & PDF history, Price Tracker products/history, and Storage Cleaner widget snapshot.
+     */
+    val MIGRATION_13_14 = object : Migration(13, 14) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            if (tableExists(db, "widget_configs")) {
+                addColumnIfMissing(db, "widget_configs", "stylePreset", "TEXT NOT NULL DEFAULT 'SOLID'")
+                addColumnIfMissing(db, "widget_configs", "transparencyPct", "INTEGER NOT NULL DEFAULT 0")
+                addColumnIfMissing(db, "widget_configs", "textColorMode", "TEXT NOT NULL DEFAULT 'AUTO'")
+                addColumnIfMissing(db, "widget_configs", "cornerRadiusDp", "INTEGER NOT NULL DEFAULT 20")
+                addColumnIfMissing(db, "widget_configs", "sizeTier", "TEXT NOT NULL DEFAULT 'MEDIUM'")
+            }
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `scan_pdf_history` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `name` TEXT NOT NULL,
+                    `operationType` TEXT NOT NULL,
+                    `mimeType` TEXT NOT NULL,
+                    `relativePath` TEXT NOT NULL,
+                    `savedUri` TEXT NOT NULL,
+                    `thumbnailPath` TEXT NOT NULL,
+                    `sizeBytes` INTEGER NOT NULL,
+                    `pageCount` INTEGER NOT NULL,
+                    `createdAtMs` INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `tracked_products` (
+                    `id` TEXT NOT NULL,
+                    `url` TEXT NOT NULL,
+                    `resolvedUrl` TEXT NOT NULL,
+                    `platform` TEXT NOT NULL,
+                    `title` TEXT NOT NULL,
+                    `imageUrl` TEXT,
+                    `currencySymbol` TEXT NOT NULL,
+                    `currentPrice` REAL,
+                    `previousPrice` REAL,
+                    `lowestPrice` REAL,
+                    `highestPrice` REAL,
+                    `targetPrice` REAL,
+                    `alertMode` TEXT NOT NULL,
+                    `lastNotifiedPrice` REAL,
+                    `lastCheckedMs` INTEGER NOT NULL,
+                    `consecutiveFailures` INTEGER NOT NULL,
+                    `nextRetryAfterMs` INTEGER NOT NULL,
+                    `statusMessage` TEXT NOT NULL,
+                    `inStock` INTEGER NOT NULL,
+                    `createdAtMs` INTEGER NOT NULL,
+                    PRIMARY KEY(`id`)
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `price_points` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `productId` TEXT NOT NULL,
+                    `price` REAL NOT NULL,
+                    `timestampMs` INTEGER NOT NULL,
+                    FOREIGN KEY(`productId`) REFERENCES `tracked_products`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_price_points_productId_timestampMs` ON `price_points` (`productId`, `timestampMs`)"
+            )
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `storage_scan_snapshot` (
+                    `id` TEXT NOT NULL,
+                    `totalBytes` INTEGER NOT NULL,
+                    `usedBytes` INTEGER NOT NULL,
+                    `freeBytes` INTEGER NOT NULL,
+                    `reclaimableBytes` INTEGER NOT NULL,
+                    `imagesBytes` INTEGER NOT NULL,
+                    `videosBytes` INTEGER NOT NULL,
+                    `audioBytes` INTEGER NOT NULL,
+                    `documentsBytes` INTEGER NOT NULL,
+                    `downloadsBytes` INTEGER NOT NULL,
+                    `apksBytes` INTEGER NOT NULL,
+                    `appsBytes` INTEGER NOT NULL,
+                    `updatedAtMs` INTEGER NOT NULL,
+                    PRIMARY KEY(`id`)
+                )
+                """.trimIndent()
+            )
+        }
+    }
+
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_11,
         MIGRATION_2_11,
@@ -302,6 +395,7 @@ object AppDatabaseMigrations {
         MIGRATION_9_11,
         MIGRATION_10_11,
         MIGRATION_11_12,
-        MIGRATION_12_13
+        MIGRATION_12_13,
+        MIGRATION_13_14
     )
 }

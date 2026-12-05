@@ -176,9 +176,15 @@ class MainActivity : FragmentActivity() {
         if (action == Intent.ACTION_SEND && intent.type?.startsWith("text/") == true) {
             val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty().trim()
             if (sharedText.contains("http://") || sharedText.contains("https://")) {
-                val extractedUrl = Regex("https?://\\S+").find(sharedText)?.value ?: sharedText
-                com.example.feature.downloader.PendingDownloadUrlHolder.offer(extractedUrl)
-                pendingRouteFlow.value = "downloader"
+                val extractedUrl = com.example.feature.tools.pricetracker.PriceParsingAndAlertRules.extractFirstUrl(sharedText)
+                    ?: Regex("https?://\\S+").find(sharedText)?.value
+                    ?: sharedText
+                if (com.example.feature.tools.pricetracker.PriceParsingAndAlertRules.isShoppingUrl(sharedText)) {
+                    pendingRouteFlow.value = "tool/price_tracker?url=${Uri.encode(extractedUrl)}"
+                } else {
+                    com.example.feature.downloader.PendingDownloadUrlHolder.offer(extractedUrl)
+                    pendingRouteFlow.value = "downloader"
+                }
                 return
             }
         }
@@ -606,12 +612,26 @@ private fun DroidHubDashboardNavHost(
         }
 
         composable(
-            route = "tool/{toolId}",
-            arguments = listOf(navArgument("toolId") { type = NavType.StringType })
+            route = "tool/{toolId}?tab={tab}&url={url}&productId={productId}&refresh={refresh}",
+            arguments = listOf(
+                navArgument("toolId") { type = NavType.StringType },
+                navArgument("tab") { type = NavType.IntType; defaultValue = -1 },
+                navArgument("url") { type = NavType.StringType; defaultValue = "" },
+                navArgument("productId") { type = NavType.StringType; defaultValue = "" },
+                navArgument("refresh") { type = NavType.IntType; defaultValue = 0 }
+            )
         ) { backStackEntry ->
             val toolId = backStackEntry.arguments?.getString("toolId").orEmpty()
+            val tabArg = backStackEntry.arguments?.getInt("tab") ?: -1
+            val urlArg = backStackEntry.arguments?.getString("url")?.takeIf { it.isNotBlank() }
+            val productIdArg = backStackEntry.arguments?.getString("productId")?.takeIf { it.isNotBlank() }
+            val refreshArg = (backStackEntry.arguments?.getInt("refresh") ?: 0) != 0
             ToolRouteHost(
                 toolId = toolId,
+                initialTab = tabArg,
+                initialUrl = urlArg,
+                initialProductId = productIdArg,
+                initialRefresh = refreshArg,
                 onBack = { navController.popBackStack() },
                 onOpenToolRoute = { route ->
                     navController.navigate(route) {

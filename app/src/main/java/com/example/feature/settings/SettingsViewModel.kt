@@ -354,6 +354,47 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { preferencesRepository.setVpnConfig(enabled = enabled) }
     }
 
+    fun setOfflineModeEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setOfflineModeEnabled(enabled)
+            _statusMessage.value = if (enabled) {
+                "Offline mode on — Scanner & PDF and Storage Cleaner run 100% locally; background Price Tracker & remote fetches are paused"
+            } else {
+                "Offline mode off — Price Tracker and app catalog checks enabled"
+            }
+        }
+    }
+
+    fun setCleanerSettings(ageDays: Int? = null, weeklyNotifEnabled: Boolean? = null) {
+        viewModelScope.launch {
+            preferencesRepository.setCleanerSettings(ageDays = ageDays, weeklyNotifEnabled = weeklyNotifEnabled)
+            if (weeklyNotifEnabled != null) {
+                if (weeklyNotifEnabled) {
+                    com.example.feature.tools.storage.StorageCleanerWorker.scheduleWeekly(workManager)
+                } else {
+                    com.example.feature.tools.storage.StorageCleanerWorker.cancelWeekly(workManager)
+                }
+            }
+            ageDays?.let { _statusMessage.value = "Old media threshold set to $it days" }
+        }
+    }
+
+    fun setPdfSettings(defaultQuality: String? = null, defaultFolder: String? = null) {
+        viewModelScope.launch {
+            preferencesRepository.setPdfSettings(defaultQuality = defaultQuality, defaultFolder = defaultFolder)
+            defaultQuality?.let { _statusMessage.value = "Default PDF quality set to $it" }
+            defaultFolder?.let { _statusMessage.value = "Default PDF save folder updated" }
+        }
+    }
+
+    fun setPriceTrackerInterval(minutes: Int) {
+        viewModelScope.launch {
+            preferencesRepository.setPriceTrackerSettings(intervalMinutes = minutes)
+            com.example.feature.tools.pricetracker.PriceTrackerWorker.schedule(workManager, minutes)
+            _statusMessage.value = "Price Tracker interval set to ${if (minutes >= 60) "${minutes / 60}h" else "${minutes}m"}"
+        }
+    }
+
     fun toggleFavoriteDns(hostname: String) {
         viewModelScope.launch { preferencesRepository.toggleFavoriteDnsHostname(hostname) }
     }

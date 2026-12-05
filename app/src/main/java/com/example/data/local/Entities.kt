@@ -1,6 +1,8 @@
 package com.example.data.local
 
 import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 @Entity(tableName = "catalog_apps")
@@ -185,7 +187,12 @@ data class WidgetConfigEntity(
     val widgetTypeId: String = "battery",
     val refreshMinutes: Int = 30, // 15, 30, 60
     val themeMode: String = "SYSTEM", // SYSTEM, LIGHT, DARK, TRANSPARENT
-    val cornerStyle: String = "ROUNDED" // COMPACT, ROUNDED, PILL
+    val cornerStyle: String = "ROUNDED", // COMPACT, ROUNDED, PILL
+    val stylePreset: String = "SOLID", // TRANSPARENT, GLASS, SOLID, OUTLINE, DYNAMIC
+    val transparencyPct: Int = 0, // 0..100 for TRANSPARENT preset
+    val textColorMode: String = "AUTO", // AUTO, LIGHT, DARK
+    val cornerRadiusDp: Int = 20, // 8, 16, 20, 28
+    val sizeTier: String = "MEDIUM" // SMALL, MEDIUM, LARGE
 )
 
 @Entity(tableName = "app_update_state")
@@ -407,8 +414,78 @@ data class ChargerBenchmarkEntity(
     val timestampMs: Long = System.currentTimeMillis()
 )
 
+@Entity(tableName = "scan_pdf_history")
+data class ScanPdfHistoryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val name: String,
+    val operationType: String, // SCAN, ID_CARD, IMAGES_TO_PDF, MERGE, SPLIT, COMPRESS, LOCK, UNLOCK, SIGN, ORGANIZE, PDF_TO_IMAGES, WATERMARK, OCR_PDF
+    val mimeType: String,
+    val relativePath: String,
+    val savedUri: String,
+    val thumbnailPath: String = "",
+    val sizeBytes: Long,
+    val pageCount: Int,
+    val createdAtMs: Long = System.currentTimeMillis()
+)
 
+@Entity(tableName = "tracked_products")
+data class TrackedProductEntity(
+    @PrimaryKey val id: String,
+    val url: String,
+    val resolvedUrl: String,
+    val platform: String, // AMAZON, FLIPKART, MEESHO, MYNTRA, AJIO
+    val title: String,
+    val imageUrl: String? = null,
+    val currencySymbol: String = "₹",
+    val currentPrice: Double? = null,
+    val previousPrice: Double? = null,
+    val lowestPrice: Double? = null,
+    val highestPrice: Double? = null,
+    val targetPrice: Double? = null,
+    val alertMode: String = "ANY_DROP", // ANY_DROP, TARGET_ONLY
+    val lastNotifiedPrice: Double? = null,
+    val lastCheckedMs: Long = 0L,
+    val consecutiveFailures: Int = 0,
+    val nextRetryAfterMs: Long = 0L,
+    val statusMessage: String = "",
+    val inStock: Boolean = true,
+    val createdAtMs: Long = System.currentTimeMillis()
+)
 
+@Entity(
+    tableName = "price_points",
+    foreignKeys = [
+        ForeignKey(
+            entity = TrackedProductEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["productId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index(value = ["productId", "timestampMs"])]
+)
+data class PricePointEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val productId: String,
+    val price: Double,
+    val timestampMs: Long = System.currentTimeMillis()
+)
 
+@Entity(tableName = "storage_scan_snapshot")
+data class StorageScanSnapshotEntity(
+    @PrimaryKey val id: String = "latest",
+    val totalBytes: Long = 0L,
+    val usedBytes: Long = 0L,
+    val freeBytes: Long = 0L,
+    val reclaimableBytes: Long = 0L,
+    val imagesBytes: Long = 0L,
+    val videosBytes: Long = 0L,
+    val audioBytes: Long = 0L,
+    val documentsBytes: Long = 0L,
+    val downloadsBytes: Long = 0L,
+    val apksBytes: Long = 0L,
+    val appsBytes: Long = 0L,
+    val updatedAtMs: Long = 0L
+)
 
 

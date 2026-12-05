@@ -69,6 +69,9 @@ fun PermissionCenterScreen(
         Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
     }
+    val cameraGranted = remember(shizukuStatus) {
+        ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+    }
 
     val coreItems = listOf(
         PermissionCenterItem(
@@ -142,6 +145,61 @@ fun PermissionCenterScreen(
                     )
                 }
             }
+        ),
+        PermissionCenterItem(
+            title = "Camera (Scanner & PDF Tools)",
+            description = "Used only when scanning paper documents, ID cards, or QR codes offline.",
+            isGranted = cameraGranted,
+            actionLabel = if (cameraGranted) "Allowed" else "App info",
+            onAction = {
+                runCatching {
+                    context.startActivity(
+                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                }
+            }
+        ),
+        PermissionCenterItem(
+            title = "Media Permissions & Photo Picker (Storage Cleaner & PDF)",
+            description = "Storage Cleaner requests normal media permissions only after rationale to scan large/duplicate/WhatsApp files, and uses MediaStore Trash (7 days). Scanner uses the zero-permission Photo Picker for image import.",
+            isGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED
+            } else {
+                ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+            },
+            badge = "Private",
+            actionLabel = "Open Cleaner",
+            onAction = { onOpenToolRoute("tool/junk_cleaner") }
+        ),
+        PermissionCenterItem(
+            title = "Usage Access (Storage Cleaner Apps Size)",
+            description = "Optional permission to inspect per-app cache and storage sizes inside Storage Cleaner and Screen Time.",
+            isGranted = runCatching {
+                val appOps = context.getSystemService(android.content.Context.APP_OPS_SERVICE) as android.app.AppOpsManager
+                val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    appOps.unsafeCheckOpNoThrow(android.app.AppOpsManager.OPSTR_GET_USAGE_STATS, android.os.Process.myUid(), context.packageName)
+                } else {
+                    @Suppress("DEPRECATION")
+                    appOps.checkOpNoThrow(android.app.AppOpsManager.OPSTR_GET_USAGE_STATS, android.os.Process.myUid(), context.packageName)
+                }
+                mode == android.app.AppOpsManager.MODE_ALLOWED
+            }.getOrDefault(false),
+            actionLabel = "Grant Usage",
+            onAction = {
+                runCatching {
+                    context.startActivity(
+                        Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                }
+            }
+        ),
+        PermissionCenterItem(
+            title = "Price Alerts & Battery Optimization (Price Tracker)",
+            description = "Notifications allow Price Drop alerts; disabling battery optimization helps background price checks run reliably on Xiaomi/Vivo/Realme/Samsung.",
+            isGranted = notifGranted,
+            actionLabel = "Open Tracker",
+            onAction = { onOpenToolRoute("tool/price_tracker") }
         )
     )
 

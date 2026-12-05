@@ -24,6 +24,13 @@ android {
     ndk {
       abiFilters += "arm64-v8a"
     }
+    fun escapeBuildConfig(raw: String?): String =
+      "\"" + (raw ?: "").replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+    buildConfigField("String", "AMAZON_PAAPI_ACCESS_KEY", escapeBuildConfig(System.getenv("AMAZON_PAAPI_ACCESS_KEY")))
+    buildConfigField("String", "AMAZON_PAAPI_SECRET_KEY", escapeBuildConfig(System.getenv("AMAZON_PAAPI_SECRET_KEY")))
+    buildConfigField("String", "AMAZON_PARTNER_TAG", escapeBuildConfig(System.getenv("AMAZON_PARTNER_TAG")))
+    buildConfigField("String", "FLIPKART_AFFILIATE_ID", escapeBuildConfig(System.getenv("FLIPKART_AFFILIATE_ID")))
+    buildConfigField("String", "FLIPKART_AFFILIATE_TOKEN", escapeBuildConfig(System.getenv("FLIPKART_AFFILIATE_TOKEN")))
   }
 
   flavorDimensions += "tier"
@@ -150,6 +157,13 @@ dependencies {
   implementation(libs.shizuku.api)
   implementation(libs.shizuku.provider)
   implementation(libs.mlkit.subject.segmentation)
+  implementation(libs.mlkit.document.scanner)
+  implementation(libs.pdfbox.android)
+  implementation(libs.vico.compose)
+  implementation(libs.vico.compose.m3)
+  implementation(libs.vico.core)
+  implementation(libs.androidx.exifinterface)
+  implementation(libs.androidx.documentfile)
   implementation(libs.commons.net)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)

@@ -48,6 +48,45 @@ fun TutorialsScreen(
     val entries = remember {
         listOf(
             TutorialEntry(
+                id = "storage_cleaner",
+                title = "Storage Cleaner",
+                badge = "Safe clean",
+                summary = "Inspect used/free space with an animated ring, review WhatsApp media, large files, SHA-256 duplicates, APKs, and app sizes safely.",
+                steps = listOf(
+                    "1. Open Storage Cleaner from Storage and Cleaner (or tap the home-screen widget).",
+                    "2. Tap Scan to inspect cache/temp, files over 50 MB, SHA-256 duplicates (one copy auto-locked as 'Keep one'), old Downloads APKs, screenshots, and WhatsApp folders.",
+                    "3. Review every selected item in the confirmation dialog before tapping Delete. Nothing is ever auto-deleted without your confirmation.",
+                    "4. Android 11+ moves MediaStore items to the 7-day Trash when supported; open the Apps tab to clear individual app caches safely."
+                ),
+                targetRoute = "tool/junk_cleaner"
+            ),
+            TutorialEntry(
+                id = "scanner_pdf",
+                title = "Scanner & PDF Tools (100% Offline)",
+                badge = "Offline",
+                summary = "Scan documents & ID cards, convert images to PDF, merge, split, compress, lock/unlock, sign, organize, watermark & OCR.",
+                steps = listOf(
+                    "1. Use Scan to capture pages with ML Kit Document Scanner (or the built-in CameraX + perspective crop fallback on non-GMS phones).",
+                    "2. Use ID Card Mode to place Front & Back onto a single A4 page, or open Images to PDF to reorder photos and adjust margins/quality.",
+                    "3. Open PDF Tools for Merge, Split ranges (e.g. 1-3, 5), Compress, Lock/Unlock password, Hand-drawn Signature, Page Organizer, PDF to Images, Watermark & Searchable OCR PDF.",
+                    "4. All saved files appear in History and Documents/DroidHub — zero files leave your device."
+                ),
+                targetRoute = "tool/document_scanner"
+            ),
+            TutorialEntry(
+                id = "price_tracker",
+                title = "Price Tracker & Drop Alerts",
+                badge = "Smart alerts",
+                summary = "Track prices from Amazon, Flipkart, Meesho, Myntra & Ajio with history graphs and instant price-drop notifications.",
+                steps = listOf(
+                    "1. Share any product link from Amazon/Flipkart/Meesho/Myntra/Ajio directly to A2Z DroidHub, or paste a short/full URL and tap Track.",
+                    "2. Tap a product card to view its Vico price history chart, lowest recorded price, and set an optional Target Price.",
+                    "3. Choose 'Notify on any drop' or 'Notify at target only'. Checks run automatically in the background (configurable 15m to 6h).",
+                    "4. Optionally pin the Price Tracker Glance widget or toggle Live Mode (1-min check, max 5 items) when watching flash sales."
+                ),
+                targetRoute = "tool/price_tracker"
+            ),
+            TutorialEntry(
                 id = "play_protect",
                 title = "Fix: Play Protect blocked this install",
                 badge = "All phones",

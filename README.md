@@ -43,8 +43,8 @@ By **Mohammed Aakif** (`@princemdaakif`)
 - Data usage monitor, Traceroute & DNS lookup, Whois & SSL checker, Bluetooth scanner, IP & DNS leak test, Transfer diagnostics
 
 ### Storage & Files
-- Storage analyzer & read/write speed test, Junk cleaner, Leftover cleaner
-- Large files finder, Duplicate finder (SHA-256), File manager (zip / 7z), Secure delete
+- **Storage Cleaner** (animated ring + category breakdown, app cache & temp, large files > 50 MB, SHA-256 duplicates with Keep One lock, old Downloads APKs, empty folders/.tmp/.log, old screenshots & WhatsApp media aged 30/90/180 days, Apps list sorted by size & last used, 7-day MediaStore Trash, weekly WorkManager scan alerts)
+- File manager (zip / 7z), Secure delete
 - PC Link & FTP server (browse/upload/download storage from PC browser or FTP)
 
 ### Media & Camera
@@ -53,7 +53,10 @@ By **Mohammed Aakif** (`@princemdaakif`)
 - Camera info, Audio tools, Decibel meter, Color picker, Screen mirror
 
 ### Utilities & Automation
-- QR scanner & generator (ML Kit + vCard + Room history), Document scanner, Text scanner (OCR)
+- **Scanner & PDF Tools (100% Offline)**: ML Kit Document Scanner + CameraX perspective warp fallback, ID Card Mode, Images to PDF, Merge, Split ranges, Compress (Low/Med/High), Lock/Unlock with password, Signature drawing & placement, Organize pages, PDF to Images, Text Watermark, Searchable OCR PDF (ML Kit), Room history
+- **Price Tracker**: Amazon, Flipkart, Meesho, Myntra & Ajio URL/Share Sheet tracking, short-link resolver, Vico price history graph, Target/Any drop alerts, configurable WorkManager checks & optional 1-min Live Mode foreground service
+- **Home Screen Widgets (12 responsive Glance widgets)**: Battery, RAM & Storage, CPU & Temp, Network & DNS, Combined Dashboard, Quick Actions, App Updates, Screen Time, Data Usage, Storage Cleaner, Scan & PDF, Price Tracker — with Transparent (0-100%), Glass, Solid, Outline & Dynamic styles
+- QR scanner & generator (ML Kit + vCard + Room history)
 - Clipboard history, Flashlight (SOS/strobe), Stopwatch/timer/world clock, Unit converter & calculator
 - Password generator, Quick notes, Text tools & hashes, Screen filters (blue light / extra dim), Quick shortcuts
 - Ready-made & custom 3-step Automation (`WHEN -> ONLY IF -> THEN`) with run history

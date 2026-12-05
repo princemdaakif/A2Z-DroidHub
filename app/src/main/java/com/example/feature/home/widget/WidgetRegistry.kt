@@ -5,21 +5,25 @@ import android.app.usage.NetworkStatsManager
 import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import android.os.Build
+import android.os.Environment
 import android.os.Process
+import android.os.StatFs
 import android.provider.Settings
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
 import com.example.data.local.AppDatabase
+import com.example.data.local.TrackedProductEntity
 import com.example.feature.home.DeviceStatsCollector
 import com.example.feature.home.formatBytes
 import com.example.feature.store.PackageSignatureHelper
 import com.example.feature.store.VersionComparator
 import com.example.feature.store.VersionDecision
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 
@@ -78,12 +82,19 @@ data class WidgetSnapshot(
     val todayMobileLabel: String = "—",
     val todayWifiLabel: String = "—",
     val monthMobileLabel: String = "—",
-    val monthWifiLabel: String = "—"
+    val monthWifiLabel: String = "—",
+    // v2.0 additions for Storage Cleaner, Scan & PDF, Price Tracker widgets
+    val storageFreeLabel: String = "—",
+    val storageCanFreeBytes: Long = 0L,
+    val storageCategoryBars: List<Pair<String, Long>> = emptyList(),
+    val recentScans: List<Pair<String, String>> = emptyList(),
+    val topTrackedProducts: List<TrackedProductEntity> = emptyList(),
+    val biggestDropProduct: TrackedProductEntity? = null
 )
 
 /**
- * Central future-proof registry of every home-screen widget.
- * Adding a new widget requires adding one entry here and its receiver in AndroidManifest.xml.
+ * Central registry of every home-screen widget.
+ * Adding a new widget requires one entry here and its receiver in AndroidManifest.xml.
  */
 object WidgetRegistry {
     const val ID_BATTERY = "battery"
@@ -95,6 +106,9 @@ object WidgetRegistry {
     const val ID_APP_UPDATES = "app_updates"
     const val ID_SCREEN_TIME = "screen_time"
     const val ID_DATA_USAGE = "data_usage"
+    const val ID_STORAGE_CLEANER = "storage_cleaner"
+    const val ID_SCAN_PDF = "scan_pdf"
+    const val ID_PRICE_TRACKER = "price_tracker"
 
     val allWidgets: List<WidgetDefinition> = listOf(
         WidgetDefinition(
@@ -135,7 +149,7 @@ object WidgetRegistry {
         WidgetDefinition(
             id = ID_QUICK_ACTIONS,
             name = "Quick Actions",
-            description = "One-tap buttons for Flashlight, Private DNS, Phone Health and Junk Cleaner.",
+            description = "One-tap buttons for Flashlight, Private DNS, Phone Health and Storage Cleaner.",
             targetRoute = "dashboard",
             receiverClass = QuickActionsWidgetReceiver::class.java
         ),
@@ -159,6 +173,27 @@ object WidgetRegistry {
             description = "Today's and this month's Mobile and Wi-Fi data usage.",
             targetRoute = "tool/data_usage",
             receiverClass = DataUsageWidgetReceiver::class.java
+        ),
+        WidgetDefinition(
+            id = ID_STORAGE_CLEANER,
+            name = "Storage Cleaner",
+            description = "Free space indicator, Clean shortcut, category breakdown & reclaimable estimate.",
+            targetRoute = "tool/junk_cleaner",
+            receiverClass = StorageCleanerWidgetReceiver::class.java
+        ),
+        WidgetDefinition(
+            id = ID_SCAN_PDF,
+            name = "Scan & PDF",
+            description = "Quick launch for Document Scan, ID Card, Images to PDF, Merge & recent scans.",
+            targetRoute = "tool/document_scanner",
+            receiverClass = ScanPdfWidgetReceiver::class.java
+        ),
+        WidgetDefinition(
+            id = ID_PRICE_TRACKER,
+            name = "Price Tracker",
+            description = "Tracked product prices, lowest price history, biggest drop alert & Check now.",
+            targetRoute = "tool/price_tracker",
+            receiverClass = PriceTrackerWidgetReceiver::class.java
         )
     )
 
@@ -249,13 +284,11 @@ object WidgetRegistry {
                                 remoteRaw = entity.latestVersion,
                                 installedVersionCode = inspection.versionCode
                             ).decision == VersionDecision.UPDATE_AVAILABLE
-                    }
+                        }
                 }
                 catalogCount + savedCount
             }.getOrDefault(0)
         } else 0
-
-        val recentLevels = emptyList<Int>()
 
         val hasUsageAccess = hasUsageStatsPermission(context)
         val (screenTotalLabel, topApps) = if (hasUsageAccess) {
@@ -270,6 +303,48 @@ object WidgetRegistry {
             null
         }
 
+        // Storage Cleaner snapshot (with live StatFs fallback)
+        val storageTotal = (storage?.internalTotalBytes ?: readStatFsTotal()).coerceAtLeast(1L)
+        val storageUsed = storage?.internalUsedBytes ?: (storageTotal - readStatFsFree()).coerceAtLeast(0L)
+        val storageFree = (storageTotal - storageUsed).coerceAtLeast(0L)
+        val storagePct = (storageUsed.toFloat() / storageTotal.toFloat() * 100f).coerceIn(0f, 100f)
+
+        val scanSnap = if (db != null) {
+            runCatching { db.storageScanSnapshotDao().getLatest() }.getOrNull()
+        } else null
+
+        val storageBars = if (scanSnap != null) {
+            listOf(
+                "Images" to scanSnap.imagesBytes,
+                "Videos" to scanSnap.videosBytes,
+                "Apps" to scanSnap.appsBytes,
+                "Docs" to scanSnap.documentsBytes,
+                "APKs" to scanSnap.apksBytes
+            ).filter { it.second > 0L }.sortedByDescending { it.second }
+        } else {
+            emptyList()
+        }
+
+        // Scan & PDF history (last 3)
+        val dateFmt = SimpleDateFormat("MMM d", Locale.US)
+        val recentScans = if (db != null) {
+            runCatching {
+                db.scanPdfHistoryDao().getRecent(3).map { item ->
+                    val meta = "${item.pageCount}p · ${dateFmt.format(Date(item.createdAtMs))}"
+                    item.name to meta
+                }
+            }.getOrDefault(emptyList())
+        } else emptyList()
+
+        // Price Tracker products
+        val tracked = if (db != null) {
+            runCatching { db.priceTrackerDao().getProducts() }.getOrDefault(emptyList())
+        } else emptyList()
+
+        val biggestDrop = tracked
+            .filter { it.previousPrice != null && it.currentPrice != null && it.currentPrice < it.previousPrice }
+            .maxByOrNull { (it.previousPrice!! - it.currentPrice!!) / it.previousPrice }
+
         return WidgetSnapshot(
             batteryPct = battery?.percentage ?: 0,
             batteryStatus = battery?.statusText ?: "Unknown",
@@ -277,13 +352,13 @@ object WidgetRegistry {
             batteryTempC = battery?.temperatureC ?: 0f,
             batteryHealth = battery?.healthText ?: "Unknown",
             batteryTimeEstimate = timeEst,
-            recentBatteryLevels = recentLevels,
+            recentBatteryLevels = emptyList(),
             ramUsedBytes = ram?.usedBytes ?: 0L,
             ramTotalBytes = (ram?.totalBytes ?: 1L).coerceAtLeast(1L),
             ramUsedPct = (ram?.usedFraction ?: 0f) * 100f,
-            storageUsedBytes = storage?.internalUsedBytes ?: 0L,
-            storageTotalBytes = (storage?.internalTotalBytes ?: 1L).coerceAtLeast(1L),
-            storageUsedPct = (storage?.internalUsedFraction ?: 0f) * 100f,
+            storageUsedBytes = storageUsed,
+            storageTotalBytes = storageTotal,
+            storageUsedPct = storagePct,
             cpuCurrentFreqMhz = currentFreqMhz,
             cpuMaxFreqMhz = maxFreqMhz,
             cpuModel = cpu?.socName?.ifBlank { "CPU" }?.take(22) ?: "CPU",
@@ -298,9 +373,23 @@ object WidgetRegistry {
             todayMobileLabel = dataStats?.todayMobile ?: "Grant access",
             todayWifiLabel = dataStats?.todayWifi ?: "—",
             monthMobileLabel = dataStats?.monthMobile ?: "Grant access",
-            monthWifiLabel = dataStats?.monthWifi ?: "—"
+            monthWifiLabel = dataStats?.monthWifi ?: "—",
+            storageFreeLabel = formatBytes(storageFree),
+            storageCanFreeBytes = scanSnap?.reclaimableBytes ?: 0L,
+            storageCategoryBars = storageBars,
+            recentScans = recentScans,
+            topTrackedProducts = tracked.take(5),
+            biggestDropProduct = biggestDrop
         )
     }
+
+    private fun readStatFsTotal(): Long = runCatching {
+        StatFs(Environment.getDataDirectory().path).totalBytes
+    }.getOrDefault(1L)
+
+    private fun readStatFsFree(): Long = runCatching {
+        StatFs(Environment.getDataDirectory().path).availableBytes
+    }.getOrDefault(0L)
 
     private fun hasUsageStatsPermission(context: Context): Boolean {
         return runCatching {

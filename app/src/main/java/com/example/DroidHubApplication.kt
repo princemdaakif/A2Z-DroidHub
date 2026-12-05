@@ -57,6 +57,7 @@ class DroidHubApplication : Application(), Configuration.Provider {
         registerAutomationDynamicReceiver()
         appScope.launch {
             runCatching { updateNotificationManager.ensureChannel() }
+            runCatching { com.example.feature.tools.storage.StorageCleanerWorker.ensureChannel(this@DroidHubApplication) }
             runCatching { automationScheduler.syncAllSchedules() }
             val wm = WorkManager.getInstance(this@DroidHubApplication)
             val snap = runCatching { preferencesRepository.getSnapshot() }.getOrNull()
@@ -66,6 +67,15 @@ class DroidHubApplication : Application(), Configuration.Provider {
             runCatching { UpdateCheckWorker.schedule(wm, interval, wifiOnly, chargingOnly) }
             runCatching { BatteryTrackingWorker.schedulePeriodic(wm) }
             runCatching { com.example.feature.downloader.EngineUpdateCheckWorker.scheduleWeekly(this@DroidHubApplication) }
+            if (snap?.cleanerWeeklyNotifEnabled != false) {
+                runCatching { com.example.feature.tools.storage.StorageCleanerWorker.scheduleWeekly(wm) }
+            }
+            runCatching {
+                com.example.feature.tools.pricetracker.PriceTrackerWorker.schedule(
+                    wm,
+                    snap?.priceCheckIntervalMinutes ?: 60
+                )
+            }
 
             // Check for app updates at app start
             val now = System.currentTimeMillis()

@@ -136,6 +136,9 @@ object AppModule {
     @Provides fun provideInstalledBuildRecordDao(db: AppDatabase): com.example.data.local.InstalledBuildRecordDao = db.installedBuildRecordDao()
     @Provides fun provideUpdateCheckLogDao(db: AppDatabase): com.example.data.local.UpdateCheckLogDao = db.updateCheckLogDao()
     @Provides fun provideMicroGPreferenceDao(db: AppDatabase): com.example.data.local.MicroGPreferenceDao = db.microGPreferenceDao()
+    @Provides fun provideScanPdfHistoryDao(db: AppDatabase): com.example.data.local.ScanPdfHistoryDao = db.scanPdfHistoryDao()
+    @Provides fun providePriceTrackerDao(db: AppDatabase): com.example.data.local.PriceTrackerDao = db.priceTrackerDao()
+    @Provides fun provideStorageScanSnapshotDao(db: AppDatabase): com.example.data.local.StorageScanSnapshotDao = db.storageScanSnapshotDao()
 
     @Provides
     @Singleton

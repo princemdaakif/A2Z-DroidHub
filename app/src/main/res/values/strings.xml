@@ -140,4 +140,12 @@
     <string name="downloader_analyze">Analyze</string>
     <string name="downloader_download">Download</string>
     <string name="downloader_save_location">Saved in Download/A2Z DroidHub</string>
+
+    <!-- Storage Cleaner, Scanner & PDF, Price Tracker -->
+    <string name="title_storage_cleaner">Storage Cleaner</string>
+    <string name="title_scanner_pdf">Scanner &amp; PDF Tools</string>
+    <string name="title_price_tracker">Price Tracker</string>
+    <string name="widget_storage_cleaner_name">Storage Cleaner</string>
+    <string name="widget_scan_pdf_name">Scan &amp; PDF</string>
+    <string name="widget_price_tracker_name">Price Tracker</string>
 </resources>

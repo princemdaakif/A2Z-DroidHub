@@ -108,7 +108,15 @@ data class UserSettings(
     val automationBatteryGuideDismissed: Boolean = false,
     // DroidHub v2.0: Simple Mode & one-time What's New tracking
     val simpleModeEnabled: Boolean = false,
-    val lastSeenWhatsNewVersionCode: Int = 0
+    val lastSeenWhatsNewVersionCode: Int = 0,
+    // Storage Cleaner, Scanner & PDF, Price Tracker, Offline Mode
+    val offlineModeEnabled: Boolean = false,
+    val cleanerAgeThresholdDays: Int = 90, // 30, 90, 180
+    val cleanerWeeklyNotifEnabled: Boolean = true,
+    val pdfDefaultQuality: String = "MEDIUM", // LOW, MEDIUM, HIGH
+    val pdfDefaultFolder: String = "Documents/DroidHub",
+    val priceCheckIntervalMinutes: Int = 60, // 15, 30, 60, 360
+    val priceLiveModeEnabled: Boolean = false
 ) {
     companion object {
         val DEFAULT_QUICK_ACCESS_IDS = listOf(
@@ -204,6 +212,13 @@ class PreferencesRepository @Inject constructor(
         val AUTOMATION_BATTERY_GUIDE_DISMISSED = booleanPreferencesKey("automation_battery_guide_dismissed")
         val SIMPLE_MODE_ENABLED = booleanPreferencesKey("simple_mode_enabled")
         val LAST_SEEN_WHATS_NEW_VERSION = intPreferencesKey("last_seen_whats_new_version_code")
+        val OFFLINE_MODE_ENABLED = booleanPreferencesKey("offline_mode_enabled")
+        val CLEANER_AGE_THRESHOLD_DAYS = intPreferencesKey("cleaner_age_threshold_days")
+        val CLEANER_WEEKLY_NOTIF_ENABLED = booleanPreferencesKey("cleaner_weekly_notif_enabled")
+        val PDF_DEFAULT_QUALITY = stringPreferencesKey("pdf_default_quality")
+        val PDF_DEFAULT_FOLDER = stringPreferencesKey("pdf_default_folder")
+        val PRICE_CHECK_INTERVAL_MINUTES = intPreferencesKey("price_check_interval_minutes")
+        val PRICE_LIVE_MODE_ENABLED = booleanPreferencesKey("price_live_mode_enabled")
     }
 
     val settingsFlow: Flow<UserSettings> = context.settingsDataStore.data.map { prefs ->
@@ -284,7 +299,14 @@ class PreferencesRepository @Inject constructor(
             automationQuietEndHour = prefs[Keys.AUTOMATION_QUIET_END] ?: 7,
             automationBatteryGuideDismissed = prefs[Keys.AUTOMATION_BATTERY_GUIDE_DISMISSED] ?: false,
             simpleModeEnabled = prefs[Keys.SIMPLE_MODE_ENABLED] ?: false,
-            lastSeenWhatsNewVersionCode = prefs[Keys.LAST_SEEN_WHATS_NEW_VERSION] ?: 0
+            lastSeenWhatsNewVersionCode = prefs[Keys.LAST_SEEN_WHATS_NEW_VERSION] ?: 0,
+            offlineModeEnabled = prefs[Keys.OFFLINE_MODE_ENABLED] ?: false,
+            cleanerAgeThresholdDays = (prefs[Keys.CLEANER_AGE_THRESHOLD_DAYS] ?: 90).takeIf { it in setOf(30, 90, 180) } ?: 90,
+            cleanerWeeklyNotifEnabled = prefs[Keys.CLEANER_WEEKLY_NOTIF_ENABLED] ?: true,
+            pdfDefaultQuality = prefs[Keys.PDF_DEFAULT_QUALITY] ?: "MEDIUM",
+            pdfDefaultFolder = prefs[Keys.PDF_DEFAULT_FOLDER]?.ifBlank { "Documents/DroidHub" } ?: "Documents/DroidHub",
+            priceCheckIntervalMinutes = (prefs[Keys.PRICE_CHECK_INTERVAL_MINUTES] ?: 60).takeIf { it in setOf(15, 30, 60, 360) } ?: 60,
+            priceLiveModeEnabled = prefs[Keys.PRICE_LIVE_MODE_ENABLED] ?: false
         )
     }
 
@@ -353,6 +375,27 @@ class PreferencesRepository @Inject constructor(
         context.settingsDataStore.edit { prefs ->
             val current = prefs[Keys.LAST_SEEN_WHATS_NEW_VERSION] ?: 0
             if (versionCode > current) prefs[Keys.LAST_SEEN_WHATS_NEW_VERSION] = versionCode
+        }
+    }
+    suspend fun setOfflineModeEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.OFFLINE_MODE_ENABLED] = enabled }
+    }
+    suspend fun setCleanerSettings(ageDays: Int? = null, weeklyNotifEnabled: Boolean? = null) {
+        context.settingsDataStore.edit { p ->
+            ageDays?.let { d -> p[Keys.CLEANER_AGE_THRESHOLD_DAYS] = if (d in setOf(30, 90, 180)) d else 90 }
+            weeklyNotifEnabled?.let { p[Keys.CLEANER_WEEKLY_NOTIF_ENABLED] = it }
+        }
+    }
+    suspend fun setPdfSettings(defaultQuality: String? = null, defaultFolder: String? = null) {
+        context.settingsDataStore.edit { p ->
+            defaultQuality?.let { q -> p[Keys.PDF_DEFAULT_QUALITY] = if (q in setOf("LOW", "MEDIUM", "HIGH")) q else "MEDIUM" }
+            defaultFolder?.let { f -> p[Keys.PDF_DEFAULT_FOLDER] = f.trim().ifBlank { "Documents/DroidHub" } }
+        }
+    }
+    suspend fun setPriceTrackerSettings(intervalMinutes: Int? = null, liveModeEnabled: Boolean? = null) {
+        context.settingsDataStore.edit { p ->
+            intervalMinutes?.let { m -> p[Keys.PRICE_CHECK_INTERVAL_MINUTES] = if (m in setOf(15, 30, 60, 360)) m else 60 }
+            liveModeEnabled?.let { p[Keys.PRICE_LIVE_MODE_ENABLED] = it }
         }
     }
     suspend fun clearToolHistory() {
@@ -573,6 +616,13 @@ class PreferencesRepository @Inject constructor(
             put("widgetRefreshMinutes", s.widgetRefreshMinutes)
             put("widgetThemeMode", s.widgetThemeMode.name)
             put("simpleModeEnabled", s.simpleModeEnabled)
+            put("offlineModeEnabled", s.offlineModeEnabled)
+            put("cleanerAgeThresholdDays", s.cleanerAgeThresholdDays)
+            put("cleanerWeeklyNotifEnabled", s.cleanerWeeklyNotifEnabled)
+            put("pdfDefaultQuality", s.pdfDefaultQuality)
+            put("pdfDefaultFolder", s.pdfDefaultFolder)
+            put("priceCheckIntervalMinutes", s.priceCheckIntervalMinutes)
+            put("priceLiveModeEnabled", s.priceLiveModeEnabled)
         }.toString(2)
     }
 
@@ -615,6 +665,13 @@ class PreferencesRepository @Inject constructor(
                 AppThemeMode.valueOf(it); prefs[Keys.WIDGET_THEME] = it
             }
             if (obj.has("simpleModeEnabled")) prefs[Keys.SIMPLE_MODE_ENABLED] = obj.getBoolean("simpleModeEnabled")
+            if (obj.has("offlineModeEnabled")) prefs[Keys.OFFLINE_MODE_ENABLED] = obj.getBoolean("offlineModeEnabled")
+            if (obj.has("cleanerAgeThresholdDays")) prefs[Keys.CLEANER_AGE_THRESHOLD_DAYS] = obj.getInt("cleanerAgeThresholdDays")
+            if (obj.has("cleanerWeeklyNotifEnabled")) prefs[Keys.CLEANER_WEEKLY_NOTIF_ENABLED] = obj.getBoolean("cleanerWeeklyNotifEnabled")
+            obj.optString("pdfDefaultQuality").takeIf { it.isNotBlank() }?.let { prefs[Keys.PDF_DEFAULT_QUALITY] = it }
+            obj.optString("pdfDefaultFolder").takeIf { it.isNotBlank() }?.let { prefs[Keys.PDF_DEFAULT_FOLDER] = it }
+            if (obj.has("priceCheckIntervalMinutes")) prefs[Keys.PRICE_CHECK_INTERVAL_MINUTES] = obj.getInt("priceCheckIntervalMinutes")
+            if (obj.has("priceLiveModeEnabled")) prefs[Keys.PRICE_LIVE_MODE_ENABLED] = obj.getBoolean("priceLiveModeEnabled")
         }
     }
 }
