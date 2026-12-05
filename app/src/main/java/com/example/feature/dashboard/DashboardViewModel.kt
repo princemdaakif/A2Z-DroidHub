@@ -50,7 +50,8 @@ data class DashboardUiState(
     val isLoaded: Boolean = false,
     val searchQuery: String = "",
     val updatesCount: Int = 0,
-    val expandedCategory: String = "", // Collapsed by default!
+    val expandedCategory: String = "",
+    val recentTools: List<ToolRegistryEntry> = emptyList(),
     val frequentTools: List<ToolRegistryEntry> = emptyList(),
     val favoriteTools: List<ToolRegistryEntry> = emptyList(),
     val favoriteToolIds: Set<String> = emptySet(),
@@ -72,14 +73,16 @@ class DashboardViewModel @Inject constructor(
 
     private val settingsSearchIndex = listOf(
         SettingSearchItem("widgets", "Home screen widgets", "Preview & add Small, Medium and Large widgets", route = "widgets"),
-        SettingSearchItem("theme", "Theme & AMOLED black", "System, Light, Dark, AMOLED and Material You dynamic color"),
-        SettingSearchItem("refresh_rate", "Display refresh rate", "Auto / 60 / 90 / 120 / 144 Hz selector"),
-        SettingSearchItem("github_token", "Personal GitHub token", "Encrypted token in DataStore for higher search rate limits"),
-        SettingSearchItem("updates", "Update schedule", "Auto-check interval, Wi-Fi only and charging only"),
-        SettingSearchItem("battery_alerts", "Battery alerts", "Charge level reminder and high temperature alert"),
-        SettingSearchItem("backup_settings", "Backup & restore settings", "Export or import A2Z DroidHub settings as JSON"),
-        SettingSearchItem("storage_cache", "Download location & cache", "Manage APK downloads folder and clear cache"),
-        SettingSearchItem("about_community", "About & Community", "WhatsApp Community, licenses and developer profile")
+        SettingSearchItem("theme", "Theme & color studio", "System, Light, Dark, AMOLED and Material You dynamic color", route = "settings?category=APPEARANCE"),
+        SettingSearchItem("simple_mode", "Simple mode", "Show only Favorites and the 3 hero categories on Home", route = "settings?category=DISPLAY_PERFORMANCE"),
+        SettingSearchItem("refresh_rate", "Display refresh rate", "Auto / 60 / 90 / 120 / 144 Hz selector", route = "settings?category=DISPLAY_PERFORMANCE"),
+        SettingSearchItem("github_token", "Personal GitHub token", "Encrypted token in DataStore for higher search rate limits", route = "settings?category=APPS_DOWNLOADS"),
+        SettingSearchItem("updates", "Update schedule", "Auto-check interval, Wi-Fi only and charging only", route = "settings?category=UPDATES_NOTIFICATIONS"),
+        SettingSearchItem("battery_alerts", "Battery alerts", "Charge level reminder and high temperature alert", route = "settings?category=BATTERY_DEVICE"),
+        SettingSearchItem("backup_settings", "Backup & restore settings", "Export or import A2Z DroidHub settings as JSON", route = "settings?category=STORAGE_DATA"),
+        SettingSearchItem("storage_cache", "Download location & cache", "Manage APK downloads folder and clear cache", route = "settings?category=STORAGE_DATA"),
+        SettingSearchItem("whats_new_v2", "What's new in 2.0", "View the DroidHub 2.0 highlights and new features", route = "whats_new_v2"),
+        SettingSearchItem("about_community", "About & Community", "WhatsApp Community, licenses and developer profile", route = "settings?category=ABOUT_COMMUNITY")
     )
 
     val uiState: StateFlow<DashboardUiState> = combine(
@@ -108,16 +111,16 @@ class DashboardViewModel @Inject constructor(
             it.title.lowercase().contains(q) || it.subtitle.lowercase().contains(q)
         }
 
-        // Top 5 most-used tools ("Frequent"), falling back to recents if counts are empty
+        val recentTools = settings.recentToolIds
+            .mapNotNull { ToolRegistry.findById(it) }
+            .distinctBy { it.id }
+            .take(5)
+
         val frequentFromCounts = settings.toolUsageCounts.entries
             .sortedByDescending { it.value }
             .mapNotNull { ToolRegistry.findById(it.key) }
             .take(5)
-        val frequentTools = if (frequentFromCounts.isNotEmpty()) {
-            frequentFromCounts
-        } else {
-            settings.recentToolIds.mapNotNull { ToolRegistry.findById(it) }.take(5)
-        }
+        val frequentTools = frequentFromCounts.ifEmpty { recentTools }
 
         val favoriteTools = settings.favoriteToolIds
             .mapNotNull { ToolRegistry.findById(it) }
@@ -132,6 +135,7 @@ class DashboardViewModel @Inject constructor(
             searchQuery = query,
             updatesCount = updatesCount,
             expandedCategory = settings.lastExpandedToolCategory,
+            recentTools = recentTools,
             frequentTools = frequentTools,
             favoriteTools = favoriteTools,
             favoriteToolIds = settings.favoriteToolIds,

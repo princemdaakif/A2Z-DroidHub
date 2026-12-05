@@ -150,6 +150,11 @@ object PackageSignatureHelper {
         )
     }
 
+    fun isGooglePlayServicesPresent(context: Context): Boolean {
+        val gms = inspect(context, GMS_PACKAGE)
+        return gms.isInstalled && (gms.isGoogleSigned || (gms.isSystemApp && !gms.isMicroGSigned))
+    }
+
     fun isAuthenticMicroGInstalled(context: Context): Boolean {
         val revanced = inspect(context, "app.revanced.android.gms")
         if (revanced.isInstalled && !revanced.hasSystemConflict) return true

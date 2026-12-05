@@ -7,6 +7,8 @@
     "repo": "j-hc/revanced-magisk-module",
     "channel": "stable",
     "versionSource": "asset_name",
+    "assetNameRegex": "(?i).*youtube.*revanced.*\\.(?:apk|apks|xapk|apkm)$",
+    "appVersionRegex": "v?(\\d+\\.\\d+(?:\\.\\d+)+)",
     "versionRegex": "v?(\\d+\\.\\d+(?:\\.\\d+)+)",
     "category": "YOUTUBE",
     "group": "YOUTUBE",
@@ -14,16 +16,19 @@
     "iconCode": "RY",
     "requiresMicroG": true,
     "microGId": "revanced-gmscore",
-    "apkFilterKeyword": "youtube-revanced"
+    "apkFilterKeyword": "youtube-revanced",
+    "featured": true
   },
   {
     "id": "morphe-youtube",
     "name": "Morphe YouTube",
     "packageName": "app.morphe.android.youtube",
-    "githubRepo": "MorpheApp/morphe-patches",
-    "repo": "MorpheApp/morphe-patches",
+    "githubRepo": "j-hc/revanced-magisk-module",
+    "repo": "j-hc/revanced-magisk-module",
     "channel": "stable",
     "versionSource": "asset_name",
+    "assetNameRegex": "(?i).*(?:youtube.*morphe|morphe.*youtube)(?!.*music).*\\.(?:apk|apks|xapk|apkm)$",
+    "appVersionRegex": "v?(\\d+\\.\\d+(?:\\.\\d+)+)",
     "versionRegex": "v?(\\d+\\.\\d+(?:\\.\\d+)+)",
     "category": "YOUTUBE",
     "group": "YOUTUBE",
@@ -31,16 +36,19 @@
     "iconCode": "MY",
     "requiresMicroG": true,
     "microGId": "morphe-microg-re",
-    "apkFilterKeyword": "youtube"
+    "apkFilterKeyword": "youtube-morphe",
+    "featured": true
   },
   {
     "id": "morphe-youtube-music",
     "name": "Morphe YouTube Music",
     "packageName": "app.morphe.android.apps.youtube.music",
-    "githubRepo": "MorpheApp/morphe-patches",
-    "repo": "MorpheApp/morphe-patches",
+    "githubRepo": "j-hc/revanced-magisk-module",
+    "repo": "j-hc/revanced-magisk-module",
     "channel": "stable",
     "versionSource": "asset_name",
+    "assetNameRegex": "(?i).*(?:music.*morphe|morphe.*music).*\\.(?:apk|apks|xapk|apkm)$",
+    "appVersionRegex": "v?(\\d+\\.\\d+(?:\\.\\d+)+)",
     "versionRegex": "v?(\\d+\\.\\d+(?:\\.\\d+)+)",
     "category": "YOUTUBE",
     "group": "YOUTUBE",
@@ -48,7 +56,8 @@
     "iconCode": "MM",
     "requiresMicroG": true,
     "microGId": "morphe-microg-re",
-    "apkFilterKeyword": "music"
+    "apkFilterKeyword": "music-morphe",
+    "featured": true
   },
   {
     "id": "microg-gmscore",
@@ -57,14 +66,17 @@
     "githubRepo": "microg/GmsCore",
     "repo": "microg/GmsCore",
     "channel": "stable",
-    "versionSource": "release_tag",
-    "versionRegex": "v?(\\d+(?:\\.\\d+)+(?:-[A-Za-z0-9.]+)?)",
+    "versionSource": "asset_name",
+    "assetNameRegex": "(?i).*gmscore.*\\.apk$",
+    "appVersionRegex": "v?(\\d+\\.\\d+(?:\\.\\d+)*(?:-(?:dev|devel|alpha|beta|rc|pre)[A-Za-z0-9.]*)?)",
+    "versionRegex": "v?(\\d+\\.\\d+(?:\\.\\d+)*(?:-(?:dev|devel|alpha|beta|rc|pre)[A-Za-z0-9.]*)?)",
     "category": "TOOLS",
     "group": "MICROG",
     "description": "Free re-implementation of Google Play Services for privacy-focused devices.",
     "iconCode": "GS",
     "isMicroG": true,
-    "hiddenFromMainList": false
+    "hiddenFromMainList": false,
+    "featured": false
   },
   {
     "id": "revanced-gmscore",
@@ -73,30 +85,36 @@
     "githubRepo": "ReVanced/GmsCore",
     "repo": "ReVanced/GmsCore",
     "channel": "both",
-    "versionSource": "release_tag",
-    "versionRegex": "v?(\\d+(?:\\.\\d+)+(?:-[A-Za-z0-9.]+)?)",
+    "versionSource": "asset_name",
+    "assetNameRegex": "(?i).*\\.apk$",
+    "appVersionRegex": "v?(\\d+\\.\\d+(?:\\.\\d+)*(?:-(?:dev|devel|alpha|beta|rc|pre)[A-Za-z0-9.]*)?)",
+    "versionRegex": "v?(\\d+\\.\\d+(?:\\.\\d+)*(?:-(?:dev|devel|alpha|beta|rc|pre)[A-Za-z0-9.]*)?)",
     "category": "TOOLS",
     "group": "MICROG",
     "description": "Open-source MicroG compatibility layer required by non-root ReVanced YouTube.",
     "iconCode": "MG",
     "isMicroG": true,
-    "hiddenFromMainList": false
+    "hiddenFromMainList": false,
+    "featured": true
   },
   {
     "id": "morphe-microg-re",
     "name": "Morphe MicroG-RE",
-    "packageName": "app.morphe.android.gms",
+    "packageName": "app.revanced.android.gms",
     "githubRepo": "MorpheApp/MicroG-RE",
     "repo": "MorpheApp/MicroG-RE",
     "channel": "both",
-    "versionSource": "release_tag",
-    "versionRegex": "v?(\\d+(?:\\.\\d+)+(?:-[A-Za-z0-9.]+)?)",
+    "versionSource": "asset_name",
+    "assetNameRegex": "(?i).*\\.apk$",
+    "appVersionRegex": "v?(\\d+\\.\\d+(?:\\.\\d+)*(?:-(?:dev|devel|alpha|beta|rc|pre)[A-Za-z0-9.]*)?)",
+    "versionRegex": "v?(\\d+\\.\\d+(?:\\.\\d+)*(?:-(?:dev|devel|alpha|beta|rc|pre)[A-Za-z0-9.]*)?)",
     "category": "TOOLS",
     "group": "MICROG",
     "description": "Open-source MicroG-RE compatibility layer required by non-root Morphe YouTube.",
     "iconCode": "MR",
     "isMicroG": true,
-    "hiddenFromMainList": false
+    "hiddenFromMainList": false,
+    "featured": true
   },
   {
     "id": "newpipe",
@@ -105,12 +123,15 @@
     "githubRepo": "TeamNewPipe/NewPipe",
     "repo": "TeamNewPipe/NewPipe",
     "channel": "stable",
-    "versionSource": "release_tag",
-    "versionRegex": "v?(\\d+(?:\\.\\d+)+(?:-[A-Za-z0-9.]+)?)",
+    "versionSource": "asset_name",
+    "assetNameRegex": "(?i).*newpipe.*\\.apk$",
+    "appVersionRegex": "v?(\\d+\\.\\d+(?:\\.\\d+)*(?:-(?:dev|alpha|beta|rc|pre)[A-Za-z0-9.]*)?)",
+    "versionRegex": "v?(\\d+\\.\\d+(?:\\.\\d+)*(?:-(?:dev|alpha|beta|rc|pre)[A-Za-z0-9.]*)?)",
     "category": "MEDIA",
     "group": "ESSENTIALS",
     "description": "Lightweight privacy-friendly streaming client for YouTube, SoundCloud and PeerTube.",
-    "iconCode": "NP"
+    "iconCode": "NP",
+    "featured": true
   },
   {
     "id": "fdroid",
@@ -119,12 +140,15 @@
     "githubRepo": "f-droid/fdroidclient",
     "repo": "f-droid/fdroidclient",
     "channel": "stable",
-    "versionSource": "release_tag",
-    "versionRegex": "v?(\\d+(?:\\.\\d+)+(?:-[A-Za-z0-9.]+)?)",
+    "versionSource": "asset_name",
+    "assetNameRegex": "(?i).*f-?droid.*\\.apk$",
+    "appVersionRegex": "v?(\\d+\\.\\d+(?:\\.\\d+)*(?:-(?:dev|alpha|beta|rc|pre)[A-Za-z0-9.]*)?)",
+    "versionRegex": "v?(\\d+\\.\\d+(?:\\.\\d+)*(?:-(?:dev|alpha|beta|rc|pre)[A-Za-z0-9.]*)?)",
     "category": "TOOLS",
     "group": "ESSENTIALS",
     "description": "Classic installable catalogue of Free and Open Source Android applications.",
-    "iconCode": "FD"
+    "iconCode": "FD",
+    "featured": false
   },
   {
     "id": "droidify",
@@ -133,12 +157,15 @@
     "githubRepo": "Droid-ify/client",
     "repo": "Droid-ify/client",
     "channel": "stable",
-    "versionSource": "release_tag",
-    "versionRegex": "v?(\\d+(?:\\.\\d+)+(?:-[A-Za-z0-9.]+)?)",
+    "versionSource": "asset_name",
+    "assetNameRegex": "(?i).*droid-?ify.*\\.apk$",
+    "appVersionRegex": "v?(\\d+\\.\\d+(?:\\.\\d+)*(?:-(?:dev|alpha|beta|rc|pre)[A-Za-z0-9.]*)?)",
+    "versionRegex": "v?(\\d+\\.\\d+(?:\\.\\d+)*(?:-(?:dev|alpha|beta|rc|pre)[A-Za-z0-9.]*)?)",
     "category": "TOOLS",
     "group": "ESSENTIALS",
     "description": "Fast, clean Material 3 F-Droid client with multi-repository support.",
-    "iconCode": "DF"
+    "iconCode": "DF",
+    "featured": true
   },
   {
     "id": "obtainium",
@@ -147,12 +174,15 @@
     "githubRepo": "ImranR98/Obtainium",
     "repo": "ImranR98/Obtainium",
     "channel": "stable",
-    "versionSource": "release_tag",
-    "versionRegex": "v?(\\d+(?:\\.\\d+)+(?:-[A-Za-z0-9.]+)?)",
+    "versionSource": "asset_name",
+    "assetNameRegex": "(?i).*obtainium.*\\.apk$|(?i).*\\.apk$",
+    "appVersionRegex": "v?(\\d+\\.\\d+(?:\\.\\d+)*(?:-(?:dev|alpha|beta|rc|pre)[A-Za-z0-9.]*)?)",
+    "versionRegex": "v?(\\d+\\.\\d+(?:\\.\\d+)*(?:-(?:dev|alpha|beta|rc|pre)[A-Za-z0-9.]*)?)",
     "category": "TOOLS",
     "group": "ESSENTIALS",
     "description": "Track and install Android app updates directly from GitHub, GitLab and Codeberg.",
-    "iconCode": "OB"
+    "iconCode": "OB",
+    "featured": false
   },
   {
     "id": "aegis",
@@ -161,12 +191,15 @@
     "githubRepo": "beemdevelopment/Aegis",
     "repo": "beemdevelopment/Aegis",
     "channel": "stable",
-    "versionSource": "release_tag",
-    "versionRegex": "v?(\\d+(?:\\.\\d+)+(?:-[A-Za-z0-9.]+)?)",
+    "versionSource": "asset_name",
+    "assetNameRegex": "(?i).*aegis.*\\.apk$",
+    "appVersionRegex": "v?(\\d+\\.\\d+(?:\\.\\d+)*(?:-(?:dev|alpha|beta|rc|pre)[A-Za-z0-9.]*)?)",
+    "versionRegex": "v?(\\d+\\.\\d+(?:\\.\\d+)*(?:-(?:dev|alpha|beta|rc|pre)[A-Za-z0-9.]*)?)",
     "category": "PRIVACY",
     "group": "ESSENTIALS",
     "description": "Free, secure and open-source 2FA vault with encrypted backups.",
-    "iconCode": "AE"
+    "iconCode": "AE",
+    "featured": false
   },
   {
     "id": "bitwarden",
@@ -175,12 +208,15 @@
     "githubRepo": "bitwarden/android",
     "repo": "bitwarden/android",
     "channel": "stable",
-    "versionSource": "release_tag",
-    "versionRegex": "v?(\\d+(?:\\.\\d+)+(?:-[A-Za-z0-9.]+)?)",
+    "versionSource": "release_name",
+    "assetNameRegex": "(?i).*bitwarden.*\\.apk$",
+    "appVersionRegex": "v?(\\d{4}\\.\\d+\\.\\d+|\\d+\\.\\d+(?:\\.\\d+)*)",
+    "versionRegex": "v?(\\d{4}\\.\\d+\\.\\d+|\\d+\\.\\d+(?:\\.\\d+)*)",
     "category": "PRIVACY",
     "group": "ESSENTIALS",
     "description": "Open-source end-to-end encrypted password and passkey manager.",
-    "iconCode": "BW"
+    "iconCode": "BW",
+    "featured": true
   },
   {
     "id": "brave",
@@ -189,12 +225,15 @@
     "githubRepo": "brave/brave-browser",
     "repo": "brave/brave-browser",
     "channel": "stable",
-    "versionSource": "release_tag",
-    "versionRegex": "v?(\\d+(?:\\.\\d+)+(?:-[A-Za-z0-9.]+)?)",
+    "versionSource": "release_name",
+    "assetNameRegex": "(?i).*brave.*\\.apk$",
+    "appVersionRegex": "(?i)(?<!\\d\\.)(?:release\\s+|brave\\s+)?v?(\\d+\\.\\d+\\.\\d+)(?!\\.\\d)",
+    "versionRegex": "(?i)(?<!\\d\\.)(?:release\\s+|brave\\s+)?v?(\\d+\\.\\d+\\.\\d+)(?!\\.\\d)",
     "category": "PRIVACY",
     "group": "ESSENTIALS",
     "description": "Fast private browser with built-in ad, tracker and script blocking.",
-    "iconCode": "BR"
+    "iconCode": "BR",
+    "featured": false
   },
   {
     "id": "termux",
@@ -203,12 +242,15 @@
     "githubRepo": "termux/termux-app",
     "repo": "termux/termux-app",
     "channel": "stable",
-    "versionSource": "release_tag",
-    "versionRegex": "v?(\\d+(?:\\.\\d+)+(?:-[A-Za-z0-9.]+)?)",
+    "versionSource": "asset_name",
+    "assetNameRegex": "(?i).*termux-app.*github.*\\.apk$|(?i).*termux.*\\.apk$",
+    "appVersionRegex": "v?(\\d+\\.\\d+(?:\\.\\d+)*(?:-(?:dev|alpha|beta|rc|pre)[A-Za-z0-9.]*)?)",
+    "versionRegex": "v?(\\d+\\.\\d+(?:\\.\\d+)*(?:-(?:dev|alpha|beta|rc|pre)[A-Za-z0-9.]*)?)",
     "category": "TOOLS",
     "group": "ESSENTIALS",
     "description": "Terminal emulator and Linux package environment for Android.",
-    "iconCode": "TX"
+    "iconCode": "TX",
+    "featured": false
   },
   {
     "id": "vlc",
@@ -217,12 +259,15 @@
     "githubRepo": "videolan/vlc-android",
     "repo": "videolan/vlc-android",
     "channel": "stable",
-    "versionSource": "release_tag",
-    "versionRegex": "v?(\\d+(?:\\.\\d+)+(?:-[A-Za-z0-9.]+)?)",
+    "versionSource": "asset_name",
+    "assetNameRegex": "(?i).*vlc.*\\.apk$",
+    "appVersionRegex": "v?(\\d+\\.\\d+(?:\\.\\d+)*(?:-(?:dev|alpha|beta|rc|pre)[A-Za-z0-9.]*)?)",
+    "versionRegex": "v?(\\d+\\.\\d+(?:\\.\\d+)*(?:-(?:dev|alpha|beta|rc|pre)[A-Za-z0-9.]*)?)",
     "category": "MEDIA",
     "group": "ESSENTIALS",
     "description": "Open-source media player supporting nearly every audio and video format.",
-    "iconCode": "VL"
+    "iconCode": "VL",
+    "featured": false
   },
   {
     "id": "libretube",
@@ -231,12 +276,15 @@
     "githubRepo": "libre-tube/LibreTube",
     "repo": "libre-tube/LibreTube",
     "channel": "stable",
-    "versionSource": "release_tag",
-    "versionRegex": "v?(\\d+(?:\\.\\d+)+(?:-[A-Za-z0-9.]+)?)",
+    "versionSource": "asset_name",
+    "assetNameRegex": "(?i).*libretube.*\\.apk$|(?i).*\\.apk$",
+    "appVersionRegex": "v?(\\d+\\.\\d+(?:\\.\\d+)*(?:-(?:dev|alpha|beta|rc|pre)[A-Za-z0-9.]*)?)",
+    "versionRegex": "v?(\\d+\\.\\d+(?:\\.\\d+)*(?:-(?:dev|alpha|beta|rc|pre)[A-Za-z0-9.]*)?)",
     "category": "MEDIA",
     "group": "ESSENTIALS",
     "description": "Privacy-focused YouTube frontend powered by Piped instances.",
-    "iconCode": "LT"
+    "iconCode": "LT",
+    "featured": false
   },
   {
     "id": "seal",
@@ -245,12 +293,15 @@
     "githubRepo": "JunkFood02/Seal",
     "repo": "JunkFood02/Seal",
     "channel": "stable",
-    "versionSource": "release_tag",
-    "versionRegex": "v?(\\d+(?:\\.\\d+)+(?:-[A-Za-z0-9.]+)?)",
+    "versionSource": "asset_name",
+    "assetNameRegex": "(?i).*seal.*\\.apk$",
+    "appVersionRegex": "v?(\\d+\\.\\d+(?:\\.\\d+)*(?:-(?:dev|alpha|beta|rc|pre)[A-Za-z0-9.]*)?)",
+    "versionRegex": "v?(\\d+\\.\\d+(?:\\.\\d+)*(?:-(?:dev|alpha|beta|rc|pre)[A-Za-z0-9.]*)?)",
     "category": "MEDIA",
     "group": "ESSENTIALS",
     "description": "Open-source video and audio downloader powered by yt-dlp.",
-    "iconCode": "SL"
+    "iconCode": "SL",
+    "featured": true
   },
   {
     "id": "telegram-foss",
@@ -259,11 +310,14 @@
     "githubRepo": "Telegram-FOSS-Team/Telegram-FOSS",
     "repo": "Telegram-FOSS-Team/Telegram-FOSS",
     "channel": "stable",
-    "versionSource": "release_tag",
-    "versionRegex": "v?(\\d+(?:\\.\\d+)+(?:-[A-Za-z0-9.]+)?)",
+    "versionSource": "asset_name",
+    "assetNameRegex": "(?i).*telegram.*\\.apk$|(?i).*\\.apk$",
+    "appVersionRegex": "v?(\\d+\\.\\d+(?:\\.\\d+)*(?:-(?:dev|alpha|beta|rc|pre)[A-Za-z0-9.]*)?)",
+    "versionRegex": "v?(\\d+\\.\\d+(?:\\.\\d+)*(?:-(?:dev|alpha|beta|rc|pre)[A-Za-z0-9.]*)?)",
     "category": "PRIVACY",
     "group": "ESSENTIALS",
     "description": "Reproducible FOSS Telegram client free from proprietary blobs and trackers.",
-    "iconCode": "TG"
+    "iconCode": "TG",
+    "featured": false
   }
 ]

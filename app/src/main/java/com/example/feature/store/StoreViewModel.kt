@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.CatalogAppEntity
+import com.example.data.local.MicroGPreferenceEntity
 import com.example.data.local.PreferencesRepository
 import com.example.data.local.UpdateCheckLogEntity
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -16,10 +17,32 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+
+enum class StoreSortOption(val label: String) {
+    RECOMMENDED("Recommended"),
+    UPDATES_FIRST("Updates first"),
+    NAME_AZ("Name A–Z"),
+    RECENTLY_UPDATED("Recently updated"),
+    SIZE("Size")
+}
+
+@Immutable
+data class CombinedMicroGState(
+    val selectionMode: String = "AUTO",
+    val selectedId: String = "revanced-gmscore",
+    val activeItem: StoreAppItem? = null,
+    val revancedItem: StoreAppItem? = null,
+    val morpheItem: StoreAppItem? = null,
+    val reason: String = "Auto-matches the patched YouTube app you install",
+    val isGooglePlayServicesPresent: Boolean = false,
+    val standAloneMicroGItem: StoreAppItem? = null,
+    val gmsInfoMessage: String? = null
+)
 
 @Immutable
 data class TwoStepInstallFlow(
@@ -40,6 +63,10 @@ data class OnlineSearchUiState(
 
 @Immutable
 data class StoreUiState(
+    val allCatalogItems: List<StoreAppItem> = emptyList(),
+    val featuredApps: List<StoreAppItem> = emptyList(),
+    val recentlyUpdatedApps: List<StoreAppItem> = emptyList(),
+    val combinedMicroG: CombinedMicroGState = CombinedMicroGState(),
     val microGApps: List<StoreAppItem> = emptyList(),
     val youtubeApps: List<StoreAppItem> = emptyList(),
     val essentialApps: List<StoreAppItem> = emptyList(),
@@ -50,7 +77,20 @@ data class StoreUiState(
     val searchQuery: String = "",
     val onlineSearch: OnlineSearchUiState = OnlineSearchUiState(),
     val selectedFilter: String = "All",
-    val filters: List<String> = listOf("All", "MicroG", "YouTube", "My apps", "Privacy", "Media", "Tools", "Favorites"),
+    val sortOption: StoreSortOption = StoreSortOption.RECOMMENDED,
+    val filters: List<String> = listOf(
+        "All",
+        "Updates",
+        "Installed",
+        "Not installed",
+        "YouTube",
+        "MicroG",
+        "Media",
+        "Privacy",
+        "Tools",
+        "My apps",
+        "Favorites"
+    ),
     val downloads: Map<String, DownloadTaskState> = emptyMap(),
     val twoStepFlow: TwoStepInstallFlow? = null,
     val isMicroGInstalled: Boolean = false,
@@ -61,6 +101,8 @@ data class StoreUiState(
     val rollbackApp: StoreAppItem? = null,
     val rollbackOptions: List<RollbackReleaseOption> = emptyList(),
     val isLoadingRollback: Boolean = false,
+    val detailAssetsByAppId: Map<String, List<CandidateApkAsset>> = emptyMap(),
+    val loadingDetailAssetsAppId: String? = null,
     val showInstallPermissionDialog: Boolean = false,
     val pendingInstallApp: StoreAppItem? = null,
     val pendingOnlineInstall: OnlineSearchAppResult? = null,
@@ -75,6 +117,12 @@ data class StoreUiState(
 ) {
     val totalUpdatesCount: Int
         get() = updatesAvailable.size + savedUpdatesAvailable.size
+
+    fun findCatalogAppById(id: String): StoreAppItem? =
+        allCatalogItems.firstOrNull { it.entity.id == id }
+            ?: combinedMicroG.revancedItem?.takeIf { it.entity.id == id }
+            ?: combinedMicroG.morpheItem?.takeIf { it.entity.id == id }
+            ?: combinedMicroG.standAloneMicroGItem?.takeIf { it.entity.id == id }
 }
 
 @OptIn(FlowPreview::class)
@@ -91,6 +139,7 @@ class StoreViewModel @Inject constructor(
 
     private val queryFlow = MutableStateFlow("")
     private val filterFlow = MutableStateFlow("All")
+    private val sortOptionFlow = MutableStateFlow(StoreSortOption.RECOMMENDED)
     private val onlineSearchFlow = MutableStateFlow(OnlineSearchUiState())
     private val syncingFlow = MutableStateFlow(false)
     private val loadingFlow = MutableStateFlow(true)
@@ -107,10 +156,14 @@ class StoreViewModel @Inject constructor(
     private val rollbackStateFlow = MutableStateFlow<Triple<StoreAppItem?, List<RollbackReleaseOption>, Boolean>>(
         Triple(null, emptyList(), false)
     )
+    private val detailAssetsFlow = MutableStateFlow<Pair<Map<String, List<CandidateApkAsset>>, String?>>(
+        emptyMap<String, List<CandidateApkAsset>>() to null
+    )
     private val syncErrorFlow = MutableStateFlow<String?>(null)
     private val playProtectHelpAppIdFlow = MutableStateFlow<Pair<String?, Boolean>>(null to false)
     private val shownPlayProtectIds = mutableSetOf<String>()
     private var onlineSearchJob: Job? = null
+    private var pendingUpdateAllJob: Job? = null
 
     val updateCheckLogs: StateFlow<List<UpdateCheckLogEntity>> = storeRepository.observeUpdateCheckLogs()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -119,13 +172,39 @@ class StoreViewModel @Inject constructor(
         .map { it.lastUpdateCheckMs }
         .distinctUntilChanged()
 
+    private data class CatalogStateBundle(
+        val catalog: List<StoreAppItem>,
+        val saved: List<SavedUserAppItem>,
+        val lastCheckMs: Long,
+        val microGPref: MicroGPreferenceEntity
+    )
+
+    private data class QueryFilterSortBundle(
+        val query: String,
+        val filter: String,
+        val sortOption: StoreSortOption,
+        val online: OnlineSearchUiState
+    )
+
     val uiState: StateFlow<StoreUiState> = combine(
-        combine(storeRepository.observeCatalog(), storeRepository.observeSavedApps(), lastUpdateCheckMsFlow) { cat, saved, lastCheck ->
-            Triple(cat, saved, lastCheck)
+        combine(
+            storeRepository.observeCatalog(),
+            storeRepository.observeSavedApps(),
+            lastUpdateCheckMsFlow,
+            storeRepository.observeMicroGPreference()
+        ) { cat, saved, lastCheck, microGPref ->
+            CatalogStateBundle(cat, saved, lastCheck, microGPref)
         },
-        combine(queryFlow, filterFlow, onlineSearchFlow) { q, f, online -> Triple(q, f, online) },
-        combine(downloadManager.downloads, downloadManager.skipInstallScanPro, playProtectHelpAppIdFlow) { dls, skip, pp ->
-            Triple(dls, skip, pp)
+        combine(queryFlow, filterFlow, sortOptionFlow, onlineSearchFlow) { q, f, s, online ->
+            QueryFilterSortBundle(q, f, s, online)
+        },
+        combine(
+            downloadManager.downloads,
+            downloadManager.skipInstallScanPro,
+            playProtectHelpAppIdFlow,
+            detailAssetsFlow
+        ) { dls, skip, pp, detailAssets ->
+            DownloadBundle(dls, skip, pp, detailAssets)
         },
         combine(
             twoStepFlowState,
@@ -141,20 +220,61 @@ class StoreViewModel @Inject constructor(
         ) { sync, load, notes, permTriple, ste ->
             MetaUi(sync, load, notes, permTriple.first, permTriple.second, permTriple.third, ste.first, ste.second, ste.third)
         }
-    ) { catalogAndSaved, queryFilterOnline, downloadsSkipPp, twoStepRollbackConf, meta ->
-        val (catalog, savedApps, lastUpdateCheckMs) = catalogAndSaved
-        val (query, filter, onlineState) = queryFilterOnline
-        val (downloads, skipInstallScan, playProtectPair) = downloadsSkipPp
+    ) { catalogBundle, queryBundle, downloadsBundle, twoStepRollbackConf, meta ->
+        val catalog = catalogBundle.catalog
+        val savedApps = catalogBundle.saved
+        val lastUpdateCheckMs = catalogBundle.lastCheckMs
+        val microGPref = catalogBundle.microGPref
+
+        val query = queryBundle.query
+        val filter = queryBundle.filter
+        val sortOption = queryBundle.sortOption
+        val onlineState = queryBundle.online
+
+        val downloads = downloadsBundle.downloads
+        val skipInstallScan = downloadsBundle.skipInstallScan
+        val playProtectPair = downloadsBundle.playProtect
+        val detailAssetsPair = downloadsBundle.detailAssets
+
         val (twoStep, rollback, confirmTriple) = twoStepRollbackConf
-        val visibleCatalog = catalog.filterNot { it.entity.hiddenFromMainList }
+
+        val gmsPresent = storeRepository.isGooglePlayServicesPresent()
+        val rawVisible = catalog.filterNot { it.entity.hiddenFromMainList }
+        val effectiveCatalog = rawVisible.filterNot { gmsPresent && it.entity.id == "microg-gmscore" }
+
+        val combinedMicroG = buildCombinedMicroGState(
+            allCatalog = rawVisible,
+            pref = microGPref,
+            gmsPresent = gmsPresent
+        )
+
+        val activeMicroGId = combinedMicroG.activeItem?.entity?.id
         val microGInstalled = storeRepository.isMicroGInstalled()
-        val updates = visibleCatalog.filter { it.hasActiveUpdate }
+        val updates = effectiveCatalog.filter { item ->
+            item.hasActiveUpdate &&
+                ((item.entity.id != "revanced-gmscore" && item.entity.id != "morphe-microg-re") ||
+                    item.entity.id == activeMicroGId)
+        }
         val savedUpdates = savedApps.filter { it.hasActiveUpdate }
 
+        val featuredApps = sortStoreItems(
+            effectiveCatalog.filter { it.entity.featured },
+            sortOption
+        )
+        val recentlyUpdatedApps = effectiveCatalog
+            .filter { !it.entity.releasePublishedAt.isNullOrBlank() }
+            .sortedByDescending { it.entity.releasePublishedAt.orEmpty() }
+            .take(8)
+
         val q = query.trim()
-        val matches = visibleCatalog.filter { item ->
+        val matches = effectiveCatalog.filter { item ->
             val filterOk = when (filter) {
                 "All" -> true
+                "Updates" -> (item.status == AppInstallStatus.UPDATE_AVAILABLE || item.status == AppInstallStatus.VERSION_UNKNOWN) &&
+                    ((item.entity.id != "revanced-gmscore" && item.entity.id != "morphe-microg-re") ||
+                        item.entity.id == activeMicroGId)
+                "Installed" -> item.installedVersion != null && item.status != AppInstallStatus.SYSTEM_CONFLICT
+                "Not installed" -> item.status == AppInstallStatus.NOT_INSTALLED
                 "MicroG" -> item.entity.group == "MICROG" || item.entity.isMicroG
                 "My apps" -> false
                 "Favorites" -> item.entity.isFavorite
@@ -163,7 +283,8 @@ class StoreViewModel @Inject constructor(
             val queryOk = q.isEmpty() ||
                 item.entity.name.contains(q, ignoreCase = true) ||
                 item.entity.description.contains(q, ignoreCase = true) ||
-                item.entity.packageName.contains(q, ignoreCase = true)
+                item.entity.packageName.contains(q, ignoreCase = true) ||
+                item.entity.githubRepo.contains(q, ignoreCase = true)
             filterOk && queryOk
         }
 
@@ -174,10 +295,16 @@ class StoreViewModel @Inject constructor(
                 val idx = microGOrder.indexOf(item.entity.id)
                 if (idx >= 0) idx else 99
             }
-        val ytGroup = matches.filter { it.entity.group == "YOUTUBE" }
-        val essentialsGroup = matches.filter {
-            it.entity.group != "MICROG" && !it.entity.isMicroG && it.entity.group != "YOUTUBE"
-        }
+        val ytGroup = sortStoreItems(
+            matches.filter { it.entity.group == "YOUTUBE" },
+            sortOption
+        )
+        val essentialsGroup = sortStoreItems(
+            matches.filter {
+                it.entity.group != "MICROG" && !it.entity.isMicroG && it.entity.group != "YOUTUBE"
+            },
+            sortOption
+        )
 
         val filteredSaved = if (q.isEmpty()) savedApps else savedApps.filter {
             it.entity.name.contains(q, ignoreCase = true) ||
@@ -186,6 +313,10 @@ class StoreViewModel @Inject constructor(
         }
 
         StoreUiState(
+            allCatalogItems = effectiveCatalog,
+            featuredApps = featuredApps,
+            recentlyUpdatedApps = recentlyUpdatedApps,
+            combinedMicroG = combinedMicroG,
             microGApps = microGGroup,
             youtubeApps = ytGroup,
             essentialApps = essentialsGroup,
@@ -196,16 +327,19 @@ class StoreViewModel @Inject constructor(
             searchQuery = query,
             onlineSearch = onlineState,
             selectedFilter = filter,
+            sortOption = sortOption,
             downloads = downloads,
             twoStepFlow = twoStep,
             isMicroGInstalled = microGInstalled,
-            isLoading = meta.loading && visibleCatalog.isEmpty(),
+            isLoading = meta.loading && effectiveCatalog.isEmpty(),
             isSyncing = meta.syncing,
             syncError = meta.syncError,
             releaseNotesApp = meta.notes,
             rollbackApp = rollback.first,
             rollbackOptions = rollback.second,
             isLoadingRollback = rollback.third,
+            detailAssetsByAppId = detailAssetsPair.first,
+            loadingDetailAssetsAppId = detailAssetsPair.second,
             showInstallPermissionDialog = meta.permApp != null || meta.pendingOnline != null || meta.managerPermNeeded,
             pendingInstallApp = meta.permApp,
             pendingOnlineInstall = meta.pendingOnline,
@@ -224,6 +358,13 @@ class StoreViewModel @Inject constructor(
         initialValue = StoreUiState()
     )
 
+    private data class DownloadBundle(
+        val downloads: Map<String, DownloadTaskState>,
+        val skipInstallScan: Boolean,
+        val playProtect: Pair<String?, Boolean>,
+        val detailAssets: Pair<Map<String, List<CandidateApkAsset>>, String?>
+    )
+
     private data class MetaUi(
         val syncing: Boolean,
         val loading: Boolean,
@@ -240,7 +381,7 @@ class StoreViewModel @Inject constructor(
         viewModelScope.launch {
             storeRepository.ensureCatalogSeeded()
             loadingFlow.value = false
-            syncReleases(force = false)
+            syncReleases(force = false, notifyIfUpdates = false)
         }
 
         // Immediately refresh UI rows & 2-step flow when an install succeeds or PACKAGE_ADDED fires
@@ -317,6 +458,60 @@ class StoreViewModel @Inject constructor(
         }
     }
 
+    private fun buildCombinedMicroGState(
+        allCatalog: List<StoreAppItem>,
+        pref: MicroGPreferenceEntity,
+        gmsPresent: Boolean
+    ): CombinedMicroGState {
+        val revancedItem = allCatalog.firstOrNull { it.entity.id == "revanced-gmscore" }
+        val morpheItem = allCatalog.firstOrNull { it.entity.id == "morphe-microg-re" }
+        val standAlone = allCatalog.firstOrNull { it.entity.id == "microg-gmscore" }
+
+        val (resolvedId, reason) = MicroGSelector.resolveActiveId(allCatalog, pref)
+
+        val activeItem = if (resolvedId == "morphe-microg-re") {
+            morpheItem ?: revancedItem
+        } else {
+            revancedItem ?: morpheItem
+        }
+
+        val gmsInfoMessage = if (gmsPresent) {
+            "Google Play Services is active on this phone — standard microG Services is hidden automatically. Patched YouTube apps use isolated MicroG below."
+        } else {
+            null
+        }
+
+        return CombinedMicroGState(
+            selectionMode = pref.selectionMode,
+            selectedId = resolvedId,
+            activeItem = activeItem,
+            revancedItem = revancedItem,
+            morpheItem = morpheItem,
+            reason = reason,
+            isGooglePlayServicesPresent = gmsPresent,
+            standAloneMicroGItem = if (gmsPresent) null else standAlone,
+            gmsInfoMessage = gmsInfoMessage
+        )
+    }
+
+    private fun sortStoreItems(
+        items: List<StoreAppItem>,
+        sortOption: StoreSortOption
+    ): List<StoreAppItem> {
+        return when (sortOption) {
+            StoreSortOption.RECOMMENDED -> items
+            StoreSortOption.UPDATES_FIRST -> items.sortedWith(
+                compareByDescending<StoreAppItem> { it.hasActiveUpdate }
+                    .thenByDescending { it.status == AppInstallStatus.UPDATE_AVAILABLE }
+                    .thenByDescending { it.installedVersion != null }
+                    .thenBy { it.entity.name.lowercase() }
+            )
+            StoreSortOption.NAME_AZ -> items.sortedBy { it.entity.name.lowercase() }
+            StoreSortOption.RECENTLY_UPDATED -> items.sortedByDescending { it.entity.releasePublishedAt.orEmpty() }
+            StoreSortOption.SIZE -> items.sortedByDescending { it.entity.apkSizeBytes }
+        }
+    }
+
     fun onQueryChange(value: String) {
         queryFlow.value = value
         if (value.trim().length < 2) {
@@ -353,6 +548,17 @@ class StoreViewModel @Inject constructor(
         filterFlow.value = filter
     }
 
+    fun selectSortOption(option: StoreSortOption) {
+        sortOptionFlow.value = option
+    }
+
+    fun setMicroGSelection(selectionMode: String, selectedMicroGId: String) {
+        viewModelScope.launch {
+            storeRepository.setMicroGPreference(selectionMode, selectedMicroGId)
+            refreshTick.value += 1
+        }
+    }
+
     fun checkNow() {
         syncReleases(force = true, notifyIfUpdates = true)
     }
@@ -364,19 +570,36 @@ class StoreViewModel @Inject constructor(
     fun syncReleases(force: Boolean = true, notifyIfUpdates: Boolean = false) {
         viewModelScope.launch {
             syncingFlow.value = true
-            runCatching {
-                storeRepository.syncLatestReleases(forceAll = force)
-                preferencesRepository.setLastUpdateCheckMs(System.currentTimeMillis())
-                updateNotificationManager.reconcilePendingUpdates(
-                    forceNotify = notifyIfUpdates,
-                    onlyIfAlreadyActive = !notifyIfUpdates
-                )
-                refreshTick.value += 1
-            }.onFailure {
-                runCatching { storeRepository.recordUpdateCheckLogs() }
+            val result = storeRepository.checkForUpdatesUnified(
+                forceAll = force,
+                notifyIfUpdates = notifyIfUpdates,
+                forceNotify = notifyIfUpdates
+            )
+            refreshTick.value += 1
+            if (result.hadSyncError) {
                 snackbarFlow.value = "Offline mode — showing cached releases."
             }
             syncingFlow.value = false
+        }
+    }
+
+    fun requestUpdateAllWhenReady() {
+        if (pendingUpdateAllJob?.isActive == true) return
+        pendingUpdateAllJob = viewModelScope.launch {
+            // Wait for catalog seeding + initial load before inspecting updates on cold start
+            val settled = uiState.first { state ->
+                !state.isLoading && (state.updatesAvailable.isNotEmpty() || state.savedUpdatesAvailable.isNotEmpty() || !state.isSyncing)
+            }
+            if (settled.updatesAvailable.isNotEmpty() || settled.savedUpdatesAvailable.isNotEmpty()) {
+                updateAll()
+            } else {
+                // Ensure freshly synced in case cache was empty or cold start beat sync
+                syncingFlow.value = true
+                storeRepository.checkForUpdatesUnified(forceAll = true, notifyIfUpdates = false, forceNotify = false)
+                syncingFlow.value = false
+                refreshTick.value += 1
+                updateAll()
+            }
         }
     }
 
@@ -390,6 +613,35 @@ class StoreViewModel @Inject constructor(
             storeRepository.recordUpdateCheckLogs()
             updateNotificationManager.reconcilePendingUpdates(onlyIfAlreadyActive = true)
         }
+    }
+
+    fun loadApkAssetsForDetail(item: StoreAppItem) {
+        viewModelScope.launch {
+            detailAssetsFlow.value = detailAssetsFlow.value.first to item.entity.id
+            val ranked = storeRepository.fetchRankedApkAssets(item.entity)
+            val nextMap = detailAssetsFlow.value.first.toMutableMap().apply {
+                put(item.entity.id, ranked)
+            }
+            detailAssetsFlow.value = nextMap to null
+        }
+    }
+
+    fun installSpecificAsset(item: StoreAppItem, asset: CandidateApkAsset) {
+        if (item.status == AppInstallStatus.SYSTEM_CONFLICT) {
+            snackbarFlow.value = item.systemConflictReason ?: "Cannot be installed next to real Google services"
+            return
+        }
+        if (!downloadManager.canRequestPackageInstalls()) {
+            permissionDialogFlow.value = item
+            return
+        }
+        val overrideEntity = item.entity.copy(
+            apkDownloadUrl = asset.downloadUrl,
+            apkFileName = asset.fileName,
+            apkSizeBytes = asset.sizeBytes,
+            expectedSha256 = asset.sha256
+        )
+        downloadManager.startOrResumeDownload(overrideEntity)
     }
 
     fun ignoreCurrentVersion(item: StoreAppItem) {
@@ -574,7 +826,12 @@ class StoreViewModel @Inject constructor(
 
     private fun startTwoStepMicroGAndYouTube(youtubeItem: StoreAppItem) {
         viewModelScope.launch {
-            val preferredMicroGId = youtubeItem.entity.microGId ?: "revanced-gmscore"
+            val combined = uiState.value.combinedMicroG
+            val preferredMicroGId = if (combined.selectionMode == "MANUAL") {
+                combined.selectedId
+            } else {
+                youtubeItem.entity.microGId ?: combined.selectedId
+            }
             val microGEntity = storeRepository.getById(preferredMicroGId)
                 ?: storeRepository.getById("revanced-gmscore")
             if (microGEntity == null) {

@@ -8,6 +8,8 @@ import com.example.data.local.CatalogAppEntity
 import com.example.data.local.CatalogDao
 import com.example.data.local.InstalledBuildRecordDao
 import com.example.data.local.InstalledBuildRecordEntity
+import com.example.data.local.MicroGPreferenceDao
+import com.example.data.local.MicroGPreferenceEntity
 import com.example.data.local.PreferencesRepository
 import com.example.data.local.SavedUserAppDao
 import com.example.data.local.SavedUserAppEntity
@@ -15,17 +17,24 @@ import com.example.data.local.UpdateCheckLogDao
 import com.example.data.local.UpdateCheckLogEntity
 import com.example.data.remote.CatalogEntryDto
 import com.example.data.remote.GitHubApiService
+import com.example.data.remote.GitHubAssetDto
 import com.example.data.remote.GitHubReleaseDto
+import com.example.feature.home.widget.WidgetRefreshWorker
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import java.net.URLDecoder
+import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -71,6 +80,12 @@ data class SavedUserAppItem(
         get() = status == AppInstallStatus.UPDATE_AVAILABLE && !isMuted && !isVersionIgnored
 }
 
+data class UnifiedUpdateCheckResult(
+    val totalUpdatesCount: Int,
+    val notifiedCount: Int,
+    val hadSyncError: Boolean = false
+)
+
 @Singleton
 class StoreRepository @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -79,9 +94,11 @@ class StoreRepository @Inject constructor(
     private val appUpdateStateDao: AppUpdateStateDao,
     private val installedBuildRecordDao: InstalledBuildRecordDao,
     private val updateCheckLogDao: UpdateCheckLogDao,
+    private val microGPreferenceDao: MicroGPreferenceDao,
     private val gitHubApiService: GitHubApiService,
     private val onlineAppSearchRepository: OnlineAppSearchRepository,
     private val preferencesRepository: PreferencesRepository,
+    private val updateNotificationManager: AppUpdateNotificationManager,
     private val moshi: Moshi
 ) {
     fun observeCatalog(): Flow<List<StoreAppItem>> =
@@ -105,6 +122,28 @@ class StoreRepository @Inject constructor(
 
     fun observeUpdateCheckLogs(): Flow<List<UpdateCheckLogEntity>> =
         updateCheckLogDao.observeAll()
+
+    fun observeMicroGPreference(): Flow<MicroGPreferenceEntity> =
+        microGPreferenceDao.observePreference().map { pref ->
+            pref ?: MicroGPreferenceEntity()
+        }
+
+    suspend fun setMicroGPreference(selectionMode: String, selectedMicroGId: String) =
+        withContext(Dispatchers.IO) {
+            val normalizedMode = if (selectionMode.equals("MANUAL", ignoreCase = true)) "MANUAL" else "AUTO"
+            val normalizedId = if (selectedMicroGId == "morphe-microg-re") "morphe-microg-re" else "revanced-gmscore"
+            microGPreferenceDao.upsert(
+                MicroGPreferenceEntity(
+                    id = "default",
+                    selectionMode = normalizedMode,
+                    selectedMicroGId = normalizedId,
+                    updatedAtMs = System.currentTimeMillis()
+                )
+            )
+        }
+
+    fun isGooglePlayServicesPresent(): Boolean =
+        PackageSignatureHelper.isGooglePlayServicesPresent(context)
 
     suspend fun ignoreCurrentVersion(
         packageName: String,
@@ -211,10 +250,13 @@ class StoreRepository @Inject constructor(
         }
 
         val matchingBuildRecord = buildRecord?.takeIf { rec ->
+            val sameAppIfSharedPkg = entity.group != "MICROG" || rec.appId == entity.id
             val recVer = VersionComparator.normalize(rec.installedAppVersion)
             val instVer = VersionComparator.normalize(installed)
-            recVer.isBlank() || recVer.equals(instVer, ignoreCase = true) ||
-                (rec.installedVersionCode > 0L && rec.installedVersionCode == inspection.versionCode)
+            sameAppIfSharedPkg && (
+                recVer.isBlank() || recVer.equals(instVer, ignoreCase = true) ||
+                    (rec.installedVersionCode > 0L && rec.installedVersionCode == inspection.versionCode)
+                )
         }
 
         val eval = VersionComparator.evaluate(
@@ -347,6 +389,12 @@ class StoreRepository @Inject constructor(
         val merged = entries.map { dto ->
             val prev = existing[dto.id]
             val resolvedRepo = dto.resolvedRepo
+            val resolvedRegex = dto.resolvedAppVersionRegex
+            val configChanged = prev == null ||
+                prev.effectiveRepo != resolvedRepo ||
+                prev.packageName != dto.packageName ||
+                prev.assetNameRegex != dto.assetNameRegex ||
+                prev.effectiveAppVersionRegex != resolvedRegex
             CatalogAppEntity(
                 id = dto.id,
                 name = dto.name,
@@ -354,8 +402,10 @@ class StoreRepository @Inject constructor(
                 githubRepo = resolvedRepo,
                 repo = resolvedRepo,
                 channel = dto.channel.ifBlank { "stable" },
-                versionSource = dto.versionSource.ifBlank { "release_tag" },
-                versionRegex = dto.versionRegex,
+                versionSource = dto.versionSource.ifBlank { "asset_name" },
+                assetNameRegex = dto.assetNameRegex,
+                appVersionRegex = resolvedRegex,
+                versionRegex = resolvedRegex,
                 category = dto.category,
                 group = dto.group,
                 description = dto.description,
@@ -365,24 +415,65 @@ class StoreRepository @Inject constructor(
                 microGId = dto.microGId,
                 apkFilterKeyword = dto.apkFilterKeyword,
                 hiddenFromMainList = dto.hiddenFromMainList,
+                featured = dto.featured,
                 isFavorite = prev?.isFavorite ?: false,
-                latestVersion = prev?.latestVersion,
-                remoteBuildTag = prev?.remoteBuildTag,
-                remoteVersionCode = prev?.remoteVersionCode,
-                isPrerelease = prev?.isPrerelease ?: false,
-                versionSourceUsed = prev?.versionSourceUsed,
-                releaseNotes = prev?.releaseNotes,
-                apkDownloadUrl = prev?.apkDownloadUrl,
-                apkFileName = prev?.apkFileName,
-                apkSizeBytes = prev?.apkSizeBytes ?: 0L,
-                expectedSha256 = prev?.expectedSha256,
-                releasePublishedAt = prev?.releasePublishedAt,
-                releaseHtmlUrl = prev?.releaseHtmlUrl,
-                lastSyncedEpochMs = prev?.lastSyncedEpochMs ?: 0L,
-                sourceUnavailable = prev?.sourceUnavailable ?: false
+                latestVersion = if (configChanged) null else prev?.latestVersion,
+                remoteBuildTag = if (configChanged) null else prev?.remoteBuildTag,
+                remoteVersionCode = if (configChanged) null else prev?.remoteVersionCode,
+                isPrerelease = if (configChanged) false else (prev?.isPrerelease ?: false),
+                versionSourceUsed = if (configChanged) null else prev?.versionSourceUsed,
+                releaseNotes = if (configChanged) null else prev?.releaseNotes,
+                apkDownloadUrl = if (configChanged) null else prev?.apkDownloadUrl,
+                apkFileName = if (configChanged) null else prev?.apkFileName,
+                apkSizeBytes = if (configChanged) 0L else (prev?.apkSizeBytes ?: 0L),
+                expectedSha256 = if (configChanged) null else prev?.expectedSha256,
+                releasePublishedAt = if (configChanged) null else prev?.releasePublishedAt,
+                releaseHtmlUrl = if (configChanged) null else prev?.releaseHtmlUrl,
+                lastSyncedEpochMs = if (configChanged) 0L else (prev?.lastSyncedEpochMs ?: 0L),
+                sourceUnavailable = if (configChanged) false else (prev?.sourceUnavailable ?: false),
+                latestFiveDiagnostics = if (configChanged) "" else prev?.latestFiveDiagnostics.orEmpty()
             )
         }
         catalogDao.upsertAll(merged)
+    }
+
+    /**
+     * Single shared update-check entry point used by manual checks ("Check now"), app-start checks,
+     * and the 6-hour WorkManager background worker so every path computes identical results,
+     * logs the same details, reconciles grouped notifications, and refreshes Glance widgets.
+     */
+    suspend fun checkForUpdatesUnified(
+        forceAll: Boolean = true,
+        notifyIfUpdates: Boolean = true,
+        forceNotify: Boolean = false
+    ): UnifiedUpdateCheckResult = withContext(Dispatchers.IO) {
+        var hadError = false
+        val total = runCatching {
+            syncLatestReleases(forceAll = forceAll)
+        }.getOrElse {
+            hadError = true
+            runCatching { recordUpdateCheckLogs() }
+            0
+        }
+
+        if (!hadError) {
+            preferencesRepository.setLastUpdateCheckMs(System.currentTimeMillis())
+        }
+
+        val pendingCount = runCatching {
+            updateNotificationManager.reconcilePendingUpdates(
+                forceNotify = forceNotify,
+                onlyIfAlreadyActive = !notifyIfUpdates
+            )
+        }.getOrDefault(total)
+
+        runCatching { WidgetRefreshWorker.triggerImmediate(context) }
+
+        UnifiedUpdateCheckResult(
+            totalUpdatesCount = pendingCount,
+            notifiedCount = pendingCount,
+            hadSyncError = hadError
+        )
     }
 
     suspend fun syncLatestReleases(forceAll: Boolean = false): Int = withContext(Dispatchers.IO) {
@@ -390,6 +481,7 @@ class StoreRepository @Inject constructor(
         val apps = catalogDao.getAll()
         val now = System.currentTimeMillis()
         val cacheTtlMs = 20 * 60_000L
+        val repoFetchCache = ConcurrentHashMap<String, Deferred<List<GitHubReleaseDto>>>()
 
         coroutineScope {
             apps.map { app ->
@@ -397,19 +489,28 @@ class StoreRepository @Inject constructor(
                     if (!forceAll && app.latestVersion != null && !app.sourceUnavailable && (now - app.lastSyncedEpochMs) < cacheTtlMs) {
                         return@async app
                     }
-                    syncSingleApp(app)
+                    syncSingleApp(app, repoFetchCache)
                 }
             }.awaitAll()
         }
 
         recordUpdateCheckLogs()
 
+        val gmsPresent = isGooglePlayServicesPresent()
         val states = appUpdateStateDao.getAll().associateBy { it.packageName }
         val builds = installedBuildRecordDao.getAll().associateBy { it.packageName }
-        val catalogUpdates = catalogDao.getAll()
-            .filterNot { it.hiddenFromMainList }
+        val allMapped = catalogDao.getAll()
+            .filterNot { it.hiddenFromMainList || (it.id == "microg-gmscore" && gmsPresent) }
             .map { mapToStoreApp(it, states[it.packageName], builds[it.packageName]) }
-            .count { it.status == AppInstallStatus.UPDATE_AVAILABLE }
+        val microGPref = microGPreferenceDao.getPreference() ?: MicroGPreferenceEntity()
+        val activeMicroGId = MicroGSelector.resolveActiveId(allMapped, microGPref).first
+
+        val catalogUpdates = allMapped
+            .filterNot { item ->
+                (item.entity.id == "revanced-gmscore" || item.entity.id == "morphe-microg-re") &&
+                    item.entity.id != activeMicroGId
+            }
+            .count { it.hasActiveUpdate }
 
         val savedUpdates = syncSavedAppsUpdates()
         catalogUpdates + savedUpdates
@@ -419,12 +520,19 @@ class StoreRepository @Inject constructor(
         val apps = catalogDao.getAll().filterNot { it.hiddenFromMainList }
         val states = appUpdateStateDao.getAll().associateBy { it.packageName }
         val builds = installedBuildRecordDao.getAll().associateBy { it.packageName }
+        val gmsPresent = isGooglePlayServicesPresent()
+        val allMapped = apps
+            .filterNot { it.id == "microg-gmscore" && gmsPresent }
+            .map { mapToStoreApp(it, states[it.packageName], builds[it.packageName]) }
+        val microGPref = microGPreferenceDao.getPreference() ?: MicroGPreferenceEntity()
+        val activeMicroGId = MicroGSelector.resolveActiveId(allMapped, microGPref).first
         val now = System.currentTimeMillis()
 
         val logs = apps.mapIndexed { idx, app ->
             val inspection = PackageSignatureHelper.inspect(context, app.packageName)
             val state = states[app.packageName]
             val buildRecord = builds[app.packageName]?.takeIf { rec ->
+                if (app.group == "MICROG" && rec.appId != app.id) return@takeIf false
                 val instVer = VersionComparator.normalize(inspection.versionName)
                 val recVer = VersionComparator.normalize(rec.installedAppVersion)
                 recVer.isBlank() || recVer.equals(instVer, ignoreCase = true) ||
@@ -446,6 +554,48 @@ class StoreRepository @Inject constructor(
                     }
                 }
             }
+            val assetDisplay = app.apkFileName?.takeIf { it.isNotBlank() } ?: "No matched asset"
+            val regexDisplay = "asset=${app.assetNameRegex.ifBlank { "*.apk" }} | ver=${app.effectiveAppVersionRegex.ifBlank { "default" }}"
+
+            if (app.id == "microg-gmscore" && gmsPresent) {
+                return@mapIndexed UpdateCheckLogEntity(
+                    appId = app.id,
+                    appName = app.name,
+                    packageName = app.packageName,
+                    installedVersion = installedDisplay,
+                    remoteVersion = remoteDisplay,
+                    assetName = assetDisplay,
+                    regexUsed = regexDisplay,
+                    parsedValues = "Hidden automatically when Google Play Services is present",
+                    sourceUsed = app.versionSourceUsed ?: app.versionSource,
+                    channel = app.channel,
+                    decision = "Skipped",
+                    reason = "Google Play Services is active on device (row hidden cleanly)",
+                    latestFiveDiagnostics = app.latestFiveDiagnostics,
+                    checkedAtMs = now,
+                    sortOrder = idx
+                )
+            }
+
+            if ((app.id == "revanced-gmscore" || app.id == "morphe-microg-re") && app.id != activeMicroGId) {
+                return@mapIndexed UpdateCheckLogEntity(
+                    appId = app.id,
+                    appName = app.name,
+                    packageName = app.packageName,
+                    installedVersion = installedDisplay,
+                    remoteVersion = remoteDisplay,
+                    assetName = assetDisplay,
+                    regexUsed = regexDisplay,
+                    parsedValues = "Combined MicroG slot handled by $activeMicroGId",
+                    sourceUsed = app.versionSourceUsed ?: app.versionSource,
+                    channel = app.channel,
+                    decision = "Skipped",
+                    reason = "Inactive MicroG fork (active: $activeMicroGId)",
+                    latestFiveDiagnostics = app.latestFiveDiagnostics,
+                    checkedAtMs = now,
+                    sortOrder = idx
+                )
+            }
 
             if (inspection.hasSystemConflict) {
                 return@mapIndexed UpdateCheckLogEntity(
@@ -454,11 +604,14 @@ class StoreRepository @Inject constructor(
                     packageName = app.packageName,
                     installedVersion = installedDisplay,
                     remoteVersion = remoteDisplay,
+                    assetName = assetDisplay,
+                    regexUsed = regexDisplay,
                     parsedValues = "installed=${inspection.versionName ?: "?"} (system=${inspection.isSystemApp}, google=${inspection.isGoogleSigned})",
                     sourceUsed = app.versionSourceUsed ?: app.versionSource,
                     channel = app.channel,
                     decision = "Skipped",
                     reason = inspection.systemConflictTitle ?: inspection.systemConflictReason ?: "System app conflict",
+                    latestFiveDiagnostics = app.latestFiveDiagnostics,
                     checkedAtMs = now,
                     sortOrder = idx
                 )
@@ -471,11 +624,14 @@ class StoreRepository @Inject constructor(
                     packageName = app.packageName,
                     installedVersion = "Not installed",
                     remoteVersion = remoteDisplay,
+                    assetName = assetDisplay,
+                    regexUsed = regexDisplay,
                     parsedValues = "remote=${app.latestVersion?.let { VersionComparator.parseVersion(it)?.summary() } ?: "none"}",
                     sourceUsed = app.versionSourceUsed ?: app.versionSource,
                     channel = app.channel,
                     decision = "Skipped",
                     reason = "Not installed on device",
+                    latestFiveDiagnostics = app.latestFiveDiagnostics,
                     checkedAtMs = now,
                     sortOrder = idx
                 )
@@ -512,11 +668,14 @@ class StoreRepository @Inject constructor(
                 packageName = app.packageName,
                 installedVersion = installedDisplay,
                 remoteVersion = remoteDisplay,
+                assetName = assetDisplay,
+                regexUsed = regexDisplay,
                 parsedValues = "installed=${eval.parsedInstalled} vs remote=${eval.parsedRemote}",
                 sourceUsed = eval.sourceUsed,
                 channel = app.channel + if (app.isPrerelease) " (prerelease)" else "",
                 decision = decision,
                 reason = reason,
+                latestFiveDiagnostics = app.latestFiveDiagnostics,
                 checkedAtMs = now,
                 sortOrder = idx
             )
@@ -541,25 +700,28 @@ class StoreRepository @Inject constructor(
         }
     }
 
-    suspend fun syncSingleApp(app: CatalogAppEntity): CatalogAppEntity = withContext(Dispatchers.IO) {
+    private data class InspectedReleaseSelection(
+        val selectedRelease: GitHubReleaseDto,
+        val bestAsset: com.example.data.remote.GitHubAssetDto?,
+        val extracted: ExtractedRemoteVersion,
+        val diagnosticsText: String
+    )
+
+    suspend fun syncSingleApp(
+        app: CatalogAppEntity,
+        repoFetchCache: ConcurrentHashMap<String, Deferred<List<GitHubReleaseDto>>>? = null
+    ): CatalogAppEntity = withContext(Dispatchers.IO) {
         val repoSlug = app.effectiveRepo
         val parts = repoSlug.split("/")
         if (parts.size != 2) return@withContext app.copy(sourceUnavailable = true)
         val (owner, repo) = parts
 
         val updated = runCatching {
-            val release = selectReleaseForChannel(owner, repo, app.channel, app.apkFilterKeyword)
+            val selection = inspectLatestReleasesForApp(owner, repo, app, repoFetchCache)
                 ?: throw IllegalStateException("No matching release found for $repoSlug")
-            val bestApk = VersionComparator.selectBestApkAsset(
-                assets = release.assets,
-                keyword = app.apkFilterKeyword
-            )
-            val extracted = VersionComparator.extractVersionFromSource(
-                release = release,
-                bestAsset = bestApk,
-                versionSource = app.versionSource,
-                versionRegexPattern = app.versionRegex
-            )
+            val release = selection.selectedRelease
+            val bestApk = selection.bestAsset
+            val extracted = selection.extracted
             val expectedSha = VersionComparator.extractSha256(release.body, bestApk?.name)
 
             app.copy(
@@ -576,12 +738,16 @@ class StoreRepository @Inject constructor(
                 releasePublishedAt = release.publishedAt ?: app.releasePublishedAt,
                 releaseHtmlUrl = release.htmlUrl ?: "https://github.com/$repoSlug/releases",
                 lastSyncedEpochMs = System.currentTimeMillis(),
-                sourceUnavailable = bestApk == null && app.apkDownloadUrl.isNullOrBlank()
+                sourceUnavailable = bestApk == null && app.apkDownloadUrl.isNullOrBlank(),
+                latestFiveDiagnostics = selection.diagnosticsText
             )
-        }.getOrElse {
+        }.getOrElse { err ->
             app.copy(
                 lastSyncedEpochMs = System.currentTimeMillis(),
-                sourceUnavailable = app.apkDownloadUrl.isNullOrBlank()
+                sourceUnavailable = app.apkDownloadUrl.isNullOrBlank(),
+                latestFiveDiagnostics = app.latestFiveDiagnostics.ifBlank {
+                    "Sync error for $repoSlug: ${err.localizedMessage ?: "network unavailable"}"
+                }
             )
         }
 
@@ -589,42 +755,290 @@ class StoreRepository @Inject constructor(
         updated
     }
 
+    /**
+     * Fetches releases via GitHub REST API with shared per-sync deduplication, automatically falling
+     * back to unlimited GitHub Atom + expanded_assets HTML parsing if the REST API is rate-limited (403/429).
+     */
+    private suspend fun fetchReleasesWithFallback(
+        owner: String,
+        repo: String,
+        perPage: Int = 15,
+        repoFetchCache: ConcurrentHashMap<String, Deferred<List<GitHubReleaseDto>>>? = null
+    ): List<GitHubReleaseDto> = coroutineScope {
+        val key = "$owner/$repo".lowercase()
+        if (repoFetchCache != null) {
+            val existing = repoFetchCache[key]
+            if (existing != null) return@coroutineScope existing.await()
+            val deferred = async { fetchReleasesUncached(owner, repo, perPage) }
+            val raced = repoFetchCache.putIfAbsent(key, deferred)
+            return@coroutineScope (raced ?: deferred).await()
+        }
+        fetchReleasesUncached(owner, repo, perPage)
+    }
+
+    private suspend fun fetchReleasesUncached(
+        owner: String,
+        repo: String,
+        perPage: Int
+    ): List<GitHubReleaseDto> {
+        val apiReleases = runCatching {
+            gitHubApiService.getRecentReleases(owner, repo, perPage = perPage)
+                .filterNot { it.draft }
+        }.getOrNull()
+        if (!apiReleases.isNullOrEmpty()) return apiReleases
+
+        val webReleases = runCatching { fetchReleasesViaWebFallback(owner, repo) }.getOrNull()
+        if (!webReleases.isNullOrEmpty()) return webReleases
+
+        val latestSingle = runCatching { gitHubApiService.getLatestRelease(owner, repo) }
+            .getOrNull()
+            ?.takeIf { !it.draft }
+        return listOfNotNull(latestSingle)
+    }
+
+    private suspend fun fetchReleasesViaWebFallback(
+        owner: String,
+        repo: String
+    ): List<GitHubReleaseDto> = coroutineScope {
+        val atomUrl = "https://github.com/$owner/$repo/releases.atom"
+        val atomXml = gitHubApiService.getRawText(atomUrl).use { it.string() }
+        if (atomXml.isBlank()) return@coroutineScope emptyList()
+
+        val entryRegex = Regex("<entry>(.*?)</entry>", setOf(RegexOption.DOT_MATCHES_ALL))
+        val linkRegex = Regex("""<link[^>]+href="([^"]+/releases/tag/([^"]+))"""")
+        val titleRegex = Regex("<title[^>]*>(.*?)</title>", setOf(RegexOption.DOT_MATCHES_ALL))
+        val updatedRegex = Regex("<updated>(.*?)</updated>")
+        val contentRegex = Regex("<content[^>]*>(.*?)</content>", setOf(RegexOption.DOT_MATCHES_ALL))
+
+        val parsedEntries = entryRegex.findAll(atomXml).take(10).mapNotNull { match ->
+            val block = match.groupValues[1]
+            val linkMatch = linkRegex.find(block) ?: return@mapNotNull null
+            val htmlUrl = linkMatch.groupValues[1]
+            val rawEncodedTag = linkMatch.groupValues[2]
+            val decodedTag = runCatching { URLDecoder.decode(rawEncodedTag, "UTF-8") }.getOrDefault(rawEncodedTag)
+            val titleRaw = titleRegex.find(block)?.groupValues?.getOrNull(1)?.let(::unescapeHtml).orEmpty()
+            val updated = updatedRegex.find(block)?.groupValues?.getOrNull(1)?.trim()
+            val bodyRaw = contentRegex.find(block)?.groupValues?.getOrNull(1)
+                ?.let(::unescapeHtml)
+                ?.replace(Regex("<[^>]+>"), " ")
+                ?.replace(Regex("\\s+"), " ")
+                ?.trim()
+            val tagLower = decodedTag.lowercase()
+            val titleLower = titleRaw.lowercase()
+            val isPre = tagLower.contains("-dev") || tagLower.contains("-alpha") ||
+                tagLower.contains("-beta") || tagLower.contains("-rc") ||
+                titleLower.contains("dev") || titleLower.contains("pre-release")
+
+            Triple(decodedTag to rawEncodedTag, Triple(titleRaw.ifBlank { decodedTag }, updated, bodyRaw), htmlUrl to isPre)
+        }.toList()
+
+        parsedEntries.map { (tagPair, metaTriple, urlPrePair) ->
+            async {
+                val (tag, rawEncodedTag) = tagPair
+                val (title, updated, body) = metaTriple
+                val (htmlUrl, isPre) = urlPrePair
+                val assets = runCatching {
+                    val encoded = URLEncoder.encode(tag, "UTF-8").replace("+", "%20")
+                    val assetsUrl = "https://github.com/$owner/$repo/releases/expanded_assets/$encoded"
+                    val html = gitHubApiService.getRawText(assetsUrl).use { it.string() }
+                    parseExpandedAssetsHtml(html, rawEncodedTag)
+                }.getOrDefault(emptyList())
+                GitHubReleaseDto(
+                    tagName = tag,
+                    name = title,
+                    body = body,
+                    htmlUrl = htmlUrl,
+                    publishedAt = updated,
+                    prerelease = isPre,
+                    draft = false,
+                    assets = assets
+                )
+            }
+        }.awaitAll()
+    }
+
+    private fun parseExpandedAssetsHtml(html: String, fallbackTag: String): List<GitHubAssetDto> {
+        if (html.isBlank()) return emptyList()
+        val anchorRegex = Regex("""<a[^>]+href=["']([^"']*/releases/download/[^"']+)["'][^>]*>""")
+        val sizeAfterRegex = Regex("""(\d+(?:\.\d+)?)\s*(Bytes|KB|MB|GB)""", RegexOption.IGNORE_CASE)
+        val seenUrls = mutableSetOf<String>()
+        val results = mutableListOf<GitHubAssetDto>()
+
+        for (match in anchorRegex.findAll(html)) {
+            val href = match.groupValues[1]
+            val fullUrl = if (href.startsWith("http")) href else "https://github.com$href"
+            if (!seenUrls.add(fullUrl)) continue
+            val rawFile = href.substringAfterLast("/").substringBefore("?")
+            val fileName = runCatching { URLDecoder.decode(rawFile, "UTF-8") }.getOrDefault(rawFile)
+            if (fileName.isBlank()) continue
+
+            val lookAhead = html.substring(
+                match.range.last + 1,
+                minOf(html.length, match.range.last + 500)
+            )
+            val sizeBytes = sizeAfterRegex.find(lookAhead)?.let { sm ->
+                val value = sm.groupValues[1].toDoubleOrNull() ?: 0.0
+                when (sm.groupValues[2].uppercase()) {
+                    "GB" -> (value * 1024 * 1024 * 1024).toLong()
+                    "MB" -> (value * 1024 * 1024).toLong()
+                    "KB" -> (value * 1024).toLong()
+                    else -> value.toLong()
+                }
+            } ?: 0L
+
+            results += GitHubAssetDto(
+                name = fileName,
+                size = sizeBytes,
+                browserDownloadUrl = fullUrl
+            )
+        }
+        return results
+    }
+
+    private fun unescapeHtml(raw: String): String = raw
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+
+    /**
+     * Fetches the latest releases for a repository, filters assets by [CatalogAppEntity.assetNameRegex],
+     * extracts versions with [CatalogAppEntity.effectiveAppVersionRegex] (never falling back to release.tagName),
+     * and logs inspected releases in [InspectedReleaseSelection.diagnosticsText].
+     */
+    private suspend fun inspectLatestReleasesForApp(
+        owner: String,
+        repo: String,
+        app: CatalogAppEntity,
+        repoFetchCache: ConcurrentHashMap<String, Deferred<List<GitHubReleaseDto>>>? = null
+    ): InspectedReleaseSelection? {
+        val recentRaw = fetchReleasesWithFallback(
+            owner = owner,
+            repo = repo,
+            perPage = 15,
+            repoFetchCache = repoFetchCache
+        )
+
+        val candidates = if (recentRaw.isNotEmpty()) {
+            val needStable = app.channel.equals("stable", ignoreCase = true) &&
+                recentRaw.none { !it.prerelease }
+            if (needStable) {
+                val latestStable = runCatching { gitHubApiService.getLatestRelease(owner, repo) }
+                    .getOrNull()
+                    ?.takeIf { !it.draft && !it.prerelease }
+                if (latestStable != null && recentRaw.none { it.tagName == latestStable.tagName }) {
+                    (listOf(latestStable) + recentRaw).take(15)
+                } else {
+                    recentRaw
+                }
+            } else {
+                recentRaw
+            }
+        } else {
+            emptyList()
+        }
+
+        if (candidates.isEmpty()) return null
+
+        val channelLower = app.channel.lowercase()
+        val channelOrdered = when (channelLower) {
+            "prerelease" -> candidates.filter { it.prerelease }.ifEmpty { candidates }
+            "both" -> candidates
+            else -> candidates.filterNot { it.prerelease }.ifEmpty { candidates }
+        }
+
+        var selectedRelease: GitHubReleaseDto? = null
+        var selectedAsset: GitHubAssetDto? = null
+        var selectedExtract: ExtractedRemoteVersion? = null
+
+        val diagnosticLines = mutableListOf<String>()
+        candidates.forEachIndexed { idx, rel ->
+            val asset = VersionComparator.selectBestApkAsset(
+                assets = rel.assets,
+                keyword = app.apkFilterKeyword,
+                assetNameRegex = app.assetNameRegex
+            )
+            val ext = VersionComparator.extractVersionFromSource(
+                release = rel,
+                bestAsset = asset,
+                versionSource = app.versionSource,
+                versionRegexPattern = app.effectiveAppVersionRegex,
+                allAssets = rel.assets,
+                assetNameRegexPattern = app.assetNameRegex
+            )
+            val isChannelEligible = rel in channelOrdered
+            val isSelected = selectedRelease == null && isChannelEligible && asset != null
+            if (isSelected) {
+                selectedRelease = rel
+                selectedAsset = asset
+                selectedExtract = ext
+            }
+
+            if (diagnosticLines.size < 6 || isSelected) {
+                val tagLabel = rel.tagName.ifBlank { "untagged" }
+                val titleLabel = rel.name?.trim()?.ifBlank { null } ?: "no title"
+                val channelTag = if (rel.prerelease) "pre" else "stable"
+                val outcome = when {
+                    isSelected -> "SELECTED (${ext.sourceUsed} -> ${ext.version ?: "none"})"
+                    !isChannelEligible -> "SKIPPED (channel=${app.channel}, release=$channelTag)"
+                    asset == null -> "SKIPPED (no asset matching assetNameRegex)"
+                    else -> "CHECKED (parsed=${ext.version ?: "none"} via ${ext.sourceUsed})"
+                }
+                diagnosticLines += "${idx + 1}. [$tagLabel | $channelTag] \"$titleLabel\" · asset=${asset?.name ?: "none"} · $outcome"
+            }
+        }
+
+        val finalRelease = selectedRelease ?: channelOrdered.firstOrNull() ?: candidates.first()
+        val finalAsset = selectedAsset ?: VersionComparator.selectBestApkAsset(
+            assets = finalRelease.assets,
+            keyword = app.apkFilterKeyword,
+            assetNameRegex = app.assetNameRegex
+        )
+        val finalExtract = selectedExtract ?: VersionComparator.extractVersionFromSource(
+            release = finalRelease,
+            bestAsset = finalAsset,
+            versionSource = app.versionSource,
+            versionRegexPattern = app.effectiveAppVersionRegex,
+            allAssets = finalRelease.assets,
+            assetNameRegexPattern = app.assetNameRegex
+        )
+
+        return InspectedReleaseSelection(
+            selectedRelease = finalRelease,
+            bestAsset = finalAsset,
+            extracted = finalExtract,
+            diagnosticsText = diagnosticLines.joinToString("\n")
+        )
+    }
+
     private suspend fun selectReleaseForChannel(
         owner: String,
         repo: String,
         channel: String,
-        apkKeyword: String?
+        apkKeyword: String?,
+        assetNameRegex: String = ""
     ): GitHubReleaseDto? {
+        val recent = fetchReleasesWithFallback(owner, repo, perPage = 15)
+        if (recent.isEmpty()) return null
         return when (channel.lowercase()) {
             "prerelease" -> {
-                val recent = gitHubApiService.getRecentReleases(owner, repo, perPage = 10)
-                    .filterNot { it.draft }
-                val preOnly = recent.filter { it.prerelease }
-                val pool = preOnly.ifEmpty { recent }
+                val pool = recent.filter { it.prerelease }.ifEmpty { recent }
                 pool.firstOrNull {
-                    VersionComparator.selectBestApkAsset(it.assets, apkKeyword) != null
+                    VersionComparator.selectBestApkAsset(it.assets, apkKeyword, assetNameRegex = assetNameRegex) != null
                 } ?: pool.firstOrNull()
             }
             "both" -> {
-                val recent = gitHubApiService.getRecentReleases(owner, repo, perPage = 10)
-                    .filterNot { it.draft }
                 recent.firstOrNull {
-                    VersionComparator.selectBestApkAsset(it.assets, apkKeyword) != null
+                    VersionComparator.selectBestApkAsset(it.assets, apkKeyword, assetNameRegex = assetNameRegex) != null
                 } ?: recent.firstOrNull()
             }
             else -> {
-                val latest = runCatching { gitHubApiService.getLatestRelease(owner, repo) }.getOrNull()
-                if (latest != null && !latest.draft && !latest.prerelease &&
-                    VersionComparator.selectBestApkAsset(latest.assets, apkKeyword) != null
-                ) {
-                    latest
-                } else {
-                    val recent = gitHubApiService.getRecentReleases(owner, repo, perPage = 10)
-                        .filter { !it.draft && !it.prerelease }
-                    recent.firstOrNull {
-                        VersionComparator.selectBestApkAsset(it.assets, apkKeyword) != null
-                    } ?: latest ?: recent.firstOrNull()
-                }
+                val stablePool = recent.filterNot { it.prerelease }.ifEmpty { recent }
+                stablePool.firstOrNull {
+                    VersionComparator.selectBestApkAsset(it.assets, apkKeyword, assetNameRegex = assetNameRegex) != null
+                } ?: stablePool.firstOrNull()
             }
         }
     }
@@ -638,26 +1052,30 @@ class StoreRepository @Inject constructor(
             runCatching {
                 val parts = app.effectiveRepo.split("/")
                 require(parts.size == 2) { "Invalid GitHub repo" }
-                val releases = gitHubApiService.getRecentReleases(parts[0], parts[1], perPage = 10)
-                    .filterNot { it.draft }
+                val releases = fetchReleasesWithFallback(parts[0], parts[1], perPage = 15)
                     .let { list ->
                         when (app.channel.lowercase()) {
-                            "stable" -> list.filterNot { it.prerelease }
+                            "stable" -> list.filterNot { it.prerelease }.ifEmpty { list }
                             "prerelease" -> list.filter { it.prerelease }.ifEmpty { list }
                             else -> list
                         }
                     }
                 releases.mapNotNull { rel ->
-                    val asset = VersionComparator.selectBestApkAsset(rel.assets, app.apkFilterKeyword)
-                        ?: return@mapNotNull null
+                    val asset = VersionComparator.selectBestApkAsset(
+                        assets = rel.assets,
+                        keyword = app.apkFilterKeyword,
+                        assetNameRegex = app.assetNameRegex
+                    ) ?: return@mapNotNull null
                     val extracted = VersionComparator.extractVersionFromSource(
                         release = rel,
                         bestAsset = asset,
                         versionSource = app.versionSource,
-                        versionRegexPattern = app.versionRegex
+                        versionRegexPattern = app.effectiveAppVersionRegex,
+                        allAssets = rel.assets,
+                        assetNameRegexPattern = app.assetNameRegex
                     )
                     RollbackReleaseOption(
-                        tag = extracted.version ?: rel.tagName.ifBlank { rel.name ?: "Release" },
+                        tag = extracted.version ?: rel.name?.takeIf { it.isNotBlank() } ?: asset.name,
                         buildTag = rel.tagName.ifBlank { rel.name },
                         isPrerelease = rel.prerelease,
                         publishedAt = VersionComparator.formatBuildDate(rel.publishedAt),
@@ -675,9 +1093,18 @@ class StoreRepository @Inject constructor(
             val parts = app.effectiveRepo.split("/")
             if (parts.size != 2) return@withContext emptyList()
             runCatching {
-                val release = selectReleaseForChannel(parts[0], parts[1], app.channel, app.apkFilterKeyword)
-                    ?: return@runCatching emptyList()
-                VersionComparator.rankApkAssets(release.assets, app.apkFilterKeyword).map { asset ->
+                val release = selectReleaseForChannel(
+                    owner = parts[0],
+                    repo = parts[1],
+                    channel = app.channel,
+                    apkKeyword = app.apkFilterKeyword,
+                    assetNameRegex = app.assetNameRegex
+                ) ?: return@runCatching emptyList()
+                VersionComparator.rankApkAssets(
+                    assets = release.assets,
+                    keyword = app.apkFilterKeyword,
+                    assetNameRegex = app.assetNameRegex
+                ).map { asset ->
                     CandidateApkAsset(
                         downloadUrl = asset.browserDownloadUrl,
                         fileName = asset.name,
@@ -699,7 +1126,7 @@ class StoreRepository @Inject constructor(
     }
 
     companion object {
-        private const val SEMVER_REGEX = "v?(\\d+(?:\\.\\d+)+(?:-[A-Za-z0-9.]+)?)"
+        private const val SEMVER_REGEX = "v?(\\d+\\.\\d+(?:\\.\\d+)*(?:-(?:dev|devel|alpha|beta|rc|pre)[A-Za-z0-9.]*)?)"
         private const val PATCHED_APP_REGEX = "v?(\\d+\\.\\d+(?:\\.\\d+)+)"
 
         val BUNDLED_CATALOG_FALLBACK: List<CatalogEntryDto> = listOf(
@@ -711,6 +1138,8 @@ class StoreRepository @Inject constructor(
                 repo = "j-hc/revanced-magisk-module",
                 channel = "stable",
                 versionSource = "asset_name",
+                assetNameRegex = "(?i).*youtube.*revanced.*\\.(?:apk|apks|xapk|apkm)$",
+                appVersionRegex = PATCHED_APP_REGEX,
                 versionRegex = PATCHED_APP_REGEX,
                 category = "YOUTUBE",
                 group = "YOUTUBE",
@@ -718,16 +1147,19 @@ class StoreRepository @Inject constructor(
                 iconCode = "RY",
                 requiresMicroG = true,
                 microGId = "revanced-gmscore",
-                apkFilterKeyword = "youtube-revanced"
+                apkFilterKeyword = "youtube-revanced",
+                featured = true
             ),
             CatalogEntryDto(
                 id = "morphe-youtube",
                 name = "Morphe YouTube",
                 packageName = "app.morphe.android.youtube",
-                githubRepo = "MorpheApp/morphe-patches",
-                repo = "MorpheApp/morphe-patches",
+                githubRepo = "j-hc/revanced-magisk-module",
+                repo = "j-hc/revanced-magisk-module",
                 channel = "stable",
                 versionSource = "asset_name",
+                assetNameRegex = "(?i).*(?:youtube.*morphe|morphe.*youtube)(?!.*music).*\\.(?:apk|apks|xapk|apkm)$",
+                appVersionRegex = PATCHED_APP_REGEX,
                 versionRegex = PATCHED_APP_REGEX,
                 category = "YOUTUBE",
                 group = "YOUTUBE",
@@ -735,16 +1167,19 @@ class StoreRepository @Inject constructor(
                 iconCode = "MY",
                 requiresMicroG = true,
                 microGId = "morphe-microg-re",
-                apkFilterKeyword = "youtube"
+                apkFilterKeyword = "youtube-morphe",
+                featured = true
             ),
             CatalogEntryDto(
                 id = "morphe-youtube-music",
                 name = "Morphe YouTube Music",
                 packageName = "app.morphe.android.apps.youtube.music",
-                githubRepo = "MorpheApp/morphe-patches",
-                repo = "MorpheApp/morphe-patches",
+                githubRepo = "j-hc/revanced-magisk-module",
+                repo = "j-hc/revanced-magisk-module",
                 channel = "stable",
                 versionSource = "asset_name",
+                assetNameRegex = "(?i).*(?:music.*morphe|morphe.*music).*\\.(?:apk|apks|xapk|apkm)$",
+                appVersionRegex = PATCHED_APP_REGEX,
                 versionRegex = PATCHED_APP_REGEX,
                 category = "YOUTUBE",
                 group = "YOUTUBE",
@@ -752,7 +1187,8 @@ class StoreRepository @Inject constructor(
                 iconCode = "MM",
                 requiresMicroG = true,
                 microGId = "morphe-microg-re",
-                apkFilterKeyword = "music"
+                apkFilterKeyword = "music-morphe",
+                featured = true
             ),
             CatalogEntryDto(
                 id = "microg-gmscore",
@@ -761,13 +1197,16 @@ class StoreRepository @Inject constructor(
                 githubRepo = "microg/GmsCore",
                 repo = "microg/GmsCore",
                 channel = "stable",
-                versionSource = "release_tag",
+                versionSource = "asset_name",
+                assetNameRegex = "(?i).*gmscore.*\\.apk$",
+                appVersionRegex = SEMVER_REGEX,
                 versionRegex = SEMVER_REGEX,
                 category = "TOOLS",
                 group = "MICROG",
                 description = "Free re-implementation of Google Play Services for privacy-focused devices.",
                 iconCode = "GS",
-                isMicroG = true
+                isMicroG = true,
+                featured = false
             ),
             CatalogEntryDto(
                 id = "revanced-gmscore",
@@ -776,28 +1215,34 @@ class StoreRepository @Inject constructor(
                 githubRepo = "ReVanced/GmsCore",
                 repo = "ReVanced/GmsCore",
                 channel = "both",
-                versionSource = "release_tag",
+                versionSource = "asset_name",
+                assetNameRegex = "(?i).*\\.apk$",
+                appVersionRegex = SEMVER_REGEX,
                 versionRegex = SEMVER_REGEX,
                 category = "TOOLS",
                 group = "MICROG",
                 description = "Open-source MicroG compatibility layer required by non-root ReVanced YouTube.",
                 iconCode = "MG",
-                isMicroG = true
+                isMicroG = true,
+                featured = true
             ),
             CatalogEntryDto(
                 id = "morphe-microg-re",
                 name = "Morphe MicroG-RE",
-                packageName = "app.morphe.android.gms",
+                packageName = "app.revanced.android.gms",
                 githubRepo = "MorpheApp/MicroG-RE",
                 repo = "MorpheApp/MicroG-RE",
                 channel = "both",
-                versionSource = "release_tag",
+                versionSource = "asset_name",
+                assetNameRegex = "(?i).*\\.apk$",
+                appVersionRegex = SEMVER_REGEX,
                 versionRegex = SEMVER_REGEX,
                 category = "TOOLS",
                 group = "MICROG",
                 description = "Open-source MicroG-RE compatibility layer required by non-root Morphe YouTube.",
                 iconCode = "MR",
-                isMicroG = true
+                isMicroG = true,
+                featured = true
             ),
             CatalogEntryDto(
                 id = "newpipe",
@@ -806,12 +1251,15 @@ class StoreRepository @Inject constructor(
                 githubRepo = "TeamNewPipe/NewPipe",
                 repo = "TeamNewPipe/NewPipe",
                 channel = "stable",
-                versionSource = "release_tag",
+                versionSource = "asset_name",
+                assetNameRegex = "(?i).*newpipe.*\\.apk$",
+                appVersionRegex = SEMVER_REGEX,
                 versionRegex = SEMVER_REGEX,
                 category = "MEDIA",
                 group = "ESSENTIALS",
                 description = "Lightweight privacy-friendly streaming client for YouTube, SoundCloud and PeerTube.",
-                iconCode = "NP"
+                iconCode = "NP",
+                featured = true
             ),
             CatalogEntryDto(
                 id = "fdroid",
@@ -820,12 +1268,15 @@ class StoreRepository @Inject constructor(
                 githubRepo = "f-droid/fdroidclient",
                 repo = "f-droid/fdroidclient",
                 channel = "stable",
-                versionSource = "release_tag",
+                versionSource = "asset_name",
+                assetNameRegex = "(?i).*f-?droid.*\\.apk$",
+                appVersionRegex = SEMVER_REGEX,
                 versionRegex = SEMVER_REGEX,
                 category = "TOOLS",
                 group = "ESSENTIALS",
                 description = "Classic installable catalogue of Free and Open Source Android applications.",
-                iconCode = "FD"
+                iconCode = "FD",
+                featured = false
             ),
             CatalogEntryDto(
                 id = "droidify",
@@ -834,12 +1285,15 @@ class StoreRepository @Inject constructor(
                 githubRepo = "Droid-ify/client",
                 repo = "Droid-ify/client",
                 channel = "stable",
-                versionSource = "release_tag",
+                versionSource = "asset_name",
+                assetNameRegex = "(?i).*droid-?ify.*\\.apk$",
+                appVersionRegex = SEMVER_REGEX,
                 versionRegex = SEMVER_REGEX,
                 category = "TOOLS",
                 group = "ESSENTIALS",
                 description = "Fast, clean Material 3 F-Droid client with multi-repository support.",
-                iconCode = "DF"
+                iconCode = "DF",
+                featured = true
             ),
             CatalogEntryDto(
                 id = "obtainium",
@@ -848,12 +1302,15 @@ class StoreRepository @Inject constructor(
                 githubRepo = "ImranR98/Obtainium",
                 repo = "ImranR98/Obtainium",
                 channel = "stable",
-                versionSource = "release_tag",
+                versionSource = "asset_name",
+                assetNameRegex = "(?i).*obtainium.*\\.apk$|(?i).*\\.apk$",
+                appVersionRegex = SEMVER_REGEX,
                 versionRegex = SEMVER_REGEX,
                 category = "TOOLS",
                 group = "ESSENTIALS",
                 description = "Track and install Android app updates directly from GitHub, GitLab and Codeberg.",
-                iconCode = "OB"
+                iconCode = "OB",
+                featured = false
             ),
             CatalogEntryDto(
                 id = "aegis",
@@ -862,12 +1319,15 @@ class StoreRepository @Inject constructor(
                 githubRepo = "beemdevelopment/Aegis",
                 repo = "beemdevelopment/Aegis",
                 channel = "stable",
-                versionSource = "release_tag",
+                versionSource = "asset_name",
+                assetNameRegex = "(?i).*aegis.*\\.apk$",
+                appVersionRegex = SEMVER_REGEX,
                 versionRegex = SEMVER_REGEX,
                 category = "PRIVACY",
                 group = "ESSENTIALS",
                 description = "Free, secure and open-source 2FA vault with encrypted backups.",
-                iconCode = "AE"
+                iconCode = "AE",
+                featured = false
             ),
             CatalogEntryDto(
                 id = "bitwarden",
@@ -876,12 +1336,15 @@ class StoreRepository @Inject constructor(
                 githubRepo = "bitwarden/android",
                 repo = "bitwarden/android",
                 channel = "stable",
-                versionSource = "release_tag",
-                versionRegex = SEMVER_REGEX,
+                versionSource = "release_name",
+                assetNameRegex = "(?i).*bitwarden.*\\.apk$",
+                appVersionRegex = "v?(\\d{4}\\.\\d+\\.\\d+|\\d+\\.\\d+(?:\\.\\d+)*)",
+                versionRegex = "v?(\\d{4}\\.\\d+\\.\\d+|\\d+\\.\\d+(?:\\.\\d+)*)",
                 category = "PRIVACY",
                 group = "ESSENTIALS",
                 description = "Open-source end-to-end encrypted password and passkey manager.",
-                iconCode = "BW"
+                iconCode = "BW",
+                featured = true
             ),
             CatalogEntryDto(
                 id = "brave",
@@ -890,12 +1353,15 @@ class StoreRepository @Inject constructor(
                 githubRepo = "brave/brave-browser",
                 repo = "brave/brave-browser",
                 channel = "stable",
-                versionSource = "release_tag",
-                versionRegex = SEMVER_REGEX,
+                versionSource = "release_name",
+                assetNameRegex = "(?i).*brave.*\\.apk$",
+                appVersionRegex = "(?i)(?<!\\d\\.)(?:release\\s+|brave\\s+)?v?(\\d+\\.\\d+\\.\\d+)(?!\\.\\d)",
+                versionRegex = "(?i)(?<!\\d\\.)(?:release\\s+|brave\\s+)?v?(\\d+\\.\\d+\\.\\d+)(?!\\.\\d)",
                 category = "PRIVACY",
                 group = "ESSENTIALS",
                 description = "Fast private browser with built-in ad, tracker and script blocking.",
-                iconCode = "BR"
+                iconCode = "BR",
+                featured = false
             ),
             CatalogEntryDto(
                 id = "termux",
@@ -904,12 +1370,15 @@ class StoreRepository @Inject constructor(
                 githubRepo = "termux/termux-app",
                 repo = "termux/termux-app",
                 channel = "stable",
-                versionSource = "release_tag",
+                versionSource = "asset_name",
+                assetNameRegex = "(?i).*termux-app.*github.*\\.apk$|(?i).*termux.*\\.apk$",
+                appVersionRegex = SEMVER_REGEX,
                 versionRegex = SEMVER_REGEX,
                 category = "TOOLS",
                 group = "ESSENTIALS",
                 description = "Terminal emulator and Linux package environment for Android.",
-                iconCode = "TX"
+                iconCode = "TX",
+                featured = false
             ),
             CatalogEntryDto(
                 id = "vlc",
@@ -918,12 +1387,15 @@ class StoreRepository @Inject constructor(
                 githubRepo = "videolan/vlc-android",
                 repo = "videolan/vlc-android",
                 channel = "stable",
-                versionSource = "release_tag",
+                versionSource = "asset_name",
+                assetNameRegex = "(?i).*vlc.*\\.apk$",
+                appVersionRegex = SEMVER_REGEX,
                 versionRegex = SEMVER_REGEX,
                 category = "MEDIA",
                 group = "ESSENTIALS",
                 description = "Open-source media player supporting nearly every audio and video format.",
-                iconCode = "VL"
+                iconCode = "VL",
+                featured = false
             ),
             CatalogEntryDto(
                 id = "libretube",
@@ -932,12 +1404,15 @@ class StoreRepository @Inject constructor(
                 githubRepo = "libre-tube/LibreTube",
                 repo = "libre-tube/LibreTube",
                 channel = "stable",
-                versionSource = "release_tag",
+                versionSource = "asset_name",
+                assetNameRegex = "(?i).*libretube.*\\.apk$|(?i).*\\.apk$",
+                appVersionRegex = SEMVER_REGEX,
                 versionRegex = SEMVER_REGEX,
                 category = "MEDIA",
                 group = "ESSENTIALS",
                 description = "Privacy-focused YouTube frontend powered by Piped instances.",
-                iconCode = "LT"
+                iconCode = "LT",
+                featured = false
             ),
             CatalogEntryDto(
                 id = "seal",
@@ -946,12 +1421,15 @@ class StoreRepository @Inject constructor(
                 githubRepo = "JunkFood02/Seal",
                 repo = "JunkFood02/Seal",
                 channel = "stable",
-                versionSource = "release_tag",
+                versionSource = "asset_name",
+                assetNameRegex = "(?i).*seal.*\\.apk$",
+                appVersionRegex = SEMVER_REGEX,
                 versionRegex = SEMVER_REGEX,
                 category = "MEDIA",
                 group = "ESSENTIALS",
                 description = "Open-source video and audio downloader powered by yt-dlp.",
-                iconCode = "SL"
+                iconCode = "SL",
+                featured = true
             ),
             CatalogEntryDto(
                 id = "telegram-foss",
@@ -960,12 +1438,15 @@ class StoreRepository @Inject constructor(
                 githubRepo = "Telegram-FOSS-Team/Telegram-FOSS",
                 repo = "Telegram-FOSS-Team/Telegram-FOSS",
                 channel = "stable",
-                versionSource = "release_tag",
+                versionSource = "asset_name",
+                assetNameRegex = "(?i).*telegram.*\\.apk$|(?i).*\\.apk$",
+                appVersionRegex = SEMVER_REGEX,
                 versionRegex = SEMVER_REGEX,
                 category = "PRIVACY",
                 group = "ESSENTIALS",
                 description = "Reproducible FOSS Telegram client free from proprietary blobs and trackers.",
-                iconCode = "TG"
+                iconCode = "TG",
+                featured = false
             )
         )
     }
@@ -990,3 +1471,45 @@ data class CandidateApkAsset(
     val sizeBytes: Long,
     val sha256: String?
 )
+
+internal object MicroGSelector {
+    fun resolveActiveId(
+        allCatalog: List<StoreAppItem>,
+        pref: MicroGPreferenceEntity
+    ): Pair<String, String> {
+        if (pref.selectionMode == "MANUAL") {
+            val chosen = if (pref.selectedMicroGId == "morphe-microg-re") "morphe-microg-re" else "revanced-gmscore"
+            return chosen to "Manually selected"
+        }
+        val revancedItem = allCatalog.firstOrNull { it.entity.id == "revanced-gmscore" }
+        val morpheItem = allCatalog.firstOrNull { it.entity.id == "morphe-microg-re" }
+        val revancedYtInstalled = allCatalog.any {
+            it.entity.id == "revanced-youtube" && it.installedVersion != null
+        }
+        val morpheYtInstalled = allCatalog.any {
+            (it.entity.id == "morphe-youtube" || it.entity.id == "morphe-youtube-music") &&
+                it.installedVersion != null
+        }
+
+        val installedVer = morpheItem?.installedVersion ?: revancedItem?.installedVersion
+        val major = installedVer?.let { VersionComparator.normalize(it).substringBefore(".").toIntOrNull() }
+        val isMicroGReInstalled = (major != null && major >= 5) ||
+            !morpheItem?.installedBuildTag.isNullOrBlank()
+        val isReVancedGmsCoreInstalled = (major != null && major == 0) ||
+            !revancedItem?.installedBuildTag.isNullOrBlank()
+
+        return when {
+            isMicroGReInstalled && !isReVancedGmsCoreInstalled ->
+                "morphe-microg-re" to "Morphe MicroG-RE (${VersionComparator.normalize(installedVer)}) is installed"
+            isReVancedGmsCoreInstalled && !isMicroGReInstalled ->
+                "revanced-gmscore" to "ReVanced GmsCore (${VersionComparator.normalize(installedVer)}) is installed"
+            morpheYtInstalled && !revancedYtInstalled ->
+                "morphe-microg-re" to "Matched automatically for your installed Morphe YouTube"
+            revancedYtInstalled && !morpheYtInstalled ->
+                "revanced-gmscore" to "Matched automatically for your installed ReVanced YouTube"
+            morpheItem?.hasActiveUpdate == true && revancedItem?.hasActiveUpdate != true ->
+                "morphe-microg-re" to "Update available for Morphe MicroG-RE"
+            else -> "revanced-gmscore" to "Auto-selects ReVanced GmsCore or Morphe MicroG-RE"
+        }
+    }
+}

@@ -17,6 +17,8 @@ import com.example.data.local.AppUpdateStateDao
 import com.example.data.local.AppUpdateStateEntity
 import com.example.data.local.CatalogDao
 import com.example.data.local.InstalledBuildRecordDao
+import com.example.data.local.MicroGPreferenceDao
+import com.example.data.local.MicroGPreferenceEntity
 import com.example.data.local.PreferencesRepository
 import com.example.data.local.SavedUserAppDao
 import com.example.data.local.UserSettings
@@ -41,7 +43,8 @@ data class PendingAppUpdate(
     val appName: String,
     val installedVersion: String,
     val latestVersion: String,
-    val latestBuildTag: String? = null
+    val latestBuildTag: String? = null,
+    val isCatalogApp: Boolean = true
 )
 
 @Singleton
@@ -51,6 +54,7 @@ class AppUpdateNotificationManager @Inject constructor(
     private val savedUserAppDao: SavedUserAppDao,
     private val appUpdateStateDao: AppUpdateStateDao,
     private val installedBuildRecordDao: InstalledBuildRecordDao,
+    private val microGPreferenceDao: MicroGPreferenceDao,
     private val preferencesRepository: PreferencesRepository
 ) {
     private val notificationManager: NotificationManager
@@ -75,32 +79,71 @@ class AppUpdateNotificationManager @Inject constructor(
         ) == PackageManager.PERMISSION_GRANTED
     }
 
+    fun areNotificationsEnabledInSystem(): Boolean =
+        runCatching { notificationManager.areNotificationsEnabled() }.getOrDefault(false)
+
+    fun getChannelImportance(): Int {
+        ensureChannel()
+        return notificationManager.getNotificationChannel(CHANNEL_ID)?.importance
+            ?: NotificationManager.IMPORTANCE_NONE
+    }
+
     fun areNotificationsBlocked(): Boolean {
         if (!hasNotificationPermission()) return true
-        if (!notificationManager.areNotificationsEnabled()) return true
-        ensureChannel()
-        val ch = notificationManager.getNotificationChannel(CHANNEL_ID)
-        return ch != null && ch.importance == NotificationManager.IMPORTANCE_NONE
+        if (!areNotificationsEnabledInSystem()) return true
+        val imp = getChannelImportance()
+        return imp == NotificationManager.IMPORTANCE_NONE
     }
 
     suspend fun collectPendingUpdates(): List<PendingAppUpdate> = withContext(Dispatchers.IO) {
         val states = appUpdateStateDao.getAll().associateBy { it.packageName }
         val builds = installedBuildRecordDao.getAll().associateBy { it.packageName }
+        val gmsPresent = PackageSignatureHelper.isGooglePlayServicesPresent(context)
+        val allCatalog = catalogDao.getAll()
+        val microGPref = microGPreferenceDao.getPreference() ?: MicroGPreferenceEntity()
+        val gmsInspection = PackageSignatureHelper.inspect(context, "app.revanced.android.gms")
+        val gmsMajor = gmsInspection.versionName?.let {
+            VersionComparator.normalize(it).substringBefore(".").toIntOrNull()
+        }
+        val morpheYtInstalled = allCatalog.any {
+            (it.id == "morphe-youtube" || it.id == "morphe-youtube-music") &&
+                PackageSignatureHelper.inspect(context, it.packageName).isInstalled
+        }
+        val revancedYtInstalled = allCatalog.any {
+            it.id == "revanced-youtube" &&
+                PackageSignatureHelper.inspect(context, it.packageName).isInstalled
+        }
+        val activeMicroGId = if (microGPref.selectionMode == "MANUAL") {
+            if (microGPref.selectedMicroGId == "morphe-microg-re") "morphe-microg-re" else "revanced-gmscore"
+        } else {
+            when {
+                gmsMajor != null && gmsMajor >= 5 -> "morphe-microg-re"
+                gmsMajor != null && gmsMajor == 0 -> "revanced-gmscore"
+                morpheYtInstalled && !revancedYtInstalled -> "morphe-microg-re"
+                else -> "revanced-gmscore"
+            }
+        }
+
         val seenPackages = mutableSetOf<String>()
         val pending = mutableListOf<PendingAppUpdate>()
 
-        // 1. Catalog apps (skipping Google-signed GMS / system conflicts)
-        for (app in catalogDao.getAll()) {
+        // 1. Catalog apps (hiding standalone microG Services when Google Play Services is installed)
+        for (app in allCatalog) {
             if (app.hiddenFromMainList) continue
+            if (app.id == "microg-gmscore" && gmsPresent) continue
+            if ((app.id == "revanced-gmscore" || app.id == "morphe-microg-re") && app.id != activeMicroGId) continue
             val latest = app.latestVersion?.takeIf { it.isNotBlank() } ?: continue
             val inspection = PackageSignatureHelper.inspect(context, app.packageName)
             if (inspection.hasSystemConflict || !inspection.isInstalled || inspection.versionName == null) continue
 
             val buildRecord = builds[app.packageName]?.takeIf { rec ->
+                val sameAppIfSharedPkg = app.group != "MICROG" || rec.appId == app.id
                 val instVer = VersionComparator.normalize(inspection.versionName)
                 val recVer = VersionComparator.normalize(rec.installedAppVersion)
-                recVer.isBlank() || recVer.equals(instVer, ignoreCase = true) ||
-                    (rec.installedVersionCode > 0L && rec.installedVersionCode == inspection.versionCode)
+                sameAppIfSharedPkg && (
+                    recVer.isBlank() || recVer.equals(instVer, ignoreCase = true) ||
+                        (rec.installedVersionCode > 0L && rec.installedVersionCode == inspection.versionCode)
+                    )
             }
 
             val eval = VersionComparator.evaluate(
@@ -124,7 +167,8 @@ class AppUpdateNotificationManager @Inject constructor(
                         appName = app.name,
                         installedVersion = inspection.versionName,
                         latestVersion = latest,
-                        latestBuildTag = app.remoteBuildTag
+                        latestBuildTag = app.remoteBuildTag,
+                        isCatalogApp = true
                     )
                 )
             }
@@ -153,7 +197,8 @@ class AppUpdateNotificationManager @Inject constructor(
                         packageName = saved.packageName,
                         appName = saved.name,
                         installedVersion = inspection.versionName,
-                        latestVersion = latest
+                        latestVersion = latest,
+                        isCatalogApp = false
                     )
                 )
             }
@@ -164,7 +209,7 @@ class AppUpdateNotificationManager @Inject constructor(
 
     /**
      * Reconciles current pending updates against Room dedupe state and posts, updates, or cancels
-     * the single summary notification.
+     * grouped update notifications.
      */
     suspend fun reconcilePendingUpdates(
         forceNotify: Boolean = false,
@@ -178,7 +223,7 @@ class AppUpdateNotificationManager @Inject constructor(
 
         if (onlyIfAlreadyActive) {
             if (isNotificationActive()) {
-                postSingleNotification(pending)
+                postGroupedNotifications(pending, silentUpdate = true)
             }
             return@withContext pending.size
         }
@@ -199,7 +244,7 @@ class AppUpdateNotificationManager @Inject constructor(
             return@withContext pending.size
         }
 
-        postSingleNotification(pending)
+        postGroupedNotifications(pending, silentUpdate = !forceNotify && isNotificationActive())
 
         val now = System.currentTimeMillis()
         val updatedStates = pending.map { item ->
@@ -222,51 +267,91 @@ class AppUpdateNotificationManager @Inject constructor(
     suspend fun onPackageInstalledOrReplaced(packageName: String) = withContext(Dispatchers.IO) {
         if (packageName.isBlank()) return@withContext
         appUpdateStateDao.clearNotifiedVersion(packageName)
+        runCatching { notificationManager.cancel(notificationIdForPackage(packageName)) }
         val remaining = collectPendingUpdates()
         if (remaining.isEmpty()) {
             cancelNotification()
         } else if (isNotificationActive()) {
-            postSingleNotification(remaining)
+            postGroupedNotifications(remaining, silentUpdate = true)
         }
         runCatching { WidgetRefreshWorker.triggerImmediate(context) }
     }
 
+    fun sendTestNotification(): Result<String> {
+        if (!hasNotificationPermission()) {
+            return Result.failure(IllegalStateException("Notification permission is denied. Grant notifications permission first."))
+        }
+        if (!areNotificationsEnabledInSystem()) {
+            return Result.failure(IllegalStateException("App notifications are disabled in Android settings."))
+        }
+        if (getChannelImportance() == NotificationManager.IMPORTANCE_NONE) {
+            return Result.failure(IllegalStateException("The 'App updates' notification channel is muted or disabled."))
+        }
+        ensureChannel()
+
+        val viewIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(MainActivity.EXTRA_START_ROUTE, "apps?updateAll=false&focusUpdates=true")
+        }
+        val viewPendingIntent = PendingIntent.getActivity(
+            context,
+            REQ_TEST,
+            viewIntent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
+        val notif = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_dns_tile)
+            .setContentTitle("A2Z DroidHub notifications working")
+            .setContentText("You will receive grouped update alerts here when new app versions arrive.")
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setAutoCancel(true)
+            .setContentIntent(viewPendingIntent)
+            .build()
+
+        return runCatching {
+            notificationManager.notify(TEST_NOTIFICATION_ID, notif)
+            "Test notification sent"
+        }
+    }
+
     fun cancelNotification() {
-        runCatching { notificationManager.cancel(NOTIFICATION_ID) }
+        runCatching {
+            notificationManager.activeNotifications
+                .filter { it.id == NOTIFICATION_ID || it.notification.group == GROUP_KEY_APP_UPDATES }
+                .forEach { notificationManager.cancel(it.id) }
+            notificationManager.cancel(NOTIFICATION_ID)
+        }
     }
 
     private fun isNotificationActive(): Boolean {
         return runCatching {
-            notificationManager.activeNotifications.any { it.id == NOTIFICATION_ID }
+            notificationManager.activeNotifications.any {
+                it.id == NOTIFICATION_ID || it.notification.group == GROUP_KEY_APP_UPDATES
+            }
         }.getOrDefault(false)
     }
 
-    private fun postSingleNotification(pending: List<PendingAppUpdate>) {
+    private fun postGroupedNotifications(
+        pending: List<PendingAppUpdate>,
+        silentUpdate: Boolean
+    ) {
         if (!hasNotificationPermission()) return
+        if (!areNotificationsEnabledInSystem()) return
+        if (getChannelImportance() == NotificationManager.IMPORTANCE_NONE) return
         ensureChannel()
 
-        val count = pending.size
-        val title = if (count == 1) "1 app update available" else "$count app updates available"
-        val summaryLine = pending.joinToString(", ") {
-            "${it.appName} ${VersionComparator.normalize(it.latestVersion)}"
-        }
-        val bigText = buildString {
-            pending.forEachIndexed { idx, item ->
-                append("• ")
-                append(item.appName)
-                append(" (")
-                append(VersionComparator.normalize(item.installedVersion))
-                append(" → ")
-                append(VersionComparator.normalize(item.latestVersion))
-                item.latestBuildTag?.takeIf {
-                    it.isNotBlank() && VersionComparator.normalize(it) != VersionComparator.normalize(item.latestVersion)
-                }?.let { tag ->
-                    append(" · build ")
-                    append(VersionComparator.normalize(tag))
+        val activeChildIds = pending.map { notificationIdForPackage(it.packageName) }.toSet()
+        // Cancel stale child notifications for apps that are no longer pending
+        runCatching {
+            notificationManager.activeNotifications
+                .filter {
+                    it.id != NOTIFICATION_ID &&
+                        it.id != TEST_NOTIFICATION_ID &&
+                        it.notification.group == GROUP_KEY_APP_UPDATES &&
+                        it.id !in activeChildIds
                 }
-                append(")")
-                if (idx < pending.lastIndex) append("\n")
-            }
+                .forEach { notificationManager.cancel(it.id) }
         }
 
         val viewIntent = Intent(context, MainActivity::class.java).apply {
@@ -291,28 +376,102 @@ class AppUpdateNotificationManager @Inject constructor(
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+        // Post individual child notifications in the updates group
+        pending.forEach { item ->
+            val childId = notificationIdForPackage(item.packageName)
+            val route = if (item.isCatalogApp) {
+                "apps/detail/${item.appId}"
+            } else {
+                "apps?updateAll=false&focusUpdates=true"
+            }
+            val childIntent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(MainActivity.EXTRA_START_ROUTE, route)
+            }
+            val childPendingIntent = PendingIntent.getActivity(
+                context,
+                childId,
+                childIntent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+
+            val installedNorm = VersionComparator.normalize(item.installedVersion)
+            val latestNorm = VersionComparator.normalize(item.latestVersion)
+            val versionLine = buildString {
+                append("$installedNorm → $latestNorm")
+                item.latestBuildTag?.takeIf {
+                    it.isNotBlank() && VersionComparator.normalize(it) != latestNorm
+                }?.let { tag ->
+                    append(" · Build ${VersionComparator.normalize(tag)}")
+                }
+            }
+
+            val childNotif = NotificationCompat.Builder(context, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_dns_tile)
+                .setContentTitle("${item.appName} update available")
+                .setContentText(versionLine)
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .setGroup(GROUP_KEY_APP_UPDATES)
+                .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_SUMMARY)
+                .setAutoCancel(true)
+                .setOnlyAlertOnce(true)
+                .setContentIntent(childPendingIntent)
+                .addAction(0, "View", childPendingIntent)
+                .build()
+
+            runCatching { notificationManager.notify(childId, childNotif) }
+        }
+
+        // Post the group summary notification with Update all & View actions
+        val count = pending.size
+        val title = if (count == 1) "1 app update available" else "$count app updates available"
+        val summaryLine = pending.joinToString(", ") {
+            "${it.appName} ${VersionComparator.normalize(it.latestVersion)}"
+        }
+        val inboxStyle = NotificationCompat.InboxStyle()
+            .setBigContentTitle(title)
+            .setSummaryText(summaryLine)
+        pending.take(6).forEach { item ->
+            inboxStyle.addLine(
+                "${item.appName}: ${VersionComparator.normalize(item.installedVersion)} → ${VersionComparator.normalize(item.latestVersion)}"
+            )
+        }
+        if (pending.size > 6) {
+            inboxStyle.addLine("+${pending.size - 6} more")
+        }
+
+        val summaryNotification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_dns_tile)
             .setContentTitle(title)
             .setContentText(summaryLine)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
+            .setStyle(inboxStyle)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setGroup(GROUP_KEY_APP_UPDATES)
+            .setGroupSummary(true)
+            .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_SUMMARY)
             .setAutoCancel(true)
-            .setOnlyAlertOnce(true)
+            .setOnlyAlertOnce(silentUpdate)
             .setContentIntent(viewPendingIntent)
             .addAction(0, "Update all", updateAllPendingIntent)
             .addAction(0, "View", viewPendingIntent)
             .build()
 
-        runCatching { notificationManager.notify(NOTIFICATION_ID, notification) }
+        runCatching { notificationManager.notify(NOTIFICATION_ID, summaryNotification) }
     }
 
     companion object {
         const val CHANNEL_ID = "a2z_app_updates_channel"
         const val CHANNEL_NAME = "App updates"
+        const val GROUP_KEY_APP_UPDATES = "com.example.APP_UPDATES_GROUP"
         const val NOTIFICATION_ID = 5042
+        private const val TEST_NOTIFICATION_ID = 5099
+        private const val CHILD_NOTIFICATION_BASE_ID = 60000
         private const val REQ_VIEW = 5101
         private const val REQ_UPDATE_ALL = 5102
+        private const val REQ_TEST = 5103
+
+        fun notificationIdForPackage(packageName: String): Int =
+            CHILD_NOTIFICATION_BASE_ID + (packageName.hashCode() and 0x0FFFFFFF)
 
         fun isSuppressed(state: AppUpdateStateEntity?, latestVersion: String): Boolean {
             if (state == null) return false

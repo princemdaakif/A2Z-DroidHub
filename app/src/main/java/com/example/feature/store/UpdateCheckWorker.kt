@@ -13,7 +13,6 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.example.data.local.PreferencesRepository
-import com.example.feature.home.widget.WidgetRefreshWorker
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import java.util.concurrent.TimeUnit
@@ -23,8 +22,7 @@ class UpdateCheckWorker @AssistedInject constructor(
     @Assisted appContext: Context,
     @Assisted workerParams: WorkerParameters,
     private val storeRepository: StoreRepository,
-    private val preferencesRepository: PreferencesRepository,
-    private val updateNotificationManager: AppUpdateNotificationManager
+    private val preferencesRepository: PreferencesRepository
 ) : CoroutineWorker(appContext, workerParams) {
 
     override suspend fun doWork(): Result {
@@ -34,15 +32,11 @@ class UpdateCheckWorker @AssistedInject constructor(
             return Result.success()
         }
 
-        runCatching { storeRepository.syncLatestReleases(forceAll = true) }
-        preferencesRepository.setLastUpdateCheckMs(System.currentTimeMillis())
-
-        updateNotificationManager.reconcilePendingUpdates(
-            forceNotify = forceManual,
-            onlyIfAlreadyActive = false
+        storeRepository.checkForUpdatesUnified(
+            forceAll = true,
+            notifyIfUpdates = true,
+            forceNotify = forceManual
         )
-
-        runCatching { WidgetRefreshWorker.triggerImmediate(applicationContext) }
         return Result.success()
     }
 

@@ -380,6 +380,18 @@ object AutomationRegistry {
         },
 
         SimpleActionSpec(
+            id = "app_freezer",
+            title = "Freeze or unfreeze apps (Pro)",
+            shortHint = "Requires Shizuku — Freeze, Hide, or Suspend an app or group",
+            defaultParams = mapOf("operation" to "FREEZE", "mode" to "FREEZE", "target" to "ALL_GROUPS", "packageName" to "")
+        ) { p ->
+            val verb = if (p["operation"] == "UNFREEZE") "unfreeze" else p["mode"].orEmpty().lowercase().ifBlank { "freeze" }
+            val pkg = p["packageName"].orEmpty().trim()
+            val targetLabel = if (pkg.isNotBlank()) pkg else "Freeze groups"
+            "$verb $targetLabel"
+        },
+
+        SimpleActionSpec(
             id = "run_automation",
             title = "Run another automation",
             shortHint = "Chain another saved automation",

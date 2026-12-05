@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.NetworkCheck
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PhonelinkSetup
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.QrCodeScanner
@@ -61,6 +62,7 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Shortcut
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Thermostat
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Wifi
@@ -455,14 +457,17 @@ private fun ToolCompactRow(
 }
 
 private fun iconForCategory(category: ToolCategory): ImageVector = when (category) {
-    ToolCategory.DEVICE -> Icons.Default.Devices
-    ToolCategory.BATTERY_CHARGING -> Icons.Default.BatteryChargingFull
-    ToolCategory.APPS -> Icons.Default.Apps
+    ToolCategory.TRANSFER_SHARE -> Icons.Default.SwapHoriz
+    ToolCategory.APPS_PACKAGES -> Icons.Default.Apps
     ToolCategory.NETWORK_PRIVACY -> Icons.Default.Wifi
-    ToolCategory.STORAGE_FILES -> Icons.Default.Storage
-    ToolCategory.MEDIA_CAMERA -> Icons.Default.PhonelinkSetup
+    ToolCategory.DEVICE_HEALTH -> Icons.Default.Devices
+    ToolCategory.BATTERY_POWER -> Icons.Default.BatteryChargingFull
+    ToolCategory.STORAGE_CLEANER -> Icons.Default.Storage
+    ToolCategory.MEDIA_DOWNLOADER -> Icons.Default.PhonelinkSetup
+    ToolCategory.AUTOMATION_GAMING -> Icons.Rounded.AutoAwesome
+    ToolCategory.PRO_SHIZUKU -> Icons.Default.Security
+    ToolCategory.CUSTOMIZE -> Icons.Default.Palette
     ToolCategory.UTILITIES -> Icons.Default.Build
-    ToolCategory.AUTOMATION -> Icons.Rounded.AutoAwesome
 }
 
 private fun iconForTool(section: ToolSection): ImageVector = when (section) {

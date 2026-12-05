@@ -67,18 +67,18 @@ import com.example.ui.theme.SpaceMonoFontFamily
  * layered tonal surfaces, hairline borders, and 5 curated theme palettes.
  */
 object DsSpace {
-    val xs: Dp = 4.dp
-    val sm: Dp = 8.dp
-    val md: Dp = 12.dp
-    val lg: Dp = 16.dp
-    val xl: Dp = 24.dp
+    val xs: Dp = DesignTokens.SpaceXs
+    val sm: Dp = DesignTokens.SpaceSm
+    val md: Dp = DesignTokens.SpaceMd
+    val lg: Dp = DesignTokens.Spacing
+    val xl: Dp = DesignTokens.SpaceLg
 }
 
 object DsRadius {
-    val sm: Dp = 12.dp
-    val lg: Dp = 22.dp
-    val shapeSm = RoundedCornerShape(sm)
-    val shapeLg = RoundedCornerShape(lg)
+    val sm: Dp = DesignTokens.ChipRadius
+    val lg: Dp = DesignTokens.BoxRadius
+    val shapeSm = DesignTokens.ChipShape
+    val shapeLg = DesignTokens.BoxShape
 }
 
 object DsElevation {
@@ -87,7 +87,8 @@ object DsElevation {
 }
 
 object DsIcon {
-    val size: Dp = 24.dp
+    val size: Dp = DesignTokens.StandardIconSize
+    val largeSize: Dp = DesignTokens.LargeIconSize
     val boxSize: Dp = 44.dp
 }
 
@@ -96,49 +97,49 @@ object DsType {
         @Composable get() = MaterialTheme.typography.headlineMedium.copy(
             fontSize = 26.sp,
             lineHeight = 32.sp,
-            fontWeight = FontWeight.Bold
+            fontWeight = DesignTokens.WeightStrong
         )
     val screenTitle: TextStyle
         @Composable get() = MaterialTheme.typography.titleLarge.copy(
             fontSize = 20.sp,
             lineHeight = 26.sp,
-            fontWeight = FontWeight.SemiBold
+            fontWeight = DesignTokens.WeightStrong
         )
     val sectionTitle: TextStyle
         @Composable get() = MaterialTheme.typography.titleMedium.copy(
             fontSize = 16.5.sp,
             lineHeight = 22.sp,
-            fontWeight = FontWeight.SemiBold
+            fontWeight = DesignTokens.WeightStrong
         )
     val body: TextStyle
         @Composable get() = MaterialTheme.typography.bodyMedium.copy(
             fontSize = 15.sp,
             lineHeight = 21.sp,
-            fontWeight = FontWeight.Normal
+            fontWeight = DesignTokens.WeightRegular
         )
     val bodySecondary: TextStyle
         @Composable get() = MaterialTheme.typography.bodyMedium.copy(
             fontSize = 13.5.sp,
             lineHeight = 19.sp,
-            fontWeight = FontWeight.Normal
+            fontWeight = DesignTokens.WeightRegular
         )
     val label: TextStyle
         @Composable get() = MaterialTheme.typography.labelMedium.copy(
             fontSize = 12.sp,
             lineHeight = 16.sp,
-            fontWeight = FontWeight.Medium
+            fontWeight = DesignTokens.WeightRegular
         )
     val mono: TextStyle
         @Composable get() = TextStyle(
             fontFamily = SpaceMonoFontFamily,
-            fontWeight = FontWeight.Bold,
+            fontWeight = DesignTokens.WeightStrong,
             fontSize = 15.sp,
             lineHeight = 20.sp
         )
     val monoLabel: TextStyle
         @Composable get() = TextStyle(
             fontFamily = SpaceMonoFontFamily,
-            fontWeight = FontWeight.Normal,
+            fontWeight = DesignTokens.WeightRegular,
             fontSize = 11.5.sp,
             lineHeight = 15.sp
         )
@@ -150,7 +151,7 @@ object DsType {
         @Composable get() = MaterialTheme.typography.titleSmall.copy(
             fontSize = 14.sp,
             lineHeight = 20.sp,
-            fontWeight = FontWeight.SemiBold
+            fontWeight = DesignTokens.WeightStrong
         )
     val bodyMedium: TextStyle
         @Composable get() = body
@@ -162,7 +163,7 @@ object DsType {
         @Composable get() = MaterialTheme.typography.labelSmall.copy(
             fontSize = 11.sp,
             lineHeight = 15.sp,
-            fontWeight = FontWeight.Medium
+            fontWeight = DesignTokens.WeightRegular
         )
 }
 
@@ -173,24 +174,15 @@ fun DsHeroCard(
     reduceAnimations: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (!reduceAnimations && pressed && onClick != null) 0.985f else 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "ds_hero_scale"
-    )
-    val heroBrush = Brush.linearGradient(
-        colors = listOf(
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-            MaterialTheme.colorScheme.surfaceContainerLow
-        )
+    val (interactionSource, scale) = rememberSpringPressInteraction(
+        reduceAnimations = reduceAnimations,
+        pressedScale = 0.98f
     )
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .scale(scale)
-            .clip(DsRadius.shapeLg)
+            .clip(DesignTokens.BoxShape)
             .then(
                 if (onClick != null) {
                     Modifier.clickable(
@@ -203,17 +195,16 @@ fun DsHeroCard(
                     Modifier
                 }
             ),
-        shape = DsRadius.shapeLg,
-        color = Color.Transparent,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)),
+        shape = DesignTokens.BoxShape,
+        color = DesignTokens.heroCardSurface(),
+        border = null,
         tonalElevation = DsElevation.none,
         shadowElevation = DsElevation.none
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(heroBrush)
-                .padding(DsSpace.lg),
+                .padding(DesignTokens.Spacing),
             content = content
         )
     }
@@ -222,16 +213,16 @@ fun DsHeroCard(
 @Composable
 fun DsSurfaceCard(
     modifier: Modifier = Modifier,
-    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
-    borderColor: Color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-    contentPadding: PaddingValues = PaddingValues(DsSpace.lg),
+    containerColor: Color = DesignTokens.tonalSurfaceLow(),
+    borderColor: Color = Color.Transparent,
+    contentPadding: PaddingValues = PaddingValues(DesignTokens.Spacing),
     content: @Composable ColumnScope.() -> Unit
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = DsRadius.shapeLg,
+        shape = DesignTokens.BoxShape,
         color = containerColor,
-        border = BorderStroke(0.85.dp, borderColor),
+        border = null,
         tonalElevation = DsElevation.none,
         shadowElevation = DsElevation.none
     ) {
@@ -270,9 +261,9 @@ fun DsStatChip(
 ) {
     Surface(
         modifier = modifier,
-        shape = DsRadius.shapeSm,
-        color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.72f),
-        border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+        shape = DesignTokens.ChipShape,
+        color = DesignTokens.tonalSurfaceLow(),
+        border = null,
         tonalElevation = DsElevation.none
     ) {
         Column(
@@ -362,51 +353,48 @@ fun DsCategoryTile(
     accentVariant: Int = 0,
     reduceAnimations: Boolean = false
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (!reduceAnimations && pressed) 0.97f else 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "ds_category_tile_scale"
+    val (interactionSource, scale) = rememberSpringPressInteraction(
+        reduceAnimations = reduceAnimations,
+        pressedScale = 0.965f
     )
-    val iconBg = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
-    val iconTint = MaterialTheme.colorScheme.primary
+    val iconBg = DesignTokens.tonalAccentContainer().copy(alpha = 0.75f)
+    val iconTint = DesignTokens.accent()
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .scale(scale)
-            .clip(DsRadius.shapeLg)
+            .clip(DesignTokens.BoxShape)
             .clickable(
                 interactionSource = interactionSource,
                 indication = androidx.compose.material3.ripple(),
                 role = Role.Button,
                 onClick = onClick
             ),
-        shape = DsRadius.shapeLg,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(0.85.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+        shape = DesignTokens.BoxShape,
+        color = DesignTokens.tonalSurface(),
+        border = null,
         tonalElevation = DsElevation.none,
         shadowElevation = DsElevation.none
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(DsSpace.lg),
+                .padding(DesignTokens.Spacing),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(DsSpace.md)
+            horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing)
         ) {
             Box(
                 modifier = Modifier
-                    .size(48.dp)
-                    .clip(DsRadius.shapeSm)
+                    .size(DesignTokens.IconTileContainerSize)
+                    .clip(DesignTokens.IconContainerShape)
                     .background(iconBg),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    modifier = Modifier.size(DsIcon.size),
+                    modifier = Modifier.size(DesignTokens.LargeIconSize),
                     tint = iconTint
                 )
             }
@@ -431,12 +419,12 @@ fun DsCategoryTile(
             }
             Surface(
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                color = MaterialTheme.colorScheme.primaryContainer
             ) {
                 Text(
                     text = if (count == 1) "1 tool" else "$count tools",
-                    style = DsType.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.primary,
+                    style = DsType.labelSmall.copy(fontWeight = DesignTokens.WeightStrong),
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                 )
             }
@@ -460,14 +448,11 @@ fun DsThemeSwatchCard(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .clip(DsRadius.shapeLg)
+            .clip(DesignTokens.BoxShape)
             .clickable(role = Role.RadioButton, onClick = onClick),
-        shape = DsRadius.shapeLg,
-        color = if (selected) container.copy(alpha = 0.35f) else MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(
-            width = if (selected) 1.75.dp else 0.75.dp,
-            color = if (selected) primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-        )
+        shape = DesignTokens.BoxShape,
+        color = if (selected) container.copy(alpha = 0.42f) else DesignTokens.tonalSurface(),
+        border = null
     ) {
         Column(
             modifier = Modifier

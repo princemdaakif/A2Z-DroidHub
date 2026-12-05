@@ -10,30 +10,27 @@ import com.example.R
 
 val SpaceGroteskFontFamily = FontFamily(
     Font(R.font.space_grotesk, FontWeight.Normal),
-    Font(R.font.space_grotesk, FontWeight.Medium),
-    Font(R.font.space_grotesk, FontWeight.SemiBold),
-    Font(R.font.space_grotesk, FontWeight.Bold)
+    Font(R.font.space_grotesk, FontWeight.SemiBold)
 )
 
 val InterFontFamily = FontFamily(
     Font(R.font.inter, FontWeight.Normal),
-    Font(R.font.inter, FontWeight.Medium),
     Font(R.font.inter, FontWeight.SemiBold)
 )
 
 val SpaceMonoFontFamily = FontFamily(
     Font(R.font.space_mono, FontWeight.Normal),
-    Font(R.font.space_mono, FontWeight.Bold)
+    Font(R.font.space_mono, FontWeight.SemiBold)
 )
 
 /**
  * Paired Space Grotesk (display/titles) + Inter (body/labels) typography scale,
- * with Space Mono reserved for live telemetry readouts and diagnostic figures.
+ * strictly using Normal and SemiBold weights, with Space Mono for telemetry figures.
  */
 val DroidHubTypography = Typography(
     headlineLarge = TextStyle(
         fontFamily = SpaceGroteskFontFamily,
-        fontWeight = FontWeight.Bold,
+        fontWeight = FontWeight.SemiBold,
         fontSize = 28.sp,
         lineHeight = 34.sp,
         letterSpacing = (-0.5).sp
@@ -84,13 +81,13 @@ val DroidHubTypography = Typography(
     ),
     labelMedium = TextStyle(
         fontFamily = InterFontFamily,
-        fontWeight = FontWeight.Medium,
+        fontWeight = FontWeight.Normal,
         fontSize = 12.sp,
         lineHeight = 16.sp
     ),
     labelSmall = TextStyle(
         fontFamily = InterFontFamily,
-        fontWeight = FontWeight.Medium,
+        fontWeight = FontWeight.Normal,
         fontSize = 11.sp,
         lineHeight = 15.sp
     )

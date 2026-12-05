@@ -414,6 +414,34 @@
             </intent-filter>
         </receiver>
 
+        <!-- App Freezer Launch Shortcut Trampoline, Quick Settings Tile & Schedule Receiver -->
+        <activity
+            android:name=".feature.shizuku.FreezeLaunchShortcutActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="com.example.freezer.LAUNCH_FROZEN" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <service
+            android:name=".feature.shizuku.FreezeQuickTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_dns_tile"
+            android:label="Freeze now"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <receiver
+            android:name=".feature.shizuku.FreezeScheduleReceiver"
+            android:exported="false" />
+
         <!-- Small Battery + Temp Glance Widget -->
         <receiver
             android:name=".feature.home.widget.SmallBatteryWidgetReceiver"

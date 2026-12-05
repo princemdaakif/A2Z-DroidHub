@@ -33,15 +33,37 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import javax.inject.Inject
 
-enum class ToolCategory(val title: String) {
-    DEVICE("Device"),
-    BATTERY_CHARGING("Battery and Charging"),
-    APPS("Apps"),
-    NETWORK_PRIVACY("Network and Privacy"),
-    STORAGE_FILES("Storage and Files"),
-    MEDIA_CAMERA("Media and Camera"),
-    UTILITIES("Utilities"),
-    AUTOMATION("Automation")
+enum class ToolCategory(
+    val title: String,
+    val isHero: Boolean = false
+) {
+    TRANSFER_SHARE("Transfer and Share", isHero = true),
+    APPS_PACKAGES("Apps and Packages", isHero = true),
+    NETWORK_PRIVACY("Network and Privacy", isHero = true),
+    DEVICE_HEALTH("Device and Health"),
+    BATTERY_POWER("Battery and Power"),
+    STORAGE_CLEANER("Storage and Cleaner"),
+    MEDIA_DOWNLOADER("Media and Downloader"),
+    AUTOMATION_GAMING("Automation and Gaming"),
+    PRO_SHIZUKU("Pro (Shizuku)"),
+    CUSTOMIZE("Customize"),
+    UTILITIES("Utilities");
+
+    companion object {
+        fun fromRouteOrName(raw: String): ToolCategory {
+            val direct = entries.firstOrNull { it.name.equals(raw, ignoreCase = true) }
+            if (direct != null) return direct
+            return when (raw.uppercase()) {
+                "DEVICE" -> DEVICE_HEALTH
+                "BATTERY_CHARGING" -> BATTERY_POWER
+                "APPS" -> APPS_PACKAGES
+                "STORAGE_FILES" -> STORAGE_CLEANER
+                "MEDIA_CAMERA" -> MEDIA_DOWNLOADER
+                "AUTOMATION" -> AUTOMATION_GAMING
+                else -> DEVICE_HEALTH
+            }
+        }
+    }
 }
 
 enum class ToolSection(
@@ -51,28 +73,28 @@ enum class ToolSection(
 ) {
     HUB("Tools", "Device, battery, app, network, storage, media & utility tools", null),
 
-    // 1. DEVICE
-    PHONE_HEALTH("Phone health check", "One-tap score with pass, warning & fail breakdown", ToolCategory.DEVICE),
-    USED_PHONE_CHECKER("Used-phone checker", "Buyer inspection report & storage speed benchmark", ToolCategory.DEVICE),
-    HARDWARE("Hardware tests", "Display, touch, speaker, mic, vibration, torch & proximity", ToolCategory.DEVICE),
-    SENSOR_VIEWER("Sensor viewer", "All hardware sensors with live telemetry readings", ToolCategory.DEVICE),
-    LIVE_OVERLAY("Live overlay", "Draggable CPU, RAM, Battery & FPS floating window", ToolCategory.DEVICE),
-    EXPORT_DEVICE("Export device info", "Share clean text report or high-res spec image", ToolCategory.DEVICE),
+    // DEVICE AND HEALTH
+    PHONE_HEALTH("Phone health check", "One-tap score with pass, warning & fail breakdown", ToolCategory.DEVICE_HEALTH),
+    USED_PHONE_CHECKER("Used-phone checker", "Buyer inspection report & storage speed benchmark", ToolCategory.DEVICE_HEALTH),
+    HARDWARE("Hardware tests", "Display, touch, speaker, mic, vibration, torch & proximity", ToolCategory.DEVICE_HEALTH),
+    SENSOR_VIEWER("Sensor viewer", "All hardware sensors with live telemetry readings", ToolCategory.DEVICE_HEALTH),
+    LIVE_OVERLAY("Live overlay", "Draggable CPU, RAM, Battery & FPS floating window", ToolCategory.AUTOMATION_GAMING),
+    EXPORT_DEVICE("Export device info", "Share clean text report or high-res spec image", ToolCategory.DEVICE_HEALTH),
 
-    // 2. BATTERY AND CHARGING
-    BATTERY_TOOLS("Battery tools", "Live battery telemetry & charge/temperature alerts", ToolCategory.BATTERY_CHARGING),
-    CHARGER_TESTER("Charger tester", "Live 1s voltage, current, wattage graph & rating", ToolCategory.BATTERY_CHARGING),
-    THERMAL_LOG("Thermal log", "Minute-by-minute temperature timeline & hottest moments", ToolCategory.BATTERY_CHARGING),
+    // BATTERY AND POWER
+    BATTERY_TOOLS("Battery tools", "Live battery telemetry & charge/temperature alerts", ToolCategory.BATTERY_POWER),
+    CHARGER_TESTER("Charger tester", "Live 1s voltage, current, wattage graph & rating", ToolCategory.BATTERY_POWER),
+    THERMAL_LOG("Thermal log", "Minute-by-minute temperature timeline & hottest moments", ToolCategory.BATTERY_POWER),
 
-    // 3. APPS
-    APP_MANAGER("App Manager", "Inspect installed apps, extract or share APKs", ToolCategory.APPS),
-    BACKGROUND_APPS("Background app monitor", "Usage stats, standby buckets & quick App Info", ToolCategory.APPS),
-    APK_BACKUP("APK backup", "Back up base + split APKs locally & restore anytime", ToolCategory.APPS),
-    SPLIT_INSTALLER("APK / Split APK installer", "Install local .apk, .apks & .xapk bundles", ToolCategory.APPS),
+    // APPS AND PACKAGES
+    APP_MANAGER("App Manager", "Inspect installed apps, extract or share APKs", ToolCategory.APPS_PACKAGES),
+    BACKGROUND_APPS("Background app monitor", "Usage stats, standby buckets & quick App Info", ToolCategory.APPS_PACKAGES),
+    APK_BACKUP("APK backup", "Back up base + split APKs locally & restore anytime", ToolCategory.APPS_PACKAGES),
+    SPLIT_INSTALLER("APK / Split APK installer", "Install local .apk, .apks & .xapk bundles", ToolCategory.APPS_PACKAGES),
 
-    // 4. NETWORK AND PRIVACY
+    // NETWORK AND PRIVACY
     PRIVATE_DNS("Private DNS", "11 ad-blocking & privacy DNS providers + speed test", ToolCategory.NETWORK_PRIVACY),
-    LOCAL_VPN_BLOCKER("Ad & tracker blocker", "Local on-device DNS VPN with allowlist & exclusions", ToolCategory.NETWORK_PRIVACY),
+    LOCAL_VPN_BLOCKER("Local VPN & ad blocker", "Local on-device DNS VPN with allowlist & exclusions", ToolCategory.NETWORK_PRIVACY),
     APP_LOCK("App lock", "Fingerprint & PIN protection for chosen apps", ToolCategory.NETWORK_PRIVACY),
     PERMISSIONS("App permission audit", "Audit apps holding sensitive runtime permissions", ToolCategory.NETWORK_PRIVACY),
     NETWORK("Speed test, Ping & IP", "TCP ping, 5 MB download speed & public IP lookup", ToolCategory.NETWORK_PRIVACY),
@@ -80,20 +102,20 @@ enum class ToolSection(
     WIFI_QR("Wi-Fi QR share", "Generate scannable Wi-Fi QR or open system Wi-Fi share", ToolCategory.NETWORK_PRIVACY),
     NETWORK_SCANNER("Network scanner", "Discover local subnet devices & check open TCP ports", ToolCategory.NETWORK_PRIVACY),
 
-    // 5. STORAGE AND FILES (NO PDF tools)
-    STORAGE_ANALYZER("Storage analyzer", "Breakdown by apps, images, videos, audio & documents", ToolCategory.STORAGE_FILES),
-    JUNK_CLEANER("Junk cleaner", "Brush clean cache, empty folders, temp files & logs", ToolCategory.STORAGE_FILES),
-    LARGE_FILES("Large files finder", "Locate, filter, share or remove large files", ToolCategory.STORAGE_FILES),
-    DUPLICATE_FILES("Duplicate finder", "SHA-256 verified duplicates — keeps newest by default", ToolCategory.STORAGE_FILES),
-    FILE_MANAGER("File manager (zip / 7z)", "Browse storage, create zip, extract zip/7z & preview", ToolCategory.STORAGE_FILES),
+    // STORAGE AND CLEANER
+    STORAGE_ANALYZER("Storage analyzer", "Breakdown by apps, images, videos, audio & documents", ToolCategory.STORAGE_CLEANER),
+    JUNK_CLEANER("Junk cleaner", "Brush clean cache, empty folders, temp files & logs", ToolCategory.STORAGE_CLEANER),
+    LARGE_FILES("Large files finder", "Locate, filter, share or remove large files", ToolCategory.STORAGE_CLEANER),
+    DUPLICATE_FILES("Duplicate finder", "SHA-256 verified duplicates — keeps newest by default", ToolCategory.STORAGE_CLEANER),
+    FILE_MANAGER("File manager (zip / 7z)", "Browse storage, create zip, extract zip/7z & preview", ToolCategory.STORAGE_CLEANER),
 
-    // 6. MEDIA AND CAMERA
-    SCREEN_MIRROR("Screen mirror", "Stream screen over local Wi-Fi browser or open Cast", ToolCategory.MEDIA_CAMERA),
+    // MEDIA AND DOWNLOADER
+    SCREEN_MIRROR("Screen mirror", "Stream screen over local Wi-Fi browser or open Cast", ToolCategory.MEDIA_DOWNLOADER),
 
-    // 7. UTILITIES
+    // UTILITIES
     QR_SCANNER("QR scanner & generator", "On-device ML Kit scanner & instant QR code creator", ToolCategory.UTILITIES),
     CLIPBOARD("Clipboard history", "Pin, search, copy & manage saved text snippets", ToolCategory.UTILITIES),
-    SHORTCUTS("Quick shortcuts", "Jump straight to hidden Android system settings", ToolCategory.UTILITIES)
+    SHORTCUTS("Quick shortcuts", "Jump straight to hidden Android system settings", ToolCategory.CUSTOMIZE)
 }
 
 @Immutable

@@ -146,6 +146,9 @@ fun PermissionCenterScreen(
     )
 
     val proToolsRegistryList = listOf(
+        Triple("Debloater", "Community UAD list, presets & user-0 removal with JSON restore", "tool/shizuku_debloater"),
+        Triple("App Freezer", "Freeze/Hide/Suspend, colored groups, launch shortcuts & QS tile", "tool/shizuku_freezer"),
+        Triple("App Firewall", "Blocks background Wi-Fi & mobile data via system netpolicy", "tool/shizuku_firewall"),
         Triple("Component Blocker", "Blocks receivers, services & trackers (Protected apps locked)", "tool/shizuku_component_blocker"),
         Triple("Advanced Installer", "Batch installs APKs/split bundles & temporary scan skip", "tool/shizuku_advanced_installer"),
         Triple("Doze & Standby Manager", "Standby buckets, whitelist, presets & deep sleep test", "tool/shizuku_doze_standby"),

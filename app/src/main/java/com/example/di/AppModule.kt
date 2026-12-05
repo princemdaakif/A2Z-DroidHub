@@ -103,7 +103,7 @@ object AppModule {
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): AppDatabase =
         Room.databaseBuilder(context, AppDatabase::class.java, "a2z_droidhub.db")
-            .fallbackToDestructiveMigration(true)
+            .addMigrations(*com.example.data.local.AppDatabaseMigrations.ALL)
             .build()
 
     @Provides fun provideCatalogDao(db: AppDatabase): CatalogDao = db.catalogDao()
@@ -135,6 +135,7 @@ object AppModule {
     @Provides fun provideChargerBenchmarkDao(db: AppDatabase): com.example.data.local.ChargerBenchmarkDao = db.chargerBenchmarkDao()
     @Provides fun provideInstalledBuildRecordDao(db: AppDatabase): com.example.data.local.InstalledBuildRecordDao = db.installedBuildRecordDao()
     @Provides fun provideUpdateCheckLogDao(db: AppDatabase): com.example.data.local.UpdateCheckLogDao = db.updateCheckLogDao()
+    @Provides fun provideMicroGPreferenceDao(db: AppDatabase): com.example.data.local.MicroGPreferenceDao = db.microGPreferenceDao()
 
     @Provides
     @Singleton

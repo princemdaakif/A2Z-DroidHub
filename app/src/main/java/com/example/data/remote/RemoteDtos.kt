@@ -11,7 +11,9 @@ data class CatalogEntryDto(
     @Json(name = "githubRepo") val githubRepo: String = "",
     @Json(name = "repo") val repo: String = "",
     @Json(name = "channel") val channel: String = "stable", // stable, prerelease, both
-    @Json(name = "versionSource") val versionSource: String = "release_tag", // asset_name, release_name, release_tag, version_code
+    @Json(name = "versionSource") val versionSource: String = "asset_name", // asset_name, release_name, version_code
+    @Json(name = "assetNameRegex") val assetNameRegex: String = "",
+    @Json(name = "appVersionRegex") val appVersionRegex: String = "",
     @Json(name = "versionRegex") val versionRegex: String = "",
     @Json(name = "category") val category: String,
     @Json(name = "group") val group: String = "ESSENTIALS",
@@ -21,10 +23,14 @@ data class CatalogEntryDto(
     @Json(name = "isMicroG") val isMicroG: Boolean = false,
     @Json(name = "microGId") val microGId: String? = null,
     @Json(name = "apkFilterKeyword") val apkFilterKeyword: String? = null,
-    @Json(name = "hiddenFromMainList") val hiddenFromMainList: Boolean = false
+    @Json(name = "hiddenFromMainList") val hiddenFromMainList: Boolean = false,
+    @Json(name = "featured") val featured: Boolean = false
 ) {
     val resolvedRepo: String
         get() = repo.ifBlank { githubRepo }
+
+    val resolvedAppVersionRegex: String
+        get() = appVersionRegex.ifBlank { versionRegex }
 }
 
 @JsonClass(generateAdapter = true)

@@ -129,28 +129,42 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun toolRegistry_hasUniqueIdsAcrossAllSevenOrderedCategories() {
+    fun toolRegistry_hasUniqueIdsAcrossAllElevenOrderedCategories() {
         val expectedOrder = listOf(
-            "Device",
-            "Battery and Charging",
-            "Apps",
+            "Transfer and Share",
+            "Apps and Packages",
             "Network and Privacy",
-            "Storage and Files",
-            "Media and Camera",
-            "Utilities",
-            "Automation"
+            "Device and Health",
+            "Battery and Power",
+            "Storage and Cleaner",
+            "Media and Downloader",
+            "Automation and Gaming",
+            "Pro (Shizuku)",
+            "Customize",
+            "Utilities"
         )
         assertEquals(expectedOrder, ToolCategory.entries.map { it.title })
+        assertEquals(
+            listOf(ToolCategory.TRANSFER_SHARE, ToolCategory.APPS_PACKAGES, ToolCategory.NETWORK_PRIVACY),
+            ToolCategory.entries.filter { it.isHero }
+        )
 
         val tools = ToolRegistry.allTools
-        assertTrue(tools.size >= 60)
+        assertTrue(tools.size >= 68)
         assertEquals(tools.size, tools.map { it.id }.toSet().size)
         ToolCategory.entries.forEach { cat ->
             assertTrue("Category $cat must not be empty", ToolRegistry.byCategory(cat).isNotEmpty())
         }
-        assertNotNull(ToolRegistry.findById("private_dns"))
-        assertNotNull(ToolRegistry.findById("video_compressor"))
-        assertNotNull(ToolRegistry.findById("ocr_scanner"))
+        assertEquals(ToolCategory.APPS_PACKAGES, ToolRegistry.findById("shizuku_debloater")?.category)
+        assertEquals(ToolCategory.APPS_PACKAGES, ToolRegistry.findById("shizuku_freezer")?.category)
+        assertEquals(ToolCategory.STORAGE_CLEANER, ToolRegistry.findById("junk_cleaner")?.category)
+        assertEquals(ToolCategory.NETWORK_PRIVACY, ToolRegistry.findById("shizuku_firewall")?.category)
+        assertEquals(ToolCategory.NETWORK_PRIVACY, ToolRegistry.findById("local_vpn_blocker")?.category)
+        assertEquals(ToolCategory.CUSTOMIZE, ToolRegistry.findById("widgets")?.category)
+        assertEquals(com.example.feature.dashboard.ToolTier.PRO, ToolRegistry.findById("shizuku_debloater")?.tier)
+        assertEquals(com.example.feature.dashboard.ToolTier.PRO, ToolRegistry.findById("shizuku_freezer")?.tier)
+        assertEquals(com.example.feature.dashboard.ToolTier.PRO, ToolRegistry.findById("shizuku_firewall")?.tier)
+        assertEquals(12, com.example.data.local.AppDatabaseMigrations.ALL.size)
     }
 
     @Test
@@ -297,7 +311,7 @@ class ExampleUnitTest {
     fun automationRegistry_hasAllTriggersConditionsActionsTemplatesAndRoundTripsJson() {
         assertEquals(15, com.example.feature.automation.AutomationRegistry.triggers.size)
         assertEquals(6, com.example.feature.automation.AutomationRegistry.conditions.size)
-        assertEquals(17, com.example.feature.automation.AutomationRegistry.actions.size)
+        assertEquals(18, com.example.feature.automation.AutomationRegistry.actions.size)
         assertEquals(12, com.example.feature.automation.AutomationRegistry.readyMadeTemplates.size)
 
         val rule = com.example.feature.automation.AutomationRule(
@@ -340,5 +354,282 @@ class ExampleUnitTest {
         // Android 10+ Wi-Fi Direct SSID requires exactly 2 chars after DIRECT-
         assertTrue(com.example.feature.transfer.TransferNetworkUtils.isValidWifiDirectSsid("DIRECT-A2-DroidHub"))
         assertFalse(com.example.feature.transfer.TransferNetworkUtils.isValidWifiDirectSsid("DIRECT-A2Z-DroidHub"))
+    }
+
+    @Test
+    fun acceptance_morpheYouTube_and_music_extractAssetVersionsNeverTag_andDetectUpdates() {
+        val multiAssetRelease = com.example.data.remote.GitHubReleaseDto(
+            tagName = "v2.4.0",
+            name = "Patches v2.4.0",
+            body = "Updated Morphe patches bundle.",
+            assets = listOf(
+                com.example.data.remote.GitHubAssetDto(
+                    name = "morphe-youtube-v21.35.448-arm64-v8a.apk",
+                    size = 150_000_000L,
+                    browserDownloadUrl = "https://github.com/MorpheApp/morphe-patches/releases/download/v2.4.0/morphe-youtube-v21.35.448-arm64-v8a.apk"
+                ),
+                com.example.data.remote.GitHubAssetDto(
+                    name = "morphe-music-v9.35.54-arm64-v8a.apk",
+                    size = 62_000_000L,
+                    browserDownloadUrl = "https://github.com/MorpheApp/morphe-patches/releases/download/v2.4.0/morphe-music-v9.35.54-arm64-v8a.apk"
+                )
+            )
+        )
+
+        val appVersionRegex = "v?(\\d+\\.\\d+(?:\\.\\d+)+)"
+        val ytAssetRegex = "(?i).*youtube(?!.*music).*\\.(?:apk|apks|xapk|apkm)$"
+        val musicAssetRegex = "(?i).*(?:youtube[._-]?music|music).*\\.(?:apk|apks|xapk|apkm)$"
+
+        val bestYt = VersionComparator.selectBestApkAsset(
+            assets = multiAssetRelease.assets,
+            keyword = "youtube",
+            assetNameRegex = ytAssetRegex,
+            supportedAbis = arrayOf("arm64-v8a")
+        )
+        assertEquals("morphe-youtube-v21.35.448-arm64-v8a.apk", bestYt?.name)
+
+        val ytExtracted = VersionComparator.extractVersionFromSource(
+            release = multiAssetRelease,
+            bestAsset = bestYt,
+            versionSource = "asset_name",
+            versionRegexPattern = appVersionRegex,
+            allAssets = multiAssetRelease.assets,
+            assetNameRegexPattern = ytAssetRegex
+        )
+        assertEquals("21.35.448", ytExtracted.version)
+        assertEquals(
+            com.example.feature.store.VersionDecision.UPDATE_AVAILABLE,
+            VersionComparator.evaluate(installedRaw = "21.30.216", remoteRaw = ytExtracted.version).decision
+        )
+
+        val bestMusic = VersionComparator.selectBestApkAsset(
+            assets = multiAssetRelease.assets,
+            keyword = "music",
+            assetNameRegex = musicAssetRegex,
+            supportedAbis = arrayOf("arm64-v8a")
+        )
+        assertEquals("morphe-music-v9.35.54-arm64-v8a.apk", bestMusic?.name)
+
+        val musicExtracted = VersionComparator.extractVersionFromSource(
+            release = multiAssetRelease,
+            bestAsset = bestMusic,
+            versionSource = "asset_name",
+            versionRegexPattern = appVersionRegex,
+            allAssets = multiAssetRelease.assets,
+            assetNameRegexPattern = musicAssetRegex
+        )
+        assertEquals("9.35.54", musicExtracted.version)
+        assertEquals(
+            com.example.feature.store.VersionDecision.UPDATE_AVAILABLE,
+            VersionComparator.evaluate(installedRaw = "9.30.53", remoteRaw = musicExtracted.version).decision
+        )
+
+        // Never use release.tagName as app version fallback when asset/title/notes have no match
+        val tagOnlyRelease = com.example.data.remote.GitHubReleaseDto(
+            tagName = "v2.4.0",
+            name = "Automated build",
+            body = "No app version here.",
+            assets = listOf(
+                com.example.data.remote.GitHubAssetDto(
+                    name = "morphe-youtube-release-arm64.apk",
+                    size = 1000L,
+                    browserDownloadUrl = "https://github.com/MorpheApp/morphe-patches/releases/download/v2.4.0/app.apk"
+                )
+            )
+        )
+        val noVersionExtracted = VersionComparator.extractVersionFromSource(
+            release = tagOnlyRelease,
+            bestAsset = tagOnlyRelease.assets.first(),
+            versionSource = "asset_name",
+            versionRegexPattern = appVersionRegex,
+            allAssets = tagOnlyRelease.assets,
+            assetNameRegexPattern = ytAssetRegex
+        )
+        assertEquals(null, noVersionExtracted.version)
+        assertEquals("v2.4.0", noVersionExtracted.buildTag)
+    }
+
+    @Test
+    fun acceptance_microGRe_devVersionParsingComparison_andChildNotificationIds() {
+        val semverWithDevRegex = "v?(\\d+\\.\\d+(?:\\.\\d+)*(?:-(?:dev|devel|alpha|beta|rc|pre)[A-Za-z0-9.]*)?)"
+        val microGRelease = com.example.data.remote.GitHubReleaseDto(
+            tagName = "v7.4.1-dev.8",
+            name = "MicroG RE 7.4.1-dev.8",
+            prerelease = true,
+            assets = listOf(
+                com.example.data.remote.GitHubAssetDto(
+                    name = "MicroG-RE-v7.4.1-dev.8.apk",
+                    size = 18_500_000L,
+                    browserDownloadUrl = "https://github.com/MorpheApp/MicroG-RE/releases/download/v7.4.1-dev.8/MicroG-RE-v7.4.1-dev.8.apk"
+                )
+            )
+        )
+        val extracted = VersionComparator.extractVersionFromSource(
+            release = microGRelease,
+            bestAsset = microGRelease.assets.first(),
+            versionSource = "asset_name",
+            versionRegexPattern = semverWithDevRegex,
+            allAssets = microGRelease.assets,
+            assetNameRegexPattern = "(?i).*\\.apk$"
+        )
+        assertEquals("7.4.1-dev.8", extracted.version)
+        assertEquals(
+            com.example.feature.store.VersionDecision.UPDATE_AVAILABLE,
+            VersionComparator.evaluate(installedRaw = "7.4.1-dev.6", remoteRaw = extracted.version).decision
+        )
+        assertEquals(
+            com.example.feature.store.VersionDecision.UP_TO_DATE,
+            VersionComparator.evaluate(installedRaw = "7.4.1-dev.8", remoteRaw = extracted.version).decision
+        )
+        assertEquals(
+            com.example.feature.store.VersionDecision.UP_TO_DATE,
+            VersionComparator.evaluate(installedRaw = "7.4.1", remoteRaw = extracted.version).decision
+        )
+
+        val id1 = AppUpdateNotificationManager.notificationIdForPackage("app.morphe.android.youtube")
+        val id2 = AppUpdateNotificationManager.notificationIdForPackage("app.morphe.android.apps.youtube.music")
+        assertTrue(id1 != id2)
+        assertTrue(id1 != 5042 && id2 != 5042)
+    }
+
+    @Test
+    fun jhcMorpheReleases_matchExactApkAssetsAndVersions() {
+        val jhcYtRelease = com.example.data.remote.GitHubReleaseDto(
+            tagName = "20261204",
+            name = "YouTube Morphe v21.35.448",
+            assets = listOf(
+                com.example.data.remote.GitHubAssetDto(
+                    name = "youtube-morphe-v21.35.448-all.apk",
+                    size = 152_000_000L,
+                    browserDownloadUrl = "https://github.com/j-hc/revanced-magisk-module/releases/download/20261204/youtube-morphe-v21.35.448-all.apk"
+                ),
+                com.example.data.remote.GitHubAssetDto(
+                    name = "youtube-revanced-v20.14.43-all.apk",
+                    size = 148_000_000L,
+                    browserDownloadUrl = "https://github.com/j-hc/revanced-magisk-module/releases/download/20261204/youtube-revanced-v20.14.43-all.apk"
+                )
+            )
+        )
+        val jhcMusicRelease = com.example.data.remote.GitHubReleaseDto(
+            tagName = "20261204-music",
+            name = "YT Music Morphe v9.35.54",
+            assets = listOf(
+                com.example.data.remote.GitHubAssetDto(
+                    name = "music-morphe-v9.35.54-arm64-v8a.apk",
+                    size = 64_000_000L,
+                    browserDownloadUrl = "https://github.com/j-hc/revanced-magisk-module/releases/download/20261204-music/music-morphe-v9.35.54-arm64-v8a.apk"
+                ),
+                com.example.data.remote.GitHubAssetDto(
+                    name = "music-morphe-v9.35.54-armeabi-v7a.apk",
+                    size = 58_000_000L,
+                    browserDownloadUrl = "https://github.com/j-hc/revanced-magisk-module/releases/download/20261204-music/music-morphe-v9.35.54-armeabi-v7a.apk"
+                )
+            )
+        )
+
+        val ytRegex = "(?i).*(?:youtube.*morphe|morphe.*youtube)(?!.*music).*\\.(?:apk|apks|xapk|apkm)$"
+        val musicRegex = "(?i).*(?:music.*morphe|morphe.*music).*\\.(?:apk|apks|xapk|apkm)$"
+        val verRegex = "v?(\\d+\\.\\d+(?:\\.\\d+)+)"
+
+        val ytBest = VersionComparator.selectBestApkAsset(
+            assets = jhcYtRelease.assets,
+            keyword = "youtube-morphe",
+            assetNameRegex = ytRegex,
+            supportedAbis = arrayOf("arm64-v8a")
+        )
+        assertEquals("youtube-morphe-v21.35.448-all.apk", ytBest?.name)
+        val ytVer = VersionComparator.extractVersionFromSource(
+            release = jhcYtRelease,
+            bestAsset = ytBest,
+            versionSource = "asset_name",
+            versionRegexPattern = verRegex,
+            allAssets = jhcYtRelease.assets,
+            assetNameRegexPattern = ytRegex
+        )
+        assertEquals("21.35.448", ytVer.version)
+        assertEquals(
+            com.example.feature.store.VersionDecision.UPDATE_AVAILABLE,
+            VersionComparator.evaluate(installedRaw = "21.30.216", remoteRaw = ytVer.version).decision
+        )
+
+        val musicBest = VersionComparator.selectBestApkAsset(
+            assets = jhcMusicRelease.assets,
+            keyword = "music-morphe",
+            assetNameRegex = musicRegex,
+            supportedAbis = arrayOf("arm64-v8a")
+        )
+        assertEquals("music-morphe-v9.35.54-arm64-v8a.apk", musicBest?.name)
+        val musicVer = VersionComparator.extractVersionFromSource(
+            release = jhcMusicRelease,
+            bestAsset = musicBest,
+            versionSource = "asset_name",
+            versionRegexPattern = verRegex,
+            allAssets = jhcMusicRelease.assets,
+            assetNameRegexPattern = musicRegex
+        )
+        assertEquals("9.35.54", musicVer.version)
+    }
+
+    @Test
+    fun microGSelector_detectsMorpheMicroGReFromDevVersion() {
+        val revancedEntity = com.example.data.local.CatalogAppEntity(
+            id = "revanced-gmscore",
+            name = "ReVanced GmsCore",
+            packageName = "app.revanced.android.gms",
+            githubRepo = "ReVanced/GmsCore",
+            category = "MICROG",
+            group = "MICROG",
+            description = "ReVanced GmsCore",
+            iconCode = "RG",
+            isMicroG = true,
+            latestVersion = "0.3.1.4.240913"
+        )
+        val morpheEntity = com.example.data.local.CatalogAppEntity(
+            id = "morphe-microg-re",
+            name = "Morphe MicroG-RE",
+            packageName = "app.revanced.android.gms",
+            githubRepo = "MorpheApp/MicroG-RE",
+            category = "MICROG",
+            group = "MICROG",
+            description = "Morphe MicroG-RE",
+            iconCode = "MR",
+            isMicroG = true,
+            latestVersion = "7.4.1-dev.8"
+        )
+        val catalogWithDev6 = listOf(
+            com.example.feature.store.StoreAppItem(
+                entity = revancedEntity,
+                installedVersion = "7.4.1-dev.6",
+                status = com.example.feature.store.AppInstallStatus.INSTALLED
+            ),
+            com.example.feature.store.StoreAppItem(
+                entity = morpheEntity,
+                installedVersion = "7.4.1-dev.6",
+                status = com.example.feature.store.AppInstallStatus.UPDATE_AVAILABLE
+            )
+        )
+        val (selectedId, _) = com.example.feature.store.MicroGSelector.resolveActiveId(
+            allCatalog = catalogWithDev6,
+            pref = com.example.data.local.MicroGPreferenceEntity(selectionMode = "AUTO")
+        )
+        assertEquals("morphe-microg-re", selectedId)
+
+        val catalogWith03 = listOf(
+            com.example.feature.store.StoreAppItem(
+                entity = revancedEntity,
+                installedVersion = "0.3.1.4.240913",
+                status = com.example.feature.store.AppInstallStatus.INSTALLED
+            ),
+            com.example.feature.store.StoreAppItem(
+                entity = morpheEntity,
+                installedVersion = "0.3.1.4.240913",
+                status = com.example.feature.store.AppInstallStatus.INSTALLED
+            )
+        )
+        val (selectedRevancedId, _) = com.example.feature.store.MicroGSelector.resolveActiveId(
+            allCatalog = catalogWith03,
+            pref = com.example.data.local.MicroGPreferenceEntity(selectionMode = "AUTO")
+        )
+        assertEquals("revanced-gmscore", selectedRevancedId)
     }
 }

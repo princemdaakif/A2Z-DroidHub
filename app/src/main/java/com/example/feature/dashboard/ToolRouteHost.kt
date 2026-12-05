@@ -114,6 +114,9 @@ import com.example.feature.media.GifAndVideoTrimmerScreen
 import com.example.feature.pclink.PcLinkScreen
 import com.example.feature.settings.PermissionCenterScreen
 import com.example.feature.settings.TutorialsScreen
+import com.example.feature.shizuku.AppFreezerToolScreen
+import com.example.feature.shizuku.DebloaterToolScreen
+import com.example.feature.shizuku.FirewallToolScreen
 import com.example.feature.shizuku.ShizukuProToolsScreen
 import com.example.feature.transfer.TransferDiagnosticsSubScreen
 import com.example.feature.transfer.TransferViewModel
@@ -436,6 +439,12 @@ fun ToolRouteHost(
                 "hardware_diagnostics_suite" -> HardwareDiagnosticsSuiteScreen()
                 "phone_specs_lookup" -> OfflinePhoneSpecsScreen()
                 "shizuku_pro_tools" -> ShizukuProToolsScreen(onOpenToolRoute = onOpenToolRoute)
+                "shizuku_debloater" -> DebloaterToolScreen(modifier = contentModifier)
+                "shizuku_freezer" -> AppFreezerToolScreen(modifier = contentModifier)
+                "shizuku_firewall" -> FirewallToolScreen(
+                    onOpenVpnBlocker = { onOpenToolRoute("tool/local_vpn_blocker") },
+                    modifier = contentModifier
+                )
                 "shizuku_component_blocker" -> ShizukuProToolsScreen(
                     initialTab = 1,
                     initialToolKey = "component_blocker",

@@ -225,6 +225,7 @@ class AutomationBootAndSystemReceiver : BroadcastReceiver() {
                     Intent.ACTION_BOOT_COMPLETED,
                     Intent.ACTION_LOCKED_BOOT_COMPLETED -> {
                         ep.automationScheduler().syncAllSchedules()
+                        com.example.feature.shizuku.FreezeScheduler.syncAll(context.applicationContext)
                         ep.automationEngine().dispatchTriggerEvent("device_boot") { true }
                         if (sysPrefs.getChargeGuardSnapshot().enabled) {
                             com.example.feature.tools.battery.ChargeGuardService.start(context.applicationContext)
@@ -236,6 +237,7 @@ class AutomationBootAndSystemReceiver : BroadcastReceiver() {
                     }
                     Intent.ACTION_MY_PACKAGE_REPLACED -> {
                         ep.automationScheduler().syncAllSchedules()
+                        com.example.feature.shizuku.FreezeScheduler.syncAll(context.applicationContext)
                         if (sysPrefs.getChargeGuardSnapshot().enabled) {
                             com.example.feature.tools.battery.ChargeGuardService.start(context.applicationContext)
                         }
@@ -350,12 +352,18 @@ class AutomationDynamicEventReceiver(
                 }
             }
 
-            Intent.ACTION_SCREEN_ON -> scope.launch {
-                engine.dispatchTriggerEvent("screen_state") { it.params["state"] == "ON" }
+            Intent.ACTION_SCREEN_ON -> {
+                com.example.feature.shizuku.FreezeScreenOffWorker.onScreenOn(context.applicationContext)
+                scope.launch {
+                    engine.dispatchTriggerEvent("screen_state") { it.params["state"] == "ON" }
+                }
             }
 
-            Intent.ACTION_SCREEN_OFF -> scope.launch {
-                engine.dispatchTriggerEvent("screen_state") { it.params["state"] == "OFF" }
+            Intent.ACTION_SCREEN_OFF -> {
+                com.example.feature.shizuku.FreezeScreenOffWorker.onScreenOff(context.applicationContext)
+                scope.launch {
+                    engine.dispatchTriggerEvent("screen_state") { it.params["state"] == "OFF" }
+                }
             }
 
             Intent.ACTION_USER_PRESENT -> scope.launch {

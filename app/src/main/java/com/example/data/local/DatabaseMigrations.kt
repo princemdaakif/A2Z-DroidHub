@@ -1,0 +1,307 @@
+package com.example.data.local
+
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+
+/**
+ * Non-destructive Room migrations from v1 through v12 (DroidHub v2.0).
+ * Every migration uses additive CREATE TABLE IF NOT EXISTS / PRAGMA column checks
+ * and never drops user-authored tables, ensuring zero user data loss across upgrades.
+ */
+object AppDatabaseMigrations {
+
+    private fun addColumnIfMissing(
+        db: SupportSQLiteDatabase,
+        table: String,
+        column: String,
+        sqlTypeAndDefault: String
+    ) {
+        val cursor = db.query("PRAGMA table_info(`$table`)")
+        var exists = false
+        cursor.use { c ->
+            val nameIdx = c.getColumnIndex("name")
+            while (c.moveToNext()) {
+                if (nameIdx >= 0 && c.getString(nameIdx) == column) {
+                    exists = true
+                    break
+                }
+            }
+        }
+        if (!exists) {
+            db.execSQL("ALTER TABLE `$table` ADD COLUMN `$column` $sqlTypeAndDefault")
+        }
+    }
+
+    private fun tableExists(db: SupportSQLiteDatabase, table: String): Boolean {
+        val cursor = db.query(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
+            arrayOf(table)
+        )
+        return cursor.use { it.moveToFirst() }
+    }
+
+    private fun ensureV11BaseTablesAndColumns(db: SupportSQLiteDatabase) {
+        if (tableExists(db, "catalog_apps")) {
+            addColumnIfMissing(db, "catalog_apps", "repo", "TEXT NOT NULL DEFAULT ''")
+            addColumnIfMissing(db, "catalog_apps", "channel", "TEXT NOT NULL DEFAULT 'stable'")
+            addColumnIfMissing(db, "catalog_apps", "versionSource", "TEXT NOT NULL DEFAULT 'release_tag'")
+            addColumnIfMissing(db, "catalog_apps", "versionRegex", "TEXT NOT NULL DEFAULT ''")
+            addColumnIfMissing(db, "catalog_apps", "remoteBuildTag", "TEXT")
+            addColumnIfMissing(db, "catalog_apps", "remoteVersionCode", "INTEGER")
+            addColumnIfMissing(db, "catalog_apps", "isPrerelease", "INTEGER NOT NULL DEFAULT 0")
+            addColumnIfMissing(db, "catalog_apps", "versionSourceUsed", "TEXT")
+        }
+        if (tableExists(db, "quick_notes")) {
+            addColumnIfMissing(db, "quick_notes", "checklistJson", "TEXT NOT NULL DEFAULT ''")
+            addColumnIfMissing(db, "quick_notes", "reminderAtMs", "INTEGER NOT NULL DEFAULT 0")
+        }
+        if (tableExists(db, "app_update_state")) {
+            addColumnIfMissing(db, "app_update_state", "lastNotifiedBuildTag", "TEXT")
+        }
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `installed_build_records` (
+                `packageName` TEXT NOT NULL,
+                `appId` TEXT NOT NULL,
+                `installedAppVersion` TEXT NOT NULL,
+                `installedVersionCode` INTEGER NOT NULL,
+                `buildTag` TEXT NOT NULL,
+                `buildDate` TEXT NOT NULL,
+                `installedAtMs` INTEGER NOT NULL,
+                PRIMARY KEY(`packageName`)
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `update_check_logs` (
+                `appId` TEXT NOT NULL,
+                `appName` TEXT NOT NULL,
+                `packageName` TEXT NOT NULL,
+                `installedVersion` TEXT NOT NULL,
+                `remoteVersion` TEXT NOT NULL,
+                `parsedValues` TEXT NOT NULL,
+                `sourceUsed` TEXT NOT NULL,
+                `channel` TEXT NOT NULL,
+                `decision` TEXT NOT NULL,
+                `reason` TEXT NOT NULL,
+                `checkedAtMs` INTEGER NOT NULL,
+                `sortOrder` INTEGER NOT NULL,
+                PRIMARY KEY(`appId`)
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `clone_session_checkpoints` (
+                `sessionId` TEXT NOT NULL,
+                `role` TEXT NOT NULL,
+                `mode` TEXT NOT NULL,
+                `peerName` TEXT NOT NULL,
+                `totalFiles` INTEGER NOT NULL,
+                `completedFiles` INTEGER NOT NULL,
+                `totalBytes` INTEGER NOT NULL,
+                `completedBytes` INTEGER NOT NULL,
+                `completedRelativePathsJson` TEXT NOT NULL,
+                `pendingManifestJson` TEXT NOT NULL,
+                `saveDirPath` TEXT NOT NULL,
+                `status` TEXT NOT NULL,
+                `updatedAtMs` INTEGER NOT NULL,
+                PRIMARY KEY(`sessionId`)
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `download_items` (
+                `id` TEXT NOT NULL,
+                `sourceUrl` TEXT NOT NULL,
+                `resolvedMediaUrl` TEXT NOT NULL,
+                `platform` TEXT NOT NULL,
+                `title` TEXT NOT NULL,
+                `thumbnailUrl` TEXT,
+                `mediaType` TEXT NOT NULL,
+                `qualityLabel` TEXT NOT NULL,
+                `fileName` TEXT NOT NULL,
+                `relativeFolder` TEXT NOT NULL,
+                `savedPath` TEXT,
+                `savedUri` TEXT,
+                `totalBytes` INTEGER NOT NULL,
+                `downloadedBytes` INTEGER NOT NULL,
+                `speedBytesPerSec` INTEGER NOT NULL,
+                `status` TEXT NOT NULL,
+                `errorMessage` TEXT,
+                `supportsRange` INTEGER NOT NULL,
+                `createdAtMs` INTEGER NOT NULL,
+                `updatedAtMs` INTEGER NOT NULL,
+                PRIMARY KEY(`id`)
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `transfer_journal` (
+                `key` TEXT NOT NULL,
+                `sessionId` TEXT NOT NULL,
+                `relativePath` TEXT NOT NULL,
+                `fileSize` INTEGER NOT NULL,
+                `expectedSha256` TEXT NOT NULL,
+                `bytesTransferred` INTEGER NOT NULL,
+                `chunkSize` INTEGER NOT NULL,
+                `partFilePath` TEXT NOT NULL,
+                `status` TEXT NOT NULL,
+                `updatedAtMs` INTEGER NOT NULL,
+                PRIMARY KEY(`key`)
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `transfer_logs` (
+                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                `sessionId` TEXT NOT NULL,
+                `timestampMs` INTEGER NOT NULL,
+                `state` TEXT NOT NULL,
+                `transport` TEXT NOT NULL,
+                `errorCode` TEXT NOT NULL,
+                `message` TEXT NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `charger_benchmarks` (
+                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                `testName` TEXT NOT NULL,
+                `peakWatts` REAL NOT NULL,
+                `avgWatts` REAL NOT NULL,
+                `peakCurrentMa` INTEGER NOT NULL,
+                `voltageMv` INTEGER NOT NULL,
+                `chargeSource` TEXT NOT NULL,
+                `timestampMs` INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `automations` (
+                `id` TEXT NOT NULL,
+                `name` TEXT NOT NULL,
+                `enabled` INTEGER NOT NULL,
+                `templateId` TEXT,
+                `schemaVersion` INTEGER NOT NULL,
+                `triggersJson` TEXT NOT NULL,
+                `conditionsJson` TEXT NOT NULL,
+                `actionsJson` TEXT NOT NULL,
+                `createdAtMs` INTEGER NOT NULL,
+                `updatedAtMs` INTEGER NOT NULL,
+                `lastRunAtMs` INTEGER NOT NULL,
+                `lastRunStatus` TEXT,
+                `lastRunReason` TEXT,
+                PRIMARY KEY(`id`)
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `automation_history` (
+                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                `automationId` TEXT NOT NULL,
+                `automationName` TEXT NOT NULL,
+                `timestampMs` INTEGER NOT NULL,
+                `result` TEXT NOT NULL,
+                `reason` TEXT NOT NULL
+            )
+            """.trimIndent()
+        )
+    }
+
+    val MIGRATION_1_11 = object : Migration(1, 11) {
+        override fun migrate(db: SupportSQLiteDatabase) = ensureV11BaseTablesAndColumns(db)
+    }
+    val MIGRATION_2_11 = object : Migration(2, 11) {
+        override fun migrate(db: SupportSQLiteDatabase) = ensureV11BaseTablesAndColumns(db)
+    }
+    val MIGRATION_3_11 = object : Migration(3, 11) {
+        override fun migrate(db: SupportSQLiteDatabase) = ensureV11BaseTablesAndColumns(db)
+    }
+    val MIGRATION_4_11 = object : Migration(4, 11) {
+        override fun migrate(db: SupportSQLiteDatabase) = ensureV11BaseTablesAndColumns(db)
+    }
+    val MIGRATION_5_11 = object : Migration(5, 11) {
+        override fun migrate(db: SupportSQLiteDatabase) = ensureV11BaseTablesAndColumns(db)
+    }
+    val MIGRATION_6_11 = object : Migration(6, 11) {
+        override fun migrate(db: SupportSQLiteDatabase) = ensureV11BaseTablesAndColumns(db)
+    }
+    val MIGRATION_7_11 = object : Migration(7, 11) {
+        override fun migrate(db: SupportSQLiteDatabase) = ensureV11BaseTablesAndColumns(db)
+    }
+    val MIGRATION_8_11 = object : Migration(8, 11) {
+        override fun migrate(db: SupportSQLiteDatabase) = ensureV11BaseTablesAndColumns(db)
+    }
+    val MIGRATION_9_11 = object : Migration(9, 11) {
+        override fun migrate(db: SupportSQLiteDatabase) = ensureV11BaseTablesAndColumns(db)
+    }
+    val MIGRATION_10_11 = object : Migration(10, 11) {
+        override fun migrate(db: SupportSQLiteDatabase) = ensureV11BaseTablesAndColumns(db)
+    }
+
+    /**
+     * DroidHub v2.0 (schema v12): preserves all v11 user data (notes, DNS rules,
+     * saved apps, clipboard history, automations, update states, benchmarks, downloads).
+     */
+    val MIGRATION_11_12 = object : Migration(11, 12) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            ensureV11BaseTablesAndColumns(db)
+        }
+    }
+
+    /**
+     * Schema v13: adds assetNameRegex/appVersionRegex/featured/latestFiveDiagnostics,
+     * enhanced update_check_logs fields, and microg_preference table without dropping user data.
+     */
+    val MIGRATION_12_13 = object : Migration(12, 13) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            ensureV11BaseTablesAndColumns(db)
+            if (tableExists(db, "catalog_apps")) {
+                addColumnIfMissing(db, "catalog_apps", "assetNameRegex", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "catalog_apps", "appVersionRegex", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "catalog_apps", "featured", "INTEGER NOT NULL DEFAULT 0")
+                addColumnIfMissing(db, "catalog_apps", "latestFiveDiagnostics", "TEXT NOT NULL DEFAULT ''")
+            }
+            if (tableExists(db, "update_check_logs")) {
+                addColumnIfMissing(db, "update_check_logs", "assetName", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "update_check_logs", "regexUsed", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "update_check_logs", "latestFiveDiagnostics", "TEXT NOT NULL DEFAULT ''")
+            }
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `microg_preference` (
+                    `id` TEXT NOT NULL,
+                    `selectionMode` TEXT NOT NULL,
+                    `selectedMicroGId` TEXT NOT NULL,
+                    `updatedAtMs` INTEGER NOT NULL,
+                    PRIMARY KEY(`id`)
+                )
+                """.trimIndent()
+            )
+        }
+    }
+
+    val ALL: Array<Migration> = arrayOf(
+        MIGRATION_1_11,
+        MIGRATION_2_11,
+        MIGRATION_3_11,
+        MIGRATION_4_11,
+        MIGRATION_5_11,
+        MIGRATION_6_11,
+        MIGRATION_7_11,
+        MIGRATION_8_11,
+        MIGRATION_9_11,
+        MIGRATION_10_11,
+        MIGRATION_11_12,
+        MIGRATION_12_13
+    )
+}

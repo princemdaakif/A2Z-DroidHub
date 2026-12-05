@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -30,11 +31,14 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Upload
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -66,8 +70,12 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
 import com.example.core.display.DisplayRefreshInfo
+import com.example.core.ui.DsColors
 import com.example.core.ui.DsIcon
 import com.example.core.ui.DsRadius
 import com.example.core.ui.DsSectionHeader
@@ -76,6 +84,7 @@ import com.example.core.ui.DsSurfaceCard
 import com.example.core.ui.DsThemeSwatchCard
 import com.example.core.ui.DsType
 import com.example.data.local.UserSettings
+import com.example.feature.store.AppUpdateNotificationManager
 import com.example.ui.theme.AppAccent
 import com.example.ui.theme.AppThemeMode
 import java.text.SimpleDateFormat
@@ -98,6 +107,7 @@ internal fun SettingsCategorySubScreen(
     onOpenWidgetPicker: () -> Unit,
     onOpenToolRoute: (String) -> Unit,
     onOpenLastCrashReport: () -> Unit = {},
+    onOpenWhatsNew: () -> Unit = {},
     onExportJson: () -> Unit,
     onImportJson: () -> Unit
 ) {
@@ -261,9 +271,19 @@ internal fun SettingsCategorySubScreen(
                     }
                 }
                 item(key = "disp_perf") {
-                    DsSectionHeader("Performance")
+                    DsSectionHeader("Home layout & performance")
                     Spacer(Modifier.height(DsSpace.sm))
                     DsSurfaceCard {
+                        SettingsSwitchRow(
+                            title = "Simple mode",
+                            subtitle = "Show only Favorites and the three hero boxes on Home",
+                            checked = settings.simpleModeEnabled,
+                            onCheckedChange = viewModel::setSimpleModeEnabled,
+                            modifier = Modifier.testTag("settings_simple_mode_row")
+                        )
+                        Spacer(Modifier.height(DsSpace.md))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        Spacer(Modifier.height(DsSpace.md))
                         SettingsSwitchRow(
                             title = "Reduce animations",
                             subtitle = "Minimize screen transitions and press motion",
@@ -802,6 +822,20 @@ internal fun SettingsCategorySubScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(DsRadius.shapeSm)
+                                .clickable { onOpenWhatsNew() }
+                                .padding(vertical = DsSpace.sm)
+                                .testTag("settings_whats_new_row"),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("What's new in 2.0", style = DsType.body)
+                            Icon(Icons.Rounded.ChevronRight, contentDescription = null, modifier = Modifier.size(DsIcon.size))
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(DsRadius.shapeSm)
                                 .clickable { onOpenLastCrashReport() }
                                 .padding(vertical = DsSpace.sm)
                                 .testTag("settings_last_crash_report_row"),
@@ -816,10 +850,11 @@ internal fun SettingsCategorySubScreen(
                     if (showLicenses) {
                         AlertDialog(
                             onDismissRequest = { showLicenses = false },
-                            title = { Text("Open-source licenses") },
+                            title = { Text("Open-source licenses & credits") },
                             text = {
                                 Text(
-                                    "Built with Jetpack Compose, Material 3, Room, Hilt, WorkManager, Glance, Retrofit, OkHttp, Moshi, Coil, ZXing, ML Kit, Apache Commons Compress & XZ, all licensed under Apache 2.0 / MIT / Public Domain."
+                                    "Built with Jetpack Compose, Material 3, Room, Hilt, WorkManager, Glance, Retrofit, OkHttp, Moshi, Coil, ZXing, ML Kit, Apache Commons Compress & XZ (Apache 2.0 / MIT / Public Domain).\n\n" +
+                                        "Debloater package descriptions & recommendations include data from Universal Android Debloater Next Generation (UAD-ng), licensed under GPL-3.0."
                                 )
                             },
                             confirmButton = {
@@ -930,16 +965,26 @@ private fun UpdatesAndNotificationsSection(
     viewModel: SettingsViewModel
 ) {
     val context = LocalContext.current
+    val diagnostics by viewModel.notificationDiagnostics.collectAsStateWithLifecycle()
     var showNotifRationale by remember { mutableStateOf(false) }
+
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) viewModel.setUpdateNotifications(true)
+        viewModel.refreshNotificationDiagnostics()
+    }
+    val systemSettingsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        viewModel.refreshNotificationDiagnostics()
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        viewModel.refreshNotificationDiagnostics()
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(DsSpace.lg)) {
         DsSurfaceCard {
             SettingsSwitchRow(
                 title = "Notify about app updates",
-                subtitle = "Post one summary alert when a new app update appears",
+                subtitle = "Post grouped update alerts when a new app update appears",
                 checked = settings.updateNotificationsEnabled,
                 onCheckedChange = { wantEnable ->
                     if (wantEnable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -1052,6 +1097,152 @@ private fun UpdatesAndNotificationsSection(
                 }
             }
         }
+
+        // "Why no notification?" live diagnostic card
+        Column(verticalArrangement = Arrangement.spacedBy(DsSpace.sm)) {
+            DsSectionHeader(
+                title = "Why no notification?",
+                subtitle = "Live check of permissions, channels, battery & background scheduler"
+            )
+            DsSurfaceCard(
+                containerColor = if (diagnostics.hasAnyBlocker) {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerLow
+                },
+                modifier = Modifier.testTag("settings_why_no_notif_card")
+            ) {
+                DiagnosticStatusRow(
+                    title = "Update notifications setting",
+                    detail = if (diagnostics.updateNotificationsEnabled) "Enabled" else "Turned off in DroidHub Settings",
+                    isOk = diagnostics.updateNotificationsEnabled,
+                    actionLabel = if (!diagnostics.updateNotificationsEnabled) "Fix" else null,
+                    onAction = { viewModel.setUpdateNotifications(true) }
+                )
+                Spacer(Modifier.height(DsSpace.sm))
+                DiagnosticStatusRow(
+                    title = "Notification permission",
+                    detail = if (diagnostics.hasPermission) "Granted (POST_NOTIFICATIONS)" else "Denied — Android won't display alerts",
+                    isOk = diagnostics.hasPermission,
+                    actionLabel = if (!diagnostics.hasPermission) "Fix" else null,
+                    onAction = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    }
+                )
+                Spacer(Modifier.height(DsSpace.sm))
+                val channelOk = diagnostics.systemNotificationsEnabled && !diagnostics.isChannelBlocked
+                DiagnosticStatusRow(
+                    title = "System & 'App updates' channel",
+                    detail = when {
+                        !diagnostics.systemNotificationsEnabled -> "Blocked at app level in Android settings"
+                        diagnostics.isChannelBlocked -> "Channel muted or turned off"
+                        else -> "Active (ready to alert)"
+                    },
+                    isOk = channelOk,
+                    actionLabel = if (!channelOk) "Fix" else null,
+                    onAction = {
+                        val intent = if (!diagnostics.systemNotificationsEnabled) {
+                            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                            }
+                        } else {
+                            Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
+                                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                putExtra(Settings.EXTRA_CHANNEL_ID, AppUpdateNotificationManager.CHANNEL_ID)
+                            }
+                        }
+                        runCatching { systemSettingsLauncher.launch(intent) }
+                    }
+                )
+                Spacer(Modifier.height(DsSpace.sm))
+                DiagnosticStatusRow(
+                    title = "Battery optimization",
+                    detail = if (diagnostics.ignoringBatteryOptimizations) {
+                        "Unrestricted — background checks run reliably"
+                    } else {
+                        "Restricted — system may delay 6h background worker"
+                    },
+                    isOk = diagnostics.ignoringBatteryOptimizations,
+                    actionLabel = if (!diagnostics.ignoringBatteryOptimizations) "Fix" else null,
+                    onAction = {
+                        val batteryIntent = Intent(
+                            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                            Uri.parse("package:${context.packageName}")
+                        )
+                        val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                        runCatching { systemSettingsLauncher.launch(batteryIntent) }
+                            .onFailure { runCatching { systemSettingsLauncher.launch(fallback) } }
+                    }
+                )
+                Spacer(Modifier.height(DsSpace.sm))
+                DiagnosticStatusRow(
+                    title = "Network (Wi-Fi only)",
+                    detail = when {
+                        !diagnostics.wifiOnlySetting -> "Any internet connection allowed"
+                        diagnostics.isUnmeteredWifiConnected -> "Connected to unmetered Wi-Fi"
+                        else -> "Waiting for unmetered Wi-Fi connection"
+                    },
+                    isOk = !diagnostics.wifiOnlySetting || diagnostics.isUnmeteredWifiConnected
+                )
+                Spacer(Modifier.height(DsSpace.sm))
+                DiagnosticStatusRow(
+                    title = "Power (Only while charging)",
+                    detail = when {
+                        !diagnostics.chargingOnlySetting -> "Runs on battery or charger"
+                        diagnostics.isCharging -> "Device is charging"
+                        else -> "Waiting for charger before running background check"
+                    },
+                    isOk = !diagnostics.chargingOnlySetting || diagnostics.isCharging
+                )
+                Spacer(Modifier.height(DsSpace.sm))
+                DiagnosticStatusRow(
+                    title = "Background scheduler",
+                    detail = diagnostics.workerStateLabel,
+                    isOk = diagnostics.intervalHours > 0 && !diagnostics.workerStateLabel.contains("Failed") && !diagnostics.workerStateLabel.contains("Cancelled")
+                )
+                Spacer(Modifier.height(DsSpace.sm))
+                DiagnosticStatusRow(
+                    title = "Quiet hours & pending queue",
+                    detail = buildString {
+                        append(if (diagnostics.quietHoursActive) "Quiet hours active right now" else "Quiet hours inactive")
+                        append(" · ")
+                        append("${diagnostics.pendingUpdatesCount} pending update${if (diagnostics.pendingUpdatesCount == 1) "" else "s"}")
+                    },
+                    isOk = !diagnostics.quietHoursActive
+                )
+
+                Spacer(Modifier.height(DsSpace.md))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                Spacer(Modifier.height(DsSpace.md))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(DsSpace.sm)
+                ) {
+                    OutlinedButton(
+                        onClick = viewModel::refreshNotificationDiagnostics,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("settings_notif_diag_refresh_btn")
+                    ) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(DsSpace.xs))
+                        Text("Refresh")
+                    }
+                    FilledTonalButton(
+                        onClick = viewModel::sendTestNotification,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("settings_send_test_notif_btn")
+                    ) {
+                        Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(DsSpace.xs))
+                        Text("Send test alert")
+                    }
+                }
+            }
+        }
     }
 
     if (showNotifRationale && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -1069,6 +1260,48 @@ private fun UpdatesAndNotificationsSection(
                 TextButton(onClick = { showNotifRationale = false }) { Text("Cancel") }
             }
         )
+    }
+}
+
+@Composable
+private fun DiagnosticStatusRow(
+    title: String,
+    detail: String,
+    isOk: Boolean,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(DsSpace.md)
+    ) {
+        Icon(
+            imageVector = if (isOk) Icons.Rounded.CheckCircle else Icons.Rounded.WarningAmber,
+            contentDescription = if (isOk) "OK" else "Needs attention",
+            tint = if (isOk) DsColors.Success else DsColors.Warning,
+            modifier = Modifier.size(20.dp)
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = DsType.body.copy(fontWeight = FontWeight.Medium),
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = detail,
+                style = DsType.bodySecondary,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        if (actionLabel != null && onAction != null) {
+            FilledTonalButton(
+                onClick = onAction,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+            ) {
+                Text(actionLabel, style = DsType.label)
+            }
+        }
     }
 }
 

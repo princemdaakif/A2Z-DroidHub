@@ -1,9 +1,17 @@
 package com.example.feature.settings
 
+import android.app.NotificationManager
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.BatteryManager
+import android.os.PowerManager
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.example.core.display.DisplayRefreshInfo
 import com.example.core.display.RefreshRateManager
@@ -29,10 +37,40 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
+
+data class NotificationDiagnostics(
+    val updateNotificationsEnabled: Boolean = true,
+    val hasPermission: Boolean = true,
+    val systemNotificationsEnabled: Boolean = true,
+    val channelImportance: Int = NotificationManager.IMPORTANCE_DEFAULT,
+    val ignoringBatteryOptimizations: Boolean = true,
+    val wifiOnlySetting: Boolean = true,
+    val isUnmeteredWifiConnected: Boolean = true,
+    val chargingOnlySetting: Boolean = false,
+    val isCharging: Boolean = false,
+    val workerStateLabel: String = "Scheduled",
+    val pendingUpdatesCount: Int = 0,
+    val quietHoursActive: Boolean = false,
+    val intervalHours: Int = 6
+) {
+    val isChannelBlocked: Boolean
+        get() = channelImportance == NotificationManager.IMPORTANCE_NONE
+
+    val hasAnyBlocker: Boolean
+        get() = !updateNotificationsEnabled ||
+            !hasPermission ||
+            !systemNotificationsEnabled ||
+            isChannelBlocked ||
+            !ignoringBatteryOptimizations ||
+            (wifiOnlySetting && !isUnmeteredWifiConnected) ||
+            (chargingOnlySetting && !isCharging) ||
+            quietHoursActive
+}
 
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
@@ -62,8 +100,84 @@ class SettingsViewModel @Inject constructor(
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
+    private val _diagnosticRefreshTick = MutableStateFlow(0)
+    private val _pendingUpdatesCount = MutableStateFlow(0)
+
+    val notificationDiagnostics: StateFlow<NotificationDiagnostics> = combine(
+        preferencesRepository.settingsFlow,
+        workManager.getWorkInfosForUniqueWorkFlow(UpdateCheckWorker.WORK_NAME),
+        _pendingUpdatesCount,
+        _diagnosticRefreshTick
+    ) { userSettings, workInfos, pendingCount, _ ->
+        collectNotificationDiagnostics(userSettings, workInfos, pendingCount)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), NotificationDiagnostics())
+
     init {
         refreshCacheSize()
+        refreshNotificationDiagnostics()
+    }
+
+    fun refreshNotificationDiagnostics() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _pendingUpdatesCount.value = runCatching {
+                updateNotificationManager.collectPendingUpdates().size
+            }.getOrDefault(0)
+            _diagnosticRefreshTick.value += 1
+        }
+    }
+
+    private fun collectNotificationDiagnostics(
+        userSettings: UserSettings,
+        workInfos: List<WorkInfo>,
+        pendingCount: Int
+    ): NotificationDiagnostics {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val ignoringBattery = pm?.isIgnoringBatteryOptimizations(context.packageName) ?: true
+
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val activeCaps = cm?.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+        val isWifiConnected = activeCaps != null &&
+            activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+            activeCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+
+        val batIntent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val plugged = batIntent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
+        val isCharging = plugged != 0
+
+        val workerStateLabel = when {
+            userSettings.updateIntervalHours <= 0 -> "Disabled (Manual only)"
+            workInfos.isEmpty() -> "Not scheduled yet"
+            else -> when (workInfos.first().state) {
+                WorkInfo.State.ENQUEUED -> "Scheduled (every ${userSettings.updateIntervalHours}h)"
+                WorkInfo.State.RUNNING -> "Running now"
+                WorkInfo.State.SUCCEEDED -> "Completed (rescheduling)"
+                WorkInfo.State.FAILED -> "Failed"
+                WorkInfo.State.BLOCKED -> "Blocked by system constraints"
+                WorkInfo.State.CANCELLED -> "Cancelled"
+            }
+        }
+
+        return NotificationDiagnostics(
+            updateNotificationsEnabled = userSettings.updateNotificationsEnabled,
+            hasPermission = updateNotificationManager.hasNotificationPermission(),
+            systemNotificationsEnabled = updateNotificationManager.areNotificationsEnabledInSystem(),
+            channelImportance = updateNotificationManager.getChannelImportance(),
+            ignoringBatteryOptimizations = ignoringBattery,
+            wifiOnlySetting = userSettings.updateWifiOnly,
+            isUnmeteredWifiConnected = isWifiConnected,
+            chargingOnlySetting = userSettings.updateChargingOnly,
+            isCharging = isCharging,
+            workerStateLabel = workerStateLabel,
+            pendingUpdatesCount = pendingCount,
+            quietHoursActive = AppUpdateNotificationManager.isWithinQuietHours(userSettings),
+            intervalHours = userSettings.updateIntervalHours
+        )
+    }
+
+    fun sendTestNotification() {
+        val res = updateNotificationManager.sendTestNotification()
+        _statusMessage.value = res.getOrElse { it.message ?: "Could not post test notification" }
+        refreshNotificationDiagnostics()
     }
 
     fun refreshDisplayModes(ctx: Context) {
@@ -100,12 +214,23 @@ class SettingsViewModel @Inject constructor(
     }
     fun setReduceAnimations(enabled: Boolean) { viewModelScope.launch { preferencesRepository.setReduceAnimations(enabled) } }
     fun setDataSaverLists(enabled: Boolean) { viewModelScope.launch { preferencesRepository.setDataSaverLists(enabled) } }
+    fun setSimpleModeEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setSimpleModeEnabled(enabled)
+            _statusMessage.value = if (enabled) {
+                "Simple mode on — Home shows Favorites and 3 hero categories"
+            } else {
+                "Simple mode off — full Home layout enabled"
+            }
+        }
+    }
 
     // 3. Updates & Notifications
     fun setUpdateNotifications(enabled: Boolean) {
         viewModelScope.launch {
             preferencesRepository.setUpdateNotificationsEnabled(enabled)
             if (!enabled) updateNotificationManager.cancelNotification()
+            refreshNotificationDiagnostics()
         }
     }
 
@@ -119,6 +244,7 @@ class SettingsViewModel @Inject constructor(
             } else {
                 "Background update checks disabled"
             }
+            refreshNotificationDiagnostics()
         }
     }
 
@@ -127,29 +253,32 @@ class SettingsViewModel @Inject constructor(
             preferencesRepository.setUpdateConstraints(wifiOnly, chargingOnly)
             val snap = preferencesRepository.getSnapshot()
             UpdateCheckWorker.schedule(workManager, snap.updateIntervalHours, wifiOnly, chargingOnly)
+            refreshNotificationDiagnostics()
         }
     }
 
     fun setQuietHours(enabled: Boolean? = null, startHour: Int? = null, endHour: Int? = null) {
-        viewModelScope.launch { preferencesRepository.setQuietHours(enabled, startHour, endHour) }
+        viewModelScope.launch {
+            preferencesRepository.setQuietHours(enabled, startHour, endHour)
+            refreshNotificationDiagnostics()
+        }
     }
 
     fun checkUpdatesNow() {
         if (_isCheckingUpdates.value) return
         viewModelScope.launch {
             _isCheckingUpdates.value = true
-            runCatching {
-                storeRepository.syncLatestReleases(forceAll = true)
-                preferencesRepository.setLastUpdateCheckMs(System.currentTimeMillis())
-                val count = updateNotificationManager.reconcilePendingUpdates(forceNotify = true)
-                _statusMessage.value = if (count == 0) {
-                    "All apps are up to date"
-                } else {
-                    "$count app update${if (count == 1) "" else "s"} available"
-                }
-            }.onFailure {
-                _statusMessage.value = "Update check failed offline"
+            val result = storeRepository.checkForUpdatesUnified(
+                forceAll = true,
+                notifyIfUpdates = true,
+                forceNotify = true
+            )
+            _statusMessage.value = when {
+                result.hadSyncError -> "Update check failed offline"
+                result.totalUpdatesCount == 0 -> "All apps are up to date"
+                else -> "${result.totalUpdatesCount} app update${if (result.totalUpdatesCount == 1) "" else "s"} available"
             }
+            refreshNotificationDiagnostics()
             _isCheckingUpdates.value = false
         }
     }

@@ -300,6 +300,18 @@ interface UpdateCheckLogDao {
 }
 
 @Dao
+interface MicroGPreferenceDao {
+    @Query("SELECT * FROM microg_preference WHERE id = 'default' LIMIT 1")
+    fun observePreference(): Flow<MicroGPreferenceEntity?>
+
+    @Query("SELECT * FROM microg_preference WHERE id = 'default' LIMIT 1")
+    suspend fun getPreference(): MicroGPreferenceEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(pref: MicroGPreferenceEntity)
+}
+
+@Dao
 interface AutomationDao {
     @Query("SELECT * FROM automations ORDER BY updatedAtMs DESC")
     fun observeAll(): Flow<List<AutomationEntity>>

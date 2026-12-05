@@ -633,6 +633,26 @@ private fun ActionParamEditor(
                 }
             }
         }
+        "app_freezer" -> {
+            val op = action.params["operation"] ?: "FREEZE"
+            val mode = action.params["mode"] ?: "FREEZE"
+            Row(horizontalArrangement = Arrangement.spacedBy(DsSpace.sm)) {
+                FilterChip(selected = op == "FREEZE", onClick = { onParamChange("operation", "FREEZE") }, label = { Text("Freeze / Restrict") })
+                FilterChip(selected = op == "UNFREEZE", onClick = { onParamChange("operation", "UNFREEZE") }, label = { Text("Unfreeze / Wake") })
+            }
+            if (op == "FREEZE") {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(DsSpace.xs)) {
+                    listOf("FREEZE" to "Freeze", "HIDE" to "Hide", "SUSPEND" to "Suspend").forEach { (k, l) ->
+                        FilterChip(selected = mode == k, onClick = { onParamChange("mode", k) }, label = { Text(l) })
+                    }
+                }
+            }
+            AppQuickPicker(
+                installedApps = installedApps,
+                selectedPkg = action.params["packageName"].orEmpty(),
+                onPick = { pkg, _ -> onParamChange("packageName", pkg) }
+            )
+        }
         "run_automation" -> {
             OutlinedTextField(
                 value = action.params["targetName"].orEmpty(),

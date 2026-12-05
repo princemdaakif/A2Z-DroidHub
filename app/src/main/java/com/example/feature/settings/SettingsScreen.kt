@@ -108,6 +108,7 @@ private val SETTINGS_SEARCH_INDEX = listOf(
     SettingIndexEntry("Text size", "font scale small normal large", SettingsCategory.APPEARANCE),
     SettingIndexEntry("Icon style", "rounded outlined material symbols", SettingsCategory.APPEARANCE),
     SettingIndexEntry("Display refresh rate", "auto 60 90 120 144 hz fps", SettingsCategory.DISPLAY_PERFORMANCE),
+    SettingIndexEntry("Simple mode", "minimal home hero favorites basic easy", SettingsCategory.DISPLAY_PERFORMANCE),
     SettingIndexEntry("Reduce animations", "motion transitions fast", SettingsCategory.DISPLAY_PERFORMANCE),
     SettingIndexEntry("Data saver for lists", "bandwidth compact icons", SettingsCategory.DISPLAY_PERFORMANCE),
     SettingIndexEntry("Notify about app updates", "background notification badge", SettingsCategory.UPDATES_NOTIFICATIONS),
@@ -133,6 +134,7 @@ private val SETTINGS_SEARCH_INDEX = listOf(
     SettingIndexEntry("Reset app", "factory defaults wipe settings", SettingsCategory.STORAGE_DATA),
     SettingIndexEntry("App language", "english hindi spanish german", SettingsCategory.LANGUAGE),
     SettingIndexEntry("App version & open-source licenses", "build info credits", SettingsCategory.ABOUT_COMMUNITY),
+    SettingIndexEntry("What's new in 2.0", "changelog features release notes v2", SettingsCategory.ABOUT_COMMUNITY),
     SettingIndexEntry("Last crash report", "crash error stack trace log copy", SettingsCategory.ABOUT_COMMUNITY),
     SettingIndexEntry("WhatsApp Community", "group support feedback", SettingsCategory.ABOUT_COMMUNITY),
     SettingIndexEntry("Developed by Mohammed Aakif", "developer instagram @princemdaakif", SettingsCategory.ABOUT_COMMUNITY)
@@ -146,6 +148,8 @@ fun SettingsScreen(
     onOpenWidgetPicker: () -> Unit,
     onOpenToolRoute: (String) -> Unit,
     onOpenLastCrashReport: () -> Unit = {},
+    onOpenWhatsNew: () -> Unit = {},
+    initialCategory: String? = null,
     modifier: Modifier = Modifier
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -156,7 +160,9 @@ fun SettingsScreen(
 
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
-    var activeCategoryName by rememberSaveable { mutableStateOf<String?>(null) }
+    var activeCategoryName by rememberSaveable(initialCategory) {
+        mutableStateOf(initialCategory?.takeIf { it.isNotBlank() })
+    }
     var searchQuery by rememberSaveable { mutableStateOf("") }
 
     val activeCategory = remember(activeCategoryName) {
@@ -264,6 +270,7 @@ fun SettingsScreen(
                     onOpenWidgetPicker = onOpenWidgetPicker,
                     onOpenToolRoute = onOpenToolRoute,
                     onOpenLastCrashReport = onOpenLastCrashReport,
+                    onOpenWhatsNew = onOpenWhatsNew,
                     onExportJson = { exportLauncher.launch("a2z_droidhub_settings.json") },
                     onImportJson = { importLauncher.launch(arrayOf("application/json", "text/plain")) }
                 )
@@ -462,6 +469,7 @@ private fun categorySummary(cat: SettingsCategory, s: UserSettings, cacheSize: S
     }
     SettingsCategory.DISPLAY_PERFORMANCE -> buildString {
         append(if (s.preferredRefreshRateHz <= 0) "Auto Hz" else "${s.preferredRefreshRateHz} Hz")
+        if (s.simpleModeEnabled) append(" · Simple mode")
         if (s.reduceAnimations) append(" · Reduced motion")
         if (s.dataSaverLists) append(" · Data saver")
     }

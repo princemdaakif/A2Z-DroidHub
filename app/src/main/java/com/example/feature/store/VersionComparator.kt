@@ -101,6 +101,10 @@ object VersionComparator {
     fun normalize(raw: String?): String {
         if (raw.isNullOrBlank()) return ""
         return raw.trim()
+            .removeSuffix(".apk")
+            .removeSuffix(".apks")
+            .removeSuffix(".xapk")
+            .removeSuffix(".apkm")
             .removePrefix("v")
             .removePrefix("V")
             .substringBefore("+")
@@ -249,7 +253,7 @@ object VersionComparator {
         remoteRaw: String?,
         installedVersionCode: Long = 0L,
         remoteVersionCode: Long? = null,
-        versionSourceUsed: String = "release_tag",
+        versionSourceUsed: String = "asset_name",
         installedBuildTag: String? = null,
         remoteBuildTag: String? = null
     ): VersionEvaluation {
@@ -403,11 +407,19 @@ object VersionComparator {
         return cmp < 0
     }
 
+    /**
+     * Extracts the real app version using [versionRegexPattern] (appVersionRegex).
+     * Never uses release.tagName as an app version; instead searches in priority order
+     * across matched asset name, release title, release notes, and fallback asset filenames.
+     * The raw release tag is preserved separately in [ExtractedRemoteVersion.buildTag].
+     */
     fun extractVersionFromSource(
         release: GitHubReleaseDto,
         bestAsset: GitHubAssetDto?,
         versionSource: String,
-        versionRegexPattern: String
+        versionRegexPattern: String,
+        allAssets: List<GitHubAssetDto> = release.assets,
+        assetNameRegexPattern: String = ""
     ): ExtractedRemoteVersion {
         val compiledRegex = versionRegexPattern.takeIf { it.isNotBlank() }?.let {
             runCatching { Regex(it) }.getOrNull()
@@ -416,43 +428,56 @@ object VersionComparator {
         val buildTag = release.tagName.ifBlank { release.name.orEmpty() }.trim()
         val parsedVc = findVersionCode(bestAsset?.name, release.name, release.body)
 
-        fun applyRegex(candidate: String?): String? {
+        fun stripExtension(name: String): String =
+            name.replace(Regex("\\.(?:apk|apks|xapk|apkm)$", RegexOption.IGNORE_CASE), "")
+
+        fun applyRegex(candidate: String?, isFilename: Boolean = false): String? {
             if (candidate.isNullOrBlank()) return null
-            val matches = compiledRegex.findAll(candidate).mapNotNull { m ->
+            val cleaned = if (isFilename) stripExtension(candidate) else candidate
+            val matches = compiledRegex.findAll(cleaned).mapNotNull { m ->
                 (m.groupValues.getOrNull(1)?.takeIf { it.isNotBlank() } ?: m.value).trim()
             }.toList()
             if (matches.isEmpty()) return null
             if (matches.size == 1) return normalize(matches.first())
-            // If filename/title contains both a small patch version (e.g. 2.4.0) and a larger app version (e.g. 21.35.448), pick largest major or last
+            // If title/notes/filename contains both a small patch tag (e.g. 2.4.0) and app version (e.g. 21.35.448), pick largest major
             return normalize(
                 matches.maxByOrNull { m ->
-                    val major = m.substringBefore(".").toLongOrNull() ?: 0L
+                    val major = m.removePrefix("v").removePrefix("V").substringBefore(".").toLongOrNull() ?: 0L
                     major
                 } ?: matches.last()
             )
         }
 
+        val fallbackFileCandidates = allAssets
+            .filter { isInstallableAssetName(it.name) && it.name != bestAsset?.name }
+            .let { extras ->
+                val assetRegex = assetNameRegexPattern.takeIf { it.isNotBlank() }?.let {
+                    runCatching { Regex(it) }.getOrNull()
+                }
+                if (assetRegex != null) {
+                    val matched = extras.filter { assetRegex.containsMatchIn(it.name) }
+                    matched.ifEmpty { extras }
+                } else {
+                    extras
+                }
+            }
+
         val sourceOrder: List<Pair<String, String?>> = when (versionSource.lowercase()) {
-            "asset_name" -> listOf(
-                "asset_name" to bestAsset?.name,
-                "release_name" to release.name,
-                "release_notes" to release.body,
-                "release_tag" to release.tagName
-            )
             "release_name" -> listOf(
                 "release_name" to release.name,
-                "release_tag" to release.tagName,
+                "release_notes" to release.body,
                 "asset_name" to bestAsset?.name
             )
             "version_code" -> listOf(
                 "version_code" to (parsedVc?.toString()),
                 "asset_name" to bestAsset?.name,
-                "release_tag" to release.tagName
+                "release_name" to release.name,
+                "release_notes" to release.body
             )
             else -> listOf(
-                "release_tag" to release.tagName,
+                "asset_name" to bestAsset?.name,
                 "release_name" to release.name,
-                "asset_name" to bestAsset?.name
+                "release_notes" to release.body
             )
         }
 
@@ -465,7 +490,7 @@ object VersionComparator {
                     versionCode = parsedVc
                 )
             }
-            val extracted = applyRegex(text)
+            val extracted = applyRegex(text, isFilename = sourceLabel == "asset_name")
             if (!extracted.isNullOrBlank()) {
                 return ExtractedRemoteVersion(
                     version = extracted,
@@ -476,12 +501,23 @@ object VersionComparator {
             }
         }
 
-        // Fall back to raw release tag if nothing matched regex
-        val rawFallback = normalize(release.tagName.ifBlank { release.name })
+        // Filename fallback across remaining installable assets (never release.tagName)
+        for (extraAsset in fallbackFileCandidates) {
+            val extracted = applyRegex(extraAsset.name, isFilename = true)
+            if (!extracted.isNullOrBlank()) {
+                return ExtractedRemoteVersion(
+                    version = extracted,
+                    buildTag = buildTag,
+                    sourceUsed = "filename_fallback",
+                    versionCode = parsedVc
+                )
+            }
+        }
+
         return ExtractedRemoteVersion(
-            version = rawFallback.takeIf { it.isNotBlank() },
+            version = null,
             buildTag = buildTag,
-            sourceUsed = versionSource.ifBlank { "release_tag" },
+            sourceUsed = "none",
             versionCode = parsedVc
         )
     }
@@ -503,11 +539,13 @@ object VersionComparator {
 
     /**
      * Ranks all installable APK / split bundle assets from best device ABI match to fallback builds.
+     * Prefers matching [assetNameRegex] first when provided.
      */
     fun rankApkAssets(
         assets: List<GitHubAssetDto>,
         keyword: String? = null,
-        supportedAbis: Array<String> = Build.SUPPORTED_ABIS
+        supportedAbis: Array<String> = Build.SUPPORTED_ABIS,
+        assetNameRegex: String = ""
     ): List<GitHubAssetDto> {
         var candidates = assets.filter {
             isInstallableAssetName(it.name) && !it.name.contains("debug", ignoreCase = true)
@@ -517,18 +555,26 @@ object VersionComparator {
         }
         if (candidates.isEmpty()) return emptyList()
 
-        if (!keyword.isNullOrBlank()) {
+        if (assetNameRegex.isNotBlank()) {
+            val compiled = runCatching { Regex(assetNameRegex) }.getOrNull()
+            if (compiled != null) {
+                val regexMatches = candidates.filter { compiled.containsMatchIn(it.name) }
+                if (regexMatches.isNotEmpty()) {
+                    candidates = regexMatches
+                } else {
+                    return emptyList()
+                }
+            }
+        } else if (!keyword.isNullOrBlank()) {
             val matchingKeyword = candidates.filter { it.name.contains(keyword, ignoreCase = true) }
             if (matchingKeyword.isNotEmpty()) {
                 candidates = matchingKeyword
             } else {
-                // Exclude mismatched sibling apps when searching for a specific variant (e.g. YouTube vs Music)
                 val kwLower = keyword.lowercase()
                 if (kwLower == "youtube") {
                     val nonMusic = candidates.filterNot { it.name.contains("music", ignoreCase = true) }
                     if (nonMusic.isNotEmpty()) candidates = nonMusic
                 } else if (kwLower == "music") {
-                    // For "music" keyword, don't accidentally pick plain YouTube if no music asset exists
                     return emptyList()
                 }
             }
@@ -568,8 +614,9 @@ object VersionComparator {
     fun selectBestApkAsset(
         assets: List<GitHubAssetDto>,
         keyword: String? = null,
-        supportedAbis: Array<String> = Build.SUPPORTED_ABIS
-    ): GitHubAssetDto? = rankApkAssets(assets, keyword, supportedAbis).firstOrNull()
+        supportedAbis: Array<String> = Build.SUPPORTED_ABIS,
+        assetNameRegex: String = ""
+    ): GitHubAssetDto? = rankApkAssets(assets, keyword, supportedAbis, assetNameRegex).firstOrNull()
 
     fun extractSha256(releaseNotes: String?, apkName: String?): String? {
         if (releaseNotes.isNullOrBlank()) return null

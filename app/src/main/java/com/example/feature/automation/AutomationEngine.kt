@@ -158,7 +158,40 @@ class AutomationEngine @Inject constructor(
             "open_settings_panel" -> executeOpenSettingsPanel(params["panel"] ?: "WIFI")
             "run_automation" -> executeChainedAutomation(params["targetName"].orEmpty(), depth + 1)
             "standby_doze" -> executeStandbyDoze(params["preset"] ?: "AGGRESSIVE")
+            "app_freezer" -> executeAppFreezer(
+                freeze = params["operation"] != "UNFREEZE",
+                modeId = params["mode"] ?: "FREEZE",
+                targetPkg = params["packageName"].orEmpty().trim()
+            )
             else -> AutomationRunResult(AutomationRunStatus.FAILED, "Unknown action: ${action.typeId}")
+        }
+    }
+
+    private suspend fun executeAppFreezer(
+        freeze: Boolean,
+        modeId: String,
+        targetPkg: String
+    ): AutomationRunResult {
+        if (com.example.feature.shizuku.ShizukuManager.refreshStatus(context) != com.example.feature.shizuku.ShizukuStatus.READY) {
+            return AutomationRunResult(AutomationRunStatus.NEEDS_PERMISSION, "Open App Freezer and authorize Shizuku first.")
+        }
+        return if (targetPkg.isNotBlank()) {
+            val mode = com.example.feature.shizuku.FreezeMode.fromId(modeId)
+            val (ok, msg) = com.example.feature.shizuku.AppFreezerEngine.applyStateVerified(
+                context = context,
+                packageName = targetPkg,
+                label = targetPkg,
+                restrict = freeze,
+                mode = mode
+            )
+            AutomationRunResult(if (ok) AutomationRunStatus.DONE else AutomationRunStatus.FAILED, msg)
+        } else {
+            val (count, msg) = com.example.feature.shizuku.AppFreezerEngine.freezeOrUnfreezeGroup(
+                context = context,
+                groupId = null,
+                freeze = freeze
+            )
+            AutomationRunResult(if (count > 0) AutomationRunStatus.DONE else AutomationRunStatus.FAILED, msg)
         }
     }
 

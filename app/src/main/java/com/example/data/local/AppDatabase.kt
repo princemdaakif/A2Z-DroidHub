@@ -33,9 +33,10 @@ import androidx.room.RoomDatabase
         TransferLogEntity::class,
         ChargerBenchmarkEntity::class,
         InstalledBuildRecordEntity::class,
-        UpdateCheckLogEntity::class
+        UpdateCheckLogEntity::class,
+        MicroGPreferenceEntity::class
     ],
-    version = 11,
+    version = 13,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -68,4 +69,5 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun chargerBenchmarkDao(): ChargerBenchmarkDao
     abstract fun installedBuildRecordDao(): InstalledBuildRecordDao
     abstract fun updateCheckLogDao(): UpdateCheckLogDao
+    abstract fun microGPreferenceDao(): MicroGPreferenceDao
 }

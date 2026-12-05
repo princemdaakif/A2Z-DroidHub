@@ -383,6 +383,13 @@ fun ShizukuProToolsScreen(
             BackgroundJobManagerToolScreen(onBack = { activeToolKey = null })
             return
         }
+        "debloater", "freezer", "firewall" -> {
+            val targetRoute = "tool/shizuku_${activeToolKey}"
+            LaunchedEffect(activeToolKey) {
+                activeToolKey = null
+                onOpenToolRoute(targetRoute)
+            }
+        }
     }
 
     BackHandler(enabled = showLogSheet) { showLogSheet = false }
@@ -393,6 +400,9 @@ fun ShizukuProToolsScreen(
             ProSubToolDescriptor("doze_standby", "Doze & Standby Manager", "Standby buckets, whitelist, presets, deep sleep test & schedules", Icons.Rounded.Bedtime, 0),
             ProSubToolDescriptor("wakeup_inspector", "Wakeup Inspector", "Alarm, wakelock & battery wakeup report + chart", Icons.Rounded.Alarm, 0),
             ProSubToolDescriptor("job_manager", "Background Job Manager", "Inspect, cancel, run now or restrict scheduled jobs", Icons.Rounded.WorkHistory, 0),
+            ProSubToolDescriptor("firewall", "App Firewall", "Block per-app background Wi-Fi & mobile data via netpolicy", Icons.Rounded.Security, 0),
+            ProSubToolDescriptor("debloater", "Debloater", "Disable or uninstall preloaded bloatware for current user", Icons.Rounded.DeleteOutline, 1),
+            ProSubToolDescriptor("freezer", "App Freezer", "Freeze background apps or batch wake them up cleanly", Icons.Rounded.Apps, 1),
             ProSubToolDescriptor("component_blocker", "Component Blocker", "Block auto-start receivers, background services & ad trackers", Icons.Rounded.ExtensionOff, 1)
         )
     }
@@ -661,12 +671,12 @@ fun ShizukuProToolsScreen(
             }
 
             1 -> {
-                item { DsSectionHeader("Component Blocker (Pro)") }
+                item { DsSectionHeader("Apps & Package Pro Tools") }
                 items(proToolsCards.filter { it.tabIndex == 1 }, key = { it.key }) { card ->
                     ProToolLaunchCard(card = card, onClick = { activeToolKey = card.key })
                 }
 
-                item { DsSectionHeader("Force Stop, App Freeze & Batch Grant") }
+                item { DsSectionHeader("Quick Force Stop & Batch Permission Grant") }
                 item {
                     OutlinedTextField(
                         value = state.searchQuery,
@@ -699,11 +709,6 @@ fun ShizukuProToolsScreen(
                                     Icon(Icons.Rounded.StopCircle, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.size(4.dp))
                                     Text("Force Stop")
-                                }
-                                OutlinedButton(enabled = !isProt, onClick = { viewModel.toggleFreeze(app) }) {
-                                    Icon(Icons.Rounded.SettingsApplications, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.size(4.dp))
-                                    Text(if (app.isEnabled) "Freeze" else "Unfreeze")
                                 }
                                 if (app.requestedRuntimePermissions.isNotEmpty()) {
                                     OutlinedButton(onClick = { viewModel.batchGrant(app) }) {

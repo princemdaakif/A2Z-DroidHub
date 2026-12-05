@@ -17,9 +17,9 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 
 val DroidHubShapes = Shapes(
-    small = RoundedCornerShape(12.dp),
+    small = RoundedCornerShape(14.dp),
     medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(22.dp)
+    large = RoundedCornerShape(24.dp)
 )
 
 @Composable

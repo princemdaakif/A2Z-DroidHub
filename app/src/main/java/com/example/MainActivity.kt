@@ -9,6 +9,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -40,6 +42,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,16 +77,19 @@ import com.example.feature.home.widget.WidgetPickerScreen
 import com.example.feature.settings.LastCrashReportScreen
 import com.example.feature.settings.SettingsScreen
 import com.example.feature.settings.SettingsViewModel
+import com.example.feature.store.AppDetailScreen
 import com.example.feature.store.StoreScreen
 import com.example.feature.store.StoreViewModel
 import com.example.feature.store.UpdateCheckLogScreen
 import com.example.feature.tools.ToolCategory
+import com.example.feature.dashboard.WhatsNewV2Screen
 import com.example.feature.transfer.PendingQuickShareHolder
 import com.example.feature.transfer.TransferScreen
 import com.example.feature.transfer.TransferViewModel
 import com.example.ui.theme.DroidHubTheme
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /**
@@ -135,7 +141,8 @@ class MainActivity : FragmentActivity() {
                     DroidHubDashboardNavHost(
                         reduceAnimations = settings.reduceAnimations,
                         pendingRoute = pendingRoute,
-                        onConsumePendingRoute = { pendingRouteFlow.value = null }
+                        onConsumePendingRoute = { pendingRouteFlow.value = null },
+                        preferencesRepository = preferencesRepository
                     )
                 }
             }
@@ -214,14 +221,17 @@ class MainActivity : FragmentActivity() {
     }
 }
 
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 private fun DroidHubDashboardNavHost(
     reduceAnimations: Boolean,
     pendingRoute: String?,
-    onConsumePendingRoute: () -> Unit
+    onConsumePendingRoute: () -> Unit,
+    preferencesRepository: PreferencesRepository
 ) {
     val navController = rememberNavController()
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var showUnreadCrashDialog by remember { mutableStateOf(GlobalCrashHandler.hasUnreadCrash(context)) }
 
     DisposableEffect(navController) {
@@ -267,6 +277,17 @@ private fun DroidHubDashboardNavHost(
         )
     }
 
+    LaunchedEffect(Unit) {
+        val snap = preferencesRepository.getSnapshot()
+        if (snap.lastSeenWhatsNewVersionCode < BuildConfig.VERSION_CODE && pendingRoute.isNullOrBlank()) {
+            runCatching {
+                navController.navigate("whats_new_v2") {
+                    launchSingleTop = true
+                }
+            }
+        }
+    }
+
     LaunchedEffect(pendingRoute) {
         val target = pendingRoute?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
         onConsumePendingRoute()
@@ -279,70 +300,90 @@ private fun DroidHubDashboardNavHost(
         }
     }
 
-    NavHost(
-        navController = navController,
-        startDestination = "dashboard",
-        modifier = Modifier.fillMaxSize(),
-        enterTransition = {
-            if (reduceAnimations) EnterTransition.None
-            else fadeIn(tween(180)) + slideIntoContainer(
-                AnimatedContentTransitionScope.SlideDirection.Start,
-                animationSpec = tween(200),
-                initialOffset = { it / 8 }
-            )
-        },
-        exitTransition = { if (reduceAnimations) ExitTransition.None else fadeOut(tween(140)) },
-        popEnterTransition = { if (reduceAnimations) EnterTransition.None else fadeIn(tween(160)) },
-        popExitTransition = {
-            if (reduceAnimations) ExitTransition.None
-            else fadeOut(tween(140)) + slideOutOfContainer(
-                AnimatedContentTransitionScope.SlideDirection.End,
-                animationSpec = tween(180),
-                targetOffset = { it / 8 }
-            )
-        }
-    ) {
-        composable("dashboard") {
-            val dashboardViewModel: DashboardViewModel = hiltViewModel()
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-                DashboardScreen(
-                    viewModel = dashboardViewModel,
-                    onOpenDeviceInfo = { navController.navigate("device_info") },
-                    onOpenApps = { updateAllNow ->
-                        navController.navigate(
-                            if (updateAllNow) "apps?updateAll=true&focusUpdates=true"
-                            else "apps?updateAll=false&focusUpdates=false"
-                        )
-                    },
-                    onOpenTransfer = { navController.navigate("transfer_hub") },
-                    onOpenClone = { navController.navigate("transfer?mode=clone") },
-                    onOpenAutomation = { navController.navigate("automation") },
-                    onOpenWidgets = { navController.navigate("widgets") },
-                    onOpenSettings = { navController.navigate("settings") },
-                    onOpenCategory = { cat -> navController.navigate("category/${cat.name}") },
-                    onOpenTool = { entry -> navController.navigate(entry.route) },
-                    modifier = Modifier.widthIn(max = 760.dp).fillMaxSize()
+    SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
+        NavHost(
+            navController = navController,
+            startDestination = "dashboard",
+            modifier = Modifier.fillMaxSize(),
+            enterTransition = {
+                if (reduceAnimations) EnterTransition.None
+                else fadeIn(tween(180)) + slideIntoContainer(
+                    AnimatedContentTransitionScope.SlideDirection.Start,
+                    animationSpec = tween(200),
+                    initialOffset = { it / 8 }
+                )
+            },
+            exitTransition = { if (reduceAnimations) ExitTransition.None else fadeOut(tween(140)) },
+            popEnterTransition = { if (reduceAnimations) EnterTransition.None else fadeIn(tween(160)) },
+            popExitTransition = {
+                if (reduceAnimations) ExitTransition.None
+                else fadeOut(tween(140)) + slideOutOfContainer(
+                    AnimatedContentTransitionScope.SlideDirection.End,
+                    animationSpec = tween(180),
+                    targetOffset = { it / 8 }
                 )
             }
-        }
+        ) {
+            composable("dashboard") {
+                val dashboardViewModel: DashboardViewModel = hiltViewModel()
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                    DashboardScreen(
+                        viewModel = dashboardViewModel,
+                        onOpenDeviceInfo = { navController.navigate("device_info") },
+                        onOpenApps = { updateAllNow ->
+                            navController.navigate(
+                                if (updateAllNow) "apps?updateAll=true&focusUpdates=true"
+                                else "apps?updateAll=false&focusUpdates=false"
+                            )
+                        },
+                        onOpenTransfer = { navController.navigate("transfer_hub") },
+                        onOpenClone = { navController.navigate("transfer?mode=clone") },
+                        onOpenAutomation = { navController.navigate("automation") },
+                        onOpenWidgets = { navController.navigate("widgets") },
+                        onOpenSettings = { navController.navigate("settings") },
+                        onOpenCategory = { cat -> navController.navigate("category/${cat.name}") },
+                        onOpenTool = { entry -> navController.navigate(entry.route) },
+                        onOpenRoute = { route -> navController.navigate(route) { launchSingleTop = true } },
+                        sharedTransitionScope = this@SharedTransitionLayout,
+                        animatedVisibilityScope = this@composable,
+                        modifier = Modifier.widthIn(max = 760.dp).fillMaxSize()
+                    )
+                }
+            }
 
-        composable(
-            route = "category/{categoryName}",
-            arguments = listOf(navArgument("categoryName") { type = NavType.StringType })
-        ) { backStackEntry ->
-            val name = backStackEntry.arguments?.getString("categoryName").orEmpty()
-            val category = runCatching { ToolCategory.valueOf(name) }.getOrDefault(ToolCategory.DEVICE)
-            val dashboardViewModel: DashboardViewModel = hiltViewModel()
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-                CategoryToolsScreen(
-                    category = category,
-                    viewModel = dashboardViewModel,
-                    onBack = { navController.popBackStack() },
-                    onOpenTool = { entry -> navController.navigate(entry.route) },
-                    modifier = Modifier.widthIn(max = 760.dp).fillMaxSize()
-                )
+            composable("whats_new_v2") {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                    WhatsNewV2Screen(
+                        onContinue = {
+                            scope.launch {
+                                preferencesRepository.markWhatsNewSeen(BuildConfig.VERSION_CODE)
+                            }
+                            navController.popBackStack()
+                        },
+                        modifier = Modifier.widthIn(max = 760.dp).fillMaxSize()
+                    )
+                }
             }
-        }
+
+            composable(
+                route = "category/{categoryName}",
+                arguments = listOf(navArgument("categoryName") { type = NavType.StringType })
+            ) { backStackEntry ->
+                val name = backStackEntry.arguments?.getString("categoryName").orEmpty()
+                val category = ToolCategory.fromRouteOrName(name)
+                val dashboardViewModel: DashboardViewModel = hiltViewModel()
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                    CategoryToolsScreen(
+                        category = category,
+                        viewModel = dashboardViewModel,
+                        onBack = { navController.popBackStack() },
+                        onOpenTool = { entry -> navController.navigate(entry.route) },
+                        sharedTransitionScope = this@SharedTransitionLayout,
+                        animatedVisibilityScope = this@composable,
+                        modifier = Modifier.widthIn(max = 760.dp).fillMaxSize()
+                    )
+                }
+            }
 
         composable("device_info") {
             val homeViewModel: HomeViewModel = hiltViewModel()
@@ -378,45 +419,21 @@ private fun DroidHubDashboardNavHost(
             val storeViewModel: StoreViewModel = hiltViewModel()
             val triggerUpdateAll = backStackEntry.arguments?.getBoolean("updateAll") ?: false
             val focusUpdates = backStackEntry.arguments?.getBoolean("focusUpdates") ?: false
-            var menuExpanded by remember { mutableStateOf(false) }
             LaunchedEffect(triggerUpdateAll) {
-                if (triggerUpdateAll) storeViewModel.updateAll()
+                if (triggerUpdateAll) storeViewModel.requestUpdateAllWhenReady()
             }
-            FeatureScreenScaffold(
-                title = stringResource(R.string.title_apps),
-                onBack = { navController.popBackStack() },
-                actions = {
-                    Box {
-                        IconButton(
-                            onClick = { menuExpanded = true },
-                            modifier = Modifier.testTag("apps_top_menu_btn")
-                        ) {
-                            Icon(Icons.Rounded.MoreVert, contentDescription = "Apps menu")
-                        }
-                        DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                            DropdownMenuItem(
-                                text = { Text("Check for updates now") },
-                                onClick = {
-                                    menuExpanded = false
-                                    storeViewModel.checkNow()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Update check log") },
-                                onClick = {
-                                    menuExpanded = false
-                                    navController.navigate("apps/update_log") { launchSingleTop = true }
-                                },
-                                modifier = Modifier.testTag("apps_menu_update_log_item")
-                            )
-                        }
-                    }
-                }
-            ) { mod ->
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                 StoreScreen(
                     viewModel = storeViewModel,
                     focusUpdates = focusUpdates,
-                    modifier = mod
+                    onBack = { navController.popBackStack() },
+                    onOpenAppDetail = { appId ->
+                        navController.navigate("apps/detail/$appId") { launchSingleTop = true }
+                    },
+                    onOpenUpdateLog = {
+                        navController.navigate("apps/update_log") { launchSingleTop = true }
+                    },
+                    modifier = Modifier.widthIn(max = 760.dp).fillMaxSize()
                 )
             }
         }
@@ -424,39 +441,35 @@ private fun DroidHubDashboardNavHost(
         // Alias route for widgets tapping "apps"
         composable("apps") {
             val storeViewModel: StoreViewModel = hiltViewModel()
-            var menuExpanded by remember { mutableStateOf(false) }
-            FeatureScreenScaffold(
-                title = stringResource(R.string.title_apps),
-                onBack = { navController.popBackStack() },
-                actions = {
-                    Box {
-                        IconButton(
-                            onClick = { menuExpanded = true },
-                            modifier = Modifier.testTag("apps_top_menu_btn")
-                        ) {
-                            Icon(Icons.Rounded.MoreVert, contentDescription = "Apps menu")
-                        }
-                        DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                            DropdownMenuItem(
-                                text = { Text("Check for updates now") },
-                                onClick = {
-                                    menuExpanded = false
-                                    storeViewModel.checkNow()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Update check log") },
-                                onClick = {
-                                    menuExpanded = false
-                                    navController.navigate("apps/update_log") { launchSingleTop = true }
-                                },
-                                modifier = Modifier.testTag("apps_menu_update_log_item")
-                            )
-                        }
-                    }
-                }
-            ) { mod ->
-                StoreScreen(viewModel = storeViewModel, modifier = mod)
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                StoreScreen(
+                    viewModel = storeViewModel,
+                    onBack = { navController.popBackStack() },
+                    onOpenAppDetail = { appId ->
+                        navController.navigate("apps/detail/$appId") { launchSingleTop = true }
+                    },
+                    onOpenUpdateLog = {
+                        navController.navigate("apps/update_log") { launchSingleTop = true }
+                    },
+                    modifier = Modifier.widthIn(max = 760.dp).fillMaxSize()
+                )
+            }
+        }
+
+        composable(
+            route = "apps/detail/{appId}",
+            arguments = listOf(navArgument("appId") { type = NavType.StringType })
+        ) { backStackEntry ->
+            val appId = backStackEntry.arguments?.getString("appId").orEmpty()
+            val storeViewModel: StoreViewModel = hiltViewModel()
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                AppDetailScreen(
+                    appId = appId,
+                    viewModel = storeViewModel,
+                    onBack = { navController.popBackStack() },
+                    onOpenUpdateLog = { navController.navigate("apps/update_log") { launchSingleTop = true } },
+                    modifier = Modifier.widthIn(max = 760.dp).fillMaxSize()
+                )
             }
         }
 
@@ -557,6 +570,27 @@ private fun DroidHubDashboardNavHost(
                     onOpenWidgetPicker = { navController.navigate("widgets") },
                     onOpenToolRoute = { route -> navController.navigate(route) },
                     onOpenLastCrashReport = { navController.navigate("last_crash_report") },
+                    onOpenWhatsNew = { navController.navigate("whats_new_v2") },
+                    modifier = Modifier.widthIn(max = 760.dp).fillMaxSize()
+                )
+            }
+        }
+
+        composable(
+            route = "settings?category={category}",
+            arguments = listOf(navArgument("category") { type = NavType.StringType; defaultValue = "" })
+        ) { backStackEntry ->
+            val settingsViewModel: SettingsViewModel = hiltViewModel()
+            val initCat = backStackEntry.arguments?.getString("category").orEmpty()
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                SettingsScreen(
+                    viewModel = settingsViewModel,
+                    onBack = { navController.popBackStack() },
+                    onOpenWidgetPicker = { navController.navigate("widgets") },
+                    onOpenToolRoute = { route -> navController.navigate(route) },
+                    onOpenLastCrashReport = { navController.navigate("last_crash_report") },
+                    onOpenWhatsNew = { navController.navigate("whats_new_v2") },
+                    initialCategory = initCat.ifBlank { null },
                     modifier = Modifier.widthIn(max = 760.dp).fillMaxSize()
                 )
             }
@@ -585,6 +619,7 @@ private fun DroidHubDashboardNavHost(
                     }
                 }
             )
+        }
         }
     }
 }

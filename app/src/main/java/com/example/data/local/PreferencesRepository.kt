@@ -105,7 +105,10 @@ data class UserSettings(
     val automationQuietHoursEnabled: Boolean = false,
     val automationQuietStartHour: Int = 22,
     val automationQuietEndHour: Int = 7,
-    val automationBatteryGuideDismissed: Boolean = false
+    val automationBatteryGuideDismissed: Boolean = false,
+    // DroidHub v2.0: Simple Mode & one-time What's New tracking
+    val simpleModeEnabled: Boolean = false,
+    val lastSeenWhatsNewVersionCode: Int = 0
 ) {
     companion object {
         val DEFAULT_QUICK_ACCESS_IDS = listOf(
@@ -199,6 +202,8 @@ class PreferencesRepository @Inject constructor(
         val AUTOMATION_QUIET_START = intPreferencesKey("automation_quiet_start_hour")
         val AUTOMATION_QUIET_END = intPreferencesKey("automation_quiet_end_hour")
         val AUTOMATION_BATTERY_GUIDE_DISMISSED = booleanPreferencesKey("automation_battery_guide_dismissed")
+        val SIMPLE_MODE_ENABLED = booleanPreferencesKey("simple_mode_enabled")
+        val LAST_SEEN_WHATS_NEW_VERSION = intPreferencesKey("last_seen_whats_new_version_code")
     }
 
     val settingsFlow: Flow<UserSettings> = context.settingsDataStore.data.map { prefs ->
@@ -277,7 +282,9 @@ class PreferencesRepository @Inject constructor(
             automationQuietHoursEnabled = prefs[Keys.AUTOMATION_QUIET_ON] ?: false,
             automationQuietStartHour = prefs[Keys.AUTOMATION_QUIET_START] ?: 22,
             automationQuietEndHour = prefs[Keys.AUTOMATION_QUIET_END] ?: 7,
-            automationBatteryGuideDismissed = prefs[Keys.AUTOMATION_BATTERY_GUIDE_DISMISSED] ?: false
+            automationBatteryGuideDismissed = prefs[Keys.AUTOMATION_BATTERY_GUIDE_DISMISSED] ?: false,
+            simpleModeEnabled = prefs[Keys.SIMPLE_MODE_ENABLED] ?: false,
+            lastSeenWhatsNewVersionCode = prefs[Keys.LAST_SEEN_WHATS_NEW_VERSION] ?: 0
         )
     }
 
@@ -338,6 +345,15 @@ class PreferencesRepository @Inject constructor(
     }
     suspend fun setAutomationBatteryGuideDismissed(dismissed: Boolean) {
         context.settingsDataStore.edit { it[Keys.AUTOMATION_BATTERY_GUIDE_DISMISSED] = dismissed }
+    }
+    suspend fun setSimpleModeEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.SIMPLE_MODE_ENABLED] = enabled }
+    }
+    suspend fun markWhatsNewSeen(versionCode: Int) {
+        context.settingsDataStore.edit { prefs ->
+            val current = prefs[Keys.LAST_SEEN_WHATS_NEW_VERSION] ?: 0
+            if (versionCode > current) prefs[Keys.LAST_SEEN_WHATS_NEW_VERSION] = versionCode
+        }
     }
     suspend fun clearToolHistory() {
         context.settingsDataStore.edit { prefs ->
@@ -556,6 +572,7 @@ class PreferencesRepository @Inject constructor(
             put("batteryHighTempThresholdC", s.batteryHighTempThresholdC.toDouble())
             put("widgetRefreshMinutes", s.widgetRefreshMinutes)
             put("widgetThemeMode", s.widgetThemeMode.name)
+            put("simpleModeEnabled", s.simpleModeEnabled)
         }.toString(2)
     }
 
@@ -597,6 +614,7 @@ class PreferencesRepository @Inject constructor(
             obj.optString("widgetThemeMode").takeIf { it.isNotBlank() }?.let {
                 AppThemeMode.valueOf(it); prefs[Keys.WIDGET_THEME] = it
             }
+            if (obj.has("simpleModeEnabled")) prefs[Keys.SIMPLE_MODE_ENABLED] = obj.getBoolean("simpleModeEnabled")
         }
     }
 }

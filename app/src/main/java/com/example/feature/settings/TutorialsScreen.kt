@@ -60,6 +60,44 @@ fun TutorialsScreen(
                 )
             ),
             TutorialEntry(
+                id = "debloater",
+                title = "Debloater",
+                badge = "PRO",
+                summary = "Remove bloatware for User 0 with community UAD safety descriptions, brand presets & JSON restore.",
+                steps = listOf(
+                    "1. Open Debloater and filter by Google, Phone maker, Carrier, Games & social, or Other.",
+                    "2. Tap Light clean / Deep clean / Phone maker bloat presets to select only Recommended apps.",
+                    "3. Review any Expert or Unsafe warnings, confirm your list, and tap 'Remove for this user'.",
+                    "4. Restore individual apps or 'Restore all' from the Removed tab anytime (or export/import JSON)."
+                ),
+                targetRoute = "tool/shizuku_debloater"
+            ),
+            TutorialEntry(
+                id = "freezer",
+                title = "App Freezer",
+                badge = "PRO",
+                summary = "Freeze, Hide, or Suspend apps with colored groups, home-screen Launch Shortcuts, Auto-freeze & QS Tile.",
+                steps = listOf(
+                    "1. Choose Freeze, Hide, or Suspend per app. Protected core apps stay locked.",
+                    "2. Long-press any app card to assign it to a colored group or add it to 'Do not freeze'.",
+                    "3. Pin a Launch Shortcut for any frozen app to wake, open, and re-freeze it automatically.",
+                    "4. Add the 'Freeze now' Quick Settings tile, or enable Screen-off Auto-freeze in Auto & Tile."
+                ),
+                targetRoute = "tool/shizuku_freezer"
+            ),
+            TutorialEntry(
+                id = "firewall",
+                title = "App Firewall",
+                badge = "PRO",
+                summary = "Block background network traffic per app via system netpolicy without occupying the VPN slot.",
+                steps = listOf(
+                    "1. Open App Firewall and toggle background network restriction per app.",
+                    "2. Every change is logged and verified via 'cmd netpolicy list restrict-background-blacklist'.",
+                    "3. Tap 'Undo rules' to revert changes anytime."
+                ),
+                targetRoute = "tool/shizuku_firewall"
+            ),
+            TutorialEntry(
                 id = "component_blocker",
                 title = "Component Blocker",
                 badge = "PRO",

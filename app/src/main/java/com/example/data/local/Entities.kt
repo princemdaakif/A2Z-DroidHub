@@ -11,7 +11,9 @@ data class CatalogAppEntity(
     val githubRepo: String,
     val repo: String = "",
     val channel: String = "stable", // stable, prerelease, both
-    val versionSource: String = "release_tag", // asset_name, release_name, release_tag, version_code
+    val versionSource: String = "asset_name", // asset_name, release_name, version_code
+    val assetNameRegex: String = "",
+    val appVersionRegex: String = "",
     val versionRegex: String = "",
     val category: String,
     val group: String = "ESSENTIALS", // YOUTUBE, ESSENTIALS, MICROG
@@ -22,6 +24,7 @@ data class CatalogAppEntity(
     val microGId: String? = null,
     val apkFilterKeyword: String? = null,
     val hiddenFromMainList: Boolean = false,
+    val featured: Boolean = false,
     val isFavorite: Boolean = false,
     val latestVersion: String? = null,
     val remoteBuildTag: String? = null,
@@ -36,10 +39,14 @@ data class CatalogAppEntity(
     val releasePublishedAt: String? = null,
     val releaseHtmlUrl: String? = null,
     val lastSyncedEpochMs: Long = 0L,
-    val sourceUnavailable: Boolean = false
+    val sourceUnavailable: Boolean = false,
+    val latestFiveDiagnostics: String = ""
 ) {
     val effectiveRepo: String
         get() = repo.ifBlank { githubRepo }
+
+    val effectiveAppVersionRegex: String
+        get() = appVersionRegex.ifBlank { versionRegex }
 }
 
 @Entity(tableName = "battery_history")
@@ -211,13 +218,24 @@ data class UpdateCheckLogEntity(
     val packageName: String,
     val installedVersion: String,
     val remoteVersion: String,
+    val assetName: String = "",
+    val regexUsed: String = "",
     val parsedValues: String,
     val sourceUsed: String,
     val channel: String,
     val decision: String, // Update, Up to date, Unknown, Skipped
     val reason: String,
+    val latestFiveDiagnostics: String = "",
     val checkedAtMs: Long = System.currentTimeMillis(),
     val sortOrder: Int = 0
+)
+
+@Entity(tableName = "microg_preference")
+data class MicroGPreferenceEntity(
+    @PrimaryKey val id: String = "default",
+    val selectionMode: String = "AUTO", // AUTO or MANUAL
+    val selectedMicroGId: String = "revanced-gmscore", // revanced-gmscore or morphe-microg-re
+    val updatedAtMs: Long = System.currentTimeMillis()
 )
 
 @Entity(tableName = "automations")

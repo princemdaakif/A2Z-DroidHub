@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.text.format.DateFormat
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -19,6 +20,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -31,12 +34,16 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -180,6 +187,8 @@ fun UpdateCheckLogScreen(
 
 @Composable
 private fun UpdateCheckLogRow(entry: UpdateCheckLogEntity) {
+    var showReleases by rememberSaveable(entry.appId) { mutableStateOf(false) }
+
     val (badgeContainer, badgeContent) = when (entry.decision) {
         "Update" -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
         "Up to date" -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
@@ -224,10 +233,45 @@ private fun UpdateCheckLogRow(entry: UpdateCheckLogEntity) {
         Spacer(Modifier.height(8.dp))
         LogDetailLine("Installed", entry.installedVersion)
         LogDetailLine("Remote", entry.remoteVersion)
+        LogDetailLine("Asset", entry.assetName.ifBlank { "—" }, monospace = true)
+        LogDetailLine("Regex", entry.regexUsed.ifBlank { "—" }, monospace = true)
         LogDetailLine("Parsed", entry.parsedValues, monospace = true)
         LogDetailLine("Source", entry.sourceUsed)
         LogDetailLine("Channel", entry.channel)
         LogDetailLine("Reason", entry.reason)
+
+        if (entry.latestFiveDiagnostics.isNotBlank()) {
+            Spacer(Modifier.height(6.dp))
+            TextButton(
+                onClick = { showReleases = !showReleases },
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+                modifier = Modifier.testTag("update_log_releases_toggle_${entry.appId}")
+            ) {
+                Text(
+                    text = if (showReleases) "Hide latest 5 releases inspected" else "Latest 5 releases inspected",
+                    style = MaterialTheme.typography.labelMedium
+                )
+                Spacer(Modifier.width(4.dp))
+                Icon(
+                    imageVector = if (showReleases) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = null
+                )
+            }
+            AnimatedVisibility(visible = showReleases) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = entry.latestFiveDiagnostics,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -266,10 +310,18 @@ private fun buildUpdateCheckLogReport(logs: List<UpdateCheckLogEntity>): String 
         appendLine("[${entry.decision}] ${entry.appName} (${entry.packageName})")
         appendLine("  Installed: ${entry.installedVersion}")
         appendLine("  Remote:    ${entry.remoteVersion}")
+        appendLine("  Asset:     ${entry.assetName.ifBlank { "—" }}")
+        appendLine("  Regex:     ${entry.regexUsed.ifBlank { "—" }}")
         appendLine("  Parsed:    ${entry.parsedValues}")
         appendLine("  Source:    ${entry.sourceUsed}")
         appendLine("  Channel:   ${entry.channel}")
         appendLine("  Reason:    ${entry.reason}")
+        if (entry.latestFiveDiagnostics.isNotBlank()) {
+            appendLine("  Latest 5 releases:")
+            entry.latestFiveDiagnostics.lineSequence().forEach { line ->
+                appendLine("    $line")
+            }
+        }
         appendLine()
     }
 }
