@@ -79,8 +79,8 @@ import com.example.data.local.UserSettings
 import com.example.feature.automation.AutomationScreen
 import com.example.feature.automation.AutomationViewModel
 import com.example.feature.dashboard.CategoryToolsScreen
-import com.example.feature.dashboard.DashboardScreen
 import com.example.feature.dashboard.DashboardViewModel
+import com.example.feature.dashboard.MainShellScreen
 import com.example.feature.dashboard.ToolRouteHost
 import com.example.feature.home.HomeScreen
 import com.example.feature.home.HomeViewModel
@@ -547,50 +547,56 @@ private fun DroidHubDashboardNavHost(
         ) {
             composable("dashboard") {
                 val dashboardViewModel: DashboardViewModel = hiltViewModel()
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-                    DashboardScreen(
-                        viewModel = dashboardViewModel,
-                        onOpenDeviceInfo = { navController.navigate("device_info") },
-                        onOpenApps = { updateAllNow ->
-                            navController.navigate(
-                                if (updateAllNow) "apps?updateAll=true&focusUpdates=true"
-                                else "apps?updateAll=false&focusUpdates=false"
-                            )
-                        },
-                        onOpenTransfer = { navController.navigate("transfer_hub") },
-                        onOpenClone = { navController.navigate("transfer?mode=clone") },
-                        onOpenAutomation = { navController.navigate("automation") },
-                        onOpenWidgets = { navController.navigate("widgets") },
-                        onOpenSettings = { navController.navigate("settings") },
-                        onOpenCategory = { cat -> navController.navigate("category/${cat.name}") },
-                        onOpenTool = { entry -> navController.navigate(entry.route) },
-                        onOpenRoute = { route -> navController.navigate(route) { launchSingleTop = true } },
-                        showFirstRunRestore = !selfUpdatePrefs.firstRunRestoreDismissed,
-                        onRestoreBackupClick = { restoreLauncher.launch(arrayOf("application/json", "*/*")) },
-                        onDismissRestorePrompt = {
-                            scope.launch {
-                                val prefs = selfUpdatePreferences ?: withContext(Dispatchers.IO) {
-                                    selfUpdatePreferencesLazy.get()
-                                }
-                                prefs.setFirstRunRestoreDismissed(true)
+                MainShellScreen(
+                    dashboardViewModel = dashboardViewModel,
+                    onOpenDeviceInfo = { navController.navigate("device_info") },
+                    onOpenApps = { updateAllNow ->
+                        navController.navigate(
+                            if (updateAllNow) "apps?updateAll=true&focusUpdates=true"
+                            else "apps?updateAll=false&focusUpdates=false"
+                        )
+                    },
+                    onOpenAppDetail = { appId ->
+                        navController.navigate("apps/detail/$appId") { launchSingleTop = true }
+                    },
+                    onOpenUpdateLog = {
+                        navController.navigate("apps/update_log") { launchSingleTop = true }
+                    },
+                    onOpenChargeGuard = { navController.navigate("tool/charge_guard") },
+                    onOpenAccuracyCheck = { navController.navigate("device_accuracy_check") },
+                    onOpenTransfer = { navController.navigate("transfer_hub") },
+                    onOpenClone = { navController.navigate("transfer?mode=clone") },
+                    onOpenAutomation = { navController.navigate("automation") },
+                    onOpenWidgets = { navController.navigate("widgets") },
+                    onOpenSettings = { navController.navigate("settings") },
+                    onOpenCategory = { cat -> navController.navigate("category/${cat.name}") },
+                    onOpenTool = { entry -> navController.navigate(entry.route) },
+                    onOpenRoute = { route -> navController.navigate(route) { launchSingleTop = true } },
+                    showFirstRunRestore = !selfUpdatePrefs.firstRunRestoreDismissed,
+                    onRestoreBackupClick = { restoreLauncher.launch(arrayOf("application/json", "*/*")) },
+                    onDismissRestorePrompt = {
+                        scope.launch {
+                            val prefs = selfUpdatePreferences ?: withContext(Dispatchers.IO) {
+                                selfUpdatePreferencesLazy.get()
                             }
-                        },
-                        selfUpdateCandidate = if (selfUpdateUiState.hasAvailableUpdate) selfUpdateUiState.candidate else null,
-                        selfUpdateStage = selfUpdateUiState.stage,
-                        onOpenSelfUpdate = {
-                            scope.launch {
-                                val mgr = selfUpdateManager ?: withContext(Dispatchers.IO) {
-                                    selfUpdateManagerLazy.get()
-                                }
-                                selfUpdateManager = mgr
-                                mgr.openDialog()
+                            prefs.setFirstRunRestoreDismissed(true)
+                        }
+                    },
+                    selfUpdateCandidate = if (selfUpdateUiState.hasAvailableUpdate) selfUpdateUiState.candidate else null,
+                    selfUpdateStage = selfUpdateUiState.stage,
+                    onOpenSelfUpdate = {
+                        scope.launch {
+                            val mgr = selfUpdateManager ?: withContext(Dispatchers.IO) {
+                                selfUpdateManagerLazy.get()
                             }
-                        },
-                        sharedTransitionScope = this@SharedTransitionLayout,
-                        animatedVisibilityScope = this@composable,
-                        modifier = Modifier.widthIn(max = 760.dp).fillMaxSize()
-                    )
-                }
+                            selfUpdateManager = mgr
+                            mgr.openDialog()
+                        }
+                    },
+                    sharedTransitionScope = this@SharedTransitionLayout,
+                    animatedVisibilityScope = this@composable,
+                    modifier = Modifier.fillMaxSize()
+                )
             }
 
             composable("first_run_permissions") {

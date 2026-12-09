@@ -154,9 +154,7 @@ class DashboardViewModel @Inject constructor(
         val q = query.trim().lowercase()
 
         val matchedTools = if (q.isBlank()) emptyList() else ToolRegistry.allTools.filter {
-            it.name.lowercase().contains(q) ||
-                it.description.lowercase().contains(q) ||
-                it.category.title.lowercase().contains(q)
+            it.matchesQuery(q)
         }
         val matchedApps = if (q.isBlank()) emptyList() else visibleCatalog.filter {
             it.entity.name.lowercase().contains(q) ||

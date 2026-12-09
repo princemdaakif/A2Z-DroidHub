@@ -16,7 +16,6 @@ import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.ColorLens
-import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DataUsage
 import androidx.compose.material.icons.rounded.DeleteForever
@@ -29,7 +28,6 @@ import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.FlashlightOn
 import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.FolderDelete
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.HealthAndSafety
 import androidx.compose.material.icons.rounded.History
@@ -48,17 +46,16 @@ import androidx.compose.material.icons.rounded.PhotoSizeSelectLarge
 import androidx.compose.material.icons.rounded.PrivacyTip
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.QrCodeScanner
-import androidx.compose.material.icons.rounded.ShoppingBag
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.ScreenshotMonitor
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.ShoppingBag
 import androidx.compose.material.icons.rounded.Shortcut
 import androidx.compose.material.icons.rounded.SignalCellularAlt
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Speed
-import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Thermostat
@@ -81,7 +78,8 @@ enum class ToolTier(val label: String) {
 }
 
 /**
- * Single central registry for all tools organized across DroidHub v2.0's 11 categories.
+ * Single central registry for all tools organized across DroidHub's 11 categories.
+ * Includes plain-English descriptions, beginner search keywords, 2-word hints, and popularity flags.
  */
 @Immutable
 data class ToolRegistryEntry(
@@ -92,8 +90,26 @@ data class ToolRegistryEntry(
     val category: ToolCategory,
     val subCategory: String,
     val route: String = "tool/$id",
-    val tier: ToolTier = ToolTier.FREE
-)
+    val tier: ToolTier = ToolTier.FREE,
+    val isPopular: Boolean = false,
+    val shortHint: String = "",
+    val keywords: String = ""
+) {
+    fun matchesQuery(normalizedQuery: String): Boolean {
+        if (normalizedQuery.isBlank()) return true
+        val tokens = normalizedQuery.split(" ").filter { it.isNotBlank() }
+        val haystack = buildString {
+            append(name.lowercase()).append(' ')
+            append(description.lowercase()).append(' ')
+            append(keywords.lowercase()).append(' ')
+            append(shortHint.lowercase()).append(' ')
+            append(subCategory.lowercase()).append(' ')
+            append(category.title.lowercase()).append(' ')
+            append(dashboardCategorySubtitle(category).lowercase())
+        }
+        return tokens.all { haystack.contains(it) }
+    }
+}
 
 object ToolRegistry {
 
@@ -101,157 +117,811 @@ object ToolRegistry {
         // =========================================================================
         // 1. TRANSFER AND SHARE
         // =========================================================================
-        ToolRegistryEntry("transfer_hub", "Transfer Hub", "Send files or clone your old phone wirelessly", Icons.Rounded.SwapHoriz, ToolCategory.TRANSFER_SHARE, "Wireless & Clone", route = "transfer_hub"),
-        ToolRegistryEntry("quick_share", "Quick Share", "High-speed Wi-Fi & Nearby transfer for files, media & apps", Icons.Rounded.NearMe, ToolCategory.TRANSFER_SHARE, "Wireless & Clone", route = "transfer?mode=share"),
-        ToolRegistryEntry("phone_clone", "Phone Clone", "Copy contacts, messages, photos, apps & setup to a new phone", Icons.Rounded.Smartphone, ToolCategory.TRANSFER_SHARE, "Wireless & Clone", route = "transfer?mode=clone"),
-        ToolRegistryEntry("pc_link", "PC Link & FTP Server", "Browse, upload & download storage from PC browser or FTP", Icons.Rounded.Lan, ToolCategory.TRANSFER_SHARE, "PC & Diagnostics"),
-        ToolRegistryEntry("apk_lan_share", "APK share over Wi-Fi", "Serve any installed app APK with QR code & local URL", Icons.Rounded.Share, ToolCategory.TRANSFER_SHARE, "PC & Diagnostics"),
-        ToolRegistryEntry("transfer_diagnostics", "Transfer Diagnostics", "8-point connection test, 5 MB speed check & transfer log", Icons.Rounded.NetworkCheck, ToolCategory.TRANSFER_SHARE, "PC & Diagnostics"),
+        ToolRegistryEntry(
+            "transfer_hub", "Transfer Hub",
+            "Send files fast or clone your old phone wirelessly over Wi-Fi",
+            Icons.Rounded.SwapHoriz, ToolCategory.TRANSFER_SHARE, "Wireless & Clone",
+            route = "transfer_hub", isPopular = true, shortHint = "Send files",
+            keywords = "send share files transfer clone phone nearby airdrop"
+        ),
+        ToolRegistryEntry(
+            "quick_share", "Quick Share",
+            "Send photos, videos, apps & large files at full Wi-Fi speed",
+            Icons.Rounded.NearMe, ToolCategory.TRANSFER_SHARE, "Wireless & Clone",
+            route = "transfer?mode=share", isPopular = true, shortHint = "Fast share",
+            keywords = "send files share wifi photos videos apps nearby"
+        ),
+        ToolRegistryEntry(
+            "phone_clone", "Phone Clone",
+            "Move contacts, messages, photos & apps smoothly to a new phone",
+            Icons.Rounded.Smartphone, ToolCategory.TRANSFER_SHARE, "Wireless & Clone",
+            route = "transfer?mode=clone", isPopular = true, shortHint = "Clone phone",
+            keywords = "clone phone switch migrate copy old phone new phone backup"
+        ),
+        ToolRegistryEntry(
+            "pc_link", "PC Link & FTP Server",
+            "Open and transfer phone folders from your PC browser with no cable",
+            Icons.Rounded.Lan, ToolCategory.TRANSFER_SHARE, "PC & Diagnostics",
+            isPopular = true, shortHint = "Phone to PC",
+            keywords = "connect pc computer laptop wireless ftp browser transfer cableless"
+        ),
+        ToolRegistryEntry(
+            "apk_lan_share", "APK Share over Wi-Fi",
+            "Share any installed app to another phone using a QR code or link",
+            Icons.Rounded.Share, ToolCategory.TRANSFER_SHARE, "PC & Diagnostics",
+            shortHint = "Share APKs",
+            keywords = "send app apk wifi qr link share installed apps"
+        ),
+        ToolRegistryEntry(
+            "transfer_diagnostics", "Transfer Diagnostics",
+            "Test Wi-Fi transfer speed, check connection health & view history",
+            Icons.Rounded.NetworkCheck, ToolCategory.TRANSFER_SHARE, "PC & Diagnostics",
+            shortHint = "Speed test",
+            keywords = "transfer speed test wifi diagnostic log history"
+        ),
 
         // =========================================================================
         // 2. APPS & MANAGER — includes App Store, Debloater & Freezer
         // =========================================================================
-        ToolRegistryEntry("apps_store", "App Store", "Open-source apps, patched builds & smart update tracking", Icons.Rounded.Apps, ToolCategory.APPS_PACKAGES, "Catalog & Manage", route = "apps"),
-        ToolRegistryEntry("app_manager", "App Manager", "User & system apps, size, target SDK & APK export", Icons.Rounded.Apps, ToolCategory.APPS_PACKAGES, "Catalog & Manage"),
-        ToolRegistryEntry("shizuku_debloater", "Debloater", "UAD catalog, brand presets & User 0 removal with restore", Icons.Rounded.DeleteSweep, ToolCategory.APPS_PACKAGES, "Pro Controls", tier = ToolTier.PRO),
-        ToolRegistryEntry("shizuku_freezer", "App Freezer", "Freeze, Hide, Suspend, colored groups, shortcuts & QS tile", Icons.Rounded.AcUnit, ToolCategory.APPS_PACKAGES, "Pro Controls", tier = ToolTier.PRO),
-        ToolRegistryEntry("bulk_uninstaller", "Bulk uninstaller", "Multi-select apps by size or date & uninstall sequentially", Icons.Rounded.DeleteSweep, ToolCategory.APPS_PACKAGES, "Catalog & Manage"),
-        ToolRegistryEntry("apk_backup", "APK backup", "Back up base + split APKs locally & restore anytime", Icons.Rounded.Backup, ToolCategory.APPS_PACKAGES, "APK Backup & Install"),
-        ToolRegistryEntry("split_installer", "APK / Split Installer", "Install local .apk, .apks & .xapk bundles", Icons.Rounded.InstallMobile, ToolCategory.APPS_PACKAGES, "APK Backup & Install"),
-        ToolRegistryEntry("apk_analyzer", "APK Analyzer & Signature", "Inspect manifests, v1/v2+ signing certs, SHA-256 & risk flags", Icons.Rounded.VerifiedUser, ToolCategory.APPS_PACKAGES, "APK Backup & Install"),
-        ToolRegistryEntry("app_timeline", "App timeline", "Recently installed and updated apps grouped by date", Icons.Rounded.History, ToolCategory.APPS_PACKAGES, "Usage & Insights"),
-        ToolRegistryEntry("disabled_apps", "Disabled & hidden apps", "Inspect disabled system and hidden packages", Icons.Rounded.AppBlocking, ToolCategory.APPS_PACKAGES, "Catalog & Manage"),
-        ToolRegistryEntry("screen_time", "Screen-time stats", "Per-app daily bar chart & custom daily usage limits", Icons.Rounded.HourglassTop, ToolCategory.APPS_PACKAGES, "Usage & Insights"),
-        ToolRegistryEntry("background_apps", "Background monitor", "Usage stats, standby buckets & quick App Info", Icons.Rounded.Memory, ToolCategory.APPS_PACKAGES, "Usage & Insights"),
+        ToolRegistryEntry(
+            "apps_store", "App Store",
+            "Browse trusted open-source apps and update them in one tap",
+            Icons.Rounded.Apps, ToolCategory.APPS_PACKAGES, "Catalog & Manage",
+            route = "apps", isPopular = true, shortHint = "Open source",
+            keywords = "app store foss open source github fdroid download install update apps"
+        ),
+        ToolRegistryEntry(
+            "app_manager", "App Manager",
+            "View all user & system apps, check sizes, and export APKs easily",
+            Icons.Rounded.Apps, ToolCategory.APPS_PACKAGES, "Catalog & Manage",
+            shortHint = "Manage apps",
+            keywords = "installed apps system apps size export apk package info"
+        ),
+        ToolRegistryEntry(
+            "shizuku_debloater", "Debloater",
+            "Safely remove unwanted pre-installed bloatware with 1-tap restore",
+            Icons.Rounded.DeleteSweep, ToolCategory.APPS_PACKAGES, "Pro Controls",
+            tier = ToolTier.PRO, shortHint = "Cut bloat",
+            keywords = "remove bloatware delete system apps preinstalled uad shizuku"
+        ),
+        ToolRegistryEntry(
+            "shizuku_freezer", "App Freezer",
+            "Freeze or pause battery-hungry apps so they stop running in background",
+            Icons.Rounded.AcUnit, ToolCategory.APPS_PACKAGES, "Pro Controls",
+            tier = ToolTier.PRO, shortHint = "Freeze apps",
+            keywords = "freeze hibernate disable pause stop background apps shizuku"
+        ),
+        ToolRegistryEntry(
+            "bulk_uninstaller", "Bulk Uninstaller",
+            "Pick multiple unused apps by size or date and remove them together",
+            Icons.Rounded.DeleteSweep, ToolCategory.APPS_PACKAGES, "Catalog & Manage",
+            shortHint = "Remove apps",
+            keywords = "uninstall multiple delete batch remove unused apps"
+        ),
+        ToolRegistryEntry(
+            "apk_backup", "APK Backup",
+            "Save backup copies of installed apps locally so you can reinstall anytime",
+            Icons.Rounded.Backup, ToolCategory.APPS_PACKAGES, "APK Backup & Install",
+            shortHint = "Back up APKs",
+            keywords = "backup extract save apk split apk restore apps"
+        ),
+        ToolRegistryEntry(
+            "split_installer", "APK / Split Installer",
+            "Install downloaded .apk, .apks & .xapk app bundles effortlessly",
+            Icons.Rounded.InstallMobile, ToolCategory.APPS_PACKAGES, "APK Backup & Install",
+            shortHint = "Install APK",
+            keywords = "install apk apks xapk bundle sideload"
+        ),
+        ToolRegistryEntry(
+            "apk_analyzer", "APK Analyzer & Signature",
+            "Check any APK file for permissions, signing certificates & safety flags",
+            Icons.Rounded.VerifiedUser, ToolCategory.APPS_PACKAGES, "APK Backup & Install",
+            shortHint = "Inspect APK",
+            keywords = "analyze apk signature sha256 manifest virus safety check"
+        ),
+        ToolRegistryEntry(
+            "app_timeline", "App Timeline",
+            "See which apps were recently installed or updated, grouped by date",
+            Icons.Rounded.History, ToolCategory.APPS_PACKAGES, "Usage & Insights",
+            shortHint = "App history",
+            keywords = "recent installed updated apps timeline history"
+        ),
+        ToolRegistryEntry(
+            "disabled_apps", "Disabled & Hidden Apps",
+            "Find and re-enable hidden or disabled system apps on your phone",
+            Icons.Rounded.AppBlocking, ToolCategory.APPS_PACKAGES, "Catalog & Manage",
+            shortHint = "Hidden apps",
+            keywords = "disabled hidden system packages enable restore"
+        ),
+        ToolRegistryEntry(
+            "screen_time", "Screen-Time Stats",
+            "Track daily app usage charts and set healthy daily time limits",
+            Icons.Rounded.HourglassTop, ToolCategory.APPS_PACKAGES, "Usage & Insights",
+            shortHint = "Usage stats",
+            keywords = "screen time usage digital wellbeing app timer limit"
+        ),
+        ToolRegistryEntry(
+            "background_apps", "Background Monitor",
+            "See which apps run in the background and adjust standby limits",
+            Icons.Rounded.Memory, ToolCategory.APPS_PACKAGES, "Usage & Insights",
+            shortHint = "Running apps",
+            keywords = "background apps running processes ram battery standby"
+        ),
 
         // =========================================================================
         // 3. NETWORK AND PRIVACY — includes Firewall & VPN
         // =========================================================================
-        ToolRegistryEntry("shizuku_firewall", "App Firewall", "Block per-app background Wi-Fi & mobile data via netpolicy", Icons.Rounded.Shield, ToolCategory.NETWORK_PRIVACY, "Firewall & DNS", tier = ToolTier.PRO),
-        ToolRegistryEntry("local_vpn_blocker", "Local VPN & Ad Blocker", "On-device DNS VPN firewall with domain rules & app exclusions", Icons.Rounded.Shield, ToolCategory.NETWORK_PRIVACY, "Firewall & DNS"),
-        ToolRegistryEntry("private_dns", "Private DNS", "11 ad-blocking & privacy DNS providers + speed test", Icons.Rounded.Dns, ToolCategory.NETWORK_PRIVACY, "Firewall & DNS"),
-        ToolRegistryEntry("app_lock", "App lock", "Fingerprint & PIN protection for chosen apps", Icons.Rounded.Lock, ToolCategory.NETWORK_PRIVACY, "Privacy & Vault"),
-        ToolRegistryEntry("permission_audit", "Permission audit", "Audit camera, mic, location, contacts & SMS access", Icons.Rounded.Security, ToolCategory.NETWORK_PRIVACY, "Privacy & Vault"),
-        ToolRegistryEntry("permission_center", "Permission Center", "Central view for Shizuku, Install, Overlay & Play Protect help", Icons.Rounded.VerifiedUser, ToolCategory.NETWORK_PRIVACY, "Privacy & Vault"),
-        ToolRegistryEntry("private_vault", "Private vault", "AES-256 Keystore encrypted vault with biometric/PIN lock", Icons.Rounded.Lock, ToolCategory.NETWORK_PRIVACY, "Privacy & Vault"),
-        ToolRegistryEntry("network_speed", "Speed test, Ping & IP", "TCP ping, download speed & public IP/ISP info", Icons.Rounded.NetworkCheck, ToolCategory.NETWORK_PRIVACY, "Wi-Fi & Diagnostics"),
-        ToolRegistryEntry("wifi_info", "Wi-Fi info", "Signal dBm, 2.4/5/6 GHz band, channel, link speed & IP", Icons.Rounded.Wifi, ToolCategory.NETWORK_PRIVACY, "Wi-Fi & Diagnostics"),
-        ToolRegistryEntry("wifi_analyzer", "Wi-Fi analyzer", "Nearby networks, 2.4/5 GHz channel graph & best channel", Icons.Rounded.WifiFind, ToolCategory.NETWORK_PRIVACY, "Wi-Fi & Diagnostics"),
-        ToolRegistryEntry("wifi_qr", "Wi-Fi QR share", "Generate scannable Wi-Fi QR or open system Wi-Fi share", Icons.Rounded.QrCode2, ToolCategory.NETWORK_PRIVACY, "Wi-Fi & Diagnostics"),
-        ToolRegistryEntry("network_scanner", "Network scanner", "Discover local subnet devices & check open TCP ports", Icons.Rounded.Lan, ToolCategory.NETWORK_PRIVACY, "Wi-Fi & Diagnostics"),
-        ToolRegistryEntry("data_usage", "Data usage monitor", "Mobile & Wi-Fi usage graphs, billing cycle & limit alert", Icons.Rounded.DataUsage, ToolCategory.NETWORK_PRIVACY, "Wi-Fi & Diagnostics"),
-        ToolRegistryEntry("traceroute_dns", "Traceroute & DNS lookup", "Host hop latency & A, AAAA, MX, TXT, NS lookup", Icons.Rounded.Route, ToolCategory.NETWORK_PRIVACY, "Wi-Fi & Diagnostics"),
-        ToolRegistryEntry("whois_ssl", "Website Safety, SSL & WHOIS", "URL phishing checks, security headers, WHOIS & X.509 SSL chain", Icons.Rounded.VerifiedUser, ToolCategory.NETWORK_PRIVACY, "Wi-Fi & Diagnostics"),
-        ToolRegistryEntry("bluetooth_scanner", "Bluetooth scanner", "Nearby BLE & classic devices with RSSI history graph", Icons.Rounded.BluetoothSearching, ToolCategory.NETWORK_PRIVACY, "Wi-Fi & Diagnostics"),
-        ToolRegistryEntry("ip_dns_leak", "IP & DNS leak test", "Public IP, active resolver & Private DNS match check", Icons.Rounded.PrivacyTip, ToolCategory.NETWORK_PRIVACY, "Wi-Fi & Diagnostics"),
+        ToolRegistryEntry(
+            "shizuku_firewall", "App Firewall",
+            "Stop chosen apps from using background Wi-Fi or mobile data",
+            Icons.Rounded.Shield, ToolCategory.NETWORK_PRIVACY, "Firewall & DNS",
+            tier = ToolTier.PRO, shortHint = "Block data",
+            keywords = "firewall block internet wifi mobile data per app shizuku"
+        ),
+        ToolRegistryEntry(
+            "local_vpn_blocker", "Local VPN & Ad Blocker",
+            "Block ads and trackers on-device with custom domain rules & exclusions",
+            Icons.Rounded.Shield, ToolCategory.NETWORK_PRIVACY, "Firewall & DNS",
+            isPopular = true, shortHint = "Ad blocker",
+            keywords = "block ads adblock tracker blocker local vpn firewall privacy"
+        ),
+        ToolRegistryEntry(
+            "private_dns", "Private DNS",
+            "Block ads & trackers fast with 11 privacy DNS providers + speed test",
+            Icons.Rounded.Dns, ToolCategory.NETWORK_PRIVACY, "Firewall & DNS",
+            isPopular = true, shortHint = "Block ads",
+            keywords = "block ads adguard cloudflare nextdns private dns privacy"
+        ),
+        ToolRegistryEntry(
+            "app_lock", "App Lock",
+            "Protect sensitive apps behind your fingerprint or a private PIN",
+            Icons.Rounded.Lock, ToolCategory.NETWORK_PRIVACY, "Privacy & Vault",
+            shortHint = "Lock apps",
+            keywords = "lock apps fingerprint pin biometric protect privacy"
+        ),
+        ToolRegistryEntry(
+            "permission_audit", "Permission Audit",
+            "See which apps can access your camera, mic, location, contacts & SMS",
+            Icons.Rounded.Security, ToolCategory.NETWORK_PRIVACY, "Privacy & Vault",
+            shortHint = "Audit perms",
+            keywords = "permissions camera mic location privacy spyware audit"
+        ),
+        ToolRegistryEntry(
+            "permission_center", "Permission Center",
+            "Check Shizuku, Install, Overlay & Play Protect setup in one place",
+            Icons.Rounded.VerifiedUser, ToolCategory.NETWORK_PRIVACY, "Privacy & Vault",
+            shortHint = "Setup check",
+            keywords = "permissions setup shizuku overlay install play protect help"
+        ),
+        ToolRegistryEntry(
+            "private_vault", "Private Vault",
+            "Hide private photos & files inside an AES-256 encrypted locker",
+            Icons.Rounded.Lock, ToolCategory.NETWORK_PRIVACY, "Privacy & Vault",
+            shortHint = "Hide files",
+            keywords = "vault hide photos files encrypt secret locker biometric pin"
+        ),
+        ToolRegistryEntry(
+            "network_speed", "Speed Test, Ping & IP",
+            "Test internet download speed, ping latency & view your public IP",
+            Icons.Rounded.NetworkCheck, ToolCategory.NETWORK_PRIVACY, "Wi-Fi & Diagnostics",
+            isPopular = true, shortHint = "Speed test",
+            keywords = "internet speed test ping latency bandwidth ip isp"
+        ),
+        ToolRegistryEntry(
+            "wifi_info", "Wi-Fi Info",
+            "View Wi-Fi signal strength, 2.4/5/6 GHz band, channel & link speed",
+            Icons.Rounded.Wifi, ToolCategory.NETWORK_PRIVACY, "Wi-Fi & Diagnostics",
+            shortHint = "Wi-Fi stats",
+            keywords = "wifi signal strength dbm router ip link speed 5ghz 6ghz"
+        ),
+        ToolRegistryEntry(
+            "wifi_analyzer", "Wi-Fi Analyzer",
+            "Scan nearby Wi-Fi networks and find the least crowded channel",
+            Icons.Rounded.WifiFind, ToolCategory.NETWORK_PRIVACY, "Wi-Fi & Diagnostics",
+            shortHint = "Scan Wi-Fi",
+            keywords = "wifi analyzer channel graph congestion router signal"
+        ),
+        ToolRegistryEntry(
+            "wifi_qr", "Wi-Fi QR Share",
+            "Create a scannable QR code so guests can join your Wi-Fi instantly",
+            Icons.Rounded.QrCode2, ToolCategory.NETWORK_PRIVACY, "Wi-Fi & Diagnostics",
+            shortHint = "Wi-Fi QR",
+            keywords = "wifi qr code share password connect guest"
+        ),
+        ToolRegistryEntry(
+            "network_scanner", "Network Scanner",
+            "Find every device connected to your Wi-Fi and check open ports",
+            Icons.Rounded.Lan, ToolCategory.NETWORK_PRIVACY, "Wi-Fi & Diagnostics",
+            shortHint = "LAN scan",
+            keywords = "who is on my wifi lan scanner devices ports intruder"
+        ),
+        ToolRegistryEntry(
+            "data_usage", "Data Usage Monitor",
+            "Track mobile & Wi-Fi data usage by billing cycle with limit alerts",
+            Icons.Rounded.DataUsage, ToolCategory.NETWORK_PRIVACY, "Wi-Fi & Diagnostics",
+            shortHint = "Data meter",
+            keywords = "data usage mobile wifi plan limit tracker graph"
+        ),
+        ToolRegistryEntry(
+            "traceroute_dns", "Traceroute & DNS Lookup",
+            "Trace network hops and look up A, AAAA, MX, TXT & NS records",
+            Icons.Rounded.Route, ToolCategory.NETWORK_PRIVACY, "Wi-Fi & Diagnostics",
+            shortHint = "Trace route",
+            keywords = "traceroute dns lookup domain mx txt ping hops"
+        ),
+        ToolRegistryEntry(
+            "whois_ssl", "Website Safety, SSL & WHOIS",
+            "Check any link for phishing risks, SSL certificates & domain info",
+            Icons.Rounded.VerifiedUser, ToolCategory.NETWORK_PRIVACY, "Wi-Fi & Diagnostics",
+            shortHint = "Check links",
+            keywords = "website safety phishing link checker ssl whois scam url"
+        ),
+        ToolRegistryEntry(
+            "bluetooth_scanner", "Bluetooth Scanner",
+            "Scan nearby Bluetooth & BLE devices with live signal strength graphs",
+            Icons.Rounded.BluetoothSearching, ToolCategory.NETWORK_PRIVACY, "Wi-Fi & Diagnostics",
+            shortHint = "BLE scan",
+            keywords = "bluetooth ble scanner find earbuds tracker rssi signal"
+        ),
+        ToolRegistryEntry(
+            "ip_dns_leak", "IP & DNS Leak Test",
+            "Verify your real public IP and make sure Private DNS isn't leaking",
+            Icons.Rounded.PrivacyTip, ToolCategory.NETWORK_PRIVACY, "Wi-Fi & Diagnostics",
+            shortHint = "Leak test",
+            keywords = "ip leak dns leak vpn check privacy resolver"
+        ),
 
         // =========================================================================
         // 4. DEVICE AND HEALTH
         // =========================================================================
-        ToolRegistryEntry("phone_health", "Phone health check", "One-tap score with pass, warning & fail breakdown", Icons.Rounded.HealthAndSafety, ToolCategory.DEVICE_HEALTH, "Health & Specs"),
-        ToolRegistryEntry("used_phone_checker", "Used-phone checker", "Buyer inspection report & storage speed check", Icons.Rounded.VerifiedUser, ToolCategory.DEVICE_HEALTH, "Diagnostics & Display"),
-        ToolRegistryEntry("device_accuracy_check", "Accuracy check", "Two-source cross-check of specs with variance alerts", Icons.Rounded.VerifiedUser, ToolCategory.DEVICE_HEALTH, "Health & Specs"),
-        ToolRegistryEntry("phone_specs_lookup", "Offline Phone Specs", "Search RAM, CPU, battery & display specs offline", Icons.Rounded.Devices, ToolCategory.DEVICE_HEALTH, "Health & Specs"),
-        ToolRegistryEntry("hardware_tests", "Hardware tests", "Display, touch, speaker, mic, vibration & proximity", Icons.Rounded.PhonelinkSetup, ToolCategory.DEVICE_HEALTH, "Diagnostics & Display"),
-        ToolRegistryEntry("hardware_diagnostics_suite", "Hardware Diagnostics", "Touch heatmap, hardware buttons, audio port & burn-in", Icons.Rounded.PhonelinkSetup, ToolCategory.DEVICE_HEALTH, "Diagnostics & Display"),
-        ToolRegistryEntry("display_info_tests", "Display info & tests", "Refresh rates, colors, brightness, touch Hz & flicker", Icons.Rounded.ScreenshotMonitor, ToolCategory.DEVICE_HEALTH, "Diagnostics & Display"),
-        ToolRegistryEntry("sensor_tools", "Sensor tools", "Live sensors, compass, spirit level & barometer", Icons.Rounded.Explore, ToolCategory.DEVICE_HEALTH, "Sensors & Security"),
-        ToolRegistryEntry("signal_info", "Signal info", "Network type, cell info, 5G band & signal history", Icons.Rounded.SignalCellularAlt, ToolCategory.DEVICE_HEALTH, "Health & Specs"),
-        ToolRegistryEntry("security_check", "Security check", "Patch age, root, encryption, ADB & lock audit", Icons.Rounded.Shield, ToolCategory.DEVICE_HEALTH, "Sensors & Security"),
-        ToolRegistryEntry("export_device", "Export device info", "Share clean text report or high-res spec image", Icons.Rounded.Share, ToolCategory.DEVICE_HEALTH, "Health & Specs"),
+        ToolRegistryEntry(
+            "phone_health", "Phone Health Check",
+            "Run a 1-tap checkup with a clear score for battery, storage & security",
+            Icons.Rounded.HealthAndSafety, ToolCategory.DEVICE_HEALTH, "Health & Specs",
+            isPopular = true, shortHint = "Health check",
+            keywords = "phone health checkup score diagnostic check device"
+        ),
+        ToolRegistryEntry(
+            "used_phone_checker", "Used-Phone Checker",
+            "Inspect a second-hand phone with a buyer checklist & storage benchmark",
+            Icons.Rounded.VerifiedUser, ToolCategory.DEVICE_HEALTH, "Diagnostics & Display",
+            shortHint = "Buyer check",
+            keywords = "used phone second hand buyer inspection report test"
+        ),
+        ToolRegistryEntry(
+            "device_accuracy_check", "Accuracy Check",
+            "Cross-check real hardware specs against system labels to spot fakes",
+            Icons.Rounded.VerifiedUser, ToolCategory.DEVICE_HEALTH, "Health & Specs",
+            shortHint = "Verify specs",
+            keywords = "fake phone check specs verify hardware accuracy"
+        ),
+        ToolRegistryEntry(
+            "phone_specs_lookup", "Offline Phone Specs",
+            "Look up CPU, RAM, battery & display specs for popular phones offline",
+            Icons.Rounded.Devices, ToolCategory.DEVICE_HEALTH, "Health & Specs",
+            shortHint = "Phone specs",
+            keywords = "phone specs compare gsmarena offline cpu ram display"
+        ),
+        ToolRegistryEntry(
+            "hardware_tests", "Hardware Tests",
+            "Test your screen, touch, speakers, mic, vibration & proximity sensor",
+            Icons.Rounded.PhonelinkSetup, ToolCategory.DEVICE_HEALTH, "Diagnostics & Display",
+            shortHint = "Test phone",
+            keywords = "hardware test screen touch speaker mic vibration dead pixel"
+        ),
+        ToolRegistryEntry(
+            "hardware_diagnostics_suite", "Hardware Diagnostics",
+            "Deep touch heatmap, physical button check, audio jack & burn-in test",
+            Icons.Rounded.PhonelinkSetup, ToolCategory.DEVICE_HEALTH, "Diagnostics & Display",
+            shortHint = "Deep diag",
+            keywords = "touch heatmap burn in oled screen test buttons audio port"
+        ),
+        ToolRegistryEntry(
+            "display_info_tests", "Display Info & Tests",
+            "Check 120Hz refresh rates, color accuracy, brightness & touch Hz",
+            Icons.Rounded.ScreenshotMonitor, ToolCategory.DEVICE_HEALTH, "Diagnostics & Display",
+            shortHint = "Screen tests",
+            keywords = "display refresh rate 120hz 144hz screen flicker color hdr"
+        ),
+        ToolRegistryEntry(
+            "sensor_tools", "Sensor Tools",
+            "Use live compass, bubble spirit level, barometer & all phone sensors",
+            Icons.Rounded.Explore, ToolCategory.DEVICE_HEALTH, "Sensors & Security",
+            shortHint = "Compass+",
+            keywords = "sensors compass level gyroscope accelerometer barometer"
+        ),
+        ToolRegistryEntry(
+            "signal_info", "Signal Info",
+            "Inspect 4G/5G cellular band, tower strength & live signal history",
+            Icons.Rounded.SignalCellularAlt, ToolCategory.DEVICE_HEALTH, "Health & Specs",
+            shortHint = "5G signal",
+            keywords = "cellular 5g 4g lte signal strength sim tower dbm"
+        ),
+        ToolRegistryEntry(
+            "security_check", "Security Check",
+            "Review Android security patch age, encryption, root & lock safety",
+            Icons.Rounded.Shield, ToolCategory.DEVICE_HEALTH, "Sensors & Security",
+            shortHint = "Safety audit",
+            keywords = "security patch root check encryption adb safety"
+        ),
+        ToolRegistryEntry(
+            "export_device", "Export Device Info",
+            "Share a clean text spec sheet or high-res hardware card image",
+            Icons.Rounded.Share, ToolCategory.DEVICE_HEALTH, "Health & Specs",
+            shortHint = "Share specs",
+            keywords = "export share device specs report image text"
+        ),
 
         // =========================================================================
         // 5. BATTERY AND POWER
         // =========================================================================
-        ToolRegistryEntry("battery_tools", "Battery tools", "Usage stats, charging history & health estimate", Icons.Rounded.BatteryChargingFull, ToolCategory.BATTERY_POWER, "Battery & Charging"),
-        ToolRegistryEntry("charger_tester", "Charger tester", "Live 1s voltage, current, wattage graph & rating", Icons.Rounded.Speed, ToolCategory.BATTERY_POWER, "Battery & Charging"),
-        ToolRegistryEntry("thermal_log", "Thermal log", "Minute-by-minute temperature timeline & hottest apps", Icons.Rounded.Thermostat, ToolCategory.BATTERY_POWER, "Thermal Monitor"),
+        ToolRegistryEntry(
+            "battery_tools", "Battery Tools",
+            "Track battery health, charging history & set charge/heat reminders",
+            Icons.Rounded.BatteryChargingFull, ToolCategory.BATTERY_POWER, "Battery & Charging",
+            isPopular = true, shortHint = "Battery info",
+            keywords = "battery health capacity drain charging alert stats"
+        ),
+        ToolRegistryEntry(
+            "charger_tester", "Charger Tester",
+            "Measure real charging wattage, voltage & current live every second",
+            Icons.Rounded.Speed, ToolCategory.BATTERY_POWER, "Battery & Charging",
+            isPopular = true, shortHint = "Watt meter",
+            keywords = "charger tester wattage watts ampere fast charge cable test"
+        ),
+        ToolRegistryEntry(
+            "thermal_log", "Thermal Log",
+            "Track phone temperature over time and spot which apps cause heat",
+            Icons.Rounded.Thermostat, ToolCategory.BATTERY_POWER, "Thermal Monitor",
+            shortHint = "Heat log",
+            keywords = "temperature overheating thermal log cooling hot cpu battery"
+        ),
 
         // =========================================================================
         // 6. STORAGE AND CLEANER
         // =========================================================================
-        ToolRegistryEntry("junk_cleaner", "Storage Cleaner", "Animated ring, cache, WhatsApp media, large files & SHA-256 duplicates", Icons.Rounded.CleaningServices, ToolCategory.STORAGE_CLEANER, "Clean & Shred"),
-        ToolRegistryEntry("file_manager", "File manager (zip / 7z)", "Browse storage, zip, extract zip/7z & media preview", Icons.Rounded.Folder, ToolCategory.STORAGE_CLEANER, "Files & Archives"),
-        ToolRegistryEntry("secure_delete", "Secure delete", "Overwrite files with random bytes before deleting", Icons.Rounded.DeleteForever, ToolCategory.STORAGE_CLEANER, "Clean & Shred"),
+        ToolRegistryEntry(
+            "junk_cleaner", "Storage Cleaner",
+            "Clean junk caches, WhatsApp clutter, large files & exact duplicates",
+            Icons.Rounded.CleaningServices, ToolCategory.STORAGE_CLEANER, "Clean & Shred",
+            isPopular = true, shortHint = "Clean junk",
+            keywords = "clean junk cache free space storage cleaner duplicates whatsapp large files"
+        ),
+        ToolRegistryEntry(
+            "file_manager", "File Manager (ZIP / 7z)",
+            "Browse all folders, preview media, and create or extract ZIP/7z files",
+            Icons.Rounded.Folder, ToolCategory.STORAGE_CLEANER, "Files & Archives",
+            isPopular = true, shortHint = "Browse files",
+            keywords = "file manager explorer folders zip unzip 7z archive"
+        ),
+        ToolRegistryEntry(
+            "secure_delete", "Secure Delete",
+            "Permanently shred private files by overwriting data before deleting",
+            Icons.Rounded.DeleteForever, ToolCategory.STORAGE_CLEANER, "Clean & Shred",
+            shortHint = "Shred files",
+            keywords = "secure delete shred erase permanent wipe files privacy"
+        ),
 
         // =========================================================================
         // 7. MEDIA AND DOWNLOADER
         // =========================================================================
-        ToolRegistryEntry("video_downloader", "Video Downloader", "yt-dlp, FFmpeg & aria2c video, audio & photo downloader", Icons.Rounded.Download, ToolCategory.MEDIA_DOWNLOADER, "Download & Edit", route = "downloader"),
-        ToolRegistryEntry("gif_video_trimmer", "GIF & Video Trimmer", "FFmpeg trim clips & convert short videos into GIFs", Icons.Rounded.VideoFile, ToolCategory.MEDIA_DOWNLOADER, "Download & Edit"),
-        ToolRegistryEntry("bg_remover", "Background Remover", "ML Kit Subject Segmentation transparent PNG cutout", Icons.Rounded.PhotoSizeSelectLarge, ToolCategory.MEDIA_DOWNLOADER, "Download & Edit"),
-        ToolRegistryEntry("image_compressor", "Image compressor", "Batch resize & compress images with size saved preview", Icons.Rounded.PhotoSizeSelectLarge, ToolCategory.MEDIA_DOWNLOADER, "Download & Edit"),
-        ToolRegistryEntry("image_converter", "Image Converter & EXIF", "Convert JPEG/PNG/WEBP, view EXIF details & strip GPS metadata", Icons.Rounded.PhotoSizeSelectLarge, ToolCategory.MEDIA_DOWNLOADER, "Download & Edit"),
-        ToolRegistryEntry("video_compressor", "Video compressor", "Media3 Transformer video compression with progress", Icons.Rounded.VideoFile, ToolCategory.MEDIA_DOWNLOADER, "Download & Edit"),
-        ToolRegistryEntry("camera_info", "Camera info", "Every sensor, MP, focal length, aperture & Camera2", Icons.Rounded.CameraAlt, ToolCategory.MEDIA_DOWNLOADER, "Camera, Audio & Cast"),
-        ToolRegistryEntry("audio_tools", "Audio tools", "Left/right speaker test, mic meter & water eject tone", Icons.Rounded.VolumeUp, ToolCategory.MEDIA_DOWNLOADER, "Camera, Audio & Cast"),
-        ToolRegistryEntry("decibel_meter", "Decibel meter", "Live dB graph with min, max, average & background mode", Icons.Rounded.GraphicEq, ToolCategory.MEDIA_DOWNLOADER, "Camera, Audio & Cast"),
-        ToolRegistryEntry("color_picker", "Color picker", "Sample HEX, RGB & HSL colors from an image or camera", Icons.Rounded.ColorLens, ToolCategory.MEDIA_DOWNLOADER, "Camera, Audio & Cast"),
-        ToolRegistryEntry("screen_mirror", "Screen mirror", "Stream screen over Wi-Fi browser or open Cast settings", Icons.Rounded.Cast, ToolCategory.MEDIA_DOWNLOADER, "Camera, Audio & Cast"),
+        ToolRegistryEntry(
+            "video_downloader", "Video Downloader",
+            "Save online videos, reels, audio & photos in up to 4K or MP3",
+            Icons.Rounded.Download, ToolCategory.MEDIA_DOWNLOADER, "Download & Edit",
+            route = "downloader", isPopular = true, shortHint = "Save videos",
+            keywords = "download video youtube instagram reels mp3 audio saver ytdlp"
+        ),
+        ToolRegistryEntry(
+            "gif_video_trimmer", "GIF & Video Trimmer",
+            "Cut video clips precisely or turn short moments into smooth GIFs",
+            Icons.Rounded.VideoFile, ToolCategory.MEDIA_DOWNLOADER, "Download & Edit",
+            shortHint = "Trim / GIF",
+            keywords = "trim video cut clip gif maker converter edit"
+        ),
+        ToolRegistryEntry(
+            "bg_remover", "Background Remover",
+            "Erase photo backgrounds offline and export crisp transparent PNGs",
+            Icons.Rounded.PhotoSizeSelectLarge, ToolCategory.MEDIA_DOWNLOADER, "Download & Edit",
+            isPopular = true, shortHint = "Cutout PNG",
+            keywords = "remove background cutout transparent png sticker photo edit"
+        ),
+        ToolRegistryEntry(
+            "image_compressor", "Image Compressor",
+            "Shrink photo file sizes in batches while keeping sharp image quality",
+            Icons.Rounded.PhotoSizeSelectLarge, ToolCategory.MEDIA_DOWNLOADER, "Download & Edit",
+            shortHint = "Shrink pics",
+            keywords = "compress resize photo image reduce mb kb batch"
+        ),
+        ToolRegistryEntry(
+            "image_converter", "Image Converter & EXIF",
+            "Convert JPEG/PNG/WEBP images and remove hidden GPS location tags",
+            Icons.Rounded.PhotoSizeSelectLarge, ToolCategory.MEDIA_DOWNLOADER, "Download & Edit",
+            shortHint = "Convert / EXIF",
+            keywords = "convert png jpg webp exif metadata strip gps privacy"
+        ),
+        ToolRegistryEntry(
+            "video_compressor", "Video Compressor",
+            "Reduce large video sizes quickly for easy WhatsApp or email sharing",
+            Icons.Rounded.VideoFile, ToolCategory.MEDIA_DOWNLOADER, "Download & Edit",
+            shortHint = "Shrink video",
+            keywords = "compress video shrink mp4 reduce file size"
+        ),
+        ToolRegistryEntry(
+            "camera_info", "Camera Info",
+            "View full camera sensor specs, megapixels, aperture & focal length",
+            Icons.Rounded.CameraAlt, ToolCategory.MEDIA_DOWNLOADER, "Camera, Audio & Cast",
+            shortHint = "Camera specs",
+            keywords = "camera specs sensor mp aperture camera2 api lens"
+        ),
+        ToolRegistryEntry(
+            "audio_tools", "Audio Tools",
+            "Test left/right speakers, check mic input & play water-eject tones",
+            Icons.Rounded.VolumeUp, ToolCategory.MEDIA_DOWNLOADER, "Camera, Audio & Cast",
+            shortHint = "Speaker test",
+            keywords = "speaker test water eject clean speaker mic stereo sound"
+        ),
+        ToolRegistryEntry(
+            "decibel_meter", "Decibel Meter",
+            "Measure room noise levels live in dB with min, max & average chart",
+            Icons.Rounded.GraphicEq, ToolCategory.MEDIA_DOWNLOADER, "Camera, Audio & Cast",
+            shortHint = "Sound meter",
+            keywords = "decibel db sound noise level meter microphone"
+        ),
+        ToolRegistryEntry(
+            "color_picker", "Color Picker",
+            "Pick exact HEX, RGB & HSL color codes from any photo or your camera",
+            Icons.Rounded.ColorLens, ToolCategory.MEDIA_DOWNLOADER, "Camera, Audio & Cast",
+            shortHint = "Pick colors",
+            keywords = "color picker hex rgb hsl eyedropper palette"
+        ),
+        ToolRegistryEntry(
+            "screen_mirror", "Screen Mirror",
+            "Mirror your phone screen to a PC browser or open Wireless Cast",
+            Icons.Rounded.Cast, ToolCategory.MEDIA_DOWNLOADER, "Camera, Audio & Cast",
+            shortHint = "Cast screen",
+            keywords = "screen mirror cast tv pc browser wireless display"
+        ),
 
         // =========================================================================
         // 8. AUTOMATION AND GAMING
         // =========================================================================
-        ToolRegistryEntry("automation_hub", "Automation Hub", "Ready-made 1-tap templates, custom rules & all 18 tools", Icons.Rounded.AutoAwesome, ToolCategory.AUTOMATION_GAMING, "Automation Hub"),
-        ToolRegistryEntry("automation_builder", "Create Automation", "Build a 3-step WHEN -> ONLY IF -> THEN custom rule", Icons.Rounded.AddCircleOutline, ToolCategory.AUTOMATION_GAMING, "Automation Hub"),
-        ToolRegistryEntry("automation_history", "Automation History", "View recent automation runs, results & permissions", Icons.Rounded.History, ToolCategory.AUTOMATION_GAMING, "Automation Hub"),
+        ToolRegistryEntry(
+            "automation_hub", "Automation Hub",
+            "Turn on 1-tap daily routines or build custom WHEN -> THEN rules",
+            Icons.Rounded.AutoAwesome, ToolCategory.AUTOMATION_GAMING, "Automation Hub",
+            isPopular = true, shortHint = "Auto rules",
+            keywords = "automation routines macros rules templates tasker trigger"
+        ),
+        ToolRegistryEntry(
+            "automation_builder", "Create Automation",
+            "Build a custom 3-step WHEN -> ONLY IF -> THEN rule in seconds",
+            Icons.Rounded.AddCircleOutline, ToolCategory.AUTOMATION_GAMING, "Automation Hub",
+            shortHint = "New rule",
+            keywords = "create automation custom rule builder trigger action"
+        ),
+        ToolRegistryEntry(
+            "automation_history", "Automation History",
+            "See when your routines ran, what triggered them & permission status",
+            Icons.Rounded.History, ToolCategory.AUTOMATION_GAMING, "Automation Hub",
+            shortHint = "Run logs",
+            keywords = "automation log history runs triggers"
+        ),
         // 12 Smart Automation Tools
-        ToolRegistryEntry("auto_battery_guard", "Battery & Charge Guard", "Custom 85%/95% charge-limit alert & low-battery reminder", Icons.Rounded.BatteryChargingFull, ToolCategory.AUTOMATION_GAMING, "Smart Automation"),
-        ToolRegistryEntry("auto_sleep_routine", "Sleep & Night Routine", "Scheduled DND, low brightness, mute & optional Pro grayscale", Icons.Rounded.Brightness6, ToolCategory.AUTOMATION_GAMING, "Smart Automation"),
-        ToolRegistryEntry("auto_bluetooth_play", "Bluetooth & Earbuds Auto-Play", "Auto set media volume & launch music app on connect", Icons.Rounded.BluetoothSearching, ToolCategory.AUTOMATION_GAMING, "Smart Automation"),
-        ToolRegistryEntry("auto_per_app_profiles", "Per-App Display & Audio", "Custom rotation, brightness & volume profiles per app", Icons.Rounded.Tune, ToolCategory.AUTOMATION_GAMING, "Smart Automation"),
-        ToolRegistryEntry("auto_notification_filter", "Notification Auto-Filter", "Spam keyword dismiss, work mute & OTP/bank highlight", Icons.Rounded.Shield, ToolCategory.AUTOMATION_GAMING, "Smart Automation"),
-        ToolRegistryEntry("auto_gesture_triggers", "Gesture Triggers (Flip & Shake)", "Face-down silence & double-shake flashlight or app launch", Icons.Rounded.FlashlightOn, ToolCategory.AUTOMATION_GAMING, "Smart Automation"),
-        ToolRegistryEntry("auto_focus_blocker", "Focus & Doom-Scroll Blocker", "Daily per-app time limits & grayscale focus warning", Icons.Rounded.HourglassTop, ToolCategory.AUTOMATION_GAMING, "Smart Automation"),
-        ToolRegistryEntry("auto_lock_privacy_flip", "Lock-Screen Privacy Flip", "Disable GPS, Bluetooth & NFC on lock; restore on unlock", Icons.Rounded.Lock, ToolCategory.AUTOMATION_GAMING, "Smart Automation", tier = ToolTier.PRO),
-        ToolRegistryEntry("auto_smart_network", "Smart Wi-Fi & 4G/5G Switcher", "Trusted Wi-Fi SSIDs, Private DNS & mobile data switcher", Icons.Rounded.Wifi, ToolCategory.AUTOMATION_GAMING, "Smart Automation", tier = ToolTier.PRO),
-        ToolRegistryEntry("auto_hibernate_apps", "Auto-Hibernate Background Apps", "Freeze or force-stop heavy background apps after screen-off", Icons.Rounded.AcUnit, ToolCategory.AUTOMATION_GAMING, "Smart Automation", tier = ToolTier.PRO),
-        ToolRegistryEntry("auto_scheduled_cleaner", "Scheduled Junk & Cache Alert", "Trim caches & scan leftover APKs while charging on Wi-Fi", Icons.Rounded.CleaningServices, ToolCategory.AUTOMATION_GAMING, "Smart Automation"),
-        ToolRegistryEntry("auto_qs_tiles", "Quick Settings Automation Tiles", "Pin any DroidHub automation action to Quick Settings", Icons.Rounded.Widgets, ToolCategory.AUTOMATION_GAMING, "Smart Automation"),
+        ToolRegistryEntry(
+            "auto_battery_guard", "Battery & Charge Guard",
+            "Get an alert at 85%/95% charge to protect long-term battery health",
+            Icons.Rounded.BatteryChargingFull, ToolCategory.AUTOMATION_GAMING, "Smart Automation",
+            shortHint = "Charge guard",
+            keywords = "battery charge limit alarm 85 95 full charge reminder"
+        ),
+        ToolRegistryEntry(
+            "auto_sleep_routine", "Sleep & Night Routine",
+            "Automatically enable DND, dim screen & silence phone at bedtime",
+            Icons.Rounded.Brightness6, ToolCategory.AUTOMATION_GAMING, "Smart Automation",
+            shortHint = "Night mode",
+            keywords = "sleep bedtime night routine dnd mute dim grayscale"
+        ),
+        ToolRegistryEntry(
+            "auto_bluetooth_play", "Bluetooth & Earbuds Auto-Play",
+            "Set volume and launch your music app when earbuds or car connect",
+            Icons.Rounded.BluetoothSearching, ToolCategory.AUTOMATION_GAMING, "Smart Automation",
+            shortHint = "Earbud play",
+            keywords = "bluetooth earbuds headphones car auto play music spotify"
+        ),
+        ToolRegistryEntry(
+            "auto_per_app_profiles", "Per-App Display & Audio",
+            "Auto-adjust brightness, rotation & volume whenever chosen apps open",
+            Icons.Rounded.Tune, ToolCategory.AUTOMATION_GAMING, "Smart Automation",
+            shortHint = "App profiles",
+            keywords = "per app brightness rotation volume auto settings"
+        ),
+        ToolRegistryEntry(
+            "auto_notification_filter", "Notification Auto-Filter",
+            "Auto-dismiss spam alerts while highlighting important OTP & bank texts",
+            Icons.Rounded.Shield, ToolCategory.AUTOMATION_GAMING, "Smart Automation",
+            shortHint = "Filter spam",
+            keywords = "notification filter mute spam otp bank work"
+        ),
+        ToolRegistryEntry(
+            "auto_gesture_triggers", "Gesture Triggers (Flip & Shake)",
+            "Flip phone face-down to silence or shake twice for quick flashlight",
+            Icons.Rounded.FlashlightOn, ToolCategory.AUTOMATION_GAMING, "Smart Automation",
+            shortHint = "Flip & shake",
+            keywords = "shake flashlight flip silence gesture shortcut"
+        ),
+        ToolRegistryEntry(
+            "auto_focus_blocker", "Focus & Doom-Scroll Blocker",
+            "Limit distracting social apps with daily caps & grayscale reminders",
+            Icons.Rounded.HourglassTop, ToolCategory.AUTOMATION_GAMING, "Smart Automation",
+            shortHint = "Focus mode",
+            keywords = "focus study block social media doomscroll app timer"
+        ),
+        ToolRegistryEntry(
+            "auto_lock_privacy_flip", "Lock-Screen Privacy Flip",
+            "Turn off GPS, Bluetooth & NFC when locked and restore on unlock",
+            Icons.Rounded.Lock, ToolCategory.AUTOMATION_GAMING, "Smart Automation",
+            tier = ToolTier.PRO, shortHint = "Lock privacy",
+            keywords = "privacy lock screen disable gps bluetooth nfc shizuku"
+        ),
+        ToolRegistryEntry(
+            "auto_smart_network", "Smart Wi-Fi & 4G/5G Switcher",
+            "Switch Private DNS or mobile data automatically on trusted Wi-Fi",
+            Icons.Rounded.Wifi, ToolCategory.AUTOMATION_GAMING, "Smart Automation",
+            tier = ToolTier.PRO, shortHint = "Smart net",
+            keywords = "smart wifi 4g 5g switcher dns trusted network shizuku"
+        ),
+        ToolRegistryEntry(
+            "auto_hibernate_apps", "Auto-Hibernate Background Apps",
+            "Freeze or stop heavy background apps automatically after screen-off",
+            Icons.Rounded.AcUnit, ToolCategory.AUTOMATION_GAMING, "Smart Automation",
+            tier = ToolTier.PRO, shortHint = "Auto freeze",
+            keywords = "hibernate freeze background apps screen off battery saver shizuku"
+        ),
+        ToolRegistryEntry(
+            "auto_scheduled_cleaner", "Scheduled Junk & Cache Alert",
+            "Remind or trim caches & old APKs while charging on Wi-Fi",
+            Icons.Rounded.CleaningServices, ToolCategory.AUTOMATION_GAMING, "Smart Automation",
+            shortHint = "Auto clean",
+            keywords = "scheduled cleaner cache junk apk cleanup charging"
+        ),
+        ToolRegistryEntry(
+            "auto_qs_tiles", "Quick Settings Automation Tiles",
+            "Pin your favorite automation actions right in Android Quick Settings",
+            Icons.Rounded.Widgets, ToolCategory.AUTOMATION_GAMING, "Smart Automation",
+            shortHint = "QS tiles",
+            keywords = "quick settings tiles notification shade shortcut"
+        ),
         // 6 Gaming Tools + Live FPS Overlay
-        ToolRegistryEntry("gaming_mode_booster", "Auto Game Mode Booster", "DND, brightness lock & background trim on game launch", Icons.Rounded.Speed, ToolCategory.AUTOMATION_GAMING, "Gaming Tools"),
-        ToolRegistryEntry("gaming_refresh_locker", "Per-Game Refresh Rate Locker", "Force 90/120/144Hz per game & revert to 60Hz on exit", Icons.Rounded.ScreenshotMonitor, ToolCategory.AUTOMATION_GAMING, "Gaming Tools", tier = ToolTier.PRO),
-        ToolRegistryEntry("gaming_ping_monitor", "Live Ping & Network Monitor", "Periodic RTT ms, packet drop & dockable floating ping badge", Icons.Rounded.NetworkCheck, ToolCategory.AUTOMATION_GAMING, "Gaming Tools"),
-        ToolRegistryEntry("gaming_thermal_guard", "Thermal & Overheat Guard", "Live gaming temp watcher with 42°C alert & auto-dim", Icons.Rounded.Thermostat, ToolCategory.AUTOMATION_GAMING, "Gaming Tools"),
-        ToolRegistryEntry("gaming_crosshair_afk", "Floating Crosshair & AFK Lock", "Custom aiming reticle + OLED black AFK touch-lock shield", Icons.Rounded.Layers, ToolCategory.AUTOMATION_GAMING, "Gaming Tools"),
-        ToolRegistryEntry("gaming_edge_sidebar", "In-Game Edge Quick Sidebar", "Edge handle panel for DND, RAM trim, temp, ping & timer", Icons.Rounded.Shortcut, ToolCategory.AUTOMATION_GAMING, "Gaming Tools"),
-        ToolRegistryEntry("live_overlay", "Gaming FPS & Stats Overlay", "Draggable CPU, RAM, battery & live FPS floating overlay", Icons.Rounded.Layers, ToolCategory.AUTOMATION_GAMING, "Gaming Tools"),
+        ToolRegistryEntry(
+            "gaming_mode_booster", "Auto Game Mode Booster",
+            "Enable DND, lock brightness & clear background load when games open",
+            Icons.Rounded.Speed, ToolCategory.AUTOMATION_GAMING, "Gaming Tools",
+            isPopular = true, shortHint = "Game boost",
+            keywords = "game booster gaming mode dnd lag fix performance"
+        ),
+        ToolRegistryEntry(
+            "gaming_refresh_locker", "Per-Game Refresh Rate Locker",
+            "Lock 90/120/144Hz inside games and return to 60Hz when you exit",
+            Icons.Rounded.ScreenshotMonitor, ToolCategory.AUTOMATION_GAMING, "Gaming Tools",
+            tier = ToolTier.PRO, shortHint = "120Hz lock",
+            keywords = "refresh rate 90hz 120hz 144hz game fps lock shizuku"
+        ),
+        ToolRegistryEntry(
+            "gaming_ping_monitor", "Live Ping & Network Monitor",
+            "Watch real-time ping ms and packet drops with a floating game badge",
+            Icons.Rounded.NetworkCheck, ToolCategory.AUTOMATION_GAMING, "Gaming Tools",
+            shortHint = "Live ping",
+            keywords = "ping monitor ms latency packet loss gaming overlay"
+        ),
+        ToolRegistryEntry(
+            "gaming_thermal_guard", "Thermal & Overheat Guard",
+            "Get a 42°C overheat warning & auto-dim during long gaming sessions",
+            Icons.Rounded.Thermostat, ToolCategory.AUTOMATION_GAMING, "Gaming Tools",
+            shortHint = "Temp guard",
+            keywords = "gaming overheat temperature alert thermal throttle guard"
+        ),
+        ToolRegistryEntry(
+            "gaming_crosshair_afk", "Floating Crosshair & AFK Lock",
+            "Add a custom screen crosshair plus an OLED-black AFK touch-lock shield",
+            Icons.Rounded.Layers, ToolCategory.AUTOMATION_GAMING, "Gaming Tools",
+            shortHint = "Crosshair+",
+            keywords = "crosshair aim reticle afk touch lock oled gaming"
+        ),
+        ToolRegistryEntry(
+            "gaming_edge_sidebar", "In-Game Edge Quick Sidebar",
+            "Swipe an in-game sidebar for DND, RAM trim, live temp, ping & timer",
+            Icons.Rounded.Shortcut, ToolCategory.AUTOMATION_GAMING, "Gaming Tools",
+            shortHint = "Game bar",
+            keywords = "game sidebar edge panel turbo overlay dnd temp ping"
+        ),
+        ToolRegistryEntry(
+            "live_overlay", "Gaming FPS & Stats Overlay",
+            "Show a draggable floating meter for live FPS, CPU, RAM & battery",
+            Icons.Rounded.Layers, ToolCategory.AUTOMATION_GAMING, "Gaming Tools",
+            isPopular = true, shortHint = "FPS meter",
+            keywords = "fps meter counter cpu ram battery floating overlay"
+        ),
 
         // =========================================================================
         // 9. PRO (SHIZUKU)
         // =========================================================================
-        ToolRegistryEntry("shizuku_pro_tools", "Shizuku Pro Hub", "Battery saver, auto charge limit, freeze & dev shortcuts", Icons.Rounded.Security, ToolCategory.PRO_SHIZUKU, "Shizuku Pro Tools", tier = ToolTier.PRO),
-        ToolRegistryEntry("shizuku_component_blocker", "Component Blocker", "Disable boot receivers, background services & ad trackers", Icons.Rounded.AppBlocking, ToolCategory.PRO_SHIZUKU, "Shizuku Pro Tools", tier = ToolTier.PRO),
-        ToolRegistryEntry("shizuku_advanced_installer", "Advanced Installer", "Batch .apk/.apks/.xapk/.apkm install, flags & scan skip", Icons.Rounded.InstallMobile, ToolCategory.PRO_SHIZUKU, "Shizuku Pro Tools", tier = ToolTier.PRO),
-        ToolRegistryEntry("shizuku_doze_standby", "Doze & Standby Manager", "Standby buckets, whitelist, presets & deep sleep test", Icons.Rounded.BatteryChargingFull, ToolCategory.PRO_SHIZUKU, "Shizuku Pro Tools", tier = ToolTier.PRO),
-        ToolRegistryEntry("shizuku_wakeup_inspector", "Wakeup Inspector", "Top idle CPU wakeups, alarms & wakelock drain report", Icons.Rounded.Speed, ToolCategory.PRO_SHIZUKU, "Shizuku Pro Tools", tier = ToolTier.PRO),
-        ToolRegistryEntry("shizuku_job_manager", "Background Job Manager", "Inspect, run now, restrict or cancel scheduled jobs", Icons.Rounded.Memory, ToolCategory.PRO_SHIZUKU, "Shizuku Pro Tools", tier = ToolTier.PRO),
-        ToolRegistryEntry("pro_tutorials", "Pro & Install Tutorials", "Step-by-step guides for Pro tools & Play Protect blocks", Icons.Rounded.EditNote, ToolCategory.PRO_SHIZUKU, "Guides"),
+        ToolRegistryEntry(
+            "shizuku_pro_tools", "Shizuku Pro Hub",
+            "Unlock no-root system battery saver, charge limits & power controls",
+            Icons.Rounded.Security, ToolCategory.PRO_SHIZUKU, "Shizuku Pro Tools",
+            tier = ToolTier.PRO, shortHint = "Pro hub",
+            keywords = "shizuku adb no root system controls battery saver"
+        ),
+        ToolRegistryEntry(
+            "shizuku_component_blocker", "Component Blocker",
+            "Disable app auto-start receivers, background services & ad trackers",
+            Icons.Rounded.AppBlocking, ToolCategory.PRO_SHIZUKU, "Shizuku Pro Tools",
+            tier = ToolTier.PRO, shortHint = "Stop trackers",
+            keywords = "component blocker disable receivers services trackers boot shizuku"
+        ),
+        ToolRegistryEntry(
+            "shizuku_advanced_installer", "Advanced Installer",
+            "Batch-install .apk/.apks/.xapk bundles silently with custom flags",
+            Icons.Rounded.InstallMobile, ToolCategory.PRO_SHIZUKU, "Shizuku Pro Tools",
+            tier = ToolTier.PRO, shortHint = "Silent install",
+            keywords = "silent batch apk installer xapk apks downgrade shizuku"
+        ),
+        ToolRegistryEntry(
+            "shizuku_doze_standby", "Doze & Standby Manager",
+            "Put idle apps into deep sleep standby buckets to extend battery life",
+            Icons.Rounded.BatteryChargingFull, ToolCategory.PRO_SHIZUKU, "Shizuku Pro Tools",
+            tier = ToolTier.PRO, shortHint = "Deep doze",
+            keywords = "doze deep sleep standby buckets battery saver shizuku"
+        ),
+        ToolRegistryEntry(
+            "shizuku_wakeup_inspector", "Wakeup Inspector",
+            "See which apps wake your phone from sleep and drain idle battery",
+            Icons.Rounded.Speed, ToolCategory.PRO_SHIZUKU, "Shizuku Pro Tools",
+            tier = ToolTier.PRO, shortHint = "Wakelocks",
+            keywords = "wakelock wakeup alarms idle battery drain inspector shizuku"
+        ),
+        ToolRegistryEntry(
+            "shizuku_job_manager", "Background Job Manager",
+            "Inspect, trigger, or cancel scheduled Android background jobs",
+            Icons.Rounded.Memory, ToolCategory.PRO_SHIZUKU, "Shizuku Pro Tools",
+            tier = ToolTier.PRO, shortHint = "Bg jobs",
+            keywords = "background jobs scheduler cancel restrict shizuku"
+        ),
+        ToolRegistryEntry(
+            "pro_tutorials", "Pro & Install Tutorials",
+            "Easy step-by-step guides for Shizuku setup & Play Protect prompts",
+            Icons.Rounded.EditNote, ToolCategory.PRO_SHIZUKU, "Guides",
+            shortHint = "Setup guide",
+            keywords = "tutorial guide how to shizuku play protect help beginner"
+        ),
 
         // =========================================================================
         // 10. CUSTOMIZE (Widgets, themes, wallpapers, system look)
         // =========================================================================
-        ToolRegistryEntry("edge_panel", "Edge Panel", "100% offline edge handle, 20 apps, 8 contacts, floating calc/notes/timer & clipboard", Icons.Rounded.Layers, ToolCategory.CUSTOMIZE, "Screen & Shortcuts"),
-        ToolRegistryEntry("wallpapers_hub", "Wallpaper Studio", "Daily 4K, AMOLED & curated wallpapers with live preview, collections & auto-sync", Icons.Rounded.Wallpaper, ToolCategory.CUSTOMIZE, "Screen & Shortcuts"),
-        ToolRegistryEntry("widgets", "Home screen widgets", "Preview & place Battery, RAM, CPU, Network & Action widgets", Icons.Rounded.Widgets, ToolCategory.CUSTOMIZE, "Widgets & Theme", route = "widgets"),
-        ToolRegistryEntry("theme_look", "Theme & color studio", "Light, Dark, AMOLED, Material You & 8 theme palettes", Icons.Rounded.Palette, ToolCategory.CUSTOMIZE, "Widgets & Theme", route = "settings?category=APPEARANCE"),
-        ToolRegistryEntry("display_look", "Display & Simple Mode", "Refresh rate Hz, Simple Mode & motion controls", Icons.Rounded.Tune, ToolCategory.CUSTOMIZE, "Widgets & Theme", route = "settings?category=DISPLAY_PERFORMANCE"),
-        ToolRegistryEntry("screen_filters", "Screen filters", "Blue light warm filter & extra dim overlay toggle", Icons.Rounded.Brightness6, ToolCategory.CUSTOMIZE, "Screen & Shortcuts"),
-        ToolRegistryEntry("quick_shortcuts", "System shortcuts", "Jump straight to hidden Android system & UI settings", Icons.Rounded.Shortcut, ToolCategory.CUSTOMIZE, "Screen & Shortcuts"),
+        ToolRegistryEntry(
+            "edge_panel", "Edge Panel",
+            "Swipe-in side panel for favorite apps, contacts, calculator & clipboard",
+            Icons.Rounded.Layers, ToolCategory.CUSTOMIZE, "Screen & Shortcuts",
+            isPopular = true, shortHint = "Edge drawer",
+            keywords = "edge panel sidebar samsung apps contacts quick drawer"
+        ),
+        ToolRegistryEntry(
+            "wallpapers_hub", "Wallpaper Studio",
+            "Browse daily 4K & AMOLED wallpapers with live preview & collections",
+            Icons.Rounded.Wallpaper, ToolCategory.CUSTOMIZE, "Screen & Shortcuts",
+            isPopular = true, shortHint = "4K walls",
+            keywords = "wallpaper 4k amoled dark backgrounds home screen lock screen"
+        ),
+        ToolRegistryEntry(
+            "widgets", "Home Screen Widgets",
+            "Add live Battery, RAM, CPU, Storage & Quick Action home widgets",
+            Icons.Rounded.Widgets, ToolCategory.CUSTOMIZE, "Widgets & Theme",
+            route = "widgets", shortHint = "Add widgets",
+            keywords = "widgets home screen battery ram cpu shortcut"
+        ),
+        ToolRegistryEntry(
+            "theme_look", "Theme & Color Studio",
+            "Switch Dark, AMOLED, Light, Material You & 8 accent color themes",
+            Icons.Rounded.Palette, ToolCategory.CUSTOMIZE, "Widgets & Theme",
+            route = "settings?category=APPEARANCE", shortHint = "App theme",
+            keywords = "theme dark mode amoled accent colors material you"
+        ),
+        ToolRegistryEntry(
+            "display_look", "Display & Simple Mode",
+            "Pick 120Hz refresh rate, Simple Mode layout & animation speed",
+            Icons.Rounded.Tune, ToolCategory.CUSTOMIZE, "Widgets & Theme",
+            route = "settings?category=DISPLAY_PERFORMANCE", shortHint = "120Hz & UI",
+            keywords = "display refresh rate 120hz simple mode animations"
+        ),
+        ToolRegistryEntry(
+            "screen_filters", "Screen Filters",
+            "Soften night glare with a warm blue-light filter & extra-dim mode",
+            Icons.Rounded.Brightness6, ToolCategory.CUSTOMIZE, "Screen & Shortcuts",
+            shortHint = "Night dim",
+            keywords = "blue light filter extra dim night screen eye comfort"
+        ),
+        ToolRegistryEntry(
+            "quick_shortcuts", "System Shortcuts",
+            "Jump straight into hidden Android system & developer settings pages",
+            Icons.Rounded.Shortcut, ToolCategory.CUSTOMIZE, "Screen & Shortcuts",
+            shortHint = "Hidden menu",
+            keywords = "hidden settings shortcuts android system developer menu"
+        ),
 
         // =========================================================================
         // 11. UTILITIES
         // =========================================================================
-        ToolRegistryEntry("document_scanner", "Scanner & PDF Tools", "Offline document & ID scanner, PDF merge/split/compress/sign & OCR", Icons.Rounded.DocumentScanner, ToolCategory.UTILITIES, "Scanners & Price"),
-        ToolRegistryEntry("price_tracker", "Price Tracker", "Track Amazon India, Flipkart, Myntra, Croma, Reliance Digital, Tata CLiQ & more with alerts", Icons.Rounded.ShoppingBag, ToolCategory.UTILITIES, "Scanners & Price"),
-        ToolRegistryEntry("qr_scanner", "QR scanner & generator", "ML Kit scanner, Room history, Text & vCard QR creator", Icons.Rounded.QrCodeScanner, ToolCategory.UTILITIES, "Scanners & Price"),
-        ToolRegistryEntry("clipboard", "Clipboard history", "Pin, search, copy & manage saved text snippets", Icons.Rounded.ContentPaste, ToolCategory.UTILITIES, "Notes & Security"),
-        ToolRegistryEntry("quick_notes", "Quick notes", "Simple offline Room-backed notes with instant search", Icons.Rounded.EditNote, ToolCategory.UTILITIES, "Notes & Security"),
-        ToolRegistryEntry("text_tools", "Text & File Hash Tools", "Word counter, case changer & Text/File MD5/SHA-1/SHA-256/CRC32", Icons.Rounded.TextFields, ToolCategory.UTILITIES, "Notes & Security"),
-        ToolRegistryEntry("password_tools", "Password generator", "Offline secure generator & password strength checker", Icons.Rounded.Password, ToolCategory.UTILITIES, "Notes & Security"),
-        ToolRegistryEntry("flashlight", "Flashlight", "Torch, brightness levels, SOS, strobe & screen light", Icons.Rounded.FlashlightOn, ToolCategory.UTILITIES, "Everyday Tools"),
-        ToolRegistryEntry("clock_tools", "Stopwatch, timer & clock", "Lap stopwatch, countdown timer & world clock", Icons.Rounded.Timer, ToolCategory.UTILITIES, "Everyday Tools"),
-        ToolRegistryEntry("unit_converter", "Unit converter & calc", "Length, weight, temp, data, speed & quick calculator", Icons.Rounded.Calculate, ToolCategory.UTILITIES, "Everyday Tools")
+        ToolRegistryEntry(
+            "document_scanner", "Scanner & PDF Tools",
+            "Scan documents & IDs offline, merge/split/compress PDFs & run OCR",
+            Icons.Rounded.DocumentScanner, ToolCategory.UTILITIES, "Scanners & Price",
+            isPopular = true, shortHint = "Scan & PDF",
+            keywords = "pdf scanner document ocr text extract merge split compress sign"
+        ),
+        ToolRegistryEntry(
+            "price_tracker", "Price Tracker",
+            "Track price drops on Amazon, Flipkart, Myntra & more with alerts",
+            Icons.Rounded.ShoppingBag, ToolCategory.UTILITIES, "Scanners & Price",
+            isPopular = true, shortHint = "Price drops",
+            keywords = "price tracker amazon flipkart myntra deal alert shopping drop"
+        ),
+        ToolRegistryEntry(
+            "qr_scanner", "QR Scanner & Generator",
+            "Scan any QR or barcode fast and create custom text or contact QRs",
+            Icons.Rounded.QrCodeScanner, ToolCategory.UTILITIES, "Scanners & Price",
+            shortHint = "QR & bar",
+            keywords = "qr code scanner barcode reader generator vcard"
+        ),
+        ToolRegistryEntry(
+            "clipboard", "Clipboard History",
+            "Pin, search & copy your recently copied text snippets anytime",
+            Icons.Rounded.ContentPaste, ToolCategory.UTILITIES, "Notes & Security",
+            shortHint = "Saved clips",
+            keywords = "clipboard history copy paste snippets pin text"
+        ),
+        ToolRegistryEntry(
+            "quick_notes", "Quick Notes",
+            "Jot down fast offline notes and search them instantly",
+            Icons.Rounded.EditNote, ToolCategory.UTILITIES, "Notes & Security",
+            shortHint = "Fast notes",
+            keywords = "notes memo notepad offline scratchpad"
+        ),
+        ToolRegistryEntry(
+            "text_tools", "Text & File Hash Tools",
+            "Count words, change text case & verify MD5/SHA-256 file checksums",
+            Icons.Rounded.TextFields, ToolCategory.UTILITIES, "Notes & Security",
+            shortHint = "Text & hash",
+            keywords = "word count case converter md5 sha256 checksum hash verify"
+        ),
+        ToolRegistryEntry(
+            "password_tools", "Password Generator",
+            "Create strong offline passwords and test password strength safely",
+            Icons.Rounded.Password, ToolCategory.UTILITIES, "Notes & Security",
+            shortHint = "Strong pass",
+            keywords = "password generator random strong check security"
+        ),
+        ToolRegistryEntry(
+            "flashlight", "Flashlight",
+            "Bright torch with intensity levels, SOS signal, strobe & screen light",
+            Icons.Rounded.FlashlightOn, ToolCategory.UTILITIES, "Everyday Tools",
+            shortHint = "Torch & SOS",
+            keywords = "flashlight torch sos strobe bright light"
+        ),
+        ToolRegistryEntry(
+            "clock_tools", "Stopwatch, Timer & Clock",
+            "Lap stopwatch, quick countdown timer & world clock in one screen",
+            Icons.Rounded.Timer, ToolCategory.UTILITIES, "Everyday Tools",
+            shortHint = "Timers",
+            keywords = "stopwatch timer countdown lap world clock"
+        ),
+        ToolRegistryEntry(
+            "unit_converter", "Unit Converter & Calc",
+            "Convert length, weight, temp, data & speed plus a quick calculator",
+            Icons.Rounded.Calculate, ToolCategory.UTILITIES, "Everyday Tools",
+            shortHint = "Convert",
+            keywords = "unit converter calculator length weight temperature currency data"
+        )
     )
 
     private val byIdMap: Map<String, ToolRegistryEntry> = allTools.associateBy { it.id }
@@ -266,17 +936,5 @@ object ToolRegistry {
     fun subCategoriesFor(category: ToolCategory): List<String> =
         byCategory(category).map { it.subCategory }.distinct()
 
-    fun iconForCategory(category: ToolCategory): ImageVector = when (category) {
-        ToolCategory.TRANSFER_SHARE -> Icons.Rounded.SwapHoriz
-        ToolCategory.APPS_PACKAGES -> Icons.Rounded.Apps
-        ToolCategory.NETWORK_PRIVACY -> Icons.Rounded.Shield
-        ToolCategory.DEVICE_HEALTH -> Icons.Rounded.Devices
-        ToolCategory.BATTERY_POWER -> Icons.Rounded.BatteryChargingFull
-        ToolCategory.STORAGE_CLEANER -> Icons.Rounded.CleaningServices
-        ToolCategory.MEDIA_DOWNLOADER -> Icons.Rounded.Download
-        ToolCategory.AUTOMATION_GAMING -> Icons.Rounded.AutoAwesome
-        ToolCategory.PRO_SHIZUKU -> Icons.Rounded.Security
-        ToolCategory.CUSTOMIZE -> Icons.Rounded.Palette
-        ToolCategory.UTILITIES -> Icons.Rounded.Build
-    }
+    fun iconForCategory(category: ToolCategory): ImageVector = dashboardCategoryIcon(category)
 }

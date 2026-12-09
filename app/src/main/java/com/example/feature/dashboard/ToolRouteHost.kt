@@ -3,7 +3,9 @@ package com.example.feature.dashboard
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
@@ -23,6 +25,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -284,6 +287,9 @@ fun ToolRouteHost(
         )
     }
 
+    val beginnerGuide = remember(baseToolId) { beginnerGuideForTool(baseToolId) }
+    var guideDismissed by rememberSaveable(baseToolId) { mutableStateOf(false) }
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -326,11 +332,28 @@ fun ToolRouteHost(
             )
         }
     ) { innerPadding ->
-        Box(
-            modifier = Modifier.fillMaxSize().padding(innerPadding),
-            contentAlignment = Alignment.TopCenter
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            val contentModifier = Modifier.widthIn(max = 760.dp).fillMaxSize()
+            if (beginnerGuide != null) {
+                BeginnerToolGuideBanner(
+                    visible = !guideDismissed,
+                    message = beginnerGuide.first,
+                    accent = beginnerGuide.second,
+                    onDismiss = { guideDismissed = true },
+                    modifier = Modifier.widthIn(max = 760.dp)
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.TopCenter
+            ) {
+                val contentModifier = Modifier.widthIn(max = 760.dp).fillMaxSize()
 
             when (baseToolId) {
                 // =============================================================
@@ -667,6 +690,7 @@ fun ToolRouteHost(
                     subtitle = "Return to the dashboard to choose a tool.",
                     modifier = Modifier.padding(16.dp)
                 )
+            }
             }
         }
     }

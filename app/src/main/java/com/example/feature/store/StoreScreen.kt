@@ -231,6 +231,7 @@ internal fun resolvePlayStoreCategory(item: StoreAppItem): String {
 fun StoreScreen(
     viewModel: StoreViewModel,
     focusUpdates: Boolean = false,
+    showBackButton: Boolean = true,
     onBack: () -> Unit = {},
     onOpenAppDetail: (String) -> Unit = {},
     onOpenUpdateLog: () -> Unit = {},
@@ -357,6 +358,7 @@ fun StoreScreen(
                 totalUpdatesCount = state.totalUpdatesCount,
                 topMenuExpanded = topMenuExpanded,
                 onTopMenuExpandedChange = { topMenuExpanded = it },
+                showBackButton = showBackButton,
                 onBack = onBack,
                 onCheckNow = { viewModel.checkNow() },
                 onOpenUpdateLog = onOpenUpdateLog,
@@ -1711,6 +1713,7 @@ private fun PlayStoreTopChrome(
     totalUpdatesCount: Int,
     topMenuExpanded: Boolean,
     onTopMenuExpandedChange: (Boolean) -> Unit,
+    showBackButton: Boolean = true,
     onBack: () -> Unit,
     onCheckNow: () -> Unit,
     onOpenUpdateLog: () -> Unit,
@@ -1742,17 +1745,31 @@ private fun PlayStoreTopChrome(
                         .padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("feature_top_back_btn")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = stringResource(R.string.cd_back),
-                            tint = PlayStoreColors.TextPrimary
-                        )
+                    if (showBackButton) {
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("feature_top_back_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = stringResource(R.string.cd_back),
+                                tint = PlayStoreColors.TextPrimary
+                            )
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier.size(44.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = "Search apps",
+                                tint = PlayStoreColors.TextSecondary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                     Box(
                         modifier = Modifier
