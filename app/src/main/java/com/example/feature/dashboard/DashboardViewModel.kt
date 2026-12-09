@@ -18,12 +18,15 @@ import com.example.feature.tools.ToolCategory
 import com.example.feature.tools.pricetracker.PriceParsingAndAlertRules
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -100,15 +103,18 @@ class DashboardViewModel @Inject constructor(
     private val wallpaperDao: WallpaperDao
 ) : ViewModel() {
 
+    private val bgExceptionHandler = CoroutineExceptionHandler { _, _ -> }
+
     private val snapshotFlow = MutableStateFlow(DeviceDashboardSnapshot())
     private val loadedFlow = MutableStateFlow(false)
     private val searchQueryFlow = MutableStateFlow("")
     private val liveRefreshFlow: StateFlow<DisplayRefreshInfo> = RefreshRateManager
         .observeRefreshInfo(context)
+        .catch { emit(DisplayRefreshInfo()) }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000),
-            initialValue = RefreshRateManager.readRefreshInfo(context)
+            initialValue = DisplayRefreshInfo()
         )
 
     private val settingsSearchIndex = listOf(
@@ -244,31 +250,36 @@ class DashboardViewModel @Inject constructor(
             matchedApps = matchedApps,
             matchedSettings = matchedSettings
         )
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = DashboardUiState(liveRefreshInfo = RefreshRateManager.readRefreshInfo(context))
-    )
+    }.flowOn(Dispatchers.Default)
+        .catch { emit(DashboardUiState()) }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = DashboardUiState()
+        )
 
     val userSettings: StateFlow<UserSettings> = preferencesRepository.settingsFlow
+        .catch { emit(UserSettings()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UserSettings())
 
     init {
         // Defer non-critical catalog seeding & telemetry polling past first frame for instant open
-        viewModelScope.launch(Dispatchers.IO) {
-            delay(500L)
+        viewModelScope.launch(Dispatchers.IO + bgExceptionHandler) {
+            delay(800L)
             runCatching { storeRepository.ensureCatalogSeeded() }
         }
-        viewModelScope.launch(Dispatchers.IO) {
-            delay(180L)
+        viewModelScope.launch(Dispatchers.IO + bgExceptionHandler) {
+            delay(250L)
             var cachedOnce = false
             while (isActive) {
-                val live = collector.collectSnapshot()
-                snapshotFlow.value = live
-                loadedFlow.value = true
-                if (!cachedOnce) {
-                    cachedOnce = true
-                    persistSummaryCache(live)
+                val live = runCatching { collector.collectSnapshot() }.getOrNull()
+                if (live != null) {
+                    snapshotFlow.value = live
+                    loadedFlow.value = true
+                    if (!cachedOnce) {
+                        cachedOnce = true
+                        persistSummaryCache(live)
+                    }
                 }
                 delay(2_500L)
             }

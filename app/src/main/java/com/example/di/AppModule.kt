@@ -28,7 +28,6 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
-import kotlinx.coroutines.runBlocking
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
@@ -58,9 +57,7 @@ object AppModule {
             if (request.url.host.equals("api.github.com", ignoreCase = true) &&
                 request.header("Authorization") == null
             ) {
-                val token = preferencesRepository.getCachedGitHubTokenSync().ifBlank {
-                    runBlocking { runCatching { preferencesRepository.getDecryptedGitHubToken() }.getOrDefault("") }
-                }
+                val token = runCatching { preferencesRepository.getCachedGitHubTokenSync() }.getOrDefault("")
                 if (token.isNotBlank()) {
                     val authenticated = request.newBuilder()
                         .header("Authorization", "Bearer $token")

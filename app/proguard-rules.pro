@@ -1,10 +1,20 @@
-# A2Z DroidHub — R8 Full Mode ProGuard Rules
+# A2Z DroidHub — Crash-Safe Release ProGuard / R8 Rules
+-dontobfuscate
 
-# Keep Moshi DTO models
+# Keep all app packages so reflective Room/Moshi/Hilt/Shizuku/Window calls never break
+-keep class com.example.** { *; }
+
+# Keep Moshi & Kotlin reflective JSON adapters
+-keep class com.squareup.moshi.** { *; }
+-keep class kotlin.reflect.** { *; }
+-dontwarn com.squareup.moshi.**
 -keep class com.example.data.remote.** { *; }
 
-# Keep Room entities and database classes
+# Keep Room entities, DAOs, and Hilt generated components
 -keep class com.example.data.local.** { *; }
+-keep class * extends androidx.room.RoomDatabase { *; }
+-keep class dagger.hilt.** { *; }
+-keep class javax.inject.** { *; }
 
 # Keep Retrofit & OkHttp annotations
 -keepattributes Signature, InnerClasses, EnclosingMethod, RuntimeVisibleAnnotations, RuntimeVisibleParameterAnnotations

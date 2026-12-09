@@ -11,10 +11,12 @@ import android.view.Surface
 import android.view.Window
 import android.view.WindowManager
 import androidx.compose.runtime.Immutable
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -26,15 +28,17 @@ data class DisplayRefreshInfo(
 )
 
 /**
- * Accurately reads real display max & live refresh rates via [Display.supportedModes] and
- * [DisplayManager.DisplayListener], and unlocks true 90/120/144Hz rendering via
- * preferredDisplayModeId, preferredRefreshRate, and API 30+ frame-rate hints.
+ * Crash-safe display refresh rate helper.
+ * Reads true max & live Hz via [Display.supportedModes] and [DisplayManager.DisplayListener],
+ * and applies preferredDisplayModeId / preferredRefreshRate / API 30+ frame rate hints
+ * strictly inside `window.decorView.post { runCatching { ... } }` so window creation
+ * never blocks or crashes on any Android OEM skin.
  */
 object RefreshRateManager {
 
     private val standardTiers = listOf(60, 90, 120, 144, 165)
 
-    fun readRefreshInfo(context: Context): DisplayRefreshInfo {
+    fun readRefreshInfo(context: Context): DisplayRefreshInfo = runCatching {
         val display = resolveDisplay(context) ?: return DisplayRefreshInfo()
         val currentHz = display.refreshRate.roundToInt().coerceAtLeast(30)
         val modes = runCatching { display.supportedModes.toList() }.getOrDefault(emptyList())
@@ -42,7 +46,6 @@ object RefreshRateManager {
             return DisplayRefreshInfo(currentHz, currentHz, listOf(currentHz))
         }
 
-        // True hardware max across all supported modes
         val maxHz = modes.maxOfOrNull { it.refreshRate.roundToInt() }
             ?.coerceAtLeast(currentHz)
             ?: currentHz
@@ -61,20 +64,22 @@ object RefreshRateManager {
             standardTiers.firstOrNull { abs(it - hz) <= 3 } ?: hz
         }.distinct().sorted()
 
-        return DisplayRefreshInfo(
+        DisplayRefreshInfo(
             currentHz = currentHz,
             maxHz = maxHz,
             supportedRatesHz = selectableRates.ifEmpty { listOf(currentHz) }
         )
-    }
+    }.getOrDefault(DisplayRefreshInfo())
 
     /**
-     * Observes live refresh rate changes (e.g. LTPO Adaptive 60 / 120Hz -> 120 / 120Hz)
-     * via [DisplayManager.DisplayListener].
+     * Observes live refresh rate changes via [DisplayManager.DisplayListener] with
+     * crash-safe registration and guaranteed unregistration on cancellation.
      */
     fun observeRefreshInfo(context: Context): Flow<DisplayRefreshInfo> = callbackFlow {
         val appContext = context.applicationContext
-        val dm = appContext.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+        val dm = runCatching {
+            appContext.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+        }.getOrNull()
         trySend(readRefreshInfo(appContext))
 
         if (dm == null) {
@@ -84,74 +89,131 @@ object RefreshRateManager {
 
         val listener = object : DisplayManager.DisplayListener {
             override fun onDisplayAdded(displayId: Int) {
-                trySend(readRefreshInfo(appContext))
+                runCatching { trySend(readRefreshInfo(appContext)) }
             }
 
             override fun onDisplayRemoved(displayId: Int) {
-                trySend(readRefreshInfo(appContext))
+                runCatching { trySend(readRefreshInfo(appContext)) }
             }
 
             override fun onDisplayChanged(displayId: Int) {
-                trySend(readRefreshInfo(appContext))
+                runCatching { trySend(readRefreshInfo(appContext)) }
             }
         }
-        val handler = Handler(Looper.getMainLooper())
-        runCatching { dm.registerDisplayListener(listener, handler) }
+        val registered = runCatching {
+            dm.registerDisplayListener(listener, Handler(Looper.getMainLooper()))
+            true
+        }.getOrDefault(false)
+
         awaitClose {
-            runCatching { dm.unregisterDisplayListener(listener) }
+            if (registered) {
+                runCatching { dm.unregisterDisplayListener(listener) }
+            }
         }
-    }.distinctUntilChanged()
+    }.distinctUntilChanged().flowOn(Dispatchers.IO)
 
     /**
-     * Selects the highest-refresh [Display.Mode] matching the display's physical width/height
-     * and applies preferredDisplayModeId, preferredRefreshRate, and window/surface frame rate hints.
+     * Registers a lifecycle-bound [DisplayManager.DisplayListener] safely, returning an
+     * unregister callback to invoke in Activity.onDestroy().
      */
-    fun requestMaxRefreshRate(activity: Activity) {
-        runCatching {
-            val display = resolveDisplay(activity) ?: return
-            val activeMode = display.mode
-            val sameResModes = display.supportedModes.filter {
-                it.physicalWidth == activeMode.physicalWidth && it.physicalHeight == activeMode.physicalHeight
-            }.ifEmpty { display.supportedModes.toList() }
+    fun registerSafeDisplayListener(
+        context: Context,
+        onChanged: (DisplayRefreshInfo) -> Unit
+    ): () -> Unit {
+        val appContext = context.applicationContext
+        val dm = runCatching {
+            appContext.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+        }.getOrNull() ?: return {}
 
-            val maxMode = sameResModes.maxByOrNull { it.refreshRate } ?: return
-            applyModeToWindow(activity, maxMode)
+        val listener = object : DisplayManager.DisplayListener {
+            override fun onDisplayAdded(displayId: Int) {
+                runCatching { onChanged(readRefreshInfo(appContext)) }
+            }
+
+            override fun onDisplayRemoved(displayId: Int) {
+                runCatching { onChanged(readRefreshInfo(appContext)) }
+            }
+
+            override fun onDisplayChanged(displayId: Int) {
+                runCatching { onChanged(readRefreshInfo(appContext)) }
+            }
+        }
+        val ok = runCatching {
+            dm.registerDisplayListener(listener, Handler(Looper.getMainLooper()))
+            true
+        }.getOrDefault(false)
+        return {
+            if (ok) {
+                runCatching { dm.unregisterDisplayListener(listener) }
+            }
         }
     }
 
     /**
-     * Applies requested refresh rate (<= 0 unlocks maximum supported Hz automatically).
+     * Requests the highest-refresh [Display.Mode] matching physical resolution, deferred to
+     * `window.decorView.post { runCatching { ... } }` so it never blocks or crashes startup.
+     */
+    fun requestMaxRefreshRate(activity: Activity) {
+        val window = runCatching { activity.window }.getOrNull() ?: return
+        val decor = runCatching { window.decorView }.getOrNull() ?: return
+        decor.post {
+            runCatching {
+                if (activity.isFinishing || activity.isDestroyed) return@runCatching
+                val display = resolveDisplay(activity) ?: return@runCatching
+                val activeMode = display.mode
+                val modes = display.supportedModes.toList()
+                val sameResModes = modes.filter {
+                    it.physicalWidth == activeMode.physicalWidth && it.physicalHeight == activeMode.physicalHeight
+                }.ifEmpty { modes }
+
+                val maxMode = sameResModes.maxByOrNull { it.refreshRate } ?: return@runCatching
+                applyModeToWindow(window, maxMode)
+            }
+        }
+    }
+
+    /**
+     * Applies requested refresh rate (<= 0 unlocks maximum supported Hz automatically),
+     * always posted safely after the decor view is attached.
      */
     fun applyToActivity(activity: Activity, preferredHz: Int) {
         if (preferredHz <= 0) {
             requestMaxRefreshRate(activity)
             return
         }
-        runCatching {
-            val display = resolveDisplay(activity) ?: return
-            val activeMode = display.mode
-            val sameResModes = display.supportedModes.filter {
-                it.physicalWidth == activeMode.physicalWidth && it.physicalHeight == activeMode.physicalHeight
-            }.ifEmpty { display.supportedModes.toList() }
+        val window = runCatching { activity.window }.getOrNull() ?: return
+        val decor = runCatching { window.decorView }.getOrNull() ?: return
+        decor.post {
+            runCatching {
+                if (activity.isFinishing || activity.isDestroyed) return@runCatching
+                val display = resolveDisplay(activity) ?: return@runCatching
+                val activeMode = display.mode
+                val modes = display.supportedModes.toList()
+                val sameResModes = modes.filter {
+                    it.physicalWidth == activeMode.physicalWidth && it.physicalHeight == activeMode.physicalHeight
+                }.ifEmpty { modes }
 
-            val bestMode = sameResModes.minByOrNull { abs(it.refreshRate - preferredHz) } ?: return
-            applyModeToWindow(activity, bestMode)
+                val bestMode = sameResModes.minByOrNull { abs(it.refreshRate - preferredHz) } ?: return@runCatching
+                applyModeToWindow(window, bestMode)
+            }
         }
     }
 
-    private fun applyModeToWindow(activity: Activity, mode: Display.Mode) {
-        val window = activity.window ?: return
-        val params = window.attributes
-        params.preferredDisplayModeId = mode.modeId
-        params.preferredRefreshRate = mode.refreshRate
-        window.attributes = params
+    private fun applyModeToWindow(window: Window, mode: Display.Mode) {
+        runCatching {
+            val params = window.attributes
+            if (params.preferredDisplayModeId != mode.modeId || params.preferredRefreshRate != mode.refreshRate) {
+                params.preferredDisplayModeId = mode.modeId
+                params.preferredRefreshRate = mode.refreshRate
+                window.attributes = params
+            }
+        }
         applyFrameRateHint(window, mode.refreshRate)
     }
 
     private fun applyFrameRateHint(window: Window, refreshRate: Float) {
         if (refreshRate <= 0f) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            // API 30+ Window.setFrameRate() where supported by platform/SDK
             runCatching {
                 val method = Window::class.java.getMethod(
                     "setFrameRate",
@@ -159,19 +221,6 @@ object RefreshRateManager {
                     Int::class.javaPrimitiveType
                 )
                 method.invoke(window, refreshRate, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
-            }
-            // Re-assert preferredRefreshRate after decorView attaches on high-Hz OEM ROMs
-            runCatching {
-                val decor = window.decorView
-                decor.post {
-                    runCatching {
-                        val attrs = window.attributes
-                        if (attrs.preferredRefreshRate != refreshRate) {
-                            attrs.preferredRefreshRate = refreshRate
-                            window.attributes = attrs
-                        }
-                    }
-                }
             }
         }
     }

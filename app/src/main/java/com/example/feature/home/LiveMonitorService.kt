@@ -30,7 +30,8 @@ class LiveMonitorService : Service() {
 
     @Inject lateinit var collector: DeviceStatsCollector
 
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val ceHandler = kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> }
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default + ceHandler)
     private var monitorJob: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null

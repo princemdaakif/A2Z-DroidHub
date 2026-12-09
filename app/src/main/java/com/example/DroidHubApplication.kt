@@ -10,6 +10,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.wifi.WifiManager
+import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
@@ -24,6 +25,7 @@ import com.example.feature.store.AppUpdateNotificationManager
 import com.example.feature.store.UpdateCheckWorker
 import dagger.Lazy
 import dagger.hilt.android.HiltAndroidApp
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -32,10 +34,10 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /**
- * Ultra-fast startup Application class.
- * Keeps onCreate() strictly minimal — all disk I/O, DataStore/Room reads, WorkManager scheduling,
- * dynamic receivers, and GitHub update checks run off the main thread on Dispatchers.IO
- * after the first UI frame draws.
+ * Ultra-fast, crash-safe startup Application class.
+ * Keeps onCreate() strictly minimal — zero blocking I/O, zero yt-dlp/FFmpeg/aria2c init,
+ * zero Shizuku binding, and zero main-thread DB/DataStore reads.
+ * All background jobs run on Dispatchers.IO with a CoroutineExceptionHandler after first frame.
  */
 @HiltAndroidApp
 class DroidHubApplication : Application(), Configuration.Provider {
@@ -49,7 +51,11 @@ class DroidHubApplication : Application(), Configuration.Provider {
     @Inject lateinit var selfUpdateManager: Lazy<com.example.feature.selfupdate.SelfUpdateManager>
     @Inject lateinit var selfUpdatePreferences: Lazy<com.example.feature.selfupdate.SelfUpdatePreferences>
 
-    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val bgExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.e("DroidHubApplication", "Background coroutine error", throwable)
+    }
+
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + bgExceptionHandler)
     private val packageChangedReceiver = AppPackageChangedReceiver()
     private var automationDynamicReceiver: AutomationDynamicEventReceiver? = null
 
@@ -63,32 +69,35 @@ class DroidHubApplication : Application(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
-        // Install lightweight crash handler synchronously; defer everything else until after first frame
+        // Install lightweight crash handler synchronously; defer EVERYTHING else past first frame
         com.example.core.crash.GlobalCrashHandler.install(this)
 
         appScope.launch {
-            // Defer non-critical initializers by 500ms so cold-start first frame draws instantaneously
-            delay(500L)
+            // Defer non-critical background initialization so cold-start Dashboard renders immediately on frame 1
+            delay(1_200L)
 
             registerDynamicPackageReceiver()
             registerAutomationDynamicReceiver()
             registerWifiConnectUpdateCheck()
 
-            val prefsRepo = preferencesRepository.get()
-            runCatching { prefsRepo.purgeLegacyHistoryOnce { recentSearchDao.get().clearAll() } }
+            val prefsRepo = runCatching { preferencesRepository.get() }.getOrNull()
+            // Warm cached GitHub token asynchronously so OkHttp interceptor never blocks
+            runCatching { prefsRepo?.getDecryptedGitHubToken() }
+            runCatching { prefsRepo?.purgeLegacyHistoryOnce { recentSearchDao.get().clearAll() } }
             runCatching { updateNotificationManager.get().ensureChannel() }
             runCatching { com.example.feature.tools.storage.StorageCleanerWorker.ensureChannel(this@DroidHubApplication) }
             runCatching { automationScheduler.get().syncAllSchedules() }
 
-            val wm = WorkManager.getInstance(this@DroidHubApplication)
-            val snap = runCatching { prefsRepo.getSnapshot() }.getOrNull()
+            val wm = runCatching { WorkManager.getInstance(this@DroidHubApplication) }.getOrNull() ?: return@launch
+            val snap = runCatching { prefsRepo?.getSnapshot() }.getOrNull()
             val interval = snap?.updateIntervalHours ?: 6
             val wifiOnly = snap?.updateWifiOnly ?: true
             val chargingOnly = snap?.updateChargingOnly ?: false
 
+            // NOTE: Never initialize or schedule yt-dlp/FFmpeg/aria2c at app startup —
+            // EngineUpdateCheckWorker is scheduled lazily ONLY when the user opens Video Downloader.
             runCatching { UpdateCheckWorker.schedule(wm, interval, wifiOnly, chargingOnly) }
             runCatching { BatteryTrackingWorker.schedulePeriodic(wm) }
-            runCatching { com.example.feature.downloader.EngineUpdateCheckWorker.scheduleWeekly(this@DroidHubApplication) }
             if (snap?.cleanerWeeklyNotifEnabled != false) {
                 runCatching { com.example.feature.tools.storage.StorageCleanerWorker.scheduleWeekly(wm) }
             }
@@ -107,7 +116,8 @@ class DroidHubApplication : Application(), Configuration.Provider {
                 )
             }
 
-            // Throttled store app update check
+            // Defer network/update checks even further so UI stays completely fluid
+            delay(1_500L)
             val now = System.currentTimeMillis()
             val lastCheck = snap?.lastUpdateCheckMs ?: 0L
             if ((snap?.updateNotificationsEnabled ?: true) && (now - lastCheck) > 60_000L) {

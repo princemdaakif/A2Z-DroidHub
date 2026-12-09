@@ -427,6 +427,7 @@ class EngineUpdateCheckWorker(
         private const val WORK_NAME = "a2z_ytdlp_weekly_update"
         fun scheduleWeekly(context: Context) {
             val req = PeriodicWorkRequestBuilder<EngineUpdateCheckWorker>(7, TimeUnit.DAYS)
+                .setInitialDelay(7, TimeUnit.DAYS)
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).build())
                 .build()
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(
@@ -492,6 +493,8 @@ class DownloaderEngine @Inject constructor(
 ) {
     @Volatile
     private var initialized = false
+    @Volatile
+    private var weeklyUpdateScheduled = false
     private val logBuffer = ArrayDeque<String>(150)
 
     private val _diagnostics = MutableStateFlow(buildInitialSnapshot())
@@ -612,6 +615,10 @@ class DownloaderEngine @Inject constructor(
         )
 
         if (ytdlOk) {
+            if (!weeklyUpdateScheduled) {
+                weeklyUpdateScheduled = true
+                runCatching { EngineUpdateCheckWorker.scheduleWeekly(context) }
+            }
             Result.success(Unit)
         } else {
             Result.failure(IllegalStateException(ytdlErrText ?: "YoutubeDL initialization failed"))

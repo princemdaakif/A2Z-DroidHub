@@ -33,7 +33,8 @@ class DroidHubNotificationListenerService : NotificationListenerService() {
     @Inject lateinit var notifDao: NotificationLogDao
     @Inject lateinit var prefs: SystemToolsPrefs
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val ceHandler = kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + ceHandler)
 
     override fun onListenerConnected() {
         super.onListenerConnected()

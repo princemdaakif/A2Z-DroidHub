@@ -30,6 +30,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.net.URLDecoder
@@ -112,13 +113,13 @@ class StoreRepository @Inject constructor(
             entities.map { entity ->
                 mapToStoreApp(entity, byPkgState[entity.packageName], byPkgBuild[entity.packageName])
             }
-        }
+        }.flowOn(Dispatchers.IO)
 
     fun observeSavedApps(): Flow<List<SavedUserAppItem>> =
         combine(savedUserAppDao.observeAll(), appUpdateStateDao.observeAll()) { list, states ->
             val byPkg = states.associateBy { it.packageName }
             list.map { entity -> mapToSavedApp(entity, byPkg[entity.packageName]) }
-        }
+        }.flowOn(Dispatchers.IO)
 
     fun observeUpdateCheckLogs(): Flow<List<UpdateCheckLogEntity>> =
         updateCheckLogDao.observeAll()

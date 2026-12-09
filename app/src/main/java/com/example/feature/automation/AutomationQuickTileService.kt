@@ -68,7 +68,8 @@ object AutomationQuickTileActions {
 
 class AutomationQuickTileService : TileService() {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val ceHandler = kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + ceHandler)
 
     override fun onStartListening() {
         super.onStartListening()

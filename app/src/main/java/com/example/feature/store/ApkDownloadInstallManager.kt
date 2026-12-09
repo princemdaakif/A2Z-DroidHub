@@ -112,7 +112,8 @@ class ApkDownloadInstallManager @Inject constructor(
     private val updateNotificationManager: AppUpdateNotificationManager,
     private val installedBuildRecordDao: InstalledBuildRecordDao
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val ceHandler = kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + ceHandler)
     private val activeJobs = ConcurrentHashMap<String, Job>()
     private val activeCalls = ConcurrentHashMap<String, Call>()
     private val timeoutJobs = ConcurrentHashMap<String, Job>()

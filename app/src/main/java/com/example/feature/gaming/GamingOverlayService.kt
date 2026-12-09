@@ -54,7 +54,8 @@ import kotlin.math.abs
  */
 class GamingOverlayService : Service() {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val ceHandler = kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + ceHandler)
     private var wm: WindowManager? = null
 
     private var pingBadgeView: TextView? = null

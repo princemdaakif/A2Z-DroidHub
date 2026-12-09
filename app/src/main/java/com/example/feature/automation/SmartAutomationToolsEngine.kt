@@ -742,7 +742,8 @@ class ScheduledCleanerWorker(
  */
 class SmartAutomationService : Service(), SensorEventListener {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val ceHandler = kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + ceHandler)
     private var monitorJob: Job? = null
     private var hibernateJob: Job? = null
     private var sensorManager: SensorManager? = null

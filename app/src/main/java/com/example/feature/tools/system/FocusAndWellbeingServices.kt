@@ -56,7 +56,8 @@ import javax.inject.Inject
 class FocusModeService : Service() {
     @Inject lateinit var prefs: SystemToolsPrefs
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val ceHandler = kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + ceHandler)
     private var timerJob: Job? = null
     private var prevInterruptionFilter: Int = NotificationManager.INTERRUPTION_FILTER_ALL
     private var wm: WindowManager? = null

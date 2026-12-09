@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
@@ -426,6 +427,71 @@ fun SettingsScreen(
                                             text = subtitle,
                                             style = DsType.bodySecondary,
                                             color = if (candidate != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Rounded.ChevronRight,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(DsIcon.size),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(start = DsSpace.lg + DsIcon.boxSize + DsSpace.md, end = DsSpace.lg),
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                                )
+                                var hasSavedCrash by remember { mutableStateOf(false) }
+                                LaunchedEffect(Unit) {
+                                    hasSavedCrash = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        com.example.core.crash.GlobalCrashHandler.hasCrashReport(context)
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable(role = Role.Button) { onOpenLastCrashReport() }
+                                        .padding(horizontal = DsSpace.lg, vertical = DsSpace.md)
+                                        .testTag("settings_previous_crash_log_row"),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(DsIcon.boxSize)
+                                            .clip(DsRadius.shapeSm)
+                                            .background(
+                                                if (hasSavedCrash) MaterialTheme.colorScheme.errorContainer
+                                                else MaterialTheme.colorScheme.surfaceContainerHighest
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.BugReport,
+                                            contentDescription = "Previous Crash Log",
+                                            modifier = Modifier.size(DsIcon.size),
+                                            tint = if (hasSavedCrash) MaterialTheme.colorScheme.onErrorContainer
+                                            else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Spacer(Modifier.width(DsSpace.md))
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(DsSpace.xs)
+                                    ) {
+                                        Text(
+                                            text = "Previous Crash Log",
+                                            style = DsType.body.copy(fontWeight = DesignTokens.WeightStrong),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = if (hasSavedCrash) "Crash trace saved · Tap to view or copy"
+                                            else "No crashes recorded · Crash guard active",
+                                            style = DsType.bodySecondary,
+                                            color = if (hasSavedCrash) MaterialTheme.colorScheme.error
+                                            else MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )

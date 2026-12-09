@@ -88,13 +88,15 @@ class SelfUpdateInstallReceiver : BroadcastReceiver() {
             }
             val pendingResult = goAsync()
             val appContext = context.applicationContext
-            CoroutineScope(Dispatchers.IO).launch {
+            val ceHandler = kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> }
+            CoroutineScope(Dispatchers.IO + ceHandler).launch {
                 try {
                     val mgr = EntryPointAccessors.fromApplication(
                         appContext,
                         SelfUpdateEntryPoint::class.java
                     ).selfUpdateManager()
                     mgr.handlePendingUserAction(confirmIntent)
+                } catch (_: Throwable) {
                 } finally {
                     pendingResult.finish()
                 }
@@ -104,13 +106,15 @@ class SelfUpdateInstallReceiver : BroadcastReceiver() {
 
         val pendingResult = goAsync()
         val appContext = context.applicationContext
-        CoroutineScope(Dispatchers.IO).launch {
+        val ceHandler = kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> }
+        CoroutineScope(Dispatchers.IO + ceHandler).launch {
             try {
                 val mgr = EntryPointAccessors.fromApplication(
                     appContext,
                     SelfUpdateEntryPoint::class.java
                 ).selfUpdateManager()
                 mgr.handleInstallCallback(status, statusMessage)
+            } catch (_: Throwable) {
             } finally {
                 pendingResult.finish()
             }
@@ -127,7 +131,8 @@ class SelfUpdateManager @Inject constructor(
     private val selfUpdatePreferences: SelfUpdatePreferences,
     private val migrationBackupManager: MigrationBackupManager
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val ceHandler = kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + ceHandler)
 
     private val _uiState = MutableStateFlow(SelfUpdateUiState())
     val uiState: StateFlow<SelfUpdateUiState> = _uiState.asStateFlow()

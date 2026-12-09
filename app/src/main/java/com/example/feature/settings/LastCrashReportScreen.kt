@@ -59,7 +59,9 @@ import com.example.core.ui.DsRadius
 import com.example.core.ui.DsSpace
 import com.example.core.ui.DsSurfaceCard
 import com.example.core.ui.DsType
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -70,11 +72,16 @@ fun LastCrashReportScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
-    var reportText by remember { mutableStateOf(GlobalCrashHandler.readLastCrashReport(context)) }
+    var reportText by remember { mutableStateOf<String?>(null) }
+    var isLoaded by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
-        GlobalCrashHandler.markCrashRead(context)
-        reportText = GlobalCrashHandler.readLastCrashReport(context)
+        val loaded = withContext(Dispatchers.IO) {
+            GlobalCrashHandler.markCrashRead(context)
+            GlobalCrashHandler.readLastCrashReport(context)
+        }
+        reportText = loaded
+        isLoaded = true
     }
 
     Scaffold(
@@ -83,7 +90,7 @@ fun LastCrashReportScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
-                title = { Text("Last crash report", style = DsType.screenTitle) },
+                title = { Text("Previous Crash Log", style = DsType.screenTitle) },
                 navigationIcon = {
                     IconButton(
                         onClick = onBack,
@@ -109,16 +116,16 @@ fun LastCrashReportScreen(
                 .windowInsetsPadding(WindowInsets.navigationBars)
         ) {
             val report = reportText
-            if (report.isNullOrBlank()) {
+            if (isLoaded && report.isNullOrBlank()) {
                 CleanEmptyState(
                     icon = Icons.Rounded.CheckCircle,
-                    title = "No crash reports",
-                    subtitle = "If the app ever closes unexpectedly, the error details and stack trace will be saved here so you can copy them.",
+                    title = "No crash logs",
+                    subtitle = "If the app ever closes unexpectedly, the stack trace is saved to cache/last_crash.txt and appears here so you can copy it.",
                     modifier = Modifier
                         .align(Alignment.Center)
                         .padding(DsSpace.xl)
                 )
-            } else {
+            } else if (!report.isNullOrBlank()) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()

@@ -14,11 +14,18 @@ import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.MoreVert
@@ -31,6 +38,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -50,8 +58,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.fragment.app.FragmentActivity
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -89,72 +99,112 @@ import com.example.feature.transfer.PendingQuickShareHolder
 import com.example.feature.transfer.TransferScreen
 import com.example.feature.transfer.TransferViewModel
 import com.example.ui.theme.DroidHubTheme
+import dagger.Lazy
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 /**
  * Single-activity Dashboard-Only host for A2Z DroidHub.
- * Every screen's ViewModel is lazy-loaded inside its own composable destination so no sensor,
- * scan, or background collector starts until that screen is actually opened.
+ * Every screen's ViewModel and heavy singleton (SelfUpdateManager, Room Backup, OkHttp)
+ * is lazy-loaded off the first frame so the Dashboard renders immediately with zero splash freeze.
  */
 @AndroidEntryPoint
 class MainActivity : FragmentActivity() {
 
     @Inject lateinit var preferencesRepository: PreferencesRepository
-    @Inject lateinit var selfUpdateManager: com.example.feature.selfupdate.SelfUpdateManager
-    @Inject lateinit var selfUpdatePreferences: com.example.feature.selfupdate.SelfUpdatePreferences
-    @Inject lateinit var migrationBackupManager: com.example.feature.selfupdate.MigrationBackupManager
+    @Inject lateinit var selfUpdateManagerLazy: Lazy<com.example.feature.selfupdate.SelfUpdateManager>
+    @Inject lateinit var selfUpdatePreferencesLazy: Lazy<com.example.feature.selfupdate.SelfUpdatePreferences>
+    @Inject lateinit var migrationBackupManagerLazy: Lazy<com.example.feature.selfupdate.MigrationBackupManager>
 
     private val pendingRouteFlow = MutableStateFlow<String?>(null)
     private val jankStatsMonitor = JankStatsMonitor()
+    private var unregisterDisplayListener: (() -> Unit)? = null
+    @Volatile
+    private var lastPreferredRefreshHz: Int = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        installSplashScreen()
+        val splashScreen = runCatching { installSplashScreen() }.getOrNull()
+        runCatching { splashScreen?.setKeepOnScreenCondition { false } }
+
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
-        RefreshRateManager.requestMaxRefreshRate(this)
-        jankStatsMonitor.attach(this)
+        runCatching { enableEdgeToEdge() }
 
-        handleIncomingIntent(intent)
-
-        setContent {
-            val settings by preferencesRepository.settingsFlow
-                .collectAsStateWithLifecycle(initialValue = UserSettings())
-            val pendingRoute by pendingRouteFlow.collectAsStateWithLifecycle()
-
-            LaunchedEffect(settings.preferredRefreshRateHz) {
-                RefreshRateManager.applyToActivity(this@MainActivity, settings.preferredRefreshRateHz)
+        // Defer 120Hz display mode, DisplayListener, and JankStats past window creation so startup never blocks or crashes
+        runCatching {
+            window?.decorView?.post {
+                runCatching {
+                    if (isFinishing || isDestroyed) return@runCatching
+                    RefreshRateManager.requestMaxRefreshRate(this@MainActivity)
+                    jankStatsMonitor.attach(this@MainActivity)
+                    unregisterDisplayListener?.invoke()
+                    unregisterDisplayListener = RefreshRateManager.registerSafeDisplayListener(this@MainActivity) {
+                        val hz = lastPreferredRefreshHz
+                        if (hz <= 0) {
+                            RefreshRateManager.requestMaxRefreshRate(this@MainActivity)
+                        } else {
+                            RefreshRateManager.applyToActivity(this@MainActivity, hz)
+                        }
+                    }
+                }
             }
+        }
 
-            val baseDensity = LocalDensity.current
-            val textScaleMultiplier = when (settings.textScaleLevel) {
-                "SMALL" -> 0.90f
-                "LARGE" -> 1.15f
-                else -> 1.0f
-            }
+        runCatching { handleIncomingIntent(intent) }
 
-            CompositionLocalProvider(
-                LocalDensity provides Density(
-                    density = baseDensity.density,
-                    fontScale = baseDensity.fontScale * textScaleMultiplier
-                )
-            ) {
-                DroidHubTheme(
-                    themeMode = settings.themeMode,
-                    dynamicColor = settings.dynamicColorEnabled,
-                    accent = settings.accent
+        try {
+            setContent {
+                val settings by preferencesRepository.settingsFlow
+                    .collectAsStateWithLifecycle(initialValue = UserSettings())
+                val pendingRoute by pendingRouteFlow.collectAsStateWithLifecycle()
+
+                LaunchedEffect(settings.preferredRefreshRateHz) {
+                    lastPreferredRefreshHz = settings.preferredRefreshRateHz
+                    RefreshRateManager.applyToActivity(this@MainActivity, settings.preferredRefreshRateHz)
+                }
+
+                val baseDensity = LocalDensity.current
+                val textScaleMultiplier = when (settings.textScaleLevel) {
+                    "SMALL" -> 0.90f
+                    "LARGE" -> 1.15f
+                    else -> 1.0f
+                }
+
+                CompositionLocalProvider(
+                    LocalDensity provides Density(
+                        density = baseDensity.density,
+                        fontScale = baseDensity.fontScale * textScaleMultiplier
+                    )
                 ) {
-                    DroidHubDashboardNavHost(
-                        reduceAnimations = settings.reduceAnimations,
-                        pendingRoute = pendingRoute,
-                        onConsumePendingRoute = { pendingRouteFlow.value = null },
-                        onRouteChanged = { route -> jankStatsMonitor.setRoute(route) },
-                        preferencesRepository = preferencesRepository,
-                        selfUpdateManager = selfUpdateManager,
-                        selfUpdatePreferences = selfUpdatePreferences,
-                        migrationBackupManager = migrationBackupManager
+                    DroidHubTheme(
+                        themeMode = settings.themeMode,
+                        dynamicColor = settings.dynamicColorEnabled,
+                        accent = settings.accent
+                    ) {
+                        DroidHubDashboardNavHost(
+                            reduceAnimations = settings.reduceAnimations,
+                            pendingRoute = pendingRoute,
+                            onConsumePendingRoute = { pendingRouteFlow.value = null },
+                            onRouteChanged = { route -> jankStatsMonitor.setRoute(route) },
+                            preferencesRepository = preferencesRepository,
+                            selfUpdateManagerLazy = selfUpdateManagerLazy,
+                            selfUpdatePreferencesLazy = selfUpdatePreferencesLazy,
+                            migrationBackupManagerLazy = migrationBackupManagerLazy
+                        )
+                    }
+                }
+            }
+        } catch (t: Throwable) {
+            val report = GlobalCrashHandler.recordHandledCrash(this, t)
+            setContent {
+                DroidHubTheme {
+                    StartupCrashRecoveryScreen(
+                        report = report,
+                        onCopy = { GlobalCrashHandler.copyCrashReport(this@MainActivity, report) },
+                        onRetry = { runCatching { recreate() } }
                     )
                 }
             }
@@ -163,23 +213,25 @@ class MainActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
-        jankStatsMonitor.setTrackingEnabled(true)
+        runCatching { jankStatsMonitor.setTrackingEnabled(true) }
     }
 
     override fun onPause() {
-        jankStatsMonitor.setTrackingEnabled(false)
+        runCatching { jankStatsMonitor.setTrackingEnabled(false) }
         super.onPause()
     }
 
     override fun onDestroy() {
-        jankStatsMonitor.detach()
+        runCatching { unregisterDisplayListener?.invoke() }
+        unregisterDisplayListener = null
+        runCatching { jankStatsMonitor.detach() }
         super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleIncomingIntent(intent)
+        runCatching { handleIncomingIntent(intent) }
     }
 
     @Suppress("DEPRECATION")
@@ -299,24 +351,42 @@ private fun DroidHubDashboardNavHost(
     onConsumePendingRoute: () -> Unit,
     onRouteChanged: (String) -> Unit,
     preferencesRepository: PreferencesRepository,
-    selfUpdateManager: com.example.feature.selfupdate.SelfUpdateManager,
-    selfUpdatePreferences: com.example.feature.selfupdate.SelfUpdatePreferences,
-    migrationBackupManager: com.example.feature.selfupdate.MigrationBackupManager
+    selfUpdateManagerLazy: Lazy<com.example.feature.selfupdate.SelfUpdateManager>,
+    selfUpdatePreferencesLazy: Lazy<com.example.feature.selfupdate.SelfUpdatePreferences>,
+    migrationBackupManagerLazy: Lazy<com.example.feature.selfupdate.MigrationBackupManager>
 ) {
     val navController = rememberNavController()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var showUnreadCrashDialog by remember { mutableStateOf(false) }
-    val selfUpdateUiState by selfUpdateManager.uiState.collectAsStateWithLifecycle()
-    val selfUpdatePrefs by selfUpdatePreferences.snapshotFlow.collectAsStateWithLifecycle(
-        initialValue = com.example.feature.selfupdate.SelfUpdatePrefsSnapshot(firstRunRestoreDismissed = true)
-    )
+
+    // Resolve heavy singletons asynchronously after frame 1 so Dashboard opens instantaneously
+    var selfUpdateManager by remember { mutableStateOf<com.example.feature.selfupdate.SelfUpdateManager?>(null) }
+    var selfUpdatePreferences by remember { mutableStateOf<com.example.feature.selfupdate.SelfUpdatePreferences?>(null) }
+    var migrationBackupManager by remember { mutableStateOf<com.example.feature.selfupdate.MigrationBackupManager?>(null) }
+
+    val selfUpdateUiState = if (selfUpdateManager != null) {
+        selfUpdateManager!!.uiState.collectAsStateWithLifecycle().value
+    } else {
+        com.example.feature.selfupdate.SelfUpdateUiState()
+    }
+    val selfUpdatePrefs = if (selfUpdatePreferences != null) {
+        selfUpdatePreferences!!.snapshotFlow.collectAsStateWithLifecycle(
+            initialValue = com.example.feature.selfupdate.SelfUpdatePrefsSnapshot(firstRunRestoreDismissed = true)
+        ).value
+    } else {
+        com.example.feature.selfupdate.SelfUpdatePrefsSnapshot(firstRunRestoreDismissed = true)
+    }
+
     val restoreLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         contract = androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
             scope.launch {
-                val res = migrationBackupManager.importFromUri(uri)
+                val res = withContext(Dispatchers.IO) {
+                    val mgr = migrationBackupManager ?: migrationBackupManagerLazy.get()
+                    mgr.importFromUri(uri)
+                }
                 val msg = res.fold(
                     onSuccess = { it.formatMessage() },
                     onFailure = { it.message ?: "Restore failed" }
@@ -326,13 +396,17 @@ private fun DroidHubDashboardNavHost(
         }
     }
 
-    com.example.feature.selfupdate.SelfUpdateDialogHost(
-        selfUpdateManager = selfUpdateManager,
-        migrationBackupManager = migrationBackupManager,
-        onFeedbackMessage = { msg ->
-            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
-        }
-    )
+    val activeUpdateManager = selfUpdateManager
+    val activeBackupManager = migrationBackupManager
+    if (activeUpdateManager != null && activeBackupManager != null) {
+        com.example.feature.selfupdate.SelfUpdateDialogHost(
+            selfUpdateManager = activeUpdateManager,
+            migrationBackupManager = activeBackupManager,
+            onFeedbackMessage = { msg ->
+                android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
+            }
+        )
+    }
 
     DisposableEffect(navController) {
         val listener = androidx.navigation.NavController.OnDestinationChangedListener { _, destination, arguments ->
@@ -367,11 +441,16 @@ private fun DroidHubDashboardNavHost(
             dismissButton = {
                 TextButton(
                     onClick = {
-                        GlobalCrashHandler.readLastCrashReport(context)?.let {
-                            GlobalCrashHandler.copyCrashReport(context, it)
+                        scope.launch {
+                            val report = withContext(Dispatchers.IO) {
+                                GlobalCrashHandler.readLastCrashReport(context)
+                            }
+                            if (!report.isNullOrBlank()) {
+                                GlobalCrashHandler.copyCrashReport(context, report)
+                            }
+                            GlobalCrashHandler.markCrashRead(context)
+                            showUnreadCrashDialog = false
                         }
-                        GlobalCrashHandler.markCrashRead(context)
-                        showUnreadCrashDialog = false
                     },
                     modifier = Modifier.testTag("crash_dialog_copy_btn")
                 ) { Text("Copy report") }
@@ -380,28 +459,45 @@ private fun DroidHubDashboardNavHost(
     }
 
     LaunchedEffect(Unit) {
-        kotlinx.coroutines.delay(220L)
-        val hasCrash = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            GlobalCrashHandler.hasUnreadCrash(context)
+        kotlinx.coroutines.delay(260L)
+        val hasCrash = withContext(Dispatchers.IO) {
+            runCatching { GlobalCrashHandler.hasUnreadCrash(context) }.getOrDefault(false)
         }
         if (hasCrash) {
             showUnreadCrashDialog = true
         }
-        val snap = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            preferencesRepository.getSnapshot()
+        val snap = withContext(Dispatchers.IO) {
+            runCatching { preferencesRepository.getSnapshot() }.getOrNull()
         }
-        if (!snap.firstRunPermissionsCompleted && pendingRoute.isNullOrBlank()) {
-            runCatching {
-                navController.navigate("first_run_permissions") {
-                    launchSingleTop = true
+        if (snap != null) {
+            if (!snap.firstRunPermissionsCompleted && pendingRoute.isNullOrBlank()) {
+                runCatching {
+                    navController.navigate("first_run_permissions") {
+                        launchSingleTop = true
+                    }
+                }
+            } else if (snap.lastSeenWhatsNewVersionCode < BuildConfig.VERSION_CODE && pendingRoute.isNullOrBlank()) {
+                runCatching {
+                    navController.navigate("whats_new_v2") {
+                        launchSingleTop = true
+                    }
                 }
             }
-        } else if (snap.lastSeenWhatsNewVersionCode < BuildConfig.VERSION_CODE && pendingRoute.isNullOrBlank()) {
+        }
+        // Resolve SelfUpdate + Backup managers on IO after first frame & navigation settle
+        val resolved = withContext(Dispatchers.IO) {
             runCatching {
-                navController.navigate("whats_new_v2") {
-                    launchSingleTop = true
-                }
-            }
+                Triple(
+                    selfUpdateManagerLazy.get(),
+                    selfUpdatePreferencesLazy.get(),
+                    migrationBackupManagerLazy.get()
+                )
+            }.getOrNull()
+        }
+        if (resolved != null) {
+            selfUpdateManager = resolved.first
+            selfUpdatePreferences = resolved.second
+            migrationBackupManager = resolved.third
         }
     }
 
@@ -409,7 +505,13 @@ private fun DroidHubDashboardNavHost(
         val target = pendingRoute?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
         onConsumePendingRoute()
         if (target == "self_update_prompt") {
-            selfUpdateManager.openPromptFromNotification()
+            val mgr = selfUpdateManager ?: withContext(Dispatchers.IO) {
+                runCatching { selfUpdateManagerLazy.get() }.getOrNull()
+            }
+            if (mgr != null) {
+                selfUpdateManager = mgr
+                mgr.openPromptFromNotification()
+            }
         } else if (target != "dashboard") {
             runCatching {
                 navController.navigate(target) {
@@ -466,11 +568,24 @@ private fun DroidHubDashboardNavHost(
                         showFirstRunRestore = !selfUpdatePrefs.firstRunRestoreDismissed,
                         onRestoreBackupClick = { restoreLauncher.launch(arrayOf("application/json", "*/*")) },
                         onDismissRestorePrompt = {
-                            scope.launch { selfUpdatePreferences.setFirstRunRestoreDismissed(true) }
+                            scope.launch {
+                                val prefs = selfUpdatePreferences ?: withContext(Dispatchers.IO) {
+                                    selfUpdatePreferencesLazy.get()
+                                }
+                                prefs.setFirstRunRestoreDismissed(true)
+                            }
                         },
                         selfUpdateCandidate = if (selfUpdateUiState.hasAvailableUpdate) selfUpdateUiState.candidate else null,
                         selfUpdateStage = selfUpdateUiState.stage,
-                        onOpenSelfUpdate = { selfUpdateManager.openDialog() },
+                        onOpenSelfUpdate = {
+                            scope.launch {
+                                val mgr = selfUpdateManager ?: withContext(Dispatchers.IO) {
+                                    selfUpdateManagerLazy.get()
+                                }
+                                selfUpdateManager = mgr
+                                mgr.openDialog()
+                            }
+                        },
                         sharedTransitionScope = this@SharedTransitionLayout,
                         animatedVisibilityScope = this@composable,
                         modifier = Modifier.widthIn(max = 760.dp).fillMaxSize()
@@ -749,9 +864,10 @@ private fun DroidHubDashboardNavHost(
         }
 
         composable("self_update_test") {
+            val resolvedMgr = selfUpdateManager ?: remember { selfUpdateManagerLazy.get() }
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                 com.example.feature.selfupdate.UpdateSelfTestScreen(
-                    selfUpdateManager = selfUpdateManager,
+                    selfUpdateManager = resolvedMgr,
                     onBack = { navController.popBackStack() },
                     modifier = Modifier.widthIn(max = 760.dp).fillMaxSize()
                 )
@@ -826,6 +942,68 @@ private fun FeatureScreenScaffold(
             contentAlignment = Alignment.TopCenter
         ) {
             content(Modifier.widthIn(max = 760.dp).fillMaxSize())
+        }
+    }
+}
+
+@Composable
+private fun StartupCrashRecoveryScreen(
+    report: String,
+    onCopy: () -> Unit,
+    onRetry: () -> Unit
+) {
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.background
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = "Startup Recovery",
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.error
+            )
+            Text(
+                text = "A2Z DroidHub caught a startup error and saved the log to cache so it doesn't crash silently.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Button(
+                onClick = onCopy,
+                modifier = Modifier.fillMaxWidth().testTag("startup_recovery_copy_btn")
+            ) {
+                Text("Copy Crash Log")
+            }
+            TextButton(
+                onClick = onRetry,
+                modifier = Modifier.fillMaxWidth().testTag("startup_recovery_retry_btn")
+            ) {
+                Text("Retry Launch")
+            }
+            Surface(
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                shape = MaterialTheme.shapes.medium
+            ) {
+                Text(
+                    text = report,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontFamily = FontFamily.Monospace,
+                        lineHeight = 17.sp
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(12.dp)
+                )
+            }
+            Spacer(Modifier.height(4.dp))
         }
     }
 }

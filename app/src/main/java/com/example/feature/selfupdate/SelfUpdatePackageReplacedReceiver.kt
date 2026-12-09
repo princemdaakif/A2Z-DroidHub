@@ -31,7 +31,8 @@ class SelfUpdatePackageReplacedReceiver : BroadcastReceiver() {
 
         val pendingResult = goAsync()
         val appContext = context.applicationContext
-        CoroutineScope(Dispatchers.IO).launch {
+        val ceHandler = kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> }
+        CoroutineScope(Dispatchers.IO + ceHandler).launch {
             try {
                 val ep = EntryPointAccessors.fromApplication(appContext, SelfUpdateEntryPoint::class.java)
                 val selfUpdateManager = ep.selfUpdateManager()

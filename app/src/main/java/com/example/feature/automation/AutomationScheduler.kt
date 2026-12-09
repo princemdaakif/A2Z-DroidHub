@@ -195,14 +195,16 @@ class AutomationAlarmReceiver : BroadcastReceiver() {
         val ruleId = intent.getStringExtra(AutomationScheduler.EXTRA_RULE_ID).orEmpty()
         if (ruleId.isBlank()) return
         val pending = goAsync()
-        val ep = EntryPointAccessors.fromApplication(context.applicationContext, AutomationEntryPoint::class.java)
-        CoroutineScope(Dispatchers.IO).launch {
+        val ceHandler = kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> }
+        CoroutineScope(Dispatchers.IO + ceHandler).launch {
             try {
+                val ep = EntryPointAccessors.fromApplication(context.applicationContext, AutomationEntryPoint::class.java)
                 val entity = ep.automationDao().getById(ruleId)
                 if (entity != null && entity.enabled) {
                     ep.automationEngine().executeRule(AutomationSerializer.fromEntity(entity))
                 }
                 ep.automationScheduler().syncAllSchedules()
+            } catch (_: Throwable) {
             } finally {
                 pending.finish()
             }
@@ -218,9 +220,10 @@ class AutomationBootAndSystemReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
         val pending = goAsync()
-        val ep = EntryPointAccessors.fromApplication(context.applicationContext, AutomationEntryPoint::class.java)
-        CoroutineScope(Dispatchers.IO).launch {
+        val ceHandler = kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> }
+        CoroutineScope(Dispatchers.IO + ceHandler).launch {
             try {
+                val ep = EntryPointAccessors.fromApplication(context.applicationContext, AutomationEntryPoint::class.java)
                 val sysPrefs = com.example.feature.tools.system.SystemToolsPrefs(context.applicationContext)
                 when (action) {
                     Intent.ACTION_BOOT_COMPLETED,
@@ -284,6 +287,7 @@ class AutomationBootAndSystemReceiver : BroadcastReceiver() {
                         }
                     }
                 }
+            } catch (_: Throwable) {
             } finally {
                 pending.finish()
             }
@@ -298,7 +302,8 @@ class AutomationBootAndSystemReceiver : BroadcastReceiver() {
 class AutomationDynamicEventReceiver(
     private val engine: AutomationEngine
 ) : BroadcastReceiver() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val ceHandler = kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + ceHandler)
     private var lastBatteryPct = -1
     private var lastFullNotifiedLevel = -1
 
@@ -462,7 +467,8 @@ class AutomationMonitorService : Service() {
     @Inject lateinit var engine: AutomationEngine
     @Inject lateinit var automationDao: AutomationDao
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val ceHandler = kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + ceHandler)
     private var monitorJob: Job? = null
     private var lastForegroundPkg: String? = null
     private var lastHotAlertMs: Long = 0L
