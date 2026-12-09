@@ -1,0 +1,139 @@
+name: Auto Build & Release Android APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: 'Optional release tag (e.g. v2.3.0). Defaults to vYYYY.MM.DD if empty.'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  release-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle with build caching
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Resolve release tag
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          elif [ -n "${{ inputs.version_name }}" ]; then
+            TAG="${{ inputs.version_name }}"
+          else
+            TAG="v$(date -u +'%Y.%m.%d')"
+          fi
+          case "$TAG" in
+            v*) ;;
+            *) TAG="v$TAG" ;;
+          esac
+          echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
+          echo "Resolved release tag: $TAG"
+
+      - name: Grant execute permission to gradlew
+        run: chmod +x gradlew
+
+      - name: Build APK (Signed Release with Safe Debug Fallback)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          mkdir -p out
+
+          # Ensure debug.keystore is always present for debugConfig validation or fallback builds
+          if [ ! -f debug.keystore ]; then
+            if [ -f debug.keystore.base64 ]; then
+              tr -d '\n\r ' < debug.keystore.base64 | base64 -d > debug.keystore
+            else
+              keytool -genkeypair -noprompt \
+                -keystore debug.keystore \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -keyalg RSA -keysize 2048 -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
+          fi
+
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "All 4 signing secrets detected — building signed Release APK..."
+            KEYSTORE_FILE="$GITHUB_WORKSPACE/release-signing.jks"
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '\n\r ' | base64 -d > "$KEYSTORE_FILE"
+
+            # Align custom alias with app/build.gradle.kts signingConfigs.release ('upload')
+            if [ "$KEY_ALIAS" != "upload" ]; then
+              keytool -changealias -noprompt \
+                -keystore "$KEYSTORE_FILE" \
+                -storepass "$KEYSTORE_PASSWORD" \
+                -keypass "$KEY_PASSWORD" \
+                -alias "$KEY_ALIAS" \
+                -destalias "upload" || true
+            fi
+
+            export KEYSTORE_PATH="$KEYSTORE_FILE"
+            export STORE_PASSWORD="$KEYSTORE_PASSWORD"
+            ./gradlew assembleRelease --no-daemon --stacktrace 2>&1 | tee build.log
+
+            BUILT_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+            cp "$BUILT_APK" "out/A2Z-DroidHub-${RELEASE_TAG}.apk"
+            echo "BUILD_VARIANT=Signed Release" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Release signing secrets (KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD) are not configured yet. Falling back to installable debug-signed APK."
+            ./gradlew assembleDebug --no-daemon --stacktrace 2>&1 | tee build.log
+
+            BUILT_APK=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
+            cp "$BUILT_APK" "out/A2Z-DroidHub-${RELEASE_TAG}-debug.apk"
+            cp "$BUILT_APK" "out/A2Z-DroidHub-${RELEASE_TAG}.apk"
+            echo "BUILD_VARIANT=Installable Debug Fallback" >> "$GITHUB_ENV"
+          fi
+
+          cd out
+          sha256sum *.apk > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Show errors in the run summary on failure
+        if: failure()
+        run: |
+          echo "### Build Errors" >> "$GITHUB_STEP_SUMMARY"
+          grep -E "^e: |error:|What went wrong|Execution failed" -A4 build.log | head -n 80 >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Upload APK Artifact to Workflow Summary
+        uses: actions/upload-artifact@v4
+        with:
+          name: A2Z-DroidHub-${{ env.RELEASE_TAG }}
+          path: |
+            out/*.apk
+            out/SHA256SUMS.txt
+
+      - name: Create GitHub Release & Attach APK
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: "A2Z DroidHub ${{ env.RELEASE_TAG }}"
+          generate_release_notes: true
+          files: |
+            out/*.apk
+            out/SHA256SUMS.txt
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

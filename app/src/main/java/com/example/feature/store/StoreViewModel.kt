@@ -1,0 +1,1102 @@
+package com.example.feature.store
+
+import androidx.compose.runtime.Immutable
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.local.CatalogAppEntity
+import com.example.data.local.MicroGPreferenceEntity
+import com.example.data.local.PreferencesRepository
+import com.example.data.local.UpdateCheckLogEntity
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+
+enum class StoreSortOption(val label: String) {
+    RECOMMENDED("Recommended"),
+    UPDATES_FIRST("Updates first"),
+    NAME_AZ("Name A–Z"),
+    RECENTLY_UPDATED("Recently updated"),
+    SIZE("Size")
+}
+
+@Immutable
+data class CombinedMicroGState(
+    val selectionMode: String = "AUTO",
+    val selectedId: String = "revanced-gmscore",
+    val activeItem: StoreAppItem? = null,
+    val revancedItem: StoreAppItem? = null,
+    val morpheItem: StoreAppItem? = null,
+    val reason: String = "Auto-matches the patched YouTube app you install",
+    val isGooglePlayServicesPresent: Boolean = false,
+    val standAloneMicroGItem: StoreAppItem? = null,
+    val gmsInfoMessage: String? = null
+)
+
+@Immutable
+data class TwoStepInstallFlow(
+    val targetYouTubeApp: StoreAppItem,
+    val microGApp: CatalogAppEntity,
+    val step: Int, // 1 = Installing MicroG, 2 = Installing YouTube
+    val label: String
+)
+
+@Immutable
+data class OnlineSearchUiState(
+    val isSearching: Boolean = false,
+    val results: List<OnlineSearchAppResult> = emptyList(),
+    val gitHubRateLimited: Boolean = false,
+    val errorMessage: String? = null,
+    val fromCache: Boolean = false
+)
+
+@Immutable
+data class StoreUiState(
+    val allCatalogItems: List<StoreAppItem> = emptyList(),
+    val featuredApps: List<StoreAppItem> = emptyList(),
+    val recentlyUpdatedApps: List<StoreAppItem> = emptyList(),
+    val combinedMicroG: CombinedMicroGState = CombinedMicroGState(),
+    val microGApps: List<StoreAppItem> = emptyList(),
+    val youtubeApps: List<StoreAppItem> = emptyList(),
+    val essentialApps: List<StoreAppItem> = emptyList(),
+    val savedApps: List<SavedUserAppItem> = emptyList(),
+    val savedAppIds: Set<String> = emptySet(),
+    val updatesAvailable: List<StoreAppItem> = emptyList(),
+    val savedUpdatesAvailable: List<SavedUserAppItem> = emptyList(),
+    val searchQuery: String = "",
+    val onlineSearch: OnlineSearchUiState = OnlineSearchUiState(),
+    val selectedFilter: String = "All",
+    val sortOption: StoreSortOption = StoreSortOption.RECOMMENDED,
+    val filters: List<String> = listOf(
+        "All",
+        "Updates",
+        "Installed",
+        "Not installed",
+        "YouTube",
+        "MicroG",
+        "Media",
+        "Privacy",
+        "Tools",
+        "My apps",
+        "Favorites"
+    ),
+    val downloads: Map<String, DownloadTaskState> = emptyMap(),
+    val twoStepFlow: TwoStepInstallFlow? = null,
+    val isMicroGInstalled: Boolean = false,
+    val isLoading: Boolean = true,
+    val isSyncing: Boolean = false,
+    val syncError: String? = null,
+    val releaseNotesApp: StoreAppItem? = null,
+    val rollbackApp: StoreAppItem? = null,
+    val rollbackOptions: List<RollbackReleaseOption> = emptyList(),
+    val isLoadingRollback: Boolean = false,
+    val detailAssetsByAppId: Map<String, List<CandidateApkAsset>> = emptyMap(),
+    val loadingDetailAssetsAppId: String? = null,
+    val showInstallPermissionDialog: Boolean = false,
+    val pendingInstallApp: StoreAppItem? = null,
+    val pendingOnlineInstall: OnlineSearchAppResult? = null,
+    val confirmInstallApp: StoreAppItem? = null,
+    val confirmOnlineInstall: OnlineSearchAppResult? = null,
+    val installHelpAppId: String? = null,
+    val playProtectBlockedAppId: String? = null,
+    val playProtectStillBlocked: Boolean = false,
+    val skipInstallScanPro: Boolean = false,
+    val showMorphePostInstallDialog: Boolean = false,
+    val lastUpdateCheckMs: Long = 0L,
+    val snackbarMessage: String? = null
+) {
+    val totalUpdatesCount: Int
+        get() = updatesAvailable.size + savedUpdatesAvailable.size
+
+    fun findCatalogAppById(id: String): StoreAppItem? =
+        allCatalogItems.firstOrNull { it.entity.id == id }
+            ?: combinedMicroG.revancedItem?.takeIf { it.entity.id == id }
+            ?: combinedMicroG.morpheItem?.takeIf { it.entity.id == id }
+            ?: combinedMicroG.standAloneMicroGItem?.takeIf { it.entity.id == id }
+}
+
+@OptIn(FlowPreview::class)
+@HiltViewModel
+class StoreViewModel @Inject constructor(
+    private val storeRepository: StoreRepository,
+    private val onlineSearchRepository: OnlineAppSearchRepository,
+    private val downloadManager: ApkDownloadInstallManager,
+    private val updateNotificationManager: AppUpdateNotificationManager,
+    private val preferencesRepository: PreferencesRepository
+) : ViewModel() {
+
+    val pendingActivityIntents = downloadManager.pendingActivityIntents
+    val downloadsFlow: StateFlow<Map<String, DownloadTaskState>> = downloadManager.downloads
+
+    fun observeDownload(appId: String) = downloadManager.observeDownload(appId)
+
+    private val distinctPhaseDownloadsFlow = downloadManager.downloads
+        .distinctUntilChanged { old, new ->
+            old.keys == new.keys && old.all { (k, v) ->
+                val nv = new[k]
+                nv != null &&
+                    v.phase == nv.phase &&
+                    v.isConnecting == nv.isConnecting &&
+                    v.failureType == nv.failureType &&
+                    v.message == nv.message &&
+                    v.statusDetails == nv.statusDetails &&
+                    v.confirmIntent == nv.confirmIntent &&
+                    v.awaitingUninstallRetry == nv.awaitingUninstallRetry
+            }
+        }
+
+    private val queryFlow = MutableStateFlow("")
+    private val filterFlow = MutableStateFlow("All")
+    private val sortOptionFlow = MutableStateFlow(StoreSortOption.RECOMMENDED)
+    private val onlineSearchFlow = MutableStateFlow(OnlineSearchUiState())
+    private val syncingFlow = MutableStateFlow(false)
+    private val loadingFlow = MutableStateFlow(true)
+    private val releaseNotesFlow = MutableStateFlow<StoreAppItem?>(null)
+    private val permissionDialogFlow = MutableStateFlow<StoreAppItem?>(null)
+    private val pendingOnlinePermFlow = MutableStateFlow<OnlineSearchAppResult?>(null)
+    private val managerPermissionNeededFlow = MutableStateFlow(false)
+    private val confirmInstallAppFlow = MutableStateFlow<StoreAppItem?>(null)
+    private val confirmOnlineFlow = MutableStateFlow<OnlineSearchAppResult?>(null)
+    private val installHelpAppIdFlow = MutableStateFlow<String?>(null)
+    private val twoStepFlowState = MutableStateFlow<TwoStepInstallFlow?>(null)
+    private val snackbarFlow = MutableStateFlow<String?>(null)
+    private val refreshTick = MutableStateFlow(0)
+    private val rollbackStateFlow = MutableStateFlow<Triple<StoreAppItem?, List<RollbackReleaseOption>, Boolean>>(
+        Triple(null, emptyList(), false)
+    )
+    private val detailAssetsFlow = MutableStateFlow<Pair<Map<String, List<CandidateApkAsset>>, String?>>(
+        emptyMap<String, List<CandidateApkAsset>>() to null
+    )
+    private val syncErrorFlow = MutableStateFlow<String?>(null)
+    private val playProtectHelpAppIdFlow = MutableStateFlow<Pair<String?, Boolean>>(null to false)
+    private val showMorphePostInstallFlow = MutableStateFlow(false)
+    private val shownPlayProtectIds = mutableSetOf<String>()
+    private var onlineSearchJob: Job? = null
+    private var pendingUpdateAllJob: Job? = null
+
+    val updateCheckLogs: StateFlow<List<UpdateCheckLogEntity>> = storeRepository.observeUpdateCheckLogs()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val lastUpdateCheckMsFlow = preferencesRepository.settingsFlow
+        .map { it.lastUpdateCheckMs }
+        .distinctUntilChanged()
+
+    private data class CatalogStateBundle(
+        val catalog: List<StoreAppItem>,
+        val saved: List<SavedUserAppItem>,
+        val lastCheckMs: Long,
+        val microGPref: MicroGPreferenceEntity
+    )
+
+    private data class QueryFilterSortBundle(
+        val query: String,
+        val filter: String,
+        val sortOption: StoreSortOption,
+        val online: OnlineSearchUiState
+    )
+
+    val uiState: StateFlow<StoreUiState> = combine(
+        combine(
+            storeRepository.observeCatalog(),
+            storeRepository.observeSavedApps(),
+            lastUpdateCheckMsFlow,
+            storeRepository.observeMicroGPreference()
+        ) { cat, saved, lastCheck, microGPref ->
+            CatalogStateBundle(cat, saved, lastCheck, microGPref)
+        },
+        combine(queryFlow, filterFlow, sortOptionFlow, onlineSearchFlow) { q, f, s, online ->
+            QueryFilterSortBundle(q, f, s, online)
+        },
+        combine(
+            distinctPhaseDownloadsFlow,
+            downloadManager.skipInstallScanPro,
+            playProtectHelpAppIdFlow,
+            detailAssetsFlow,
+            showMorphePostInstallFlow
+        ) { dls, skip, pp, detailAssets, showMorphe ->
+            DownloadBundle(dls, skip, pp, detailAssets, showMorphe)
+        },
+        combine(
+            twoStepFlowState,
+            rollbackStateFlow,
+            combine(confirmInstallAppFlow, confirmOnlineFlow, installHelpAppIdFlow) { a, b, h -> Triple(a, b, h) }
+        ) { ts, rb, conf -> Triple(ts, rb, conf) },
+        combine(
+            syncingFlow,
+            loadingFlow,
+            releaseNotesFlow,
+            combine(permissionDialogFlow, pendingOnlinePermFlow, managerPermissionNeededFlow) { a, b, m -> Triple(a, b, m) },
+            combine(snackbarFlow, refreshTick, syncErrorFlow) { s, t, e -> Triple(s, t, e) }
+        ) { sync, load, notes, permTriple, ste ->
+            MetaUi(sync, load, notes, permTriple.first, permTriple.second, permTriple.third, ste.first, ste.second, ste.third)
+        }
+    ) { catalogBundle, queryBundle, downloadsBundle, twoStepRollbackConf, meta ->
+        val catalog = catalogBundle.catalog
+        val savedApps = catalogBundle.saved
+        val lastUpdateCheckMs = catalogBundle.lastCheckMs
+        val microGPref = catalogBundle.microGPref
+
+        val query = queryBundle.query
+        val filter = queryBundle.filter
+        val sortOption = queryBundle.sortOption
+        val onlineState = queryBundle.online
+
+        val downloads = downloadsBundle.downloads
+        val skipInstallScan = downloadsBundle.skipInstallScan
+        val playProtectPair = downloadsBundle.playProtect
+        val detailAssetsPair = downloadsBundle.detailAssets
+
+        val (twoStep, rollback, confirmTriple) = twoStepRollbackConf
+
+        val gmsPresent = storeRepository.isGooglePlayServicesPresent()
+        val rawVisible = catalog.filterNot { it.entity.hiddenFromMainList }
+        val effectiveCatalog = rawVisible.filterNot { gmsPresent && it.entity.id == "microg-gmscore" }
+
+        val combinedMicroG = buildCombinedMicroGState(
+            allCatalog = rawVisible,
+            pref = microGPref,
+            gmsPresent = gmsPresent
+        )
+
+        val activeMicroGId = combinedMicroG.activeItem?.entity?.id
+        val microGInstalled = storeRepository.isMicroGInstalled()
+        val updates = effectiveCatalog.filter { item ->
+            item.hasActiveUpdate &&
+                ((item.entity.id != "revanced-gmscore" && item.entity.id != "morphe-microg-re") ||
+                    item.entity.id == activeMicroGId)
+        }
+        val savedUpdates = savedApps.filter { it.hasActiveUpdate }
+
+        val featuredApps = sortStoreItems(
+            effectiveCatalog.filter { it.entity.featured },
+            sortOption
+        )
+        val recentlyUpdatedApps = effectiveCatalog
+            .filter { !it.entity.releasePublishedAt.isNullOrBlank() }
+            .sortedByDescending { it.entity.releasePublishedAt.orEmpty() }
+            .take(8)
+
+        val q = query.trim()
+        val matches = effectiveCatalog.filter { item ->
+            val filterOk = when (filter) {
+                "All" -> true
+                "Updates" -> (item.status == AppInstallStatus.UPDATE_AVAILABLE || item.status == AppInstallStatus.VERSION_UNKNOWN) &&
+                    ((item.entity.id != "revanced-gmscore" && item.entity.id != "morphe-microg-re") ||
+                        item.entity.id == activeMicroGId)
+                "Installed" -> item.installedVersion != null && item.status != AppInstallStatus.SYSTEM_CONFLICT
+                "Not installed" -> item.status == AppInstallStatus.NOT_INSTALLED
+                "MicroG" -> item.entity.group == "MICROG" || item.entity.isMicroG
+                "My apps" -> false
+                "Favorites" -> item.entity.isFavorite
+                else -> item.entity.category.equals(filter, ignoreCase = true)
+            }
+            val queryOk = q.isEmpty() ||
+                item.entity.name.contains(q, ignoreCase = true) ||
+                item.entity.description.contains(q, ignoreCase = true) ||
+                item.entity.packageName.contains(q, ignoreCase = true) ||
+                item.entity.githubRepo.contains(q, ignoreCase = true)
+            filterOk && queryOk
+        }
+
+        val microGOrder = listOf("microg-gmscore", "revanced-gmscore", "morphe-microg-re")
+        val microGGroup = matches
+            .filter { it.entity.group == "MICROG" || it.entity.isMicroG }
+            .sortedBy { item ->
+                val idx = microGOrder.indexOf(item.entity.id)
+                if (idx >= 0) idx else 99
+            }
+        val ytGroup = sortStoreItems(
+            matches.filter { it.entity.group == "YOUTUBE" },
+            sortOption
+        )
+        val essentialsGroup = sortStoreItems(
+            matches.filter {
+                it.entity.group != "MICROG" && !it.entity.isMicroG && it.entity.group != "YOUTUBE"
+            },
+            sortOption
+        )
+
+        val filteredSaved = if (q.isEmpty()) savedApps else savedApps.filter {
+            it.entity.name.contains(q, ignoreCase = true) ||
+                it.entity.description.contains(q, ignoreCase = true) ||
+                it.entity.repoOrPkg.contains(q, ignoreCase = true)
+        }
+
+        StoreUiState(
+            allCatalogItems = effectiveCatalog,
+            featuredApps = featuredApps,
+            recentlyUpdatedApps = recentlyUpdatedApps,
+            combinedMicroG = combinedMicroG,
+            microGApps = microGGroup,
+            youtubeApps = ytGroup,
+            essentialApps = essentialsGroup,
+            savedApps = filteredSaved,
+            savedAppIds = savedApps.map { it.entity.id }.toSet(),
+            updatesAvailable = updates,
+            savedUpdatesAvailable = savedUpdates,
+            searchQuery = query,
+            onlineSearch = onlineState,
+            selectedFilter = filter,
+            sortOption = sortOption,
+            downloads = downloads,
+            twoStepFlow = twoStep,
+            isMicroGInstalled = microGInstalled,
+            isLoading = meta.loading && effectiveCatalog.isEmpty(),
+            isSyncing = meta.syncing,
+            syncError = meta.syncError,
+            releaseNotesApp = meta.notes,
+            rollbackApp = rollback.first,
+            rollbackOptions = rollback.second,
+            isLoadingRollback = rollback.third,
+            detailAssetsByAppId = detailAssetsPair.first,
+            loadingDetailAssetsAppId = detailAssetsPair.second,
+            showInstallPermissionDialog = meta.permApp != null || meta.pendingOnline != null || meta.managerPermNeeded,
+            pendingInstallApp = meta.permApp,
+            pendingOnlineInstall = meta.pendingOnline,
+            confirmInstallApp = confirmTriple.first,
+            confirmOnlineInstall = confirmTriple.second,
+            installHelpAppId = confirmTriple.third,
+            playProtectBlockedAppId = playProtectPair.first,
+            playProtectStillBlocked = playProtectPair.second,
+            skipInstallScanPro = skipInstallScan,
+            showMorphePostInstallDialog = downloadsBundle.showMorphePostInstall,
+            lastUpdateCheckMs = lastUpdateCheckMs,
+            snackbarMessage = meta.snackbar
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = StoreUiState()
+    )
+
+    private data class DownloadBundle(
+        val downloads: Map<String, DownloadTaskState>,
+        val skipInstallScan: Boolean,
+        val playProtect: Pair<String?, Boolean>,
+        val detailAssets: Pair<Map<String, List<CandidateApkAsset>>, String?>,
+        val showMorphePostInstall: Boolean
+    )
+
+    private data class MetaUi(
+        val syncing: Boolean,
+        val loading: Boolean,
+        val notes: StoreAppItem?,
+        val permApp: StoreAppItem?,
+        val pendingOnline: OnlineSearchAppResult?,
+        val managerPermNeeded: Boolean,
+        val snackbar: String?,
+        val tick: Int,
+        val syncError: String?
+    )
+
+    init {
+        viewModelScope.launch {
+            storeRepository.ensureCatalogSeeded()
+            loadingFlow.value = false
+            syncReleases(force = false, notifyIfUpdates = false)
+        }
+
+        // Immediately refresh UI rows & 2-step flow when an install succeeds or PACKAGE_ADDED fires
+        viewModelScope.launch {
+            downloadManager.installedPackageEvents.collect {
+                refreshInstalledStates()
+            }
+        }
+
+        // Automatically open Play Protect help sheet whenever Play Protect blocks an install
+        viewModelScope.launch {
+            downloadManager.downloads.collect { dls ->
+                dls.values.forEach { st ->
+                    if (st.phase != DownloadPhase.ERROR) {
+                        shownPlayProtectIds.remove(st.appId)
+                    }
+                }
+                dls.values.firstOrNull {
+                    it.phase == DownloadPhase.ERROR &&
+                        (it.failureType == InstallFailureType.PLAY_PROTECT_BLOCKED ||
+                            PlayProtectHelper.isPlayProtectBlocked(null, it.message, it.statusDetails)) &&
+                        it.appId !in shownPlayProtectIds
+                }?.let { blocked ->
+                    shownPlayProtectIds += blocked.appId
+                    val still = blocked.message?.contains("still blocks", ignoreCase = true) == true
+                    playProtectHelpAppIdFlow.value = blocked.appId to still
+                }
+            }
+        }
+
+        // Show Import Recommended Morphe Settings popup ONLY after Morphe YouTube install succeeds
+        viewModelScope.launch {
+            var lastMorphePhase: DownloadPhase? = null
+            downloadManager.downloads.collect { dls ->
+                val morpheTask = dls[MorpheSettingsPreset.MORPHE_YOUTUBE_APP_ID]
+                    ?: dls.values.firstOrNull { it.packageName == MorpheSettingsPreset.MORPHE_YOUTUBE_PACKAGE }
+                val currentPhase = morpheTask?.phase
+                if (currentPhase == DownloadPhase.COMPLETED && lastMorphePhase != DownloadPhase.COMPLETED) {
+                    showMorphePostInstallFlow.value = true
+                }
+                lastMorphePhase = currentPhase
+            }
+        }
+
+        // Show unknown sources rationale if permission is missing right before install
+        viewModelScope.launch {
+            downloadManager.permissionNeededEvents.collect {
+                managerPermissionNeededFlow.value = true
+            }
+        }
+
+        // Automatically try the next best ABI asset when STATUS_FAILURE_INCOMPATIBLE occurs
+        viewModelScope.launch {
+            downloadManager.incompatibleRetryRequests.collect { request ->
+                val ranked = storeRepository.fetchRankedApkAssets(request.app)
+                val nextAsset = ranked.firstOrNull { it.downloadUrl !in request.triedUrls }
+                if (nextAsset != null) {
+                    val nextEntity = request.app.copy(
+                        apkDownloadUrl = nextAsset.downloadUrl,
+                        apkFileName = nextAsset.fileName,
+                        apkSizeBytes = nextAsset.sizeBytes,
+                        expectedSha256 = nextAsset.sha256
+                    )
+                    downloadManager.startOrResumeDownload(
+                        app = nextEntity,
+                        attempt = 0,
+                        resetTriedUrls = false,
+                        customStatusMessage = "Trying next compatible build (${nextAsset.fileName})..."
+                    )
+                }
+            }
+        }
+
+        // 400 ms debounced simultaneous GitHub + F-Droid search at 2+ characters
+        viewModelScope.launch {
+            queryFlow
+                .debounce(400L)
+                .distinctUntilChanged()
+                .collect { raw ->
+                    val trimmed = raw.trim()
+                    if (trimmed.length < 2) {
+                        onlineSearchJob?.cancel()
+                        onlineSearchFlow.value = OnlineSearchUiState()
+                    } else {
+                        triggerOnlineSearch(trimmed, forceRefresh = false)
+                    }
+                }
+        }
+    }
+
+    private fun buildCombinedMicroGState(
+        allCatalog: List<StoreAppItem>,
+        pref: MicroGPreferenceEntity,
+        gmsPresent: Boolean
+    ): CombinedMicroGState {
+        val revancedItem = allCatalog.firstOrNull { it.entity.id == "revanced-gmscore" }
+        val morpheItem = allCatalog.firstOrNull { it.entity.id == "morphe-microg-re" }
+        val standAlone = allCatalog.firstOrNull { it.entity.id == "microg-gmscore" }
+
+        val (resolvedId, reason) = MicroGSelector.resolveActiveId(allCatalog, pref)
+
+        val activeItem = if (resolvedId == "morphe-microg-re") {
+            morpheItem ?: revancedItem
+        } else {
+            revancedItem ?: morpheItem
+        }
+
+        val gmsInfoMessage = if (gmsPresent) {
+            "Google Play Services is active on this phone — standard microG Services is hidden automatically. Patched YouTube apps use isolated MicroG below."
+        } else {
+            null
+        }
+
+        return CombinedMicroGState(
+            selectionMode = pref.selectionMode,
+            selectedId = resolvedId,
+            activeItem = activeItem,
+            revancedItem = revancedItem,
+            morpheItem = morpheItem,
+            reason = reason,
+            isGooglePlayServicesPresent = gmsPresent,
+            standAloneMicroGItem = if (gmsPresent) null else standAlone,
+            gmsInfoMessage = gmsInfoMessage
+        )
+    }
+
+    private fun sortStoreItems(
+        items: List<StoreAppItem>,
+        sortOption: StoreSortOption
+    ): List<StoreAppItem> {
+        return when (sortOption) {
+            StoreSortOption.RECOMMENDED -> items
+            StoreSortOption.UPDATES_FIRST -> items.sortedWith(
+                compareByDescending<StoreAppItem> { it.hasActiveUpdate }
+                    .thenByDescending { it.status == AppInstallStatus.UPDATE_AVAILABLE }
+                    .thenByDescending { it.installedVersion != null }
+                    .thenBy { it.entity.name.lowercase() }
+            )
+            StoreSortOption.NAME_AZ -> items.sortedBy { it.entity.name.lowercase() }
+            StoreSortOption.RECENTLY_UPDATED -> items.sortedByDescending { it.entity.releasePublishedAt.orEmpty() }
+            StoreSortOption.SIZE -> items.sortedByDescending { it.entity.apkSizeBytes }
+        }
+    }
+
+    fun onQueryChange(value: String) {
+        queryFlow.value = value
+        if (value.trim().length < 2) {
+            onlineSearchJob?.cancel()
+            onlineSearchFlow.value = OnlineSearchUiState()
+        } else {
+            onlineSearchFlow.value = onlineSearchFlow.value.copy(isSearching = true, errorMessage = null)
+        }
+    }
+
+    fun retryOnlineSearch() {
+        val trimmed = queryFlow.value.trim()
+        if (trimmed.length >= 2) {
+            triggerOnlineSearch(trimmed, forceRefresh = true)
+        }
+    }
+
+    private fun triggerOnlineSearch(query: String, forceRefresh: Boolean) {
+        onlineSearchJob?.cancel()
+        onlineSearchJob = viewModelScope.launch {
+            onlineSearchFlow.value = onlineSearchFlow.value.copy(isSearching = true, errorMessage = null)
+            val response = onlineSearchRepository.searchOnline(query, forceRefresh = forceRefresh)
+            onlineSearchFlow.value = OnlineSearchUiState(
+                isSearching = false,
+                results = response.results,
+                gitHubRateLimited = response.gitHubRateLimited,
+                errorMessage = response.errorMessage,
+                fromCache = response.fromCache
+            )
+        }
+    }
+
+    fun selectFilter(filter: String) {
+        filterFlow.value = filter
+    }
+
+    fun selectSortOption(option: StoreSortOption) {
+        sortOptionFlow.value = option
+    }
+
+    fun setMicroGSelection(selectionMode: String, selectedMicroGId: String) {
+        viewModelScope.launch {
+            storeRepository.setMicroGPreference(selectionMode, selectedMicroGId)
+            refreshTick.value += 1
+        }
+    }
+
+    fun checkNow() {
+        syncReleases(force = true, notifyIfUpdates = true)
+    }
+
+    fun ensureNotificationChannel() {
+        updateNotificationManager.ensureChannel()
+    }
+
+    fun syncReleases(force: Boolean = true, notifyIfUpdates: Boolean = false) {
+        viewModelScope.launch {
+            syncingFlow.value = true
+            val result = storeRepository.checkForUpdatesUnified(
+                forceAll = force,
+                notifyIfUpdates = notifyIfUpdates,
+                forceNotify = notifyIfUpdates
+            )
+            refreshTick.value += 1
+            if (result.hadSyncError) {
+                snackbarFlow.value = "Offline mode — showing cached releases."
+            }
+            syncingFlow.value = false
+        }
+    }
+
+    fun requestUpdateAllWhenReady() {
+        if (pendingUpdateAllJob?.isActive == true) return
+        pendingUpdateAllJob = viewModelScope.launch {
+            // Wait for catalog seeding + initial load before inspecting updates on cold start
+            val settled = uiState.first { state ->
+                !state.isLoading && (state.updatesAvailable.isNotEmpty() || state.savedUpdatesAvailable.isNotEmpty() || !state.isSyncing)
+            }
+            if (settled.updatesAvailable.isNotEmpty() || settled.savedUpdatesAvailable.isNotEmpty()) {
+                updateAll()
+            } else {
+                // Ensure freshly synced in case cache was empty or cold start beat sync
+                syncingFlow.value = true
+                storeRepository.checkForUpdatesUnified(forceAll = true, notifyIfUpdates = false, forceNotify = false)
+                syncingFlow.value = false
+                refreshTick.value += 1
+                updateAll()
+            }
+        }
+    }
+
+    fun refreshInstalledStates() {
+        refreshTick.value += 1
+        val currentStep = twoStepFlowState.value
+        if (currentStep != null && currentStep.step == 1 && storeRepository.isMicroGInstalled()) {
+            advanceToYouTubeInstallStep(currentStep)
+        }
+        viewModelScope.launch {
+            storeRepository.recordUpdateCheckLogs()
+            updateNotificationManager.reconcilePendingUpdates(onlyIfAlreadyActive = true)
+        }
+    }
+
+    fun loadApkAssetsForDetail(item: StoreAppItem) {
+        viewModelScope.launch {
+            detailAssetsFlow.value = detailAssetsFlow.value.first to item.entity.id
+            val ranked = storeRepository.fetchRankedApkAssets(item.entity)
+            val nextMap = detailAssetsFlow.value.first.toMutableMap().apply {
+                put(item.entity.id, ranked)
+            }
+            detailAssetsFlow.value = nextMap to null
+        }
+    }
+
+    fun installSpecificAsset(item: StoreAppItem, asset: CandidateApkAsset) {
+        if (item.status == AppInstallStatus.SYSTEM_CONFLICT) {
+            snackbarFlow.value = item.systemConflictReason ?: "Cannot be installed next to real Google services"
+            return
+        }
+        if (!downloadManager.canRequestPackageInstalls()) {
+            permissionDialogFlow.value = item
+            return
+        }
+        val overrideEntity = item.entity.copy(
+            apkDownloadUrl = asset.downloadUrl,
+            apkFileName = asset.fileName,
+            apkSizeBytes = asset.sizeBytes,
+            expectedSha256 = asset.sha256
+        )
+        downloadManager.startOrResumeDownload(overrideEntity)
+    }
+
+    fun ignoreCurrentVersion(item: StoreAppItem) {
+        viewModelScope.launch {
+            storeRepository.ignoreCurrentVersion(
+                packageName = item.entity.packageName,
+                appId = item.entity.id,
+                appName = item.entity.name,
+                latestVersion = item.entity.latestVersion
+            )
+            updateNotificationManager.reconcilePendingUpdates(onlyIfAlreadyActive = true)
+            snackbarFlow.value = if (item.isVersionIgnored) {
+                "Restored update alerts for ${item.entity.name}"
+            } else {
+                "Ignoring ${item.entity.latestVersion ?: "current version"} for ${item.entity.name}"
+            }
+        }
+    }
+
+    fun toggleMuteUpdates(item: StoreAppItem) {
+        viewModelScope.launch {
+            val muted = storeRepository.toggleMuteUpdates(
+                packageName = item.entity.packageName,
+                appId = item.entity.id,
+                appName = item.entity.name
+            )
+            updateNotificationManager.reconcilePendingUpdates(onlyIfAlreadyActive = true)
+            snackbarFlow.value = if (muted) {
+                "Muted updates for ${item.entity.name}"
+            } else {
+                "Unmuted updates for ${item.entity.name}"
+            }
+        }
+    }
+
+    fun onPrimaryAction(item: StoreAppItem) {
+        if (item.status == AppInstallStatus.SYSTEM_CONFLICT) {
+            snackbarFlow.value = item.systemConflictReason ?: "Cannot be installed next to real system services"
+            return
+        }
+        if (item.status == AppInstallStatus.INSTALLED) {
+            if (!downloadManager.openInstalledApp(item.entity.packageName)) {
+                snackbarFlow.value = "Could not open ${item.entity.name}."
+            }
+            return
+        }
+        installOrUpdate(item)
+    }
+
+    fun confirmPendingCatalogInstall() {
+        val target = confirmInstallAppFlow.value ?: return
+        confirmInstallAppFlow.value = null
+        installOrUpdate(target)
+    }
+
+    fun confirmPendingOnlineInstall() {
+        val target = confirmOnlineFlow.value ?: return
+        confirmOnlineFlow.value = null
+        installOnlineAppDirect(target)
+    }
+
+    fun dismissConfirmInstallDialog() {
+        confirmInstallAppFlow.value = null
+        confirmOnlineFlow.value = null
+    }
+
+    fun installOrUpdate(item: StoreAppItem) {
+        if (item.status == AppInstallStatus.SYSTEM_CONFLICT) {
+            snackbarFlow.value = item.systemConflictReason ?: "Cannot be installed next to real system services"
+            return
+        }
+        if (!downloadManager.canRequestPackageInstalls()) {
+            permissionDialogFlow.value = item
+            return
+        }
+
+        if (item.entity.requiresMicroG && !storeRepository.isMicroGInstalled()) {
+            startTwoStepMicroGAndYouTube(item)
+        }
+
+        viewModelScope.launch {
+            val fresh = if (item.entity.apkDownloadUrl.isNullOrBlank()) {
+                storeRepository.syncSingleApp(item.entity)
+            } else {
+                item.entity
+            }
+            if (fresh.apkDownloadUrl.isNullOrBlank()) {
+                snackbarFlow.value = "${fresh.name}: Source unavailable"
+                return@launch
+            }
+            downloadManager.startOrResumeDownload(fresh)
+        }
+    }
+
+    fun installOnlineApp(result: OnlineSearchAppResult) {
+        installOnlineAppDirect(result)
+    }
+
+    private fun installOnlineAppDirect(result: OnlineSearchAppResult) {
+        if (!downloadManager.canRequestPackageInstalls()) {
+            pendingOnlinePermFlow.value = result
+            return
+        }
+        val syntheticEntity = CatalogAppEntity(
+            id = result.id,
+            name = result.name,
+            packageName = result.packageName,
+            githubRepo = result.repoOrPkg,
+            category = "Tools & Utilities",
+            group = "ONLINE",
+            description = result.description,
+            iconCode = result.name.take(2).uppercase(),
+            latestVersion = result.latestVersion,
+            apkDownloadUrl = result.apkDownloadUrl,
+            apkFileName = result.apkFileName,
+            apkSizeBytes = result.apkSizeBytes,
+            expectedSha256 = result.expectedSha256
+        )
+        downloadManager.startOrResumeDownload(syntheticEntity)
+    }
+
+    fun installSavedApp(item: SavedUserAppItem) {
+        if (item.status == AppInstallStatus.INSTALLED && !item.entity.packageName.startsWith("github.")) {
+            if (!downloadManager.openInstalledApp(item.entity.packageName)) {
+                snackbarFlow.value = "Could not open ${item.entity.name}."
+            }
+            return
+        }
+        val url = item.entity.apkDownloadUrl
+        if (url.isNullOrBlank()) {
+            snackbarFlow.value = "${item.entity.name}: Source unavailable"
+            return
+        }
+        installOnlineAppDirect(
+            OnlineSearchAppResult(
+                id = item.entity.id,
+                source = if (item.entity.source == AppSource.FDROID.name) AppSource.FDROID else AppSource.GITHUB,
+                name = item.entity.name,
+                packageName = item.entity.packageName,
+                repoOrPkg = item.entity.repoOrPkg,
+                description = item.entity.description,
+                iconUrl = item.entity.iconUrl,
+                latestVersion = item.entity.latestVersion ?: "Latest",
+                apkDownloadUrl = url,
+                apkFileName = item.entity.apkFileName ?: "${item.entity.id}.apk",
+                apkSizeBytes = item.entity.apkSizeBytes,
+                expectedSha256 = item.entity.expectedSha256
+            )
+        )
+    }
+
+    fun toggleSaveOnlineApp(result: OnlineSearchAppResult) {
+        viewModelScope.launch {
+            val saved = storeRepository.toggleSaveOnlineApp(result)
+            snackbarFlow.value = if (saved) {
+                "Saved ${result.name} to My apps"
+            } else {
+                "Removed ${result.name} from My apps"
+            }
+        }
+    }
+
+    fun removeSavedApp(id: String) {
+        viewModelScope.launch {
+            storeRepository.removeSavedApp(id)
+            updateNotificationManager.reconcilePendingUpdates(onlyIfAlreadyActive = true)
+        }
+    }
+
+    private fun startTwoStepMicroGAndYouTube(youtubeItem: StoreAppItem) {
+        viewModelScope.launch {
+            val combined = uiState.value.combinedMicroG
+            val preferredMicroGId = if (combined.selectionMode == "MANUAL") {
+                combined.selectedId
+            } else {
+                youtubeItem.entity.microGId ?: combined.selectedId
+            }
+            val microGEntity = storeRepository.getById(preferredMicroGId)
+                ?: storeRepository.getById("revanced-gmscore")
+            if (microGEntity == null) return@launch
+
+            val syncedMicroG = if (microGEntity.apkDownloadUrl.isNullOrBlank()) {
+                storeRepository.syncSingleApp(microGEntity)
+            } else {
+                microGEntity
+            }
+            if (syncedMicroG.apkDownloadUrl.isNullOrBlank()) return@launch
+
+            snackbarFlow.value = "MicroG required — queuing ${syncedMicroG.name} alongside ${youtubeItem.entity.name}"
+            downloadManager.startOrResumeDownload(syncedMicroG)
+        }
+    }
+
+    private fun watchForMicroGCompletion(flow: TwoStepInstallFlow) {
+        viewModelScope.launch {
+            repeat(90) {
+                delay(2_000L)
+                val active = twoStepFlowState.value
+                if (active == null || active.step != 1) return@launch
+                if (storeRepository.isMicroGInstalled()) {
+                    advanceToYouTubeInstallStep(active)
+                    return@launch
+                }
+            }
+        }
+    }
+
+    fun continueToStep2Manually() {
+        val current = twoStepFlowState.value ?: return
+        advanceToYouTubeInstallStep(current)
+    }
+
+    private fun advanceToYouTubeInstallStep(flow: TwoStepInstallFlow) {
+        viewModelScope.launch {
+            val yt = flow.targetYouTubeApp
+            twoStepFlowState.value = flow.copy(
+                step = 2,
+                label = "Step 2 of 2: Installing ${yt.entity.name}"
+            )
+            val freshYt = if (yt.entity.apkDownloadUrl.isNullOrBlank()) {
+                storeRepository.syncSingleApp(yt.entity)
+            } else {
+                yt.entity
+            }
+            downloadManager.startOrResumeDownload(freshYt)
+            refreshTick.value += 1
+        }
+    }
+
+    fun cancelTwoStepFlow() {
+        val current = twoStepFlowState.value
+        if (current != null) {
+            downloadManager.cancelDownload(current.microGApp.id)
+            downloadManager.cancelDownload(current.targetYouTubeApp.entity.id)
+        }
+        twoStepFlowState.value = null
+    }
+
+    fun updateAll() {
+        val updates = uiState.value.updatesAvailable
+        val savedUpdates = uiState.value.savedUpdatesAvailable
+        if (updates.isEmpty() && savedUpdates.isEmpty()) {
+            updateNotificationManager.cancelNotification()
+            return
+        }
+        if (!downloadManager.canRequestPackageInstalls()) {
+            updates.firstOrNull()?.let { permissionDialogFlow.value = it }
+            return
+        }
+        updates.forEach { installOrUpdate(it) }
+        savedUpdates.forEach { saved ->
+            val url = saved.entity.apkDownloadUrl
+            if (!url.isNullOrBlank()) {
+                installOnlineAppDirect(
+                    OnlineSearchAppResult(
+                        id = saved.entity.id,
+                        source = if (saved.entity.source == AppSource.FDROID.name) AppSource.FDROID else AppSource.GITHUB,
+                        name = saved.entity.name,
+                        packageName = saved.entity.packageName,
+                        repoOrPkg = saved.entity.repoOrPkg,
+                        description = saved.entity.description,
+                        iconUrl = saved.entity.iconUrl,
+                        latestVersion = saved.entity.latestVersion ?: "Latest",
+                        apkDownloadUrl = url,
+                        apkFileName = saved.entity.apkFileName ?: "${saved.entity.id}.apk",
+                        apkSizeBytes = saved.entity.apkSizeBytes,
+                        expectedSha256 = saved.entity.expectedSha256
+                    )
+                )
+            }
+        }
+        // Watch until everything finishes and clear notification once 0 updates remain
+        viewModelScope.launch {
+            repeat(60) {
+                delay(2_000L)
+                val remaining = updateNotificationManager.reconcilePendingUpdates(onlyIfAlreadyActive = true)
+                if (remaining == 0) {
+                    updateNotificationManager.cancelNotification()
+                    refreshTick.value += 1
+                    return@launch
+                }
+            }
+        }
+    }
+
+    fun pauseDownload(appId: String) = downloadManager.pauseDownload(appId)
+
+    fun cancelDownload(appId: String) = downloadManager.cancelDownload(appId)
+
+    fun retryInstall(appId: String) = downloadManager.retryInstall(appId)
+
+    fun uninstallAndRetryInstall(appId: String) = downloadManager.uninstallAndRetryInstall(appId)
+
+    fun relaunchConfirmationPrompt(appId: String) {
+        downloadManager.relaunchConfirmationPrompt(appId)
+    }
+
+    fun openInstallHelp(appId: String) {
+        val dl = downloadManager.downloads.value[appId]
+        if (dl?.failureType == InstallFailureType.PLAY_PROTECT_BLOCKED ||
+            PlayProtectHelper.isPlayProtectBlocked(null, dl?.message, dl?.statusDetails)
+        ) {
+            val still = dl?.message?.contains("still blocks", ignoreCase = true) == true
+            playProtectHelpAppIdFlow.value = appId to still
+        } else {
+            installHelpAppIdFlow.value = appId
+        }
+    }
+
+    fun dismissInstallHelp() {
+        installHelpAppIdFlow.value = null
+    }
+
+    fun openPlayProtectHelp(appId: String, stillBlocked: Boolean = false) {
+        playProtectHelpAppIdFlow.value = appId to stillBlocked
+    }
+
+    fun dismissPlayProtectHelp() {
+        playProtectHelpAppIdFlow.value = null to false
+    }
+
+    fun dismissMorphePostInstallDialog() {
+        showMorphePostInstallFlow.value = false
+    }
+
+    fun setSkipInstallScanPro(enabled: Boolean) {
+        downloadManager.setSkipInstallScanPro(enabled)
+    }
+
+    fun onScreenResumed() {
+        downloadManager.checkStatesOnResume()
+        if (downloadManager.canRequestPackageInstalls()) {
+            val pendingCatalog = permissionDialogFlow.value
+            val pendingOnline = pendingOnlinePermFlow.value
+            if (pendingCatalog != null || pendingOnline != null || managerPermissionNeededFlow.value) {
+                dismissInstallPermissionDialog()
+                if (pendingCatalog != null) {
+                    installOrUpdate(pendingCatalog)
+                } else if (pendingOnline != null) {
+                    installOnlineAppDirect(pendingOnline)
+                } else {
+                    downloadManager.resumePendingPermissionInstall()
+                }
+            }
+        }
+        refreshInstalledStates()
+    }
+
+    fun onReturnedFromInstallPermissionSettings() {
+        val pendingCatalog = permissionDialogFlow.value
+        val pendingOnline = pendingOnlinePermFlow.value
+        val hadManagerPending = managerPermissionNeededFlow.value
+        dismissInstallPermissionDialog()
+        if (!downloadManager.canRequestPackageInstalls()) {
+            snackbarFlow.value = "Permission to install unknown apps is still disabled."
+            return
+        }
+        when {
+            pendingCatalog != null -> installOrUpdate(pendingCatalog)
+            pendingOnline != null -> installOnlineAppDirect(pendingOnline)
+            hadManagerPending -> downloadManager.resumePendingPermissionInstall()
+        }
+    }
+
+    fun uninstallApp(packageName: String) = downloadManager.uninstallApp(packageName)
+
+    fun showReleaseNotes(item: StoreAppItem?) {
+        releaseNotesFlow.value = item
+    }
+
+    fun toggleFavorite(item: StoreAppItem) {
+        viewModelScope.launch {
+            storeRepository.toggleFavorite(item.entity.id, item.entity.isFavorite)
+        }
+    }
+
+    fun openVersionRollback(item: StoreAppItem) {
+        rollbackStateFlow.value = Triple(item, emptyList(), true)
+        viewModelScope.launch {
+            val res = storeRepository.fetchOlderReleases(item.entity)
+            res.onSuccess { list ->
+                rollbackStateFlow.value = Triple(item, list, false)
+            }.onFailure {
+                rollbackStateFlow.value = Triple(item, emptyList(), false)
+                snackbarFlow.value = "Could not load older releases offline."
+            }
+        }
+    }
+
+    fun installRollbackOption(app: StoreAppItem, option: RollbackReleaseOption) {
+        if (!downloadManager.canRequestPackageInstalls()) {
+            permissionDialogFlow.value = app
+            return
+        }
+        rollbackStateFlow.value = Triple(null, emptyList(), false)
+        val overrideEntity = app.entity.copy(
+            latestVersion = option.tag,
+            apkDownloadUrl = option.downloadUrl,
+            apkFileName = option.fileName,
+            apkSizeBytes = option.sizeBytes,
+            expectedSha256 = option.sha256
+        )
+        downloadManager.startOrResumeDownload(overrideEntity)
+    }
+
+    fun dismissRollback() {
+        rollbackStateFlow.value = Triple(null, emptyList(), false)
+    }
+
+    fun dismissInstallPermissionDialog() {
+        permissionDialogFlow.value = null
+        pendingOnlinePermFlow.value = null
+        managerPermissionNeededFlow.value = false
+    }
+
+    fun createInstallPermissionIntent() = downloadManager.createInstallPermissionIntent()
+
+    fun dismissSnackbar() {
+        snackbarFlow.value = null
+    }
+}

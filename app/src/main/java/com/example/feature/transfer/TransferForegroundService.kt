@@ -1,0 +1,122 @@
+package com.example.feature.transfer
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import android.os.PowerManager
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import com.example.MainActivity
+import com.example.R
+
+/**
+ * Foreground service (foregroundServiceType="dataSync") that keeps offline transfers alive
+ * with a wake lock and a live progress notification.
+ */
+class TransferForegroundService : Service() {
+
+    private var wakeLock: PowerManager.WakeLock? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        createChannel()
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DroidHub::TransferLock")?.apply {
+            setReferenceCounted(false)
+            acquire(30 * 60_000L)
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        val title = intent?.getStringExtra(EXTRA_TITLE) ?: "Offline Transfer"
+        val body = intent?.getStringExtra(EXTRA_BODY) ?: "Preparing encrypted transfer…"
+        val pct = intent?.getIntExtra(EXTRA_PROGRESS, 0) ?: 0
+        val notif = buildNotification(title, body, pct)
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            } else {
+                startForeground(NOTIF_ID, notif)
+            }
+        }.onFailure {
+            stopSelf()
+        }
+        return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        runCatching {
+            if (wakeLock?.isHeld == true) wakeLock?.release()
+        }
+        super.onDestroy()
+    }
+
+    private fun createChannel() {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_ID, "Offline Transfers", NotificationManager.IMPORTANCE_LOW)
+        )
+    }
+
+    private fun buildNotification(title: String, body: String, pct: Int): Notification {
+        val pi = PendingIntent.getActivity(
+            this,
+            301,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_droidhub)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setProgress(100, pct.coerceIn(0, 100), pct <= 0)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(pi)
+            .build()
+    }
+
+    companion object {
+        private const val CHANNEL_ID = "a2z_transfer_channel"
+        private const val NOTIF_ID = 7101
+        private const val ACTION_STOP = "com.example.transfer.STOP"
+        private const val EXTRA_TITLE = "title"
+        private const val EXTRA_BODY = "body"
+        private const val EXTRA_PROGRESS = "progress"
+
+        fun updateProgress(context: Context, title: String, body: String, progressPct: Int) {
+            runCatching {
+                val intent = Intent(context, TransferForegroundService::class.java).apply {
+                    putExtra(EXTRA_TITLE, title)
+                    putExtra(EXTRA_BODY, body)
+                    putExtra(EXTRA_PROGRESS, progressPct)
+                }
+                ContextCompat.startForegroundService(context, intent)
+            }
+        }
+
+        fun stop(context: Context) {
+            runCatching {
+                context.startService(
+                    Intent(context, TransferForegroundService::class.java).apply {
+                        action = ACTION_STOP
+                    }
+                )
+            }
+        }
+    }
+}

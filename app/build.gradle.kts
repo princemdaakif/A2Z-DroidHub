@@ -1,0 +1,208 @@
+import java.io.BufferedOutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+plugins {
+  alias(libs.plugins.android.application)
+  alias(libs.plugins.kotlin.compose)
+  alias(libs.plugins.google.devtools.ksp)
+  alias(libs.plugins.hilt.android)
+}
+
+android {
+  namespace = "com.example"
+  compileSdk { version = release(36) { minorApiLevel = 1 } }
+
+  defaultConfig {
+    val propVersionCode = (project.findProperty("VERSION_CODE")?.toString() ?: System.getenv("VERSION_CODE"))?.toIntOrNull()
+    val propVersionName = (project.findProperty("VERSION_NAME")?.toString() ?: System.getenv("VERSION_NAME"))?.takeIf { it.isNotBlank() }
+    val parsedTag = System.getenv("RELEASE_TAG")?.takeIf { it.isNotBlank() }?.let {
+      com.example.core.version.ReleaseVersioning.parseTagOrNull(it)
+    }
+    applicationId = "com.deviceinfo.yfrxwb"
+    minSdk = 28
+    targetSdk = 36
+    versionCode = propVersionCode ?: parsedTag?.versionCode ?: 1
+    versionName = propVersionName ?: parsedTag?.versionName ?: "1.0.0"
+
+    testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    ndk {
+      abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+    }
+    fun escapeBuildConfig(raw: String?): String =
+      "\"" + (raw ?: "").replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+    buildConfigField("String", "AMAZON_PAAPI_ACCESS_KEY", escapeBuildConfig(System.getenv("AMAZON_PAAPI_ACCESS_KEY")))
+    buildConfigField("String", "AMAZON_PAAPI_SECRET_KEY", escapeBuildConfig(System.getenv("AMAZON_PAAPI_SECRET_KEY")))
+    buildConfigField("String", "AMAZON_PARTNER_TAG", escapeBuildConfig(System.getenv("AMAZON_PARTNER_TAG")))
+    buildConfigField("String", "FLIPKART_AFFILIATE_ID", escapeBuildConfig(System.getenv("FLIPKART_AFFILIATE_ID")))
+    buildConfigField("String", "FLIPKART_AFFILIATE_TOKEN", escapeBuildConfig(System.getenv("FLIPKART_AFFILIATE_TOKEN")))
+    buildConfigField("boolean", "IS_FULL_VERSION", "true")
+  }
+
+  packaging {
+    jniLibs {
+      useLegacyPackaging = true
+    }
+  }
+
+  // Do not remove or modify these signingConfigs. They are necessary for building, installing,
+  // and updating Android apps in AI Studio.
+  signingConfigs {
+    create("release") {
+      val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
+      storeFile = file(keystorePath)
+      storePassword = System.getenv("STORE_PASSWORD")
+      keyAlias = "upload"
+      keyPassword = System.getenv("KEY_PASSWORD")
+    }
+    create("debugConfig") {
+      storeFile = file("${rootDir}/debug.keystore")
+      storePassword = "android"
+      keyAlias = "androiddebugkey"
+      keyPassword = "android"
+    }
+  }
+
+  buildTypes {
+    release {
+      isDebuggable = false
+      isCrunchPngs = false
+      isMinifyEnabled = true
+      isShrinkResources = true
+      proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+      // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
+      // AI Studio.
+      signingConfig = signingConfigs.getByName("release")
+    }
+    debug {
+      // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
+      // AI Studio.
+      signingConfig = signingConfigs.getByName("debugConfig")
+    }
+  }
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_11
+    targetCompatibility = JavaVersion.VERSION_11
+  }
+  buildFeatures {
+    compose = true
+    buildConfig = true
+  }
+  testOptions { unitTests { isIncludeAndroidResources = true } }
+  dependenciesInfo {
+    includeInApk = false
+    includeInBundle = true
+  }
+}
+
+dependencies {
+  implementation(platform(libs.androidx.compose.bom))
+  implementation(libs.androidx.activity.compose)
+  implementation(libs.androidx.camera.camera2)
+  implementation(libs.androidx.camera.core)
+  implementation(libs.androidx.camera.lifecycle)
+  implementation(libs.androidx.camera.view)
+  implementation(libs.androidx.compose.material.icons.core)
+  implementation(libs.androidx.compose.material.icons.extended)
+  implementation(libs.androidx.compose.material3)
+  implementation(libs.androidx.compose.ui)
+  implementation(libs.androidx.compose.ui.graphics)
+  implementation(libs.androidx.compose.ui.tooling.preview)
+  implementation(libs.androidx.core.ktx)
+  implementation(libs.androidx.core.splashscreen)
+  implementation(libs.androidx.profileinstaller)
+  implementation(libs.androidx.biometric)
+  implementation(libs.play.services.location)
+  implementation(libs.play.services.nearby)
+  implementation(libs.mlkit.barcode.scanning)
+  implementation(libs.mlkit.text.recognition)
+  implementation(libs.androidx.media3.transformer)
+  implementation(libs.androidx.media3.common)
+  implementation(libs.androidx.media3.effect)
+  implementation(libs.commons.compress)
+  implementation(libs.tukaani.xz)
+  implementation(libs.androidx.datastore.preferences)
+  implementation(libs.androidx.lifecycle.runtime.compose)
+  implementation(libs.androidx.lifecycle.runtime.ktx)
+  implementation(libs.androidx.lifecycle.viewmodel.compose)
+  implementation(libs.androidx.navigation.compose)
+  implementation(libs.androidx.room.ktx)
+  implementation(libs.androidx.room.runtime)
+  implementation(libs.coil.compose)
+  implementation(libs.converter.moshi)
+  implementation(libs.hilt.android)
+  implementation(libs.androidx.hilt.navigation.compose)
+  implementation(libs.androidx.hilt.work)
+  implementation(libs.androidx.work.runtime.ktx)
+  implementation(libs.androidx.glance.appwidget)
+  implementation(libs.androidx.glance.material3)
+  implementation(libs.zxing.core)
+  implementation(libs.kotlinx.coroutines.android)
+  implementation(libs.kotlinx.coroutines.core)
+  implementation(libs.logging.interceptor)
+  implementation(libs.moshi.kotlin)
+  implementation(libs.okhttp)
+  implementation(libs.retrofit)
+  implementation(libs.nanohttpd)
+  implementation(libs.youtubedl.library)
+  implementation(libs.youtubedl.ffmpeg)
+  implementation(libs.youtubedl.aria2c)
+  implementation(libs.shizuku.api)
+  implementation(libs.shizuku.provider)
+  implementation(libs.mlkit.subject.segmentation)
+  implementation(libs.mlkit.document.scanner)
+  implementation(libs.pdfbox.android)
+  implementation(libs.vico.compose)
+  implementation(libs.vico.compose.m3)
+  implementation(libs.vico.core)
+  implementation(libs.androidx.exifinterface)
+  implementation(libs.androidx.documentfile)
+  implementation(libs.androidx.metrics.performance)
+  implementation(libs.commons.net)
+  implementation(libs.apache.poi)
+  testImplementation(libs.androidx.compose.ui.test.junit4)
+  testImplementation(libs.androidx.core)
+  testImplementation(libs.androidx.junit)
+  testImplementation(libs.junit)
+  testImplementation(libs.kotlinx.coroutines.test)
+  testImplementation(libs.robolectric)
+  androidTestImplementation(platform(libs.androidx.compose.bom))
+  androidTestImplementation(libs.androidx.compose.ui.test.junit4)
+  androidTestImplementation(libs.androidx.espresso.core)
+  androidTestImplementation(libs.androidx.junit)
+  androidTestImplementation(libs.androidx.runner)
+  debugImplementation(libs.androidx.compose.ui.test.manifest)
+  debugImplementation(libs.androidx.compose.ui.tooling)
+  "ksp"(libs.androidx.room.compiler)
+  "ksp"(libs.moshi.kotlin.codegen)
+  "ksp"(libs.hilt.compiler)
+  "ksp"(libs.androidx.hilt.compiler)
+}
+
+tasks.register("copyDebugApkToRoot") {
+  dependsOn("assembleDebug")
+  val srcApk = layout.buildDirectory.file("outputs/apk/debug/app-debug.apk")
+  val destApk = rootProject.layout.projectDirectory.file("A2Z-DroidHub-full-debug.apk")
+  val destZip = rootProject.layout.projectDirectory.file("A2Z-DroidHub-full-debug.zip")
+  doLast {
+    val src = srcApk.get().asFile
+    if (src.exists()) {
+      src.copyTo(destApk.asFile, overwrite = true)
+      ZipOutputStream(BufferedOutputStream(destZip.asFile.outputStream())).use { zos ->
+        zos.putNextEntry(ZipEntry("A2Z-DroidHub-full-debug.apk"))
+        src.inputStream().use { input -> input.copyTo(zos) }
+        zos.closeEntry()
+      }
+    }
+  }
+}
+
+tasks.register("copyReleaseApkToRoot") {
+  dependsOn("assembleRelease")
+  val srcApk = layout.buildDirectory.file("outputs/apk/release/app-release.apk")
+  val destApk = rootProject.layout.projectDirectory.file("app-release.apk")
+  doLast {
+    srcApk.get().asFile.takeIf { it.exists() }?.copyTo(destApk.asFile, overwrite = true)
+  }
+}
+

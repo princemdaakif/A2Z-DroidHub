@@ -1,0 +1,8 @@
+{
+  "name": "Remix A2Z DroidHub",
+  "description": "Open-source apps, live device stats, private DNS, and professional Android utilities in a warm dark neo-brutalist interface.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

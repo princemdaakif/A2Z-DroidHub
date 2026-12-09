@@ -1,0 +1,861 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Network & Connectivity (Wi-Fi Direct, LocalOnlyHotspot, Network Scanner, Speed Test) -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+    <uses-permission
+        android:name="android.permission.NEARBY_WIFI_DEVICES"
+        android:usesPermissionFlags="neverForLocation"
+        tools:targetApi="tiramisu" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+    <uses-permission android:name="android.permission.NFC" />
+
+    <!-- Open-Source App Installer, APK Backup, App Manager & Self-Updater -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+    <uses-permission
+        android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
+
+    <!-- Foreground Services (Typed per Android 14/15 requirements) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
+    <!-- Overlay (Live Stats Floating Window & App Lock Screen) & Usage Stats -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission
+        android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+
+    <!-- Automation (Sound/DND, Brightness, Exact Time Triggers, Reboot Reschedule, Battery Optimization) -->
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
+    <uses-permission
+        android:name="android.permission.WRITE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+
+    <!-- Hardware Tests, QR/OCR Scanner, Bluetooth Scanner & Signal Info -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.SET_WALLPAPER" />
+    <uses-permission android:name="android.permission.SET_WALLPAPER_HINTS" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
+    <uses-permission
+        android:name="android.permission.BLUETOOTH"
+        android:maxSdkVersion="30" />
+    <uses-permission
+        android:name="android.permission.BLUETOOTH_ADMIN"
+        android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+
+    <!-- Phone Clone & Edge Panel Contacts Permissions (Requested ONLY when user starts feature with rationale) -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <uses-permission android:name="android.permission.WRITE_CONTACTS" />
+    <uses-permission android:name="android.permission.CALL_PHONE" />
+    <uses-permission android:name="android.permission.READ_CALL_LOG" />
+    <uses-permission android:name="android.permission.WRITE_CALL_LOG" />
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <uses-permission android:name="android.permission.WRITE_CALENDAR" />
+    <uses-permission android:name="android.permission.READ_SMS" />
+    <uses-permission android:name="android.permission.SEND_SMS" />
+    <uses-permission android:name="android.permission.RECEIVE_SMS" />
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+    <uses-permission
+        android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:ignore="ScopedStorage" />
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="29" />
+
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.flash" android:required="false" />
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
+    <uses-feature android:name="android.hardware.wifi.direct" android:required="false" />
+    <uses-feature android:name="android.hardware.nfc" android:required="false" />
+
+    <!-- Android 11+ Package Visibility Queries -->
+    <queries>
+        <package android:name="com.instagram.android" />
+        <package android:name="com.whatsapp" />
+        <package android:name="com.google.android.gms" />
+        <package android:name="app.revanced.android.gms" />
+        <package android:name="app.morphe.android.gms" />
+        <package android:name="app.revanced.android.youtube" />
+        <package android:name="app.morphe.android.youtube" />
+        <package android:name="app.morphe.android.apps.youtube.music" />
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="https" />
+        </intent>
+    </queries>
+
+    <application
+        android:name=".DroidHubApplication"
+        android:allowBackup="true"
+        android:extractNativeLibs="true"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.A2ZDroidHub">
+
+        <!-- Main Activity with AndroidX SplashScreen API for <1s cold start -->
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:theme="@style/Theme.A2ZDroidHub.Splash">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter android:label="Send or Save with DroidHub">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter android:label="Send or Save with DroidHub">
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter android:label="Open with DroidHub">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="application/vnd.android.package-archive" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="text/x-vcard" />
+                <data android:mimeType="text/vcard" />
+                <data android:mimeType="application/pdf" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="text/csv" />
+                <data android:mimeType="text/comma-separated-values" />
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.document" />
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.presentationml.presentation" />
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" />
+                <data android:mimeType="application/vnd.ms-excel" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.nfc.action.NDEF_DISCOVERED" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.nfc.action.TAG_DISCOVERED" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
+        </activity>
+
+        <!-- Direct Android Share / Open-With target for Offline PDF Toolkit -->
+        <activity-alias
+            android:name=".PdfToolkitShareAlias"
+            android:enabled="true"
+            android:exported="true"
+            android:label="PDF Toolkit (Offline)"
+            android:targetActivity=".MainActivity">
+            <intent-filter android:label="Open in PDF Toolkit">
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/pdf" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="text/csv" />
+                <data android:mimeType="text/comma-separated-values" />
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.document" />
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.presentationml.presentation" />
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" />
+                <data android:mimeType="application/vnd.ms-excel" />
+            </intent-filter>
+            <intent-filter android:label="Open in PDF Toolkit">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="application/pdf" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="text/csv" />
+                <data android:mimeType="text/comma-separated-values" />
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.document" />
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.presentationml.presentation" />
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" />
+                <data android:mimeType="application/vnd.ms-excel" />
+            </intent-filter>
+        </activity-alias>
+
+        <!-- Glance Widget Configuration Activity -->
+        <activity
+            android:name=".feature.home.widget.WidgetConfigActivity"
+            android:exported="true"
+            android:label="@string/widget_config_title"
+            android:theme="@style/Theme.A2ZDroidHub">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
+        <!-- 1. Optional Live Device Monitor Foreground Service (specialUse) -->
+        <service
+            android:name=".feature.home.LiveMonitorService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Live battery temperature and RAM monitor notification requested by user" />
+        </service>
+
+        <!-- 2. Offline Phone Clone & File Transfer Foreground Service (dataSync) -->
+        <service
+            android:name=".feature.transfer.TransferForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <!-- 2b. DroidHub Media Downloader Foreground Service (dataSync) -->
+        <service
+            android:name=".feature.downloader.DownloadForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <!-- 2b-price. Live 1-minute Price Tracker Foreground Service (dataSync) -->
+        <service
+            android:name=".feature.tools.pricetracker.PriceTrackerLiveService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <!-- 2c. Local Web Receive & PC Link Foreground Services (dataSync) -->
+        <service
+            android:name=".feature.transfer.WebReceiveForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <service
+            android:name=".feature.pclink.PcLinkForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Local Wi-Fi HTTP and FTP file server started by user" />
+        </service>
+
+        <!-- 3. Draggable Floating Live Stats Overlay Service (specialUse) -->
+        <service
+            android:name=".feature.tools.device.LiveOverlayService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-toggled floating hardware overlay displaying live CPU, RAM, battery and FPS" />
+        </service>
+
+        <!-- 4. Thermal Logger Foreground Service (specialUse) -->
+        <service
+            android:name=".feature.tools.device.ThermalMonitorService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-toggled thermal and foreground app temperature logger" />
+        </service>
+
+        <!-- 5. App Lock Biometric Foreground Service (specialUse) -->
+        <service
+            android:name=".feature.tools.apps.AppLockService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-configured biometric app lock guarding chosen applications" />
+        </service>
+
+        <!-- 6. Local-Only DNS Ad & Tracker Blocker VpnService (specialUse) -->
+        <service
+            android:name=".feature.tools.network.LocalAdBlockVpnService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:permission="android.permission.BIND_VPN_SERVICE">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Local-only on-device DNS ad and tracker filter VPN" />
+        </service>
+
+        <!-- 7. Wi-Fi Screen Mirror MediaProjection Foreground Service (mediaProjection) -->
+        <service
+            android:name=".feature.tools.utilities.ScreenMirrorService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
+
+        <!-- 8. Blue Light & Extra Dim Screen Filter Foreground Service (specialUse) -->
+        <service
+            android:name=".feature.tools.utilities.ScreenFilterService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-toggled screen blue light filter and extra dim overlay" />
+        </service>
+
+        <!-- 9. Background Decibel Meter Foreground Service (microphone) -->
+        <service
+            android:name=".feature.tools.device.DecibelMeterService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+
+        <!-- 9b. Charge Guard Foreground Service (specialUse) -->
+        <service
+            android:name=".feature.tools.battery.ChargeGuardService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-enabled battery charge limit and temperature guard alarm" />
+        </service>
+
+        <!-- 9c. Side Tools & Gestures Foreground Services (specialUse) -->
+        <service
+            android:name=".feature.tools.system.EdgePanelService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-toggled floating edge panel overlay for quick tools" />
+        </service>
+
+        <service
+            android:name=".feature.tools.system.AssistiveButtonService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-toggled floating assistive touch button overlay" />
+        </service>
+
+        <service
+            android:name=".feature.tools.system.GestureShortcutService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-enabled motion gesture shortcut listener" />
+        </service>
+
+        <!-- 9d. Focus, Wellbeing & Game Booster Foreground Services (specialUse) -->
+        <service
+            android:name=".feature.tools.system.FocusModeService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-started focus timer session and distraction blocker" />
+        </service>
+
+        <service
+            android:name=".feature.tools.system.FlipToSilenceService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-enabled flip-phone-face-down to silence listener" />
+        </service>
+
+        <service
+            android:name=".feature.tools.system.DrivingModeService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-enabled driving mode assistant" />
+        </service>
+
+        <service
+            android:name=".feature.tools.system.GameBoosterService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-enabled game session monitor and performance overlay" />
+        </service>
+
+        <!-- 9e. Screen Recorder Foreground Service (mediaProjection|microphone) -->
+        <service
+            android:name=".feature.tools.system.ScreenRecorderService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection|microphone" />
+
+        <!-- Battery Charge Session Broadcast Receiver -->
+        <receiver
+            android:name=".feature.home.BatterySessionReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.ACTION_POWER_CONNECTED" />
+                <action android:name="android.intent.action.ACTION_POWER_DISCONNECTED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- PackageInstaller Session Result Receiver -->
+        <receiver
+            android:name=".feature.store.InstallResultReceiver"
+            android:exported="false" />
+
+        <!-- Immediate Update Notification Reconciliation & Post-Install Detection -->
+        <receiver
+            android:name=".feature.store.AppPackageChangedReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.PACKAGE_ADDED" />
+                <action android:name="android.intent.action.PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.PACKAGE_REMOVED" />
+                <data android:scheme="package" />
+            </intent-filter>
+        </receiver>
+
+        <!-- 10. Lightweight Automation Live Monitor Service (only runs when an active rule needs live temp/app monitoring) -->
+        <service
+            android:name=".feature.automation.AutomationMonitorService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-enabled automation monitor watching battery temperature or foreground app triggers" />
+        </service>
+
+        <!-- 10b. Smart Automation Engine Foreground Service (specialUse) -->
+        <service
+            android:name=".feature.automation.SmartAutomationService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-enabled smart automation triggers including earbuds auto-play, shake gestures, per-app profiles and privacy flip" />
+        </service>
+
+        <!-- 10c. Gaming Overlays & Session Booster Foreground Service (specialUse) -->
+        <service
+            android:name=".feature.gaming.GamingOverlayService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-enabled gaming overlays including live ping badge, crosshair, AFK touch lock, edge quick sidebar and thermal guard" />
+        </service>
+
+        <!-- 10d. Quick Settings Automation Tile -->
+        <service
+            android:name=".feature.automation.AutomationQuickTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_stat_droidhub"
+            android:label="A2Z Auto"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <!-- Automation Exact Alarm Receiver -->
+        <receiver
+            android:name=".feature.automation.AutomationAlarmReceiver"
+            android:exported="false" />
+
+        <!-- Automation Boot, App Update & System Trigger Receiver -->
+        <receiver
+            android:name=".feature.automation.AutomationBootAndSystemReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.ACTION_POWER_CONNECTED" />
+                <action android:name="android.intent.action.ACTION_POWER_DISCONNECTED" />
+                <action android:name="android.intent.action.AIRPLANE_MODE" />
+                <action android:name="android.intent.action.BATTERY_LOW" />
+            </intent-filter>
+        </receiver>
+
+        <!-- App Freezer Launch Shortcut Trampoline, Quick Settings Tile & Schedule Receiver -->
+        <activity
+            android:name=".feature.shizuku.FreezeLaunchShortcutActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="com.example.freezer.LAUNCH_FROZEN" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <service
+            android:name=".feature.shizuku.FreezeQuickTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_dns_tile"
+            android:label="Freeze now"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <receiver
+            android:name=".feature.shizuku.FreezeScheduleReceiver"
+            android:exported="false" />
+
+        <!-- Small Battery + Temp Glance Widget -->
+        <receiver
+            android:name=".feature.home.widget.SmallBatteryWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_small_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_small_battery_info" />
+        </receiver>
+
+        <!-- Medium/Combined Dashboard Responsive Glance Widget -->
+        <receiver
+            android:name=".feature.home.widget.MediumStatsWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_medium_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_medium_stats_info" />
+        </receiver>
+
+        <!-- RAM & Storage Responsive Glance Widget -->
+        <receiver
+            android:name=".feature.home.widget.RamStorageWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_ram_storage_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_responsive_info" />
+        </receiver>
+
+        <!-- CPU & Temperature Responsive Glance Widget -->
+        <receiver
+            android:name=".feature.home.widget.CpuTempWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_cpu_temp_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_responsive_info" />
+        </receiver>
+
+        <!-- Network & Private DNS Responsive Glance Widget -->
+        <receiver
+            android:name=".feature.home.widget.NetworkWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_network_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_responsive_info" />
+        </receiver>
+
+        <!-- Quick Actions Responsive Glance Widget -->
+        <receiver
+            android:name=".feature.home.widget.QuickActionsWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_quick_actions_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_responsive_info" />
+        </receiver>
+
+        <!-- App Updates Responsive Glance Widget -->
+        <receiver
+            android:name=".feature.home.widget.AppUpdatesWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_app_updates_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_responsive_info" />
+        </receiver>
+
+        <!-- Screen Time Responsive Glance Widget -->
+        <receiver
+            android:name=".feature.home.widget.ScreenTimeWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_screen_time_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_responsive_info" />
+        </receiver>
+
+        <!-- Data Usage Responsive Glance Widget -->
+        <receiver
+            android:name=".feature.home.widget.DataUsageWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_data_usage_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_responsive_info" />
+        </receiver>
+
+        <!-- Storage Cleaner Responsive Glance Widget -->
+        <receiver
+            android:name=".feature.home.widget.StorageCleanerWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_storage_cleaner_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_responsive_info" />
+        </receiver>
+
+        <!-- Scan & PDF Responsive Glance Widget -->
+        <receiver
+            android:name=".feature.home.widget.ScanPdfWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_scan_pdf_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_responsive_info" />
+        </receiver>
+
+        <!-- Price Tracker Responsive Glance Widget -->
+        <receiver
+            android:name=".feature.home.widget.PriceTrackerWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_price_tracker_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_responsive_info" />
+        </receiver>
+
+        <!-- Edge Panel Responsive Glance Widget -->
+        <receiver
+            android:name=".feature.home.widget.EdgePanelWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_edge_panel_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_responsive_info" />
+        </receiver>
+
+        <!-- FileProvider for APK sharing, Exports, File Manager & Transfers -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
+        <!-- Self-Updater PackageInstaller session callback & post-update receiver -->
+        <receiver
+            android:name=".feature.selfupdate.SelfUpdateInstallReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".feature.selfupdate.SelfUpdatePackageReplacedReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Automation Geofence & Shizuku Auto Charge Turn-off Receivers -->
+        <receiver
+            android:name=".feature.automation.GeofenceTriggerReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".feature.shizuku.AutoChargeLimitReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.ACTION_POWER_CONNECTED" />
+                <action android:name="android.intent.action.ACTION_POWER_DISCONNECTED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Shizuku Binder Provider -->
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:enabled="true"
+            android:exported="true"
+            android:multiprocess="false"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+
+        <!-- Disable default WorkManager initializer so HiltWorkerFactory is used -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false"
+            tools:node="merge">
+            <meta-data
+                android:name="androidx.work.WorkManagerInitializer"
+                android:value="androidx.startup"
+                tools:node="remove" />
+        </provider>
+
+        <!-- Temporary Default-SMS components for Phone Clone SMS/MMS restoration -->
+        <activity
+            android:name=".feature.transfer.CloneSmsComposeActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SENDTO" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="sms" />
+                <data android:scheme="smsto" />
+                <data android:scheme="mms" />
+                <data android:scheme="mmsto" />
+            </intent-filter>
+        </activity>
+
+        <receiver
+            android:name=".feature.transfer.CloneSmsReceiver"
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_SMS">
+            <intent-filter>
+                <action android:name="android.provider.Telephony.SMS_DELIVER" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".feature.transfer.CloneMmsReceiver"
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_WAP_PUSH">
+            <intent-filter>
+                <action android:name="android.provider.Telephony.WAP_PUSH_DELIVER" />
+                <data android:mimeType="application/vnd.wap.mms-message" />
+            </intent-filter>
+        </receiver>
+
+        <service
+            android:name=".feature.transfer.CloneRespondViaMessageService"
+            android:exported="true"
+            android:permission="android.permission.SEND_RESPOND_VIA_MESSAGE">
+            <intent-filter>
+                <action android:name="android.intent.action.RESPOND_VIA_MESSAGE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="sms" />
+                <data android:scheme="smsto" />
+                <data android:scheme="mms" />
+                <data android:scheme="mmsto" />
+            </intent-filter>
+        </service>
+
+        <!-- Find My Phone by Ring SMS Receiver -->
+        <receiver
+            android:name=".feature.tools.system.FindMyPhoneSmsReceiver"
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_SMS">
+            <intent-filter android:priority="999">
+                <action android:name="android.provider.Telephony.SMS_RECEIVED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Optional AccessibilityService for Assistive Touch & Smart Screenshot -->
+        <service
+            android:name=".feature.tools.system.DroidHubAccessibilityService"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service_config" />
+        </service>
+
+        <!-- Optional NotificationListenerService for History, Summary & Blocker -->
+        <service
+            android:name=".feature.tools.system.DroidHubNotificationListenerService"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <!-- App Store Download & Auto-Install Foreground Service -->
+        <service
+            android:name=".feature.store.AppStoreDownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+    </application>
+
+</manifest>

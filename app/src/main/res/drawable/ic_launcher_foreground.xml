@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Bold rounded device/hub chassis within 66dp safe zone -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M39,24 h30 c4.4,0 8,3.6 8,8 v44 c0,4.4 -3.6,8 -8,8 h-30 c-4.4,0 -8,-3.6 -8,-8 v-44 c0,-4.4 3.6,-8 8,-8 z" />
+    <!-- Inner screen surface -->
+    <path
+        android:fillColor="#082D3D"
+        android:pathData="M39,30 h30 c2.2,0 4,1.8 4,4 v38 c0,2.2 -1.8,4 -4,4 h-30 c-2.2,0 -4,-1.8 -4,-4 v-38 c0,-2.2 1.8,-4 4,-4 z" />
+    <!-- Telemetry pulse wave -->
+    <path
+        android:fillColor="#5DD5FA"
+        android:pathData="M38.5,53 h7.2 l4.3,-11.5 l6,21.5 l5,-13.5 l3.2,4.5 h5.3 v3.8 h-7.2 l-1.5,-2.2 l-4.9,13.4 l-6.1,-21.4 l-3.3,9.2 h-8 z" />
+    <!-- Crisp hub status dot -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,34 m-2,0 a2,2 0 1,0 4,0 a2,2 0 1,0 -4,0" />
+    <!-- Bottom navigation indicator pill -->
+    <path
+        android:fillColor="#0D4F68"
+        android:pathData="M48,79 h12 c0.8,0 1.5,0.7 1.5,1.5 s-0.7,1.5 -1.5,1.5 h-12 c-0.8,0 -1.5,-0.7 -1.5,-1.5 s0.7,-1.5 1.5,-1.5 z" />
+</vector>

@@ -1,0 +1,3208 @@
+package com.example.feature.store
+
+import android.Manifest
+import android.app.NotificationManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DownloadForOffline
+import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.GetApp
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarOutline
+import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
+import coil.request.CachePolicy
+import coil.request.ImageRequest
+import com.example.R
+import com.example.core.ui.CleanEmptyState
+import com.example.core.ui.DesignTokens
+import com.example.core.ui.DsErrorState
+import com.example.core.ui.SubtleShimmerBox
+import com.example.core.ui.SubtleStatusChip
+import com.example.feature.home.formatBytes
+import com.example.feature.shizuku.ShizukuManager
+import com.example.feature.shizuku.ShizukuStatus
+import kotlinx.coroutines.flow.Flow
+
+internal object PlayStoreColors {
+    val Background = Color(0xFF131314)
+    val Surface = Color(0xFF1E1F22)
+    val SurfaceHigh = Color(0xFF282A2E)
+    val PrimaryBlue = Color(0xFFA8C7FA)
+    val OnPrimaryBlue = Color(0xFF062E6F)
+    val BlueContainer = Color(0xFF0842A0)
+    val OnBlueContainer = Color(0xFFD3E3FD)
+    val TextPrimary = Color(0xFFE3E3E3)
+    val TextSecondary = Color(0xFFC4C7C5)
+    val Divider = Color(0xFF282A2E)
+    val Track = Color(0xFF33353A)
+}
+
+private enum class PlayStoreMainTab(val id: String, val label: String) {
+    FOR_YOU("For you", "For you"),
+    TOP_CHARTS("Top charts", "Top charts"),
+    CATEGORIES("Categories", "Categories"),
+    UPDATES("Updates", "Updates")
+}
+
+private data class PlayStoreCategoryInfo(
+    val name: String,
+    val subtitle: String,
+    val icon: ImageVector,
+    val accent: Color
+)
+
+private val PLAY_STORE_CATEGORIES = listOf(
+    PlayStoreCategoryInfo(
+        name = "Media & Video",
+        subtitle = "Streaming clients, patched video & media players",
+        icon = Icons.Rounded.VideoLibrary,
+        accent = Color(0xFFFF5252)
+    ),
+    PlayStoreCategoryInfo(
+        name = "Music & Audio",
+        subtitle = "Background audio players & music streaming",
+        icon = Icons.Rounded.MusicNote,
+        accent = Color(0xFFE040FB)
+    ),
+    PlayStoreCategoryInfo(
+        name = "Privacy & Security",
+        subtitle = "2FA vaults, password managers & private messaging",
+        icon = Icons.Rounded.Security,
+        accent = Color(0xFF448AFF)
+    ),
+    PlayStoreCategoryInfo(
+        name = "Tools & Utilities",
+        subtitle = "FOSS package managers, terminal & release trackers",
+        icon = Icons.Rounded.Build,
+        accent = Color(0xFF00E676)
+    ),
+    PlayStoreCategoryInfo(
+        name = "System & Core",
+        subtitle = "MicroG GmsCore & core compatibility frameworks",
+        icon = Icons.Rounded.Memory,
+        accent = Color(0xFF26A69A)
+    ),
+    PlayStoreCategoryInfo(
+        name = "Browsers",
+        subtitle = "Privacy-hardened web browsers with ad blocking",
+        icon = Icons.Rounded.Language,
+        accent = Color(0xFFFFAB40)
+    )
+)
+
+internal fun resolvePlayStoreCategory(item: StoreAppItem): String {
+    val raw = item.entity.category.trim()
+    val id = item.entity.id.lowercase()
+    return when {
+        raw.equals("Media & Video", ignoreCase = true) -> "Media & Video"
+        raw.equals("Music & Audio", ignoreCase = true) -> "Music & Audio"
+        raw.equals("Privacy & Security", ignoreCase = true) -> "Privacy & Security"
+        raw.equals("Tools & Utilities", ignoreCase = true) -> "Tools & Utilities"
+        raw.equals("System & Core", ignoreCase = true) -> "System & Core"
+        raw.equals("Browsers", ignoreCase = true) -> "Browsers"
+        id.contains("music") -> "Music & Audio"
+        item.entity.isMicroG || item.entity.group == "MICROG" || id.contains("microg") || id.contains("gmscore") -> "System & Core"
+        id == "brave" -> "Browsers"
+        raw.equals("YOUTUBE", ignoreCase = true) || raw.equals("MEDIA", ignoreCase = true) -> "Media & Video"
+        raw.equals("PRIVACY", ignoreCase = true) -> "Privacy & Security"
+        else -> "Tools & Utilities"
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun StoreScreen(
+    viewModel: StoreViewModel,
+    focusUpdates: Boolean = false,
+    onBack: () -> Unit = {},
+    onOpenAppDetail: (String) -> Unit = {},
+    onOpenUpdateLog: () -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val listState = rememberLazyListState()
+
+    var selectedTab by rememberSaveable {
+        mutableStateOf(if (focusUpdates) PlayStoreMainTab.UPDATES else PlayStoreMainTab.FOR_YOU)
+    }
+    var topChartsFilter by rememberSaveable { mutableStateOf("Top open source") }
+    var selectedCategoryName by rememberSaveable { mutableStateOf<String?>(null) }
+    var updatesFilter by rememberSaveable { mutableStateOf("Updates") }
+    var showStoreSettingsDialog by rememberSaveable { mutableStateOf(false) }
+
+    var hasNotifPerm by remember {
+        mutableStateOf(
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+    var hasPromptedNotifPermOnDownload by rememberSaveable { mutableStateOf(false) }
+    var isNotifBlocked by remember { mutableStateOf(isNotificationsBlockedOrMuted(context)) }
+    var sortMenuExpanded by remember { mutableStateOf(false) }
+    var topMenuExpanded by remember { mutableStateOf(false) }
+    var selectedOnlineDetail by remember { mutableStateOf<OnlineSearchAppResult?>(null) }
+
+    val notifPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasNotifPerm = granted
+        isNotifBlocked = isNotificationsBlockedOrMuted(context)
+    }
+
+    val settingsLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        hasNotifPerm = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        isNotifBlocked = isNotificationsBlockedOrMuted(context)
+    }
+
+    val installPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        viewModel.onReturnedFromInstallPermissionSettings()
+    }
+
+    // Request POST_NOTIFICATIONS cleanly once on Android 13+ the first time a download starts (never blocking download)
+    val startDirectInstall: (StoreAppItem) -> Unit = { item ->
+        if (item.status != AppInstallStatus.INSTALLED &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !hasNotifPerm &&
+            !hasPromptedNotifPermOnDownload
+        ) {
+            hasPromptedNotifPermOnDownload = true
+            runCatching { notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
+        }
+        viewModel.onPrimaryAction(item)
+    }
+
+    val startOnlineDirectInstall: (OnlineSearchAppResult) -> Unit = { onlineApp ->
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !hasNotifPerm &&
+            !hasPromptedNotifPermOnDownload
+        ) {
+            hasPromptedNotifPermOnDownload = true
+            runCatching { notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
+        }
+        viewModel.installOnlineApp(onlineApp)
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        viewModel.onScreenResumed()
+        hasNotifPerm = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        isNotifBlocked = isNotificationsBlockedOrMuted(context)
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.ensureNotificationChannel()
+        viewModel.pendingActivityIntents.collect { intent ->
+            runCatching { context.startActivity(intent) }
+        }
+    }
+
+    LaunchedEffect(focusUpdates) {
+        if (focusUpdates) {
+            selectedTab = PlayStoreMainTab.UPDATES
+        }
+    }
+
+    val isSearchActive = state.searchQuery.trim().isNotEmpty()
+    val isOnlineQueryActive = state.searchQuery.trim().length >= 2
+
+    // Unified catalog list (all apps including YouTube, YouTube Music, MicroG, Bitwarden, Droid-ify, etc.)
+    val unifiedApps = remember(state.allCatalogItems, state.searchQuery) {
+        val q = state.searchQuery.trim()
+        if (q.isEmpty()) {
+            state.allCatalogItems
+        } else {
+            state.allCatalogItems.filter { item ->
+                item.entity.name.contains(q, ignoreCase = true) ||
+                    item.entity.description.contains(q, ignoreCase = true) ||
+                    item.entity.packageName.contains(q, ignoreCase = true) ||
+                    item.entity.githubRepo.contains(q, ignoreCase = true) ||
+                    resolvePlayStoreCategory(item).contains(q, ignoreCase = true)
+            }
+        }
+    }
+
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        containerColor = PlayStoreColors.Background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        topBar = {
+            PlayStoreTopChrome(
+                query = state.searchQuery,
+                onQueryChange = viewModel::onQueryChange,
+                isSyncing = state.isSyncing,
+                selectedTab = selectedTab,
+                totalUpdatesCount = state.totalUpdatesCount,
+                topMenuExpanded = topMenuExpanded,
+                onTopMenuExpandedChange = { topMenuExpanded = it },
+                onBack = onBack,
+                onCheckNow = { viewModel.checkNow() },
+                onOpenUpdateLog = onOpenUpdateLog,
+                onOpenStoreSettings = { showStoreSettingsDialog = true },
+                onSelectTab = { tab ->
+                    selectedTab = tab
+                    if (tab != PlayStoreMainTab.CATEGORIES) {
+                        selectedCategoryName = null
+                    }
+                    viewModel.selectFilter(if (tab == PlayStoreMainTab.UPDATES) "Updates" else "All")
+                }
+            )
+        }
+    ) { innerPadding ->
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .background(PlayStoreColors.Background)
+                .padding(innerPadding)
+                .testTag("apps_list"),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            // Non-blocking snackbar / status banner
+            state.snackbarMessage?.let { msg ->
+                item(key = "apps_banner") {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = PlayStoreColors.Surface,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = msg,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = PlayStoreColors.TextPrimary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = viewModel::dismissSnackbar) {
+                                Text("Dismiss", color = PlayStoreColors.PrimaryBlue)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // If user is typing a search query, show unified catalog matches + live GitHub/F-Droid results
+            if (isSearchActive) {
+                if (unifiedApps.isNotEmpty()) {
+                    item(key = "search_catalog_header") {
+                        Box(Modifier.padding(top = 4.dp, bottom = 2.dp)) {
+                            PlayStoreSectionTitle("Store catalog (${unifiedApps.size})")
+                        }
+                    }
+                    items(unifiedApps, key = { "search_cat_${it.entity.id}" }) { app ->
+                        PlayStoreAppRow(
+                            item = app,
+                            downloadFlow = remember(app.entity.id) { viewModel.observeDownload(app.entity.id) },
+                            onOpenDetail = { onOpenAppDetail(app.entity.id) },
+                            onPrimaryClick = { startDirectInstall(app) },
+                            onPause = { viewModel.pauseDownload(app.entity.id) },
+                            onResume = { viewModel.installOrUpdate(app) },
+                            onCancel = { viewModel.cancelDownload(app.entity.id) },
+                            onRetry = { viewModel.retryInstall(app.entity.id) },
+                            onUninstallAndRetry = { viewModel.uninstallAndRetryInstall(app.entity.id) },
+                            onOpenInstallHelp = { viewModel.openInstallHelp(app.entity.id) },
+                            onOpenUnknownSources = {
+                                runCatching { installPermLauncher.launch(viewModel.createInstallPermissionIntent()) }
+                            },
+                            onOpenConfirmPrompt = { viewModel.relaunchConfirmationPrompt(app.entity.id) },
+                            onUninstall = { viewModel.uninstallApp(app.entity.packageName) },
+                            onReleaseNotes = { viewModel.showReleaseNotes(app) },
+                            onVersionRollback = { viewModel.openVersionRollback(app) },
+                            onToggleFavorite = { viewModel.toggleFavorite(app) },
+                            onIgnoreVersion = { viewModel.ignoreCurrentVersion(app) },
+                            onToggleMute = { viewModel.toggleMuteUpdates(app) }
+                        )
+                    }
+                }
+
+                if (isOnlineQueryActive) {
+                    item(key = "online_search_header") {
+                        Column(
+                            modifier = Modifier.padding(top = 10.dp, bottom = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                PlayStoreSectionTitle("More open-source releases (GitHub & F-Droid)")
+                                if (state.onlineSearch.fromCache) {
+                                    SubtleStatusChip("Cached")
+                                }
+                            }
+                            Text(
+                                text = "1-tap direct APK download & verification",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = PlayStoreColors.TextSecondary
+                            )
+                        }
+                    }
+
+                    when {
+                        state.onlineSearch.isSearching -> {
+                            items(3, key = { "online_shimmer_$it" }) {
+                                SubtleShimmerBox(Modifier.fillMaxWidth().height(72.dp))
+                            }
+                        }
+                        state.onlineSearch.errorMessage != null -> {
+                            item(key = "online_error") {
+                                DsErrorState(
+                                    message = state.onlineSearch.errorMessage!!,
+                                    onRetry = viewModel::retryOnlineSearch
+                                )
+                            }
+                        }
+                        state.onlineSearch.results.isEmpty() && unifiedApps.isEmpty() -> {
+                            item(key = "online_empty") {
+                                CleanEmptyState(
+                                    icon = Icons.Rounded.Search,
+                                    title = "No APK releases found",
+                                    subtitle = "No matching GitHub APK release or F-Droid package for \"${state.searchQuery.trim()}\"."
+                                )
+                            }
+                        }
+                        else -> {
+                            items(state.onlineSearch.results, key = { "online_${it.id}" }) { app ->
+                                OnlineSearchAppRow(
+                                    app = app,
+                                    isSaved = app.id in state.savedAppIds,
+                                    downloadFlow = remember(app.id) { viewModel.observeDownload(app.id) },
+                                    onOpenDetails = { selectedOnlineDetail = app },
+                                    onInstall = { startOnlineDirectInstall(app) },
+                                    onPause = { viewModel.pauseDownload(app.id) },
+                                    onResume = { startOnlineDirectInstall(app) },
+                                    onCancel = { viewModel.cancelDownload(app.id) },
+                                    onRetry = { viewModel.retryInstall(app.id) },
+                                    onUninstallAndRetry = { viewModel.uninstallAndRetryInstall(app.id) },
+                                    onOpenInstallHelp = { viewModel.openInstallHelp(app.id) },
+                                    onOpenUnknownSources = {
+                                        runCatching { installPermLauncher.launch(viewModel.createInstallPermissionIntent()) }
+                                    },
+                                    onOpenConfirmPrompt = { viewModel.relaunchConfirmationPrompt(app.id) },
+                                    onToggleSave = { viewModel.toggleSaveOnlineApp(app) }
+                                )
+                            }
+                        }
+                    }
+                }
+            } else if (state.isLoading) {
+                items(5) { SubtleShimmerBox(Modifier.fillMaxWidth().height(72.dp)) }
+            } else {
+                // =========================================================================
+                // TAB 1: FOR YOU (Unified Play Store Home Feed)
+                // =========================================================================
+                when (selectedTab) {
+                    PlayStoreMainTab.FOR_YOU -> {
+                        // Compact Updates Available Strip if updates are ready
+                        if (state.totalUpdatesCount > 0) {
+                            item(key = "for_you_updates_pill") {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = PlayStoreColors.Surface,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { selectedTab = PlayStoreMainTab.UPDATES }
+                                        .testTag("for_you_updates_banner")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                text = "${state.totalUpdatesCount} app updates available",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = PlayStoreColors.TextPrimary
+                                            )
+                                            Text(
+                                                text = "Tap Update all or view pending updates",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = PlayStoreColors.TextSecondary
+                                            )
+                                        }
+                                        Button(
+                                            onClick = {
+                                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                                    !hasNotifPerm &&
+                                                    !hasPromptedNotifPermOnDownload
+                                                ) {
+                                                    hasPromptedNotifPermOnDownload = true
+                                                    runCatching { notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
+                                                }
+                                                viewModel.updateAll()
+                                            },
+                                            shape = CircleShape,
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = PlayStoreColors.PrimaryBlue,
+                                                contentColor = PlayStoreColors.OnPrimaryBlue
+                                            ),
+                                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                                            modifier = Modifier
+                                                .height(34.dp)
+                                                .testTag("apps_update_all_btn")
+                                        ) {
+                                            Text(
+                                                text = "Update all",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // 1. Featured Spotlight Carousel
+                        if (state.featuredApps.isNotEmpty()) {
+                            item(key = "featured_header") {
+                                PlayStoreSectionHeader(
+                                    title = "Featured spotlight",
+                                    subtitle = "Open-source & community flagship releases"
+                                )
+                            }
+                            item(key = "featured_carousel") {
+                                LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    contentPadding = PaddingValues(vertical = 4.dp),
+                                    modifier = Modifier.testTag("apps_featured_carousel")
+                                ) {
+                                    items(state.featuredApps, key = { "feat_${it.entity.id}" }) { app ->
+                                        FeaturedAppCard(
+                                            item = app,
+                                            downloadFlow = remember(app.entity.id) { viewModel.observeDownload(app.entity.id) },
+                                            onOpenDetail = { onOpenAppDetail(app.entity.id) },
+                                            onPrimaryAction = { startDirectInstall(app) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // 2. Recommended for you (Unified catalog: Morphe YouTube, ReVanced YouTube, Bitwarden, NewPipe, Droid-ify, Seal)
+                        val priorityIds = listOf(
+                            "morphe-youtube",
+                            "revanced-youtube",
+                            "morphe-youtube-music",
+                            "newpipe",
+                            "bitwarden",
+                            "droidify",
+                            "seal"
+                        )
+                        val prioritized = priorityIds.mapNotNull { id -> unifiedApps.firstOrNull { it.entity.id == id } }
+                        val recommendedApps = (prioritized + unifiedApps).distinctBy { it.entity.id }.take(6)
+                        if (recommendedApps.isNotEmpty()) {
+                            item(key = "recommended_header") {
+                                PlayStoreSectionHeader(
+                                    title = "Recommended for you",
+                                    subtitle = "Single-tap direct install • Auto-matched for your device",
+                                    onMoreClick = { selectedTab = PlayStoreMainTab.TOP_CHARTS }
+                                )
+                            }
+                            items(recommendedApps, key = { "rec_row_${it.entity.id}" }) { app ->
+                                PlayStoreAppRow(
+                                    item = app,
+                                    downloadFlow = remember(app.entity.id) { viewModel.observeDownload(app.entity.id) },
+                                    onOpenDetail = { onOpenAppDetail(app.entity.id) },
+                                    onPrimaryClick = { startDirectInstall(app) },
+                                    onPause = { viewModel.pauseDownload(app.entity.id) },
+                                    onResume = { viewModel.installOrUpdate(app) },
+                                    onCancel = { viewModel.cancelDownload(app.entity.id) },
+                                    onRetry = { viewModel.retryInstall(app.entity.id) },
+                                    onUninstallAndRetry = { viewModel.uninstallAndRetryInstall(app.entity.id) },
+                                    onOpenInstallHelp = { viewModel.openInstallHelp(app.entity.id) },
+                                    onOpenUnknownSources = {
+                                        runCatching { installPermLauncher.launch(viewModel.createInstallPermissionIntent()) }
+                                    },
+                                    onOpenConfirmPrompt = { viewModel.relaunchConfirmationPrompt(app.entity.id) },
+                                    onUninstall = { viewModel.uninstallApp(app.entity.packageName) },
+                                    onReleaseNotes = { viewModel.showReleaseNotes(app) },
+                                    onVersionRollback = { viewModel.openVersionRollback(app) },
+                                    onToggleFavorite = { viewModel.toggleFavorite(app) },
+                                    onIgnoreVersion = { viewModel.ignoreCurrentVersion(app) },
+                                    onToggleMute = { viewModel.toggleMuteUpdates(app) }
+                                )
+                            }
+                        }
+
+                        // 3. Recently Updated Carousel
+                        if (state.recentlyUpdatedApps.isNotEmpty()) {
+                            item(key = "recent_updates_header") {
+                                PlayStoreSectionHeader(
+                                    title = "Recently updated",
+                                    subtitle = "Fresh builds published on GitHub"
+                                )
+                            }
+                            item(key = "recent_updates_row") {
+                                LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    contentPadding = PaddingValues(vertical = 4.dp),
+                                    modifier = Modifier.testTag("apps_recent_carousel")
+                                ) {
+                                    items(state.recentlyUpdatedApps, key = { "rec_${it.entity.id}" }) { app ->
+                                        RecentReleaseCard(
+                                            item = app,
+                                            onOpenDetail = { onOpenAppDetail(app.entity.id) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // 4. Media & Streaming Section
+                        val mediaApps = unifiedApps.filter {
+                            val cat = resolvePlayStoreCategory(it)
+                            cat == "Media & Video" || cat == "Music & Audio"
+                        }
+                        if (mediaApps.isNotEmpty()) {
+                            item(key = "media_section_header") {
+                                PlayStoreSectionHeader(
+                                    title = "Media & Streaming",
+                                    subtitle = "Video, audio, background playback & downloaders",
+                                    onMoreClick = {
+                                        selectedCategoryName = "Media & Video"
+                                        selectedTab = PlayStoreMainTab.CATEGORIES
+                                    }
+                                )
+                            }
+                            items(mediaApps, key = { "media_row_${it.entity.id}" }) { app ->
+                                PlayStoreAppRow(
+                                    item = app,
+                                    downloadFlow = remember(app.entity.id) { viewModel.observeDownload(app.entity.id) },
+                                    onOpenDetail = { onOpenAppDetail(app.entity.id) },
+                                    onPrimaryClick = { startDirectInstall(app) },
+                                    onPause = { viewModel.pauseDownload(app.entity.id) },
+                                    onResume = { viewModel.installOrUpdate(app) },
+                                    onCancel = { viewModel.cancelDownload(app.entity.id) },
+                                    onRetry = { viewModel.retryInstall(app.entity.id) },
+                                    onUninstallAndRetry = { viewModel.uninstallAndRetryInstall(app.entity.id) },
+                                    onOpenInstallHelp = { viewModel.openInstallHelp(app.entity.id) },
+                                    onOpenUnknownSources = {
+                                        runCatching { installPermLauncher.launch(viewModel.createInstallPermissionIntent()) }
+                                    },
+                                    onOpenConfirmPrompt = { viewModel.relaunchConfirmationPrompt(app.entity.id) },
+                                    onUninstall = { viewModel.uninstallApp(app.entity.packageName) },
+                                    onReleaseNotes = { viewModel.showReleaseNotes(app) },
+                                    onVersionRollback = { viewModel.openVersionRollback(app) },
+                                    onToggleFavorite = { viewModel.toggleFavorite(app) },
+                                    onIgnoreVersion = { viewModel.ignoreCurrentVersion(app) },
+                                    onToggleMute = { viewModel.toggleMuteUpdates(app) }
+                                )
+                            }
+                        }
+
+                        // 5. Privacy, Tools & Core Section (includes Bitwarden, Droid-ify, ReVanced GmsCore, Morphe MicroG-RE, Brave, Termux)
+                        val toolsAndPrivacyApps = unifiedApps.filter {
+                            val cat = resolvePlayStoreCategory(it)
+                            cat != "Media & Video" && cat != "Music & Audio"
+                        }
+                        if (toolsAndPrivacyApps.isNotEmpty()) {
+                            item(key = "privacy_tools_header") {
+                                PlayStoreSectionHeader(
+                                    title = "Privacy, Tools & System",
+                                    subtitle = "Security vaults, browsers, FOSS clients & MicroG services",
+                                    onMoreClick = {
+                                        selectedCategoryName = null
+                                        selectedTab = PlayStoreMainTab.CATEGORIES
+                                    }
+                                )
+                            }
+                            items(toolsAndPrivacyApps, key = { "tools_row_${it.entity.id}" }) { app ->
+                                PlayStoreAppRow(
+                                    item = app,
+                                    downloadFlow = remember(app.entity.id) { viewModel.observeDownload(app.entity.id) },
+                                    onOpenDetail = { onOpenAppDetail(app.entity.id) },
+                                    onPrimaryClick = { startDirectInstall(app) },
+                                    onPause = { viewModel.pauseDownload(app.entity.id) },
+                                    onResume = { viewModel.installOrUpdate(app) },
+                                    onCancel = { viewModel.cancelDownload(app.entity.id) },
+                                    onRetry = { viewModel.retryInstall(app.entity.id) },
+                                    onUninstallAndRetry = { viewModel.uninstallAndRetryInstall(app.entity.id) },
+                                    onOpenInstallHelp = { viewModel.openInstallHelp(app.entity.id) },
+                                    onOpenUnknownSources = {
+                                        runCatching { installPermLauncher.launch(viewModel.createInstallPermissionIntent()) }
+                                    },
+                                    onOpenConfirmPrompt = { viewModel.relaunchConfirmationPrompt(app.entity.id) },
+                                    onUninstall = { viewModel.uninstallApp(app.entity.packageName) },
+                                    onReleaseNotes = { viewModel.showReleaseNotes(app) },
+                                    onVersionRollback = { viewModel.openVersionRollback(app) },
+                                    onToggleFavorite = { viewModel.toggleFavorite(app) },
+                                    onIgnoreVersion = { viewModel.ignoreCurrentVersion(app) },
+                                    onToggleMute = { viewModel.toggleMuteUpdates(app) }
+                                )
+                            }
+                        }
+                    }
+
+                    // =========================================================================
+                    // TAB 2: TOP CHARTS (Ranked 1, 2, 3... Play Store List)
+                    // =========================================================================
+                    PlayStoreMainTab.TOP_CHARTS -> {
+                        item(key = "top_charts_chips") {
+                            val chartChips = listOf("Top open source", "Trending", "Installed")
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                contentPadding = PaddingValues(vertical = 6.dp)
+                            ) {
+                                items(chartChips, key = { it }) { chip ->
+                                    val isSelected = topChartsFilter == chip
+                                    FilterChip(
+                                        selected = isSelected,
+                                        onClick = { topChartsFilter = chip },
+                                        label = { Text(chip) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            containerColor = PlayStoreColors.Surface,
+                                            labelColor = PlayStoreColors.TextSecondary,
+                                            selectedContainerColor = PlayStoreColors.BlueContainer,
+                                            selectedLabelColor = PlayStoreColors.OnBlueContainer
+                                        ),
+                                        border = null
+                                    )
+                                }
+                            }
+                        }
+
+                        val rankedList = when (topChartsFilter) {
+                            "Trending" -> unifiedApps.sortedByDescending { it.entity.releasePublishedAt.orEmpty() }
+                            "Installed" -> unifiedApps.filter {
+                                it.installedVersion != null && it.status != AppInstallStatus.SYSTEM_CONFLICT
+                            }
+                            else -> unifiedApps.sortedWith(
+                                compareByDescending<StoreAppItem> { it.entity.featured }
+                                    .thenByDescending { it.installedVersion != null }
+                                    .thenBy { it.entity.name.lowercase() }
+                            )
+                        }
+
+                        if (rankedList.isEmpty()) {
+                            item(key = "top_charts_empty") {
+                                CleanEmptyState(
+                                    icon = Icons.Rounded.GetApp,
+                                    title = "No apps in this chart",
+                                    subtitle = "Switch back to Top open source to browse all ranked apps."
+                                )
+                            }
+                        } else {
+                            itemsIndexed(rankedList, key = { _, item -> "chart_${item.entity.id}" }) { index, app ->
+                                PlayStoreAppRow(
+                                    item = app,
+                                    rankNumber = index + 1,
+                                    downloadFlow = remember(app.entity.id) { viewModel.observeDownload(app.entity.id) },
+                                    onOpenDetail = { onOpenAppDetail(app.entity.id) },
+                                    onPrimaryClick = { startDirectInstall(app) },
+                                    onPause = { viewModel.pauseDownload(app.entity.id) },
+                                    onResume = { viewModel.installOrUpdate(app) },
+                                    onCancel = { viewModel.cancelDownload(app.entity.id) },
+                                    onRetry = { viewModel.retryInstall(app.entity.id) },
+                                    onUninstallAndRetry = { viewModel.uninstallAndRetryInstall(app.entity.id) },
+                                    onOpenInstallHelp = { viewModel.openInstallHelp(app.entity.id) },
+                                    onOpenUnknownSources = {
+                                        runCatching { installPermLauncher.launch(viewModel.createInstallPermissionIntent()) }
+                                    },
+                                    onOpenConfirmPrompt = { viewModel.relaunchConfirmationPrompt(app.entity.id) },
+                                    onUninstall = { viewModel.uninstallApp(app.entity.packageName) },
+                                    onReleaseNotes = { viewModel.showReleaseNotes(app) },
+                                    onVersionRollback = { viewModel.openVersionRollback(app) },
+                                    onToggleFavorite = { viewModel.toggleFavorite(app) },
+                                    onIgnoreVersion = { viewModel.ignoreCurrentVersion(app) },
+                                    onToggleMute = { viewModel.toggleMuteUpdates(app) }
+                                )
+                            }
+                        }
+                    }
+
+                    // =========================================================================
+                    // TAB 3: CATEGORIES (Play Store Categories & Filtered Category View)
+                    // =========================================================================
+                    PlayStoreMainTab.CATEGORIES -> {
+                        val activeCat = selectedCategoryName
+                        if (activeCat == null) {
+                            item(key = "categories_intro") {
+                                PlayStoreSectionHeader(
+                                    title = "Browse categories",
+                                    subtitle = "All open-source & patched apps organized by category"
+                                )
+                            }
+                            items(PLAY_STORE_CATEGORIES, key = { "cat_card_${it.name}" }) { catInfo ->
+                                val count = remember(unifiedApps, catInfo.name) {
+                                    unifiedApps.count { resolvePlayStoreCategory(it) == catInfo.name }
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = PlayStoreColors.Surface,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .clickable { selectedCategoryName = catInfo.name }
+                                        .testTag("store_category_${catInfo.name}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(catInfo.accent.copy(alpha = 0.16f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = catInfo.icon,
+                                                contentDescription = catInfo.name,
+                                                tint = catInfo.accent,
+                                                modifier = Modifier.size(24.dp)
+                                            )
+                                        }
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                text = catInfo.name,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = PlayStoreColors.TextPrimary
+                                            )
+                                            Text(
+                                                text = catInfo.subtitle,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = PlayStoreColors.TextSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = PlayStoreColors.SurfaceHigh
+                                        ) {
+                                            Text(
+                                                text = "$count apps",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = PlayStoreColors.PrimaryBlue,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            item(key = "category_selected_bar") {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        FilledTonalButton(
+                                            onClick = { selectedCategoryName = null },
+                                            shape = CircleShape,
+                                            colors = ButtonDefaults.filledTonalButtonColors(
+                                                containerColor = PlayStoreColors.Surface,
+                                                contentColor = PlayStoreColors.PrimaryBlue
+                                            ),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                            modifier = Modifier.height(34.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.AutoMirrored.Rounded.ArrowBack,
+                                                contentDescription = "All categories",
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("All categories", style = MaterialTheme.typography.labelMedium)
+                                        }
+                                        Text(
+                                            text = activeCat,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = PlayStoreColors.TextPrimary
+                                        )
+                                    }
+                                }
+                            }
+
+                            val categoryApps = unifiedApps.filter { resolvePlayStoreCategory(it) == activeCat }
+                            items(categoryApps, key = { "cat_app_${it.entity.id}" }) { app ->
+                                PlayStoreAppRow(
+                                    item = app,
+                                    downloadFlow = remember(app.entity.id) { viewModel.observeDownload(app.entity.id) },
+                                    onOpenDetail = { onOpenAppDetail(app.entity.id) },
+                                    onPrimaryClick = { startDirectInstall(app) },
+                                    onPause = { viewModel.pauseDownload(app.entity.id) },
+                                    onResume = { viewModel.installOrUpdate(app) },
+                                    onCancel = { viewModel.cancelDownload(app.entity.id) },
+                                    onRetry = { viewModel.retryInstall(app.entity.id) },
+                                    onUninstallAndRetry = { viewModel.uninstallAndRetryInstall(app.entity.id) },
+                                    onOpenInstallHelp = { viewModel.openInstallHelp(app.entity.id) },
+                                    onOpenUnknownSources = {
+                                        runCatching { installPermLauncher.launch(viewModel.createInstallPermissionIntent()) }
+                                    },
+                                    onOpenConfirmPrompt = { viewModel.relaunchConfirmationPrompt(app.entity.id) },
+                                    onUninstall = { viewModel.uninstallApp(app.entity.packageName) },
+                                    onReleaseNotes = { viewModel.showReleaseNotes(app) },
+                                    onVersionRollback = { viewModel.openVersionRollback(app) },
+                                    onToggleFavorite = { viewModel.toggleFavorite(app) },
+                                    onIgnoreVersion = { viewModel.ignoreCurrentVersion(app) },
+                                    onToggleMute = { viewModel.toggleMuteUpdates(app) }
+                                )
+                            }
+                        }
+                    }
+
+                    // =========================================================================
+                    // TAB 4: UPDATES ("Manage apps & device" style)
+                    // =========================================================================
+                    PlayStoreMainTab.UPDATES -> {
+                        item(key = "apps_check_status") {
+                            val checkedSubtitle = if (state.isSyncing) {
+                                "Checking GitHub & F-Droid releases..."
+                            } else {
+                                "Checked ${formatLastChecked(state.lastUpdateCheckMs)} • ${state.allCatalogItems.size} apps tracked"
+                            }
+
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = PlayStoreColors.Surface,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 4.dp)
+                                    .testTag("apps_check_status_bar")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(14.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Text(
+                                                text = if (state.totalUpdatesCount > 0) {
+                                                    "Updates available (${state.totalUpdatesCount})"
+                                                } else {
+                                                    "All apps up to date"
+                                                },
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = PlayStoreColors.TextPrimary
+                                            )
+                                            if (state.totalUpdatesCount > 0) {
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = PlayStoreColors.BlueContainer,
+                                                    modifier = Modifier.testTag("apps_updates_badge")
+                                                ) {
+                                                    Text(
+                                                        text = state.totalUpdatesCount.toString(),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = PlayStoreColors.OnBlueContainer,
+                                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        Text(
+                                            text = checkedSubtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = PlayStoreColors.TextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+
+                                    Spacer(Modifier.width(12.dp))
+
+                                    if (state.totalUpdatesCount > 0) {
+                                        Button(
+                                            onClick = {
+                                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                                    !hasNotifPerm &&
+                                                    !hasPromptedNotifPermOnDownload
+                                                ) {
+                                                    hasPromptedNotifPermOnDownload = true
+                                                    runCatching { notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
+                                                }
+                                                viewModel.updateAll()
+                                            },
+                                            shape = CircleShape,
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = PlayStoreColors.PrimaryBlue,
+                                                contentColor = PlayStoreColors.OnPrimaryBlue
+                                            ),
+                                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
+                                            modifier = Modifier
+                                                .height(36.dp)
+                                                .testTag("apps_update_all_btn")
+                                        ) {
+                                            Text(
+                                                text = "Update all",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                    } else {
+                                        FilledTonalButton(
+                                            onClick = { viewModel.checkNow() },
+                                            shape = CircleShape,
+                                            colors = ButtonDefaults.filledTonalButtonColors(
+                                                containerColor = PlayStoreColors.SurfaceHigh,
+                                                contentColor = PlayStoreColors.PrimaryBlue
+                                            ),
+                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                            modifier = Modifier.height(36.dp)
+                                        ) {
+                                            Text("Check now", style = MaterialTheme.typography.labelLarge)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (isNotifBlocked) {
+                            item(key = "apps_checks_warning") {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = PlayStoreColors.Surface,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("apps_warning_card")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.NotificationsActive,
+                                            contentDescription = null,
+                                            tint = PlayStoreColors.PrimaryBlue,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(Modifier.width(10.dp))
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Turn on download & update notifications",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Medium,
+                                                color = PlayStoreColors.TextPrimary
+                                            )
+                                            Text(
+                                                text = "See live download progress in the status bar",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = PlayStoreColors.TextSecondary
+                                            )
+                                        }
+                                        Spacer(Modifier.width(8.dp))
+                                        TextButton(
+                                            onClick = {
+                                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotifPerm) {
+                                                    notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                                } else {
+                                                    val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                                        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                                    }
+                                                    runCatching { settingsLauncher.launch(intent) }
+                                                }
+                                            },
+                                            modifier = Modifier.testTag("apps_warning_fix_btn")
+                                        ) {
+                                            Text("Enable", color = PlayStoreColors.PrimaryBlue)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Filter chips inside Updates tab: Updates | Installed | Saved
+                        item(key = "updates_subfilters") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    val subChips = listOf("Updates", "Installed", "All tracked")
+                                    subChips.forEach { chip ->
+                                        FilterChip(
+                                            selected = updatesFilter == chip,
+                                            onClick = { updatesFilter = chip },
+                                            label = { Text(chip) },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                containerColor = PlayStoreColors.Surface,
+                                                labelColor = PlayStoreColors.TextSecondary,
+                                                selectedContainerColor = PlayStoreColors.BlueContainer,
+                                                selectedLabelColor = PlayStoreColors.OnBlueContainer
+                                            ),
+                                            border = null
+                                        )
+                                    }
+                                }
+
+                                Box {
+                                    Surface(
+                                        onClick = { sortMenuExpanded = true },
+                                        shape = CircleShape,
+                                        color = PlayStoreColors.Surface,
+                                        modifier = Modifier.testTag("apps_sort_btn")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.AutoMirrored.Rounded.Sort,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(15.dp),
+                                                tint = PlayStoreColors.PrimaryBlue
+                                            )
+                                            Text(
+                                                text = state.sortOption.label,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Medium,
+                                                color = PlayStoreColors.TextPrimary
+                                            )
+                                        }
+                                    }
+                                    DropdownMenu(
+                                        expanded = sortMenuExpanded,
+                                        onDismissRequest = { sortMenuExpanded = false }
+                                    ) {
+                                        StoreSortOption.entries.forEach { option ->
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        text = if (option == state.sortOption) "✓ ${option.label}" else option.label
+                                                    )
+                                                },
+                                                onClick = {
+                                                    sortMenuExpanded = false
+                                                    viewModel.selectSortOption(option)
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        val updatesTabApps = when (updatesFilter) {
+                            "Installed" -> unifiedApps.filter {
+                                it.installedVersion != null && it.status != AppInstallStatus.SYSTEM_CONFLICT
+                            }
+                            "All tracked" -> unifiedApps
+                            else -> state.updatesAvailable
+                        }
+
+                        if (updatesTabApps.isEmpty() && state.savedApps.isEmpty()) {
+                            item(key = "updates_empty") {
+                                CleanEmptyState(
+                                    icon = Icons.Rounded.VerifiedUser,
+                                    title = if (updatesFilter == "Updates") "No updates pending" else "No installed catalog apps yet",
+                                    subtitle = if (updatesFilter == "Updates") {
+                                        "All installed open-source apps are on the latest release. Switch to Installed or For you to browse apps."
+                                    } else {
+                                        "Install apps from For you or Top charts with a single tap."
+                                    }
+                                )
+                            }
+                        } else {
+                            items(updatesTabApps, key = { "upd_${it.entity.id}" }) { app ->
+                                PlayStoreAppRow(
+                                    item = app,
+                                    downloadFlow = remember(app.entity.id) { viewModel.observeDownload(app.entity.id) },
+                                    onOpenDetail = { onOpenAppDetail(app.entity.id) },
+                                    onPrimaryClick = { startDirectInstall(app) },
+                                    onPause = { viewModel.pauseDownload(app.entity.id) },
+                                    onResume = { viewModel.installOrUpdate(app) },
+                                    onCancel = { viewModel.cancelDownload(app.entity.id) },
+                                    onRetry = { viewModel.retryInstall(app.entity.id) },
+                                    onUninstallAndRetry = { viewModel.uninstallAndRetryInstall(app.entity.id) },
+                                    onOpenInstallHelp = { viewModel.openInstallHelp(app.entity.id) },
+                                    onOpenUnknownSources = {
+                                        runCatching { installPermLauncher.launch(viewModel.createInstallPermissionIntent()) }
+                                    },
+                                    onOpenConfirmPrompt = { viewModel.relaunchConfirmationPrompt(app.entity.id) },
+                                    onUninstall = { viewModel.uninstallApp(app.entity.packageName) },
+                                    onReleaseNotes = { viewModel.showReleaseNotes(app) },
+                                    onVersionRollback = { viewModel.openVersionRollback(app) },
+                                    onToggleFavorite = { viewModel.toggleFavorite(app) },
+                                    onIgnoreVersion = { viewModel.ignoreCurrentVersion(app) },
+                                    onToggleMute = { viewModel.toggleMuteUpdates(app) }
+                                )
+                            }
+                        }
+
+                        if (state.savedApps.isNotEmpty()) {
+                            item(key = "header_my_apps") {
+                                PlayStoreSectionHeader(
+                                    title = "Saved from GitHub & F-Droid",
+                                    subtitle = "Custom repositories you starred"
+                                )
+                            }
+                            items(state.savedApps, key = { "saved_${it.entity.id}" }) { saved ->
+                                SavedUserAppRow(
+                                    item = saved,
+                                    downloadFlow = remember(saved.entity.id) { viewModel.observeDownload(saved.entity.id) },
+                                    onPrimaryClick = { viewModel.installSavedApp(saved) },
+                                    onPause = { viewModel.pauseDownload(saved.entity.id) },
+                                    onResume = { viewModel.installSavedApp(saved) },
+                                    onCancel = { viewModel.cancelDownload(saved.entity.id) },
+                                    onRetry = { viewModel.retryInstall(saved.entity.id) },
+                                    onUninstallAndRetry = { viewModel.uninstallAndRetryInstall(saved.entity.id) },
+                                    onOpenInstallHelp = { viewModel.openInstallHelp(saved.entity.id) },
+                                    onOpenUnknownSources = {
+                                        runCatching { installPermLauncher.launch(viewModel.createInstallPermissionIntent()) }
+                                    },
+                                    onOpenConfirmPrompt = { viewModel.relaunchConfirmationPrompt(saved.entity.id) },
+                                    onRemove = { viewModel.removeSavedApp(saved.entity.id) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            item(key = "apps_nav_spacer") {
+                Spacer(
+                    Modifier
+                        .windowInsetsPadding(WindowInsets.navigationBars)
+                        .height(16.dp)
+                )
+            }
+        }
+    }
+
+    // Store Settings Dialog (moved out of main feed into Overflow ⋮ menu)
+    if (showStoreSettingsDialog) {
+        val combined = state.combinedMicroG
+        AlertDialog(
+            onDismissRequest = { showStoreSettingsDialog = false },
+            title = { Text("App Store settings") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Default MicroG companion variant",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = combined.reason,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            FilterChip(
+                                selected = combined.selectionMode == "AUTO",
+                                onClick = { viewModel.setMicroGSelection("AUTO", combined.selectedId) },
+                                label = { Text("Auto") },
+                                modifier = Modifier.testTag("microg_mode_auto")
+                            )
+                            FilterChip(
+                                selected = combined.selectionMode == "MANUAL" && combined.selectedId == "revanced-gmscore",
+                                onClick = { viewModel.setMicroGSelection("MANUAL", "revanced-gmscore") },
+                                label = { Text("ReVanced GmsCore") },
+                                modifier = Modifier.testTag("microg_mode_revanced")
+                            )
+                            FilterChip(
+                                selected = combined.selectionMode == "MANUAL" && combined.selectedId == "morphe-microg-re",
+                                onClick = { viewModel.setMicroGSelection("MANUAL", "morphe-microg-re") },
+                                label = { Text("Morphe MicroG-RE") },
+                                modifier = Modifier.testTag("microg_mode_morphe")
+                            )
+                        }
+                    }
+
+                    HorizontalDivider()
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "Skip install scan (Pro)",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "Silent background install via Shizuku when connected",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Switch(
+                            checked = state.skipInstallScanPro,
+                            onCheckedChange = { enable ->
+                                if (enable && ShizukuManager.refreshStatus(context) != ShizukuStatus.READY) {
+                                    ShizukuManager.requestPermission()
+                                }
+                                viewModel.setSkipInstallScanPro(enable)
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = PlayStoreColors.OnPrimaryBlue,
+                                checkedTrackColor = PlayStoreColors.PrimaryBlue
+                            ),
+                            modifier = Modifier.testTag("store_skip_scan_pro_switch")
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showStoreSettingsDialog = false }) {
+                    Text("Done")
+                }
+            }
+        )
+    }
+
+    // Online App Detail Dialog
+    selectedOnlineDetail?.let { onlineApp ->
+        AlertDialog(
+            onDismissRequest = { selectedOnlineDetail = null },
+            title = { Text(onlineApp.name) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "${onlineApp.source.label} · ${onlineApp.repoOrPkg}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = PlayStoreColors.PrimaryBlue
+                    )
+                    Text(
+                        text = onlineApp.description,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    HorizontalDivider()
+                    Text(
+                        text = "Version: ${VersionComparator.normalize(onlineApp.latestVersion)}",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        text = "Package: ${onlineApp.packageName}",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    if (onlineApp.apkSizeBytes > 0L) {
+                        Text(
+                            text = "Size: ${formatBytes(onlineApp.apkSizeBytes)}",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val target = onlineApp
+                    selectedOnlineDetail = null
+                    startOnlineDirectInstall(target)
+                }) {
+                    Text("Install")
+                }
+            },
+            dismissButton = {
+                Row {
+                    val saved = onlineApp.id in state.savedAppIds
+                    TextButton(onClick = { viewModel.toggleSaveOnlineApp(onlineApp) }) {
+                        Text(if (saved) "Saved" else "Save")
+                    }
+                    TextButton(onClick = { selectedOnlineDetail = null }) {
+                        Text("Close")
+                    }
+                }
+            }
+        )
+    }
+
+    // Release Notes Dialog
+    state.releaseNotesApp?.let { app ->
+        AlertDialog(
+            onDismissRequest = { viewModel.showReleaseNotes(null) },
+            title = { Text(app.entity.name) },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Text(
+                        text = "${app.entity.githubRepo} · ${app.entity.latestVersion ?: "Latest"}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = PlayStoreColors.PrimaryBlue
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = app.entity.releaseNotes?.ifBlank { null }
+                            ?: "No release notes published for this tag.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { viewModel.showReleaseNotes(null) }) { Text("Close") }
+            },
+            dismissButton = {
+                app.entity.releaseHtmlUrl?.let { url ->
+                    TextButton(onClick = { openUrl(context, url) }) { Text("GitHub") }
+                }
+            }
+        )
+    }
+
+    // Friendly REQUEST_INSTALL_PACKAGES Rationale Dialog
+    if (state.showInstallPermissionDialog) {
+        AlertDialog(
+            onDismissRequest = viewModel::dismissInstallPermissionDialog,
+            title = { Text("Allow app installs") },
+            text = {
+                Text("A2Z DroidHub downloads APKs directly from GitHub releases and F-Droid, verifying SHA-256 checksums when published. Please allow installing unknown apps to continue.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    runCatching { installPermLauncher.launch(viewModel.createInstallPermissionIntent()) }
+                }) { Text("Open settings") }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::dismissInstallPermissionDialog) { Text("Cancel") }
+            }
+        )
+    }
+
+    // Version Rollback Dialog
+    state.rollbackApp?.let { app ->
+        AlertDialog(
+            onDismissRequest = viewModel::dismissRollback,
+            title = { Text("Version rollback — ${app.entity.name}") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (state.isLoadingRollback) {
+                        Text("Loading GitHub releases…", style = MaterialTheme.typography.bodyMedium)
+                    } else if (state.rollbackOptions.isEmpty()) {
+                        Text("No older APK releases available.", style = MaterialTheme.typography.bodyMedium)
+                    } else {
+                        state.rollbackOptions.forEach { opt ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(opt.tag, style = MaterialTheme.typography.titleMedium)
+                                    Text(
+                                        listOfNotNull(opt.publishedAt, formatBytes(opt.sizeBytes)).joinToString(" · "),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                FilledTonalButton(onClick = { viewModel.installRollbackOption(app, opt) }) {
+                                    Text("Install")
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = viewModel::dismissRollback) { Text("Close") }
+            }
+        )
+    }
+
+    // Install Help Dialog
+    state.installHelpAppId?.let { helpAppId ->
+        val dl = state.downloads[helpAppId]
+        AlertDialog(
+            onDismissRequest = viewModel::dismissInstallHelp,
+            title = { Text("Install help") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "If Android did not finish installing the app, check these common items:",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text(
+                        text = "1. Allow 'Install unknown apps' for A2Z DroidHub in system settings.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "2. Keep the system install prompt on screen until it completes.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "3. If a version with a different signing key is installed, uninstall the existing app first and retry.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    dl?.statusDetails?.takeIf { it.isNotBlank() }?.let { raw ->
+                        Text(
+                            text = "System detail: $raw",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    viewModel.dismissInstallHelp()
+                    viewModel.retryInstall(helpAppId)
+                }) {
+                    Text("Retry install")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    viewModel.dismissInstallHelp()
+                    runCatching { installPermLauncher.launch(viewModel.createInstallPermissionIntent()) }
+                }) {
+                    Text("Unknown apps settings")
+                }
+            }
+        )
+    }
+
+    // Play Protect Blocked Sheet
+    state.playProtectBlockedAppId?.let { ppAppId ->
+        PlayProtectBlockedSheet(
+            title = if (state.playProtectStillBlocked) "This phone still blocks the install" else "Play Protect blocked this install",
+            subtitle = state.downloads[ppAppId]?.statusDetails,
+            onRetry = { viewModel.retryInstall(ppAppId) },
+            onDismiss = viewModel::dismissPlayProtectHelp
+        )
+    }
+
+    // Post-Installation Morphe YouTube Recommended Settings Instructions
+    if (state.showMorphePostInstallDialog) {
+        MorphePostInstallDialog(
+            isInstalled = true,
+            onDismiss = viewModel::dismissMorphePostInstallDialog
+        )
+    }
+}
+
+@Composable
+private fun PlayStoreSectionTitle(title: String) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.SemiBold,
+        color = PlayStoreColors.TextPrimary
+    )
+}
+
+@Composable
+private fun PlayStoreSectionHeader(
+    title: String,
+    subtitle: String? = null,
+    onMoreClick: (() -> Unit)? = null
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 10.dp, bottom = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            PlayStoreSectionTitle(title)
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = PlayStoreColors.TextSecondary
+                )
+            }
+        }
+        if (onMoreClick != null) {
+            IconButton(
+                onClick = onMoreClick,
+                modifier = Modifier.size(36.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = "See more $title",
+                    tint = PlayStoreColors.PrimaryBlue
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayStoreTopChrome(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    isSyncing: Boolean,
+    selectedTab: PlayStoreMainTab,
+    totalUpdatesCount: Int,
+    topMenuExpanded: Boolean,
+    onTopMenuExpandedChange: (Boolean) -> Unit,
+    onBack: () -> Unit,
+    onCheckNow: () -> Unit,
+    onOpenUpdateLog: () -> Unit,
+    onOpenStoreSettings: () -> Unit,
+    onSelectTab: (PlayStoreMainTab) -> Unit
+) {
+    Surface(
+        color = PlayStoreColors.Background,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+        ) {
+            // Official Google Play Store Pill Search Bar (#1E1F22)
+            Surface(
+                shape = CircleShape,
+                color = PlayStoreColors.Surface,
+                tonalElevation = 0.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .height(50.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("feature_top_back_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = stringResource(R.string.cd_back),
+                            tint = PlayStoreColors.TextPrimary
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 4.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        if (query.isEmpty()) {
+                            Text(
+                                text = "Search open-source apps...",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = PlayStoreColors.TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        BasicTextField(
+                            value = query,
+                            onValueChange = onQueryChange,
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                color = PlayStoreColors.TextPrimary
+                            ),
+                            cursorBrush = SolidColor(PlayStoreColors.PrimaryBlue),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("apps_search_field")
+                        )
+                    }
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { onQueryChange("") }) {
+                            Icon(
+                                Icons.Rounded.Close,
+                                contentDescription = stringResource(R.string.cd_clear),
+                                tint = PlayStoreColors.TextSecondary
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onCheckNow,
+                        enabled = !isSyncing,
+                        modifier = Modifier.testTag("apps_check_now_btn")
+                    ) {
+                        if (isSyncing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = PlayStoreColors.PrimaryBlue
+                            )
+                        } else {
+                            Icon(
+                                Icons.Rounded.Refresh,
+                                contentDescription = "Refresh releases",
+                                tint = PlayStoreColors.TextSecondary
+                            )
+                        }
+                    }
+                    Box {
+                        IconButton(
+                            onClick = { onTopMenuExpandedChange(true) },
+                            modifier = Modifier.testTag("apps_top_menu_btn")
+                        ) {
+                            Icon(
+                                Icons.Rounded.MoreVert,
+                                contentDescription = stringResource(R.string.cd_more_options),
+                                tint = PlayStoreColors.TextSecondary
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = topMenuExpanded,
+                            onDismissRequest = { onTopMenuExpandedChange(false) }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Store settings (MicroG & Pro)") },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+                                },
+                                onClick = {
+                                    onTopMenuExpandedChange(false)
+                                    onOpenStoreSettings()
+                                },
+                                modifier = Modifier.testTag("apps_menu_store_settings_item")
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Check for updates now") },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                },
+                                onClick = {
+                                    onTopMenuExpandedChange(false)
+                                    onCheckNow()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Download & update history") },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.History, contentDescription = null, modifier = Modifier.size(18.dp))
+                                },
+                                onClick = {
+                                    onTopMenuExpandedChange(false)
+                                    onOpenUpdateLog()
+                                },
+                                modifier = Modifier.testTag("apps_menu_update_log_item")
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Clean 4-Tab Google Play Store Underline Tab Strip: For you | Top charts | Categories | Updates
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                PlayStoreMainTab.entries.forEach { tab ->
+                    val selected = selectedTab == tab
+                    val indicatorWidth by animateDpAsState(
+                        targetValue = if (selected) 36.dp else 0.dp,
+                        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                        label = "tabIndicator_${tab.id}"
+                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp))
+                            .clickable { onSelectTab(tab) }
+                            .testTag("apps_filter_${if (tab == PlayStoreMainTab.FOR_YOU) "All" else tab.id}")
+                    ) {
+                        Row(
+                            modifier = Modifier.height(44.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = tab.label,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (selected) {
+                                    PlayStoreColors.PrimaryBlue
+                                } else {
+                                    PlayStoreColors.TextSecondary
+                                },
+                                maxLines = 1
+                            )
+                            if (tab == PlayStoreMainTab.UPDATES && totalUpdatesCount > 0) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (selected) {
+                                        PlayStoreColors.PrimaryBlue
+                                    } else {
+                                        PlayStoreColors.SurfaceHigh
+                                    }
+                                ) {
+                                    Text(
+                                        text = totalUpdatesCount.toString(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (selected) {
+                                            PlayStoreColors.OnPrimaryBlue
+                                        } else {
+                                            PlayStoreColors.TextPrimary
+                                        },
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .height(3.dp)
+                                .width(indicatorWidth)
+                                .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))
+                                .background(
+                                    if (selected) PlayStoreColors.PrimaryBlue else Color.Transparent
+                                )
+                        )
+                    }
+                }
+            }
+            HorizontalDivider(
+                thickness = 1.dp,
+                color = PlayStoreColors.Divider
+            )
+        }
+    }
+}
+
+private data class BrandIconStyle(
+    val icon: ImageVector,
+    val startColor: Color,
+    val endColor: Color
+)
+
+private fun resolveBrandStyle(item: StoreAppItem): BrandIconStyle {
+    val id = item.entity.id.lowercase()
+    val category = item.entity.category.lowercase()
+    val group = item.entity.group.uppercase()
+
+    return when {
+        id.contains("music") -> BrandIconStyle(
+            icon = Icons.Rounded.MusicNote,
+            startColor = Color(0xFFE91E63),
+            endColor = Color(0xFF9C27B0)
+        )
+        group == "YOUTUBE" || id.contains("youtube") -> BrandIconStyle(
+            icon = Icons.Rounded.PlayArrow,
+            startColor = Color(0xFFFF1744),
+            endColor = Color(0xFFC62828)
+        )
+        group == "MICROG" || id.contains("microg") || id.contains("gmscore") -> BrandIconStyle(
+            icon = Icons.Rounded.VerifiedUser,
+            startColor = Color(0xFF00897B),
+            endColor = Color(0xFF00BFA5)
+        )
+        category.contains("privacy") || category.contains("network") || category.contains("browser") -> BrandIconStyle(
+            icon = Icons.Rounded.Security,
+            startColor = Color(0xFF3949AB),
+            endColor = Color(0xFF1E88E5)
+        )
+        category.contains("media") || category.contains("video") || category.contains("audio") -> BrandIconStyle(
+            icon = Icons.Rounded.DownloadForOffline,
+            startColor = Color(0xFFEF6C00),
+            endColor = Color(0xFFFF8F00)
+        )
+        category.contains("store") || category.contains("tool") -> BrandIconStyle(
+            icon = Icons.Rounded.Explore,
+            startColor = Color(0xFF6A1B9A),
+            endColor = Color(0xFF00ACC1)
+        )
+        else -> BrandIconStyle(
+            icon = Icons.Rounded.Apps,
+            startColor = Color(0xFF1976D2),
+            endColor = Color(0xFF26A69A)
+        )
+    }
+}
+
+@Composable
+internal fun AppBrandAvatar(
+    item: StoreAppItem,
+    size: Dp = 52.dp,
+    cornerRadius: Dp = 12.dp,
+    modifier: Modifier = Modifier
+) {
+    val brand = remember(item.entity.id, item.entity.category, item.entity.group) {
+        resolveBrandStyle(item)
+    }
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(RoundedCornerShape(cornerRadius))
+            .drawWithCache {
+                val gradient = Brush.linearGradient(
+                    colors = listOf(brand.startColor, brand.endColor),
+                    start = Offset.Zero,
+                    end = Offset(this.size.width, this.size.height)
+                )
+                onDrawBehind {
+                    drawRect(brush = gradient)
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = brand.icon,
+            contentDescription = item.entity.name,
+            tint = Color.White,
+            modifier = Modifier.size(size * 0.56f)
+        )
+    }
+}
+
+/**
+ * Signature Google Play Store App Icon with Animated Progress Ring.
+ * Scopes `download` state observation strictly inside this composable so
+ * 100ms progress ticks only recompose the icon ring — never the whole card or LazyColumn.
+ */
+@Composable
+internal fun PlayStoreAnimatedBrandIcon(
+    item: StoreAppItem,
+    downloadFlow: Flow<DownloadTaskState?>,
+    size: Dp = 52.dp,
+    cornerRadius: Dp = 12.dp,
+    modifier: Modifier = Modifier
+) {
+    val download by downloadFlow.collectAsStateWithLifecycle(initialValue = null)
+    PlayStoreIconRingContainer(
+        download = download,
+        size = size,
+        modifier = modifier
+    ) { scaledModifier ->
+        AppBrandAvatar(
+            item = item,
+            size = size,
+            cornerRadius = cornerRadius,
+            modifier = scaledModifier
+        )
+    }
+}
+
+@Composable
+internal fun PlayStoreAnimatedUrlIcon(
+    iconUrl: String?,
+    fallbackText: String,
+    downloadFlow: Flow<DownloadTaskState?>,
+    size: Dp = 52.dp,
+    cornerRadius: Dp = 12.dp,
+    modifier: Modifier = Modifier
+) {
+    val download by downloadFlow.collectAsStateWithLifecycle(initialValue = null)
+    PlayStoreIconRingContainer(
+        download = download,
+        size = size,
+        modifier = modifier
+    ) { scaledModifier ->
+        AppAvatarIcon(
+            iconUrl = iconUrl,
+            fallbackText = fallbackText,
+            size = size,
+            cornerRadius = cornerRadius,
+            modifier = scaledModifier
+        )
+    }
+}
+
+@Composable
+internal fun PlayStoreIconRingContainer(
+    download: DownloadTaskState?,
+    size: Dp = 52.dp,
+    modifier: Modifier = Modifier,
+    iconContent: @Composable (Modifier) -> Unit
+) {
+    val phase = download?.phase ?: DownloadPhase.IDLE
+    val isActiveRing = phase == DownloadPhase.DOWNLOADING ||
+        phase == DownloadPhase.PAUSED ||
+        phase == DownloadPhase.VERIFYING ||
+        phase == DownloadPhase.INSTALLING
+
+    val isIndeterminate = (phase == DownloadPhase.DOWNLOADING &&
+        (download?.isConnecting == true || (download?.totalBytes ?: 0L) <= 0L || (download?.progress ?: 0f) <= 0.01f)) ||
+        phase == DownloadPhase.VERIFYING ||
+        phase == DownloadPhase.INSTALLING
+
+    val iconScale by animateFloatAsState(
+        targetValue = if (isActiveRing) 0.72f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioLowBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "playStoreIconScale"
+    )
+
+    val rawProgress = (download?.progress ?: 0f).coerceIn(0f, 1f)
+    val animatedProgress by animateFloatAsState(
+        targetValue = rawProgress,
+        animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing),
+        label = "playStoreDeterminateRing"
+    )
+
+    Box(
+        modifier = modifier.size(size),
+        contentAlignment = Alignment.Center
+    ) {
+        if (isActiveRing) {
+            if (isIndeterminate) {
+                CircularProgressIndicator(
+                    modifier = Modifier.fillMaxSize(),
+                    color = PlayStoreColors.PrimaryBlue,
+                    trackColor = PlayStoreColors.Track,
+                    strokeWidth = 2.75.dp,
+                    strokeCap = StrokeCap.Round
+                )
+            } else {
+                CircularProgressIndicator(
+                    progress = { animatedProgress },
+                    modifier = Modifier.fillMaxSize(),
+                    color = PlayStoreColors.PrimaryBlue,
+                    trackColor = PlayStoreColors.Track,
+                    strokeWidth = 2.75.dp,
+                    strokeCap = StrokeCap.Round
+                )
+            }
+        }
+
+        iconContent(
+            Modifier.graphicsLayer {
+                scaleX = iconScale
+                scaleY = iconScale
+            }
+        )
+    }
+}
+
+internal fun formatPlayStoreDownloadSubtitle(download: DownloadTaskState?): String? {
+    if (download == null || download.phase == DownloadPhase.IDLE) return null
+    return when (download.phase) {
+        DownloadPhase.DOWNLOADING -> {
+            val isReDownloading = download.message?.contains("Re-downloading", ignoreCase = true) == true ||
+                download.message?.contains("Checksum", ignoreCase = true) == true
+            if (download.isConnecting || (download.downloadedBytes <= 0L && download.progress <= 0.01f)) {
+                if (isReDownloading) download.message else "Pending..."
+            } else {
+                val pct = (download.progress * 100f).toInt().coerceIn(0, 100)
+                val totalStr = if (download.totalBytes > 0L) {
+                    "${formatBytes(download.downloadedBytes)} / ${formatBytes(download.totalBytes)}"
+                } else {
+                    formatBytes(download.downloadedBytes)
+                }
+                val speedStr = if (download.speedBytesPerSec > 0L) {
+                    " • ${formatBytes(download.speedBytesPerSec)}/s"
+                } else {
+                    ""
+                }
+                if (isReDownloading) {
+                    "Re-downloading • $pct% • $totalStr$speedStr"
+                } else {
+                    "Downloading $pct% • $totalStr$speedStr"
+                }
+            }
+        }
+        DownloadPhase.PAUSED -> {
+            val pct = (download.progress * 100f).toInt().coerceIn(0, 100)
+            val total = download.totalBytes.coerceAtLeast(download.downloadedBytes)
+            if (total > 0L) {
+                "Paused • $pct% of ${formatBytes(total)}"
+            } else {
+                "Paused"
+            }
+        }
+        DownloadPhase.VERIFYING -> "Verifying..."
+        DownloadPhase.INSTALLING -> {
+            if (download.awaitingUninstallRetry) {
+                "Uninstall existing version to continue..."
+            } else {
+                "Installing..."
+            }
+        }
+        DownloadPhase.COMPLETED -> "Installed"
+        DownloadPhase.ERROR -> download.message ?: "Install failed"
+    }
+}
+
+@Composable
+private fun PlayStoreLiveSubtitle(
+    downloadFlow: Flow<DownloadTaskState?>,
+    idleText: String,
+    isUpdateAvailable: Boolean
+) {
+    val download by downloadFlow.collectAsStateWithLifecycle(initialValue = null)
+    val liveText = formatPlayStoreDownloadSubtitle(download)
+    if (liveText != null) {
+        val color = when (download?.phase) {
+            DownloadPhase.ERROR -> MaterialTheme.colorScheme.error
+            DownloadPhase.DOWNLOADING,
+            DownloadPhase.VERIFYING,
+            DownloadPhase.INSTALLING -> PlayStoreColors.PrimaryBlue
+            else -> PlayStoreColors.TextSecondary
+        }
+        Text(
+            text = liveText,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Medium,
+            color = color,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    } else {
+        Text(
+            text = idleText,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (isUpdateAvailable) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (isUpdateAvailable) PlayStoreColors.PrimaryBlue else PlayStoreColors.TextSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun PlayStoreRowActionControls(
+    appId: String,
+    status: AppInstallStatus,
+    isMutedOrIgnored: Boolean,
+    downloadFlow: Flow<DownloadTaskState?>,
+    onPrimaryClick: () -> Unit,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onCancel: () -> Unit,
+    onOpenConfirmPrompt: () -> Unit,
+    actionTestTag: String = "app_action_$appId"
+) {
+    val download by downloadFlow.collectAsStateWithLifecycle(initialValue = null)
+    when (download?.phase) {
+        DownloadPhase.DOWNLOADING -> {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                IconButton(
+                    onClick = onPause,
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(
+                        Icons.Rounded.Pause,
+                        contentDescription = "Pause download",
+                        tint = PlayStoreColors.TextSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                OutlinedButton(
+                    onClick = onCancel,
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, PlayStoreColors.Track),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .height(34.dp)
+                        .testTag(actionTestTag)
+                ) {
+                    Text(
+                        text = "Cancel",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = PlayStoreColors.PrimaryBlue
+                    )
+                }
+            }
+        }
+        DownloadPhase.PAUSED -> {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                IconButton(
+                    onClick = onCancel,
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(
+                        Icons.Rounded.Close,
+                        contentDescription = "Cancel download",
+                        tint = PlayStoreColors.TextSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                OutlinedButton(
+                    onClick = onResume,
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, PlayStoreColors.PrimaryBlue.copy(alpha = 0.6f)),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .height(34.dp)
+                        .testTag(actionTestTag)
+                ) {
+                    Text(
+                        text = "Resume",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = PlayStoreColors.PrimaryBlue
+                    )
+                }
+            }
+        }
+        DownloadPhase.VERIFYING,
+        DownloadPhase.INSTALLING -> {
+            if (download?.confirmIntent != null) {
+                Button(
+                    onClick = onOpenConfirmPrompt,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = PlayStoreColors.PrimaryBlue,
+                        contentColor = PlayStoreColors.OnPrimaryBlue
+                    ),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .height(34.dp)
+                        .testTag(actionTestTag)
+                ) {
+                    Text("Confirm", style = MaterialTheme.typography.labelMedium)
+                }
+            } else {
+                OutlinedButton(
+                    onClick = {},
+                    enabled = false,
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, PlayStoreColors.Track),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .height(34.dp)
+                        .testTag(actionTestTag)
+                ) {
+                    Text(
+                        text = "Installing",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = PlayStoreColors.TextSecondary
+                    )
+                }
+            }
+        }
+        else -> {
+            val effectiveInstalled = status == AppInstallStatus.INSTALLED || download?.phase == DownloadPhase.COMPLETED
+            when {
+                status == AppInstallStatus.SYSTEM_CONFLICT -> {
+                    OutlinedButton(
+                        onClick = onPrimaryClick,
+                        enabled = false,
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .height(34.dp)
+                            .testTag(actionTestTag)
+                    ) {
+                        Text("Install", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+                status == AppInstallStatus.UPDATE_AVAILABLE && !effectiveInstalled -> {
+                    if (!isMutedOrIgnored) {
+                        Button(
+                            onClick = onPrimaryClick,
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = PlayStoreColors.PrimaryBlue,
+                                contentColor = PlayStoreColors.OnPrimaryBlue
+                            ),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .height(34.dp)
+                                .testTag(actionTestTag)
+                        ) {
+                            Text(
+                                text = "Update",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = onPrimaryClick,
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, PlayStoreColors.Track),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .height(34.dp)
+                                .testTag(actionTestTag)
+                        ) {
+                            Text(
+                                text = "Update",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = PlayStoreColors.TextSecondary
+                            )
+                        }
+                    }
+                }
+                effectiveInstalled -> {
+                    FilledTonalButton(
+                        onClick = onPrimaryClick,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = PlayStoreColors.SurfaceHigh,
+                            contentColor = PlayStoreColors.PrimaryBlue
+                        ),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .height(34.dp)
+                            .testTag(actionTestTag)
+                    ) {
+                        Text(
+                            text = "Open",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+                status == AppInstallStatus.VERSION_UNKNOWN -> {
+                    OutlinedButton(
+                        onClick = onPrimaryClick,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, PlayStoreColors.Track),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .height(34.dp)
+                            .testTag(actionTestTag)
+                    ) {
+                        Text(
+                            text = "Update",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = PlayStoreColors.PrimaryBlue
+                        )
+                    }
+                }
+                else -> {
+                    FilledTonalButton(
+                        onClick = onPrimaryClick,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = PlayStoreColors.SurfaceHigh,
+                            contentColor = PlayStoreColors.PrimaryBlue
+                        ),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .height(34.dp)
+                            .testTag(actionTestTag)
+                    ) {
+                        Text(
+                            text = "Install",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayStoreErrorActionStrip(
+    downloadFlow: Flow<DownloadTaskState?>,
+    onRetry: () -> Unit,
+    onUninstallAndRetry: () -> Unit,
+    onOpenInstallHelp: () -> Unit,
+    onOpenUnknownSources: () -> Unit
+) {
+    val download by downloadFlow.collectAsStateWithLifecycle(initialValue = null)
+    if (download == null || download?.phase != DownloadPhase.ERROR) return
+    val dl = download ?: return
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp)
+    ) {
+        if (!dl.statusDetails.isNullOrBlank()) {
+            Text(
+                text = "Reason: ${dl.statusDetails}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.error,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("install_error_detail_${dl.appId}")
+            )
+            Spacer(Modifier.height(4.dp))
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            when (dl.failureType) {
+                InstallFailureType.CONFLICT -> {
+                    FilledTonalButton(
+                        onClick = onUninstallAndRetry,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        modifier = Modifier.height(32.dp)
+                    ) {
+                        Text("Uninstall", style = MaterialTheme.typography.labelSmall)
+                    }
+                    TextButton(onClick = onRetry) {
+                        Text("Retry", style = MaterialTheme.typography.labelSmall, color = PlayStoreColors.PrimaryBlue)
+                    }
+                }
+                InstallFailureType.VERSION_DOWNGRADE -> {
+                    FilledTonalButton(
+                        onClick = onUninstallAndRetry,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        modifier = Modifier.height(32.dp)
+                    ) {
+                        Text("Uninstall & install", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+                InstallFailureType.PERMISSION_REQUIRED -> {
+                    FilledTonalButton(
+                        onClick = onOpenUnknownSources,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        modifier = Modifier.height(32.dp)
+                    ) {
+                        Text("Open settings", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+                InstallFailureType.PLAY_PROTECT_BLOCKED -> {
+                    FilledTonalButton(
+                        onClick = onOpenInstallHelp,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .height(32.dp)
+                            .testTag("play_protect_help_btn")
+                    ) {
+                        Text("Fix Play Protect block", style = MaterialTheme.typography.labelSmall)
+                    }
+                    TextButton(onClick = onRetry) {
+                        Text("Retry", style = MaterialTheme.typography.labelSmall, color = PlayStoreColors.PrimaryBlue)
+                    }
+                }
+                else -> {
+                    FilledTonalButton(
+                        onClick = onRetry,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        modifier = Modifier.height(32.dp)
+                    ) {
+                        Text("Retry", style = MaterialTheme.typography.labelSmall)
+                    }
+                    TextButton(onClick = onOpenInstallHelp) {
+                        Text("Install help", style = MaterialTheme.typography.labelSmall, color = PlayStoreColors.PrimaryBlue)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FeaturedAppCard(
+    item: StoreAppItem,
+    downloadFlow: Flow<DownloadTaskState?>,
+    onOpenDetail: () -> Unit,
+    onPrimaryAction: () -> Unit
+) {
+    val download by downloadFlow.collectAsStateWithLifecycle(initialValue = null)
+    val categoryLabel = remember(item.entity.id, item.entity.category) {
+        resolvePlayStoreCategory(item)
+    }
+
+    Surface(
+        modifier = Modifier
+            .width(282.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onOpenDetail)
+            .testTag("featured_card_${item.entity.id}"),
+        shape = RoundedCornerShape(16.dp),
+        color = PlayStoreColors.Surface,
+        border = null
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                PlayStoreAnimatedBrandIcon(
+                    item = item,
+                    downloadFlow = downloadFlow,
+                    size = 52.dp,
+                    cornerRadius = 12.dp
+                )
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = item.entity.name,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = PlayStoreColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = categoryLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = PlayStoreColors.TextSecondary,
+                        maxLines = 1
+                    )
+                }
+            }
+            Text(
+                text = item.entity.description,
+                style = MaterialTheme.typography.bodySmall,
+                color = PlayStoreColors.TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val version = item.entity.latestVersion?.let { "v${VersionComparator.normalize(it)}" } ?: "Latest"
+                val sizeStr = if (item.entity.apkSizeBytes > 0L) "${formatBytes(item.entity.apkSizeBytes)} • " else ""
+                Box(Modifier.weight(1f)) {
+                    PlayStoreLiveSubtitle(
+                        downloadFlow = downloadFlow,
+                        idleText = "$sizeStr$version",
+                        isUpdateAvailable = item.status == AppInstallStatus.UPDATE_AVAILABLE
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                val phase = download?.phase
+                val ctaLabel = when {
+                    phase == DownloadPhase.DOWNLOADING -> "${((download?.progress ?: 0f) * 100).toInt()}%"
+                    phase == DownloadPhase.VERIFYING || phase == DownloadPhase.INSTALLING -> "Installing"
+                    item.status == AppInstallStatus.UPDATE_AVAILABLE -> "Update"
+                    item.status == AppInstallStatus.INSTALLED || phase == DownloadPhase.COMPLETED -> "Open"
+                    item.status == AppInstallStatus.VERSION_UNKNOWN -> "Update"
+                    else -> "Install"
+                }
+                FilledTonalButton(
+                    onClick = onPrimaryAction,
+                    enabled = phase != DownloadPhase.DOWNLOADING &&
+                        phase != DownloadPhase.VERIFYING &&
+                        phase != DownloadPhase.INSTALLING,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = if (item.status == AppInstallStatus.UPDATE_AVAILABLE) {
+                            PlayStoreColors.PrimaryBlue
+                        } else {
+                            PlayStoreColors.SurfaceHigh
+                        },
+                        contentColor = if (item.status == AppInstallStatus.UPDATE_AVAILABLE) {
+                            PlayStoreColors.OnPrimaryBlue
+                        } else {
+                            PlayStoreColors.PrimaryBlue
+                        }
+                    ),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                    modifier = Modifier.height(34.dp)
+                ) {
+                    Text(ctaLabel, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecentReleaseCard(
+    item: StoreAppItem,
+    onOpenDetail: () -> Unit
+) {
+    val date = remember(item.entity.releasePublishedAt) {
+        VersionComparator.formatBuildDate(item.entity.releasePublishedAt) ?: "Recent"
+    }
+    Surface(
+        modifier = Modifier
+            .width(196.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onOpenDetail)
+            .testTag("recent_card_${item.entity.id}"),
+        shape = RoundedCornerShape(14.dp),
+        color = PlayStoreColors.Surface,
+        border = null
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            AppBrandAvatar(item = item, size = 44.dp, cornerRadius = 10.dp)
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = item.entity.name,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = PlayStoreColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = item.entity.latestVersion?.let { "v${VersionComparator.normalize(it)}" } ?: "—",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = PlayStoreColors.PrimaryBlue,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = date,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = PlayStoreColors.TextSecondary
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun OnlineSearchAppRow(
+    app: OnlineSearchAppResult,
+    isSaved: Boolean,
+    downloadFlow: Flow<DownloadTaskState?>,
+    onOpenDetails: () -> Unit,
+    onInstall: () -> Unit,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onCancel: () -> Unit,
+    onRetry: () -> Unit,
+    onUninstallAndRetry: () -> Unit,
+    onOpenInstallHelp: () -> Unit,
+    onOpenUnknownSources: () -> Unit,
+    onOpenConfirmPrompt: () -> Unit,
+    onToggleSave: () -> Unit
+) {
+    val meta = buildString {
+        append(app.source.label)
+        if (app.apkSizeBytes > 0L) {
+            append(" • ")
+            append(formatBytes(app.apkSizeBytes))
+        }
+        append(" • v")
+        append(VersionComparator.normalize(app.latestVersion))
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onOpenDetails)
+            .padding(vertical = 8.dp, horizontal = 2.dp)
+            .testTag("online_app_row_${app.id}")
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            PlayStoreAnimatedUrlIcon(
+                iconUrl = app.iconUrl,
+                fallbackText = app.name.take(2).uppercase(),
+                downloadFlow = downloadFlow,
+                size = 52.dp,
+                cornerRadius = 12.dp
+            )
+            Spacer(Modifier.width(14.dp))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = app.name,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = PlayStoreColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = app.description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = PlayStoreColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                PlayStoreLiveSubtitle(
+                    downloadFlow = downloadFlow,
+                    idleText = meta,
+                    isUpdateAvailable = false
+                )
+            }
+            IconButton(
+                onClick = onToggleSave,
+                modifier = Modifier
+                    .size(36.dp)
+                    .testTag("online_save_${app.id}")
+            ) {
+                Icon(
+                    imageVector = if (isSaved) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                    contentDescription = if (isSaved) "Remove from My apps" else "Save to my list",
+                    tint = if (isSaved) PlayStoreColors.PrimaryBlue else PlayStoreColors.TextSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            PlayStoreRowActionControls(
+                appId = app.id,
+                status = AppInstallStatus.NOT_INSTALLED,
+                isMutedOrIgnored = false,
+                downloadFlow = downloadFlow,
+                onPrimaryClick = onInstall,
+                onPause = onPause,
+                onResume = onResume,
+                onCancel = onCancel,
+                onOpenConfirmPrompt = onOpenConfirmPrompt,
+                actionTestTag = "online_install_${app.id}"
+            )
+        }
+        PlayStoreErrorActionStrip(
+            downloadFlow = downloadFlow,
+            onRetry = onRetry,
+            onUninstallAndRetry = onUninstallAndRetry,
+            onOpenInstallHelp = onOpenInstallHelp,
+            onOpenUnknownSources = onOpenUnknownSources
+        )
+    }
+}
+
+@Composable
+private fun SavedUserAppRow(
+    item: SavedUserAppItem,
+    downloadFlow: Flow<DownloadTaskState?>,
+    onPrimaryClick: () -> Unit,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onCancel: () -> Unit,
+    onRetry: () -> Unit,
+    onUninstallAndRetry: () -> Unit,
+    onOpenInstallHelp: () -> Unit,
+    onOpenUnknownSources: () -> Unit,
+    onOpenConfirmPrompt: () -> Unit,
+    onRemove: () -> Unit
+) {
+    val sourceLabel = if (item.entity.source == AppSource.FDROID.name) "F-Droid" else "GitHub"
+    val ver = buildString {
+        append(sourceLabel)
+        append(" • ")
+        append(item.installedVersion?.let { "Installed v${VersionComparator.normalize(it)}" } ?: "Saved")
+        append(" • Latest v")
+        append(item.entity.latestVersion?.let { VersionComparator.normalize(it) } ?: "—")
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp, horizontal = 2.dp)
+            .testTag("saved_app_row_${item.entity.id}")
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            PlayStoreAnimatedUrlIcon(
+                iconUrl = item.entity.iconUrl,
+                fallbackText = item.entity.name.take(2).uppercase(),
+                downloadFlow = downloadFlow,
+                size = 52.dp,
+                cornerRadius = 12.dp
+            )
+            Spacer(Modifier.width(14.dp))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = item.entity.name,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = PlayStoreColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                PlayStoreLiveSubtitle(
+                    downloadFlow = downloadFlow,
+                    idleText = ver,
+                    isUpdateAvailable = item.status == AppInstallStatus.UPDATE_AVAILABLE
+                )
+            }
+            IconButton(
+                onClick = onRemove,
+                modifier = Modifier.size(36.dp)
+            ) {
+                Icon(
+                    Icons.Rounded.DeleteOutline,
+                    contentDescription = "Remove from My apps",
+                    tint = PlayStoreColors.TextSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            PlayStoreRowActionControls(
+                appId = item.entity.id,
+                status = item.status,
+                isMutedOrIgnored = false,
+                downloadFlow = downloadFlow,
+                onPrimaryClick = onPrimaryClick,
+                onPause = onPause,
+                onResume = onResume,
+                onCancel = onCancel,
+                onOpenConfirmPrompt = onOpenConfirmPrompt
+            )
+        }
+        PlayStoreErrorActionStrip(
+            downloadFlow = downloadFlow,
+            onRetry = onRetry,
+            onUninstallAndRetry = onUninstallAndRetry,
+            onOpenInstallHelp = onOpenInstallHelp,
+            onOpenUnknownSources = onOpenUnknownSources
+        )
+    }
+}
+
+@Composable
+private fun AppAvatarIcon(
+    iconUrl: String?,
+    fallbackText: String,
+    size: Dp = 52.dp,
+    cornerRadius: Dp = 12.dp,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val imageRequest = remember(iconUrl, context) {
+        iconUrl?.takeIf { it.isNotBlank() }?.let { url ->
+            ImageRequest.Builder(context)
+                .data(url)
+                .crossfade(true)
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .diskCachePolicy(CachePolicy.ENABLED)
+                .build()
+        }
+    }
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(RoundedCornerShape(cornerRadius))
+            .background(PlayStoreColors.SurfaceHigh),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = fallbackText,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = DesignTokens.WeightStrong,
+            color = PlayStoreColors.PrimaryBlue
+        )
+        if (imageRequest != null) {
+            AsyncImage(
+                model = imageRequest,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PlayStoreAppRow(
+    item: StoreAppItem,
+    rankNumber: Int? = null,
+    downloadFlow: Flow<DownloadTaskState?>,
+    onOpenDetail: () -> Unit,
+    onPrimaryClick: () -> Unit,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onCancel: () -> Unit,
+    onRetry: () -> Unit,
+    onUninstallAndRetry: () -> Unit,
+    onOpenInstallHelp: () -> Unit,
+    onOpenUnknownSources: () -> Unit,
+    onOpenConfirmPrompt: () -> Unit,
+    onUninstall: () -> Unit,
+    onReleaseNotes: () -> Unit,
+    onVersionRollback: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onIgnoreVersion: () -> Unit,
+    onToggleMute: () -> Unit
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+    val categoryLabel = remember(item.entity.id, item.entity.category) {
+        resolvePlayStoreCategory(item)
+    }
+
+    val idleSubtitle = remember(
+        item.status,
+        item.installedVersion,
+        item.entity.latestVersion,
+        item.entity.apkSizeBytes,
+        item.entity.sourceUnavailable,
+        item.isMuted,
+        item.isVersionIgnored,
+        categoryLabel
+    ) {
+        buildPlayStoreMetadataLine(item, categoryLabel)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .combinedClickable(
+                onClick = onOpenDetail,
+                onLongClick = { menuExpanded = true }
+            )
+            .padding(vertical = 8.dp, horizontal = 2.dp)
+            .testTag("app_row_${item.entity.id}")
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (rankNumber != null) {
+                Text(
+                    text = rankNumber.toString(),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = PlayStoreColors.TextSecondary,
+                    modifier = Modifier.width(26.dp)
+                )
+            }
+            PlayStoreAnimatedBrandIcon(
+                item = item,
+                downloadFlow = downloadFlow,
+                size = 52.dp,
+                cornerRadius = 12.dp
+            )
+            Spacer(Modifier.width(14.dp))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = item.entity.name,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = PlayStoreColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (item.entity.isFavorite) {
+                        Icon(
+                            Icons.Rounded.Star,
+                            contentDescription = "Favorite",
+                            tint = PlayStoreColors.PrimaryBlue,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
+                    if (isDevBuildRelease(item)) {
+                        SubtleStatusChip("Dev")
+                    }
+                }
+
+                PlayStoreLiveSubtitle(
+                    downloadFlow = downloadFlow,
+                    idleText = idleSubtitle,
+                    isUpdateAvailable = item.status == AppInstallStatus.UPDATE_AVAILABLE
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+
+            PlayStoreRowActionControls(
+                appId = item.entity.id,
+                status = item.status,
+                isMutedOrIgnored = item.isMuted || item.isVersionIgnored,
+                downloadFlow = downloadFlow,
+                onPrimaryClick = onPrimaryClick,
+                onPause = onPause,
+                onResume = onResume,
+                onCancel = onCancel,
+                onOpenConfirmPrompt = onOpenConfirmPrompt
+            )
+
+            DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                DropdownMenuItem(
+                    text = { Text("App details & variants") },
+                    onClick = {
+                        menuExpanded = false
+                        onOpenDetail()
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text(if (item.entity.isFavorite) "Remove from favorites" else "Add to favorites") },
+                    onClick = {
+                        menuExpanded = false
+                        onToggleFavorite()
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text("What's new") },
+                    onClick = {
+                        menuExpanded = false
+                        onReleaseNotes()
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text("Older versions") },
+                    onClick = {
+                        menuExpanded = false
+                        onVersionRollback()
+                    }
+                )
+                if (!item.entity.latestVersion.isNullOrBlank()) {
+                    DropdownMenuItem(
+                        text = { Text(if (item.isVersionIgnored) "Unignore this version" else "Ignore this version") },
+                        onClick = {
+                            menuExpanded = false
+                            onIgnoreVersion()
+                        }
+                    )
+                }
+                DropdownMenuItem(
+                    text = { Text(if (item.isMuted) "Unmute updates" else "Mute updates") },
+                    onClick = {
+                        menuExpanded = false
+                        onToggleMute()
+                    }
+                )
+                if (item.installedVersion != null && item.status != AppInstallStatus.SYSTEM_CONFLICT) {
+                    DropdownMenuItem(
+                        text = { Text("Uninstall") },
+                        onClick = {
+                            menuExpanded = false
+                            onUninstall()
+                        }
+                    )
+                }
+            }
+        }
+
+        PlayStoreErrorActionStrip(
+            downloadFlow = downloadFlow,
+            onRetry = onRetry,
+            onUninstallAndRetry = onUninstallAndRetry,
+            onOpenInstallHelp = onOpenInstallHelp,
+            onOpenUnknownSources = onOpenUnknownSources
+        )
+    }
+}
+
+private fun buildPlayStoreMetadataLine(
+    item: StoreAppItem,
+    categoryLabel: String
+): String {
+    if (item.status == AppInstallStatus.SYSTEM_CONFLICT) {
+        return item.systemConflictTitle ?: "System services present"
+    }
+    val sizePart = if (item.entity.apkSizeBytes > 0L) "${formatBytes(item.entity.apkSizeBytes)}" else null
+    val instVer = item.installedVersion?.let { VersionComparator.normalize(it) }
+    val remoteVer = item.entity.latestVersion?.let { VersionComparator.normalize(it) }
+
+    val base = when {
+        instVer != null && remoteVer != null && item.status == AppInstallStatus.UPDATE_AVAILABLE ->
+            listOfNotNull(categoryLabel, sizePart, "v$instVer → v$remoteVer").joinToString(" • ")
+        instVer != null ->
+            listOfNotNull(categoryLabel, sizePart, "Installed v$instVer").joinToString(" • ")
+        remoteVer != null ->
+            listOfNotNull(categoryLabel, sizePart, "v$remoteVer").joinToString(" • ")
+        else ->
+            listOfNotNull(categoryLabel, sizePart).joinToString(" • ")
+    }
+    return buildString {
+        append(base)
+        if (item.isMuted) {
+            append(" • Muted")
+        } else if (item.isVersionIgnored) {
+            append(" • Ignored")
+        }
+    }
+}
+
+private fun isNotificationsBlockedOrMuted(context: Context): Boolean {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+    ) {
+        return true
+    }
+    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    if (!nm.areNotificationsEnabled()) return true
+    val ch = nm.getNotificationChannel(AppUpdateNotificationManager.CHANNEL_ID)
+    return ch != null && ch.importance == NotificationManager.IMPORTANCE_NONE
+}

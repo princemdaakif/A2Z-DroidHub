@@ -1,0 +1,131 @@
+name: Auto APK Build & Release
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - '**.md'
+  workflow_dispatch:
+
+concurrency:
+  group: apk-release-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+
+      - name: Cache persistent release signing keystore
+        uses: actions/cache@v4
+        with:
+          path: keystore/a2z-release.jks
+          key: a2z-droidhub-release-keystore-v1
+
+      - name: Ensure persistent release keystore exists
+        run: |
+          mkdir -p keystore
+          if [ ! -f keystore/a2z-release.jks ]; then
+            echo "Generating persistent 2048-bit RSA release keystore..."
+            keytool -genkeypair -noprompt \
+              -keystore keystore/a2z-release.jks \
+              -storepass a2zdroidhub \
+              -alias upload \
+              -keypass a2zdroidhub \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=A2Z DroidHub, O=princemdaakif, C=IN"
+          else
+            echo "Restored cached persistent release keystore."
+          fi
+          cp keystore/a2z-release.jks my-upload-key.jks
+          if [ ! -f debug.keystore ]; then
+            if [ -f debug.keystore.base64 ]; then
+              tr -d '\n\r ' < debug.keystore.base64 | base64 -d > debug.keystore
+            else
+              keytool -genkeypair -noprompt \
+                -keystore debug.keystore \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -keyalg RSA -keysize 2048 -validity 10000 \
+                -dname "CN=Android Debug, O=Android, C=US"
+            fi
+          fi
+
+      - name: Build Signed Release APK
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/keystore/a2z-release.jks
+          STORE_PASSWORD: a2zdroidhub
+          KEY_PASSWORD: a2zdroidhub
+        run: |
+          VERSION_CODE=$((100 + GITHUB_RUN_NUMBER))
+          VERSION_NAME="1.0.${GITHUB_RUN_NUMBER}"
+          echo "Building A2Z DroidHub v${VERSION_NAME} (versionCode=${VERSION_CODE})"
+          if [ -f ./gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
+            chmod +x ./gradlew
+            ./gradlew assembleRelease \
+              -PVERSION_CODE=$VERSION_CODE \
+              -PVERSION_NAME=$VERSION_NAME \
+              --no-daemon --stacktrace
+          else
+            gradle assembleRelease \
+              -PVERSION_CODE=$VERSION_CODE \
+              -PVERSION_NAME=$VERSION_NAME \
+              --no-daemon --stacktrace
+          fi
+
+      - name: Verify APK Signature, Log Size & Generate SHA256SUMS.txt
+        run: |
+          APK_PATH=$(find app/build/outputs/apk/release -maxdepth 2 -type f -name "*.apk" ! -name "*-unsigned.apk" | head -n 1)
+          if [ -z "$APK_PATH" ]; then
+            echo "::error::No signed release APK found under app/build/outputs/apk/release/"
+            exit 1
+          fi
+          RELEASE_APK="A2Z-DroidHub-v1.0.${{ github.run_number }}.apk"
+          cp "$APK_PATH" "$RELEASE_APK"
+
+          APKSIGNER=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name "apksigner" 2>/dev/null | sort -V | tail -n 1)
+          if [ -z "$APKSIGNER" ]; then
+            echo "::error::apksigner binary not found in Android SDK build-tools"
+            exit 1
+          fi
+          "$APKSIGNER" verify --verbose --print-certs "$RELEASE_APK"
+
+          APK_BYTES=$(stat -c%s "$RELEASE_APK")
+          APK_MB=$(awk "BEGIN {printf \"%.2f\", $APK_BYTES / 1048576}")
+          echo "Signed Release APK Size: ${APK_MB} MB (${APK_BYTES} bytes)"
+
+          sha256sum "$RELEASE_APK" | tee SHA256SUMS.txt
+          ls -lh "$RELEASE_APK" SHA256SUMS.txt
+
+      - name: Publish GitHub Release with Signed APK & Checksum
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: A2Z DroidHub v1.0.${{ github.run_number }}
+          generate_release_notes: true
+          make_latest: true
+          files: |
+            A2Z-DroidHub-v1.0.${{ github.run_number }}.apk
+            SHA256SUMS.txt
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

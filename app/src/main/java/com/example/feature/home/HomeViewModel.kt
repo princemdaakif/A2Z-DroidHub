@@ -1,0 +1,373 @@
+package com.example.feature.home
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.os.PowerManager
+import androidx.compose.runtime.Immutable
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.local.BatteryHistoryDao
+import com.example.data.local.BatteryHistoryEntity
+import com.example.data.local.ChargeSessionDao
+import com.example.data.local.ChargeSessionEntity
+import com.example.data.local.PreferencesRepository
+import com.example.feature.tools.DeviceExportHelper
+import com.example.feature.tools.battery.ChargeGuardService
+import com.example.feature.tools.system.ChargeGuardConfig
+import com.example.feature.tools.system.SystemToolsPrefs
+import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.util.Locale
+import javax.inject.Inject
+import kotlin.math.abs
+
+@Immutable
+data class BatteryTrackingSummary(
+    val totalTimeChargedMs: Long = 0L,
+    val totalChargeSessions: Int = 0,
+    val averageChargeSpeedMa: Int? = null,
+    val screenOnSinceFullMs: Long = 0L,
+    val minTempC: Float? = null,
+    val maxTempC: Float? = null,
+    val peakChargingCurrentMa: Int? = null,
+    val todaySamples: List<BatteryHistoryEntity> = emptyList(),
+    val sevenDaySamples: List<BatteryHistoryEntity> = emptyList(),
+    val sessions: List<ChargeSessionEntity> = emptyList()
+)
+
+@Immutable
+data class LiveSensorReading(
+    val sensorName: String,
+    val sensorType: Int,
+    val valuesText: String,
+    val accuracyText: String
+)
+
+@Immutable
+data class HomeUiState(
+    val snapshot: DeviceDashboardSnapshot = DeviceDashboardSnapshot(),
+    val reports: List<DeviceInfoCategoryReport> = emptyList(),
+    val selectedCategory: DeviceInfoCategory? = null,
+    val searchQuery: String = "",
+    val isLoaded: Boolean = false,
+    val showBatteryHistoryScreen: Boolean = false
+)
+
+@HiltViewModel
+class HomeViewModel @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val collector: DeviceStatsCollector,
+    private val detailedCollector: DetailedDeviceInfoCollector,
+    private val batteryHistoryDao: BatteryHistoryDao,
+    private val chargeSessionDao: ChargeSessionDao,
+    private val preferencesRepository: PreferencesRepository,
+    private val exportHelper: DeviceExportHelper,
+    private val systemToolsPrefs: SystemToolsPrefs
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(HomeUiState())
+    val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
+
+    val chargeGuardConfig: StateFlow<ChargeGuardConfig> = systemToolsPrefs.chargeGuard
+
+    private val _liveSensor = MutableStateFlow<LiveSensorReading?>(null)
+    val liveSensor: StateFlow<LiveSensorReading?> = _liveSensor.asStateFlow()
+
+    private val _ramHistory = MutableStateFlow<List<Float>>(emptyList())
+    val ramHistory: StateFlow<List<Float>> = _ramHistory.asStateFlow()
+
+    private var activeSensorListener: SensorEventListener? = null
+
+    val liveMonitorEnabled: StateFlow<Boolean> = preferencesRepository.settingsFlow
+        .map { it.liveMonitorEnabled }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    private val sevenDaysCutoff = System.currentTimeMillis() - 7L * 86400_000L
+
+    val batteryTracking: StateFlow<BatteryTrackingSummary> = combine(
+        batteryHistoryDao.observeSince(sevenDaysCutoff),
+        chargeSessionDao.observeSessions(),
+        combine(
+            batteryHistoryDao.observeMinTemp(),
+            batteryHistoryDao.observeMaxTemp(),
+            batteryHistoryDao.observePeakChargeCurrentMa(),
+            preferencesRepository.settingsFlow.map { it.screenOnSinceFullMs }
+        ) { minT, maxT, peakMa, screenOnMs ->
+            TrackingAgg(minT, maxT, peakMa, screenOnMs)
+        }
+    ) { samples, sessions, agg ->
+        val dayAgo = System.currentTimeMillis() - 24L * 3600_000L
+        val today = samples.filter { it.timestampMs >= dayAgo }
+        val totalChargedMs = sessions.sumOf { it.durationMs }
+        val validSpeeds = sessions.map { it.avgCurrentMa }.filter { it > 0 }
+        val avgSpeed = if (validSpeeds.isNotEmpty()) validSpeeds.average().toInt() else null
+
+        BatteryTrackingSummary(
+            totalTimeChargedMs = totalChargedMs,
+            totalChargeSessions = sessions.size,
+            averageChargeSpeedMa = avgSpeed,
+            screenOnSinceFullMs = agg.screenOnMs,
+            minTempC = agg.minTemp,
+            maxTempC = agg.maxTemp,
+            peakChargingCurrentMa = agg.peakMa?.takeIf { it > 0 },
+            todaySamples = today,
+            sevenDaySamples = samples,
+            sessions = sessions
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), BatteryTrackingSummary())
+
+    private data class TrackingAgg(
+        val minTemp: Float?,
+        val maxTemp: Float?,
+        val peakMa: Int?,
+        val screenOnMs: Long
+    )
+
+    private var lastSampleSavedMs: Long = 0L
+
+    init {
+        startLivePolling()
+    }
+
+    private fun startLivePolling() {
+        viewModelScope.launch(Dispatchers.Default) {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            var tick = 0
+            while (isActive) {
+                val snap = collector.collectSnapshot()
+                val shouldRebuildFull = tick == 0 || tick % 3 == 0 || _uiState.value.selectedCategory != null
+                val reports = if (shouldRebuildFull) {
+                    detailedCollector.collectAll(snap, batteryTracking.value)
+                } else {
+                    _uiState.value.reports
+                }
+                _uiState.value = _uiState.value.copy(
+                    snapshot = snap,
+                    reports = reports,
+                    isLoaded = true
+                )
+                val nextRamPct = (snap.ram.usedFraction * 100f).coerceIn(0f, 100f)
+                _ramHistory.value = (_ramHistory.value + nextRamPct).takeLast(30)
+                val now = System.currentTimeMillis()
+                if (now - lastSampleSavedMs >= 60_000L) {
+                    lastSampleSavedMs = now
+                    runCatching {
+                        batteryHistoryDao.insert(
+                            BatteryHistoryEntity(
+                                timestampMs = now,
+                                percentage = snap.battery.percentage,
+                                temperatureC = snap.battery.temperatureC,
+                                voltageMv = snap.battery.voltageMv,
+                                currentMa = snap.battery.currentMa,
+                                isCharging = snap.battery.isCharging
+                            )
+                        )
+                        if (snap.battery.isCharging && snap.battery.percentage >= 100) {
+                            preferencesRepository.recordFullCharge(now)
+                        } else if (!snap.battery.isCharging && pm?.isInteractive == true) {
+                            preferencesRepository.addScreenOnTime(60_000L)
+                        }
+                        updateActiveChargeSession(snap.battery, now)
+                    }
+                }
+                tick++
+                delay(1_500L)
+            }
+        }
+    }
+
+    private suspend fun updateActiveChargeSession(battery: BatteryStats, now: Long) {
+        val active = chargeSessionDao.getActiveSession()
+        val absMa = abs(battery.currentMa)
+        if (battery.isCharging) {
+            if (active == null) {
+                chargeSessionDao.insert(
+                    ChargeSessionEntity(
+                        startTimeMs = now,
+                        startLevelPct = battery.percentage,
+                        endLevelPct = battery.percentage,
+                        plugType = battery.plugTypeText,
+                        avgCurrentMa = absMa,
+                        peakCurrentMa = absMa,
+                        minTempC = battery.temperatureC,
+                        maxTempC = battery.temperatureC
+                    )
+                )
+            } else {
+                chargeSessionDao.update(
+                    active.copy(
+                        endLevelPct = maxOf(active.endLevelPct, battery.percentage),
+                        avgCurrentMa = if (active.avgCurrentMa > 0 && absMa > 0) (active.avgCurrentMa + absMa) / 2 else maxOf(active.avgCurrentMa, absMa),
+                        peakCurrentMa = maxOf(active.peakCurrentMa, absMa),
+                        minTempC = if (active.minTempC > 0f) minOf(active.minTempC, battery.temperatureC) else battery.temperatureC,
+                        maxTempC = maxOf(active.maxTempC, battery.temperatureC)
+                    )
+                )
+            }
+        } else if (active != null) {
+            chargeSessionDao.update(active.copy(endTimeMs = now, endLevelPct = battery.percentage))
+        }
+    }
+
+    fun selectCategory(category: DeviceInfoCategory?) {
+        if (category == null) stopLiveSensor()
+        _uiState.value = _uiState.value.copy(selectedCategory = category)
+    }
+
+    fun setSearchQuery(query: String) {
+        _uiState.value = _uiState.value.copy(searchQuery = query)
+    }
+
+    fun toggleChargeGuard(enabled: Boolean) {
+        systemToolsPrefs.updateChargeGuard { it.copy(enabled = enabled) }
+        if (enabled) ChargeGuardService.start(context) else ChargeGuardService.stop(context)
+    }
+
+    fun startLiveSensor(sensorType: Int, sensorName: String) {
+        stopLiveSensor()
+        val sm = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager ?: return
+        val sensor = sm.getDefaultSensor(sensorType) ?: return
+        _liveSensor.value = LiveSensorReading(sensorName, sensorType, "Waiting for live reading…", "—")
+        val listener = object : SensorEventListener {
+            override fun onSensorChanged(event: SensorEvent) {
+                val formatted = event.values.mapIndexed { idx, v ->
+                    val axis = when (idx) {
+                        0 -> "X"
+                        1 -> "Y"
+                        2 -> "Z"
+                        else -> "V$idx"
+                    }
+                    "$axis: ${String.format(Locale.US, "%.3f", v)}"
+                }.joinToString("   ")
+                val acc = when (event.accuracy) {
+                    SensorManager.SENSOR_STATUS_ACCURACY_HIGH -> "High"
+                    SensorManager.SENSOR_STATUS_ACCURACY_MEDIUM -> "Medium"
+                    SensorManager.SENSOR_STATUS_ACCURACY_LOW -> "Low"
+                    else -> "Unreliable"
+                }
+                _liveSensor.value = LiveSensorReading(sensorName, sensorType, formatted, acc)
+            }
+
+            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+        }
+        activeSensorListener = listener
+        sm.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_UI)
+    }
+
+    fun stopLiveSensor() {
+        val listener = activeSensorListener ?: return
+        val sm = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+        sm?.unregisterListener(listener)
+        activeSensorListener = null
+        _liveSensor.value = null
+    }
+
+    override fun onCleared() {
+        stopLiveSensor()
+        super.onCleared()
+    }
+
+    fun openBatteryHistory(open: Boolean) {
+        _uiState.value = _uiState.value.copy(showBatteryHistoryScreen = open)
+    }
+
+    fun setLiveMonitorEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setLiveMonitorEnabled(enabled)
+            runCatching {
+                if (enabled) LiveMonitorService.start(context) else LiveMonitorService.stop(context)
+            }
+        }
+    }
+
+    val userSettings = preferencesRepository.settingsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), com.example.data.local.UserSettings())
+
+    fun setBatteryLevelAlert(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setBatteryAlerts(levelEnabled = enabled) }
+    }
+
+    fun setBatteryFullAlert(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setBatteryAlerts(fullEnabled = enabled) }
+    }
+
+    fun setBatteryTempAlert(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setBatteryAlerts(highTempEnabled = enabled) }
+    }
+
+    fun copyAllReport(): Boolean {
+        val reports = _uiState.value.reports.ifEmpty {
+            detailedCollector.collectAll(_uiState.value.snapshot, batteryTracking.value)
+        }
+        val text = detailedCollector.formatFullTextReport(reports)
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
+        cm.setPrimaryClip(ClipData.newPlainText("Device Info Report", text))
+        return true
+    }
+
+    fun copySingleValue(label: String, value: String) {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+        cm.setPrimaryClip(ClipData.newPlainText(label, "$label: $value"))
+    }
+
+    fun shareFullTextReport() {
+        viewModelScope.launch {
+            val reports = _uiState.value.reports.ifEmpty {
+                detailedCollector.collectAll(_uiState.value.snapshot, batteryTracking.value)
+            }
+            val text = detailedCollector.formatFullTextReport(reports)
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, "A2Z DroidHub — Device Information Report")
+                putExtra(Intent.EXTRA_TEXT, text)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching { context.startActivity(Intent.createChooser(send, "Share report").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        }
+    }
+
+    fun exportAsText() {
+        viewModelScope.launch {
+            val file = exportHelper.exportTextFile(collector.collectSnapshot())
+            exportHelper.shareFile(file, "text/plain", "Share Device Info Report")
+        }
+    }
+
+    fun exportAsImage() {
+        viewModelScope.launch {
+            val file = exportHelper.exportShareImage(collector.collectSnapshot())
+            exportHelper.shareFile(file, "image/png", "Share Device Info Card")
+        }
+    }
+
+    fun getAccuracyAudit(): List<AccuracyAuditItem> {
+        val snap = _uiState.value.snapshot
+        val tracking = batteryTracking.value
+        return detailedCollector.evaluateAccuracyAudit(snap, tracking)
+    }
+
+    fun copyAccuracyReport(): String {
+        val audit = getAccuracyAudit()
+        val text = detailedCollector.formatAccuracyReport(audit)
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        cm?.setPrimaryClip(ClipData.newPlainText("Device Details Accuracy Report", text))
+        return text
+    }
+}

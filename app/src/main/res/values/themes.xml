@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.A2ZDroidHub" parent="android:Theme.DeviceDefault.NoActionBar" />
+
+    <style name="Theme.A2ZDroidHub.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">#0D1B2A</item>
+        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+        <item name="postSplashScreenTheme">@style/Theme.A2ZDroidHub</item>
+    </style>
+</resources>

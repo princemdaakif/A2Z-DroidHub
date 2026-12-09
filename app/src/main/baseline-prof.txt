@@ -1,0 +1,23 @@
+# A2Z DroidHub Baseline Profile rules for fast cold start and smooth 60/90/120/144 Hz scrolling
+HSPLcom/example/DroidHubApplication;->onCreate()V
+HSPLcom/example/DroidHubApplication;->purgeLegacyHistoryOnce()V
+HSPLcom/example/MainActivity;->onCreate(Landroid/os/Bundle;)V
+HSPLcom/example/core/display/RefreshRateManager;->applyToActivity(Landroid/app/Activity;I)V
+HSPLcom/example/core/perf/JankStatsMonitor;-><init>()V
+HSPLcom/example/core/perf/JankStatsMonitor;->attach(Landroid/app/Activity;)V
+HSPLcom/example/core/perf/JankStatsMonitor;->setRoute(Ljava/lang/String;)V
+HSPLcom/example/core/ui/DesignTokens;->categoryTonalScheme(Lcom/example/feature/tools/ToolCategory;Landroidx/compose/runtime/Composer;I)Lcom/example/core/ui/CategoryTonalScheme;
+HSPLcom/example/core/ui/MaterialSymbolsRoundedKt;->TonalIconTile(Landroidx/compose/ui/graphics/vector/ImageVector;Ljava/lang/String;Landroidx/compose/ui/graphics/Color;Landroidx/compose/ui/graphics/Color;Landroidx/compose/ui/Modifier;Landroidx/compose/ui/unit/Dp;Landroidx/compose/ui/unit/Dp;Landroidx/compose/runtime/Composer;II)V
+HSPLcom/example/data/local/PreferencesRepository;-><init>(Landroid/content/Context;Lcom/example/core/security/TokenCipher;)V
+HSPLcom/example/feature/dashboard/DashboardViewModel;-><init>(Lcom/example/feature/home/DeviceStatsCollector;Lcom/example/feature/store/StoreRepository;Lcom/example/data/local/PreferencesRepository;)V
+HSPLcom/example/feature/dashboard/DashboardScreenKt;->DashboardScreen(**)V
+HSPLcom/example/feature/dashboard/CategoryToolsScreenKt;->CategoryToolsScreen(**)V
+HSPLcom/example/feature/dashboard/ToolRegistry;-><clinit>()V
+HSPLcom/example/feature/home/DeviceStatsCollector;->collectSnapshot()Lcom/example/feature/home/DeviceDashboardSnapshot;
+HSPLcom/example/feature/home/widget/WidgetRegistry;-><clinit>()V
+HSPLcom/example/feature/settings/FirstRunPermissionScreenKt;->FirstRunPermissionScreen(**)V
+HSPLcom/example/feature/settings/SettingsScreenKt;->SettingsScreen(**)V
+HSPLcom/example/feature/settings/SettingsSubScreensKt;->**(**)V
+HSPLcom/example/feature/store/StoreScreenKt;->StoreScreen(**)V
+HSPLcom/example/feature/tools/wallpapers/WallpaperScreenKt;->WallpaperScreen(**)V
+HSPLcom/example/ui/theme/ThemeKt;->DroidHubTheme(Lcom/example/ui/theme/AppThemeMode;ZLcom/example/ui/theme/AppAccent;Lkotlin/jvm/functions/Function2;Landroidx/compose/runtime/Composer;II)V
