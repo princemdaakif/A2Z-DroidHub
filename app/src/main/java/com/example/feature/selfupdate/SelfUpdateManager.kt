@@ -146,6 +146,12 @@ class SelfUpdateManager @Inject constructor(
     @Volatile
     private var activeDownloadCall: Call? = null
 
+    @Volatile
+    private var lastAppOpenCheckElapsedMs: Long = 0L
+
+    @Volatile
+    private var dismissedSessionVersionCode: Int = 0
+
     private val releaseListType = Types.newParameterizedType(List::class.java, GitHubReleaseDto::class.java)
 
     init {
@@ -189,58 +195,68 @@ class SelfUpdateManager @Inject constructor(
     }
 
     /**
-     * Silent background check after first frame (throttled to every 6 hours, skips offline).
+     * Auto-checks for updates on every app open using rate-limit-free `update.json` (zero API limit),
+     * and automatically displays the Changelog + Update dialog when a newer release is available.
      */
-    suspend fun checkIfDueOnAppStart(): SelfUpdateCandidate? {
+    suspend fun checkOnAppOpen(force: Boolean = false): SelfUpdateCandidate? = withContext(Dispatchers.IO) {
         val appPrefs = runCatching { preferencesRepository.getSnapshot() }.getOrNull()
-        if (appPrefs?.offlineModeEnabled == true) return null
-        if (!isOnline()) return null
+        if (appPrefs?.offlineModeEnabled == true) return@withContext null
+        if (!isOnline()) return@withContext null
 
         val snap = selfUpdatePreferences.getSnapshot()
-        if (snap.mode == SelfUpdateMode.OFF) return null
+        if (snap.mode == SelfUpdateMode.OFF) return@withContext null
 
-        val now = System.currentTimeMillis()
-        if (snap.lastCheckMs > 0L && (now - snap.lastCheckMs) < APP_START_COOLDOWN_MS) {
-            // Surface already-cached ready update quietly as a banner without network hit
-            restoreCachedCandidateSilently(snap)
-            return _uiState.value.candidate
+        val nowElapsed = SystemClock.elapsedRealtime()
+        if (!force && lastAppOpenCheckElapsedMs > 0L && (nowElapsed - lastAppOpenCheckElapsedMs) < APP_OPEN_DEBOUNCE_MS) {
+            return@withContext _uiState.value.candidate
         }
+        lastAppOpenCheckElapsedMs = nowElapsed
 
-        // Silent check populates Dashboard banner & badge without jarring interruptions
+        // Restore any already-downloaded verified APK first
+        restoreCachedCandidateSilently(snap)
+
         val candidate = checkNowInternal(
             manual = false,
             targetFullFlavor = FlavorFeatures.isFullVersion,
             allowSameVersion = false
-        ) ?: return null
+        ) ?: return@withContext null
 
         if (candidate.versionCode == snap.skippedVersionCode) {
-            _uiState.update { it.copy(candidate = null, stage = SelfUpdateStage.IDLE) }
-            return null
+            _uiState.update { it.copy(candidate = null, stage = SelfUpdateStage.IDLE, showUpdateDialog = false) }
+            return@withContext null
         }
 
-        if (snap.mode == SelfUpdateMode.DOWNLOAD_WIFI_ASK || snap.mode == SelfUpdateMode.INSTALL_AUTO) {
-            if (meetsNetworkAndPowerConstraints(snap.wifiOnly, snap.chargingOnly)) {
-                val dl = downloadAndVerifySync(candidate, allowSameVersion = false)
-                if (dl != null && dl.second.allPassed) {
-                    selfUpdatePreferences.saveReadyDownloadedApk(candidate, dl.first.absolutePath)
-                    _uiState.update {
-                        it.copy(
-                            stage = SelfUpdateStage.READY_TO_INSTALL,
-                            candidate = candidate,
-                            cachedApkPath = dl.first.absolutePath,
-                            verification = dl.second,
-                            failureType = SelfUpdateFailureType.NONE,
-                            statusMessage = "Update v${candidate.versionName} verified and ready to install."
-                        )
-                    }
-                    if (appPrefs?.updateNotificationsEnabled != false) {
-                        SelfUpdateWorker.postUpdateReadyNotification(context, candidate)
-                    }
-                }
+        val shouldAutoShowDialog = candidate.versionCode != dismissedSessionVersionCode &&
+            _uiState.value.stage != SelfUpdateStage.DOWNLOADING &&
+            _uiState.value.stage != SelfUpdateStage.INSTALLING
+
+        if (shouldAutoShowDialog) {
+            _uiState.update { it.copy(showUpdateDialog = true) }
+        }
+
+        // If user already downloaded & verified this exact version in cache, mark READY_TO_INSTALL
+        val existingReady = snap.readyApkPath.takeIf { it.isNotBlank() }?.let(::File)
+        if (snap.readyVersionCode == candidate.versionCode &&
+            existingReady != null && existingReady.isFile && existingReady.canRead() && existingReady.length() > 1024L
+        ) {
+            _uiState.update {
+                it.copy(
+                    stage = SelfUpdateStage.READY_TO_INSTALL,
+                    candidate = candidate,
+                    cachedApkPath = existingReady.absolutePath,
+                    failureType = SelfUpdateFailureType.NONE,
+                    statusMessage = "Update v${candidate.versionName} verified and ready to install.",
+                    showUpdateDialog = shouldAutoShowDialog || it.showUpdateDialog
+                )
             }
         }
-        return candidate
+        candidate
     }
+
+    /**
+     * Kept for callers such as Application startup — delegates to rate-limit-free `checkOnAppOpen()`.
+     */
+    suspend fun checkIfDueOnAppStart(): SelfUpdateCandidate? = checkOnAppOpen(force = false)
 
     private fun restoreCachedCandidateSilently(snap: SelfUpdatePrefsSnapshot) {
         val (installedName, installedCode) = getInstalledVersionInfo()
@@ -437,21 +453,165 @@ class SelfUpdateManager @Inject constructor(
     }
 
     /**
-     * Queries GitHub `/releases/latest` first (no token required), with fallback to `/releases?per_page=20`
-     * when `includeBeta` is enabled or if `/releases/latest` is not published yet.
+     * Rate-limit-free release lookup:
+     * 1) Primary: Direct `releases/latest/download/update.json` (GitHub release asset CDN — ZERO 60/hr API limit).
+     * 2) Fallback: Follow `releases/latest` web redirect + release HTML/expanded_assets (ZERO API limit).
+     * 3) Optional last resort: GitHub API only when user has a personal token or explicitly enabled beta releases.
+     */
+    private suspend fun fetchLatestCandidateRateLimitFree(
+        includeBeta: Boolean,
+        targetFullFlavor: Boolean
+    ): Triple<SelfUpdateCandidate?, String, String?> = withContext(Dispatchers.IO) {
+        val appPrefs = runCatching { preferencesRepository.getSnapshot() }.getOrNull()
+        if (appPrefs?.offlineModeEnabled == true) {
+            return@withContext Triple(
+                null,
+                "Offline mode",
+                "Offline mode is enabled. Turn off Offline mode in Settings to check for updates."
+            )
+        }
+        if (!isOnline()) {
+            return@withContext Triple(
+                null,
+                "No network",
+                "No internet connection. Connect to Wi-Fi or mobile data to check for updates."
+            )
+        }
+
+        // Tier 1: Unlimited CDN `update.json` attached to latest release
+        if (!includeBeta) {
+            val manifestResult = fetchUpdateJsonManifest()
+            if (manifestResult != null) {
+                return@withContext Triple(manifestResult, "update.json (rate-limit-free CDN)", null)
+            }
+        }
+
+        // Tier 2: Unlimited GitHub web redirect `/releases/latest` -> `/releases/tag/vX.Y.Z` + HTML assets
+        if (!includeBeta) {
+            val webResult = fetchLatestFromWebRedirect()
+            if (webResult != null) {
+                return@withContext Triple(webResult, "GitHub Releases web (rate-limit-free)", null)
+            }
+        }
+
+        // Tier 3: Optional API fallback only if user configured a token or opted into beta releases
+        val token = runCatching { preferencesRepository.getDecryptedGitHubToken() }.getOrNull()
+            ?.takeIf { it.isNotBlank() }
+        if (includeBeta || token != null) {
+            val (releases, apiErr) = fetchReleasesFromGitHub(includeBeta = includeBeta)
+            if (apiErr == null && releases.isNotEmpty()) {
+                val latestAny = SelfUpdateVerifier.selectBestUpdate(
+                    releases = releases,
+                    installedVersionCode = 0,
+                    includeBeta = includeBeta,
+                    isFullFlavor = targetFullFlavor,
+                    allowSameVersion = true,
+                    installedVersionName = "0.0.0"
+                )
+                if (latestAny != null) {
+                    return@withContext Triple(latestAny, "GitHub API", null)
+                }
+            }
+        }
+
+        // Try web redirect once more even if includeBeta was set, so we never fail with rate limit
+        val finalWebFallback = fetchLatestFromWebRedirect()
+        if (finalWebFallback != null) {
+            return@withContext Triple(finalWebFallback, "GitHub Releases web", null)
+        }
+
+        Triple(
+            null,
+            "Unavailable",
+            "Could not reach GitHub Releases right now. Check your internet connection and try again."
+        )
+    }
+
+    private suspend fun fetchUpdateJsonManifest(): SelfUpdateCandidate? {
+        return runCatching {
+            val req = Request.Builder()
+                .url(SelfUpdateVerifier.UPDATE_MANIFEST_URL)
+                .header("Accept", "application/json")
+                .header("Cache-Control", "no-cache")
+                .header("User-Agent", "A2Z-DroidHub/${com.example.BuildConfig.VERSION_NAME}")
+                .build()
+            okHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@runCatching null
+                val body = resp.body?.string().orEmpty()
+                val parsed = SelfUpdateVerifier.parseUpdateManifestJson(body) ?: return@runCatching null
+                selfUpdatePreferences.saveFetchCache(
+                    checkMs = System.currentTimeMillis(),
+                    etag = resp.header("ETag").orEmpty(),
+                    cachedJson = body
+                )
+                parsed
+            }
+        }.getOrNull()
+    }
+
+    private suspend fun fetchLatestFromWebRedirect(): SelfUpdateCandidate? {
+        return runCatching {
+            val req = Request.Builder()
+                .url(SelfUpdateVerifier.LATEST_RELEASE_WEB_URL)
+                .header("Accept", "text/html,application/xhtml+xml")
+                .header("Cache-Control", "no-cache")
+                .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) A2Z-DroidHub/${com.example.BuildConfig.VERSION_NAME}")
+                .build()
+            okHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@runCatching null
+                val finalUrl = resp.request.url.toString()
+                val tag = SelfUpdateVerifier.parseReleaseTagFromRedirectUrl(finalUrl) ?: return@runCatching null
+                val html = resp.body?.string().orEmpty()
+                val parsedVer = ReleaseVersioning.parseTagOrNull(tag) ?: return@runCatching null
+                val changelog = SelfUpdateVerifier.extractChangelogFromReleaseHtml(html)
+
+                // Try expanded_assets fragment to discover exact signed APK filename (still zero API rate limit)
+                val assetsHtml = runCatching {
+                    val assetReq = Request.Builder()
+                        .url(SelfUpdateVerifier.expandedAssetsUrl(tag))
+                        .header("Accept", "text/html")
+                        .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) A2Z-DroidHub/${com.example.BuildConfig.VERSION_NAME}")
+                        .build()
+                    okHttpClient.newCall(assetReq).execute().use { aResp ->
+                        if (aResp.isSuccessful) aResp.body?.string().orEmpty() else ""
+                    }
+                }.getOrDefault("")
+
+                val (assetName, assetUrl) = SelfUpdateVerifier.extractApkAssetFromHtml(
+                    html = assetsHtml.ifBlank { html },
+                    tag = tag
+                )
+
+                selfUpdatePreferences.saveFetchCache(
+                    checkMs = System.currentTimeMillis(),
+                    etag = "",
+                    cachedJson = null
+                )
+
+                SelfUpdateCandidate(
+                    tagName = tag,
+                    releaseName = "A2Z DroidHub $tag",
+                    versionName = parsedVer.versionName,
+                    versionCode = parsedVer.versionCode,
+                    isPrerelease = tag.contains("-", ignoreCase = true),
+                    releaseNotes = changelog,
+                    releaseUrl = finalUrl,
+                    publishedAt = "",
+                    assetName = assetName,
+                    assetDownloadUrl = assetUrl,
+                    assetSizeBytes = 0L,
+                    checksumsUrl = SelfUpdateVerifier.defaultChecksumsUrl(tag),
+                    flavorLabel = if (assetName.lowercase().contains("lite")) "Lite" else "Release"
+                )
+            }
+        }.getOrNull()
+    }
+
+    /**
+     * Queries GitHub `/releases/latest` (used only as optional fallback when token or beta is enabled).
      */
     private suspend fun fetchReleasesFromGitHub(includeBeta: Boolean): Pair<List<GitHubReleaseDto>, String?> =
         withContext(Dispatchers.IO) {
-            val appPrefs = runCatching { preferencesRepository.getSnapshot() }.getOrNull()
-            if (appPrefs?.offlineModeEnabled == true) {
-                return@withContext emptyList<GitHubReleaseDto>() to
-                    "Offline mode is enabled. Turn off Offline mode in Settings to check GitHub releases."
-            }
-            if (!isOnline()) {
-                return@withContext emptyList<GitHubReleaseDto>() to
-                    "No internet connection. Connect to Wi-Fi or mobile data to check for updates."
-            }
-
             val snap = selfUpdatePreferences.getSnapshot()
             val token = runCatching { preferencesRepository.getDecryptedGitHubToken() }.getOrNull()
                 ?.takeIf { it.isNotBlank() }
@@ -498,7 +658,6 @@ class SelfUpdateManager @Inject constructor(
                             body
                         }
                         404 -> {
-                            // Fallback to /releases list if /releases/latest has only prereleases
                             if (!includeBeta) {
                                 return@withContext fetchReleasesListFallback(token)
                             }
@@ -566,47 +725,55 @@ class SelfUpdateManager @Inject constructor(
         allowSameVersion: Boolean
     ): SelfUpdateCandidate? = withContext(Dispatchers.IO) {
         val snap = selfUpdatePreferences.getSnapshot()
-        _uiState.update {
-            it.copy(
-                stage = SelfUpdateStage.CHECKING,
-                failureType = SelfUpdateFailureType.NONE,
-                isSwitchingToLite = !targetFullFlavor && FlavorFeatures.isFullVersion,
-                statusMessage = "Checking GitHub releases..."
-            )
-        }
-
-        val (releases, fetchError) = fetchReleasesFromGitHub(includeBeta = snap.includeBeta)
-        if (fetchError != null) {
+        if (manual) {
             _uiState.update {
                 it.copy(
-                    stage = SelfUpdateStage.FAILED,
-                    failureType = SelfUpdateFailureType.NETWORK_OR_RATE_LIMIT,
-                    statusMessage = fetchError
+                    stage = SelfUpdateStage.CHECKING,
+                    failureType = SelfUpdateFailureType.NONE,
+                    isSwitchingToLite = !targetFullFlavor && FlavorFeatures.isFullVersion,
+                    statusMessage = "Checking for latest A2Z DroidHub release..."
                 )
+            }
+        }
+
+        val (remoteLatest, _, fetchError) = fetchLatestCandidateRateLimitFree(
+            includeBeta = snap.includeBeta,
+            targetFullFlavor = targetFullFlavor
+        )
+
+        if (fetchError != null || remoteLatest == null) {
+            if (manual) {
+                _uiState.update {
+                    it.copy(
+                        stage = SelfUpdateStage.FAILED,
+                        failureType = SelfUpdateFailureType.NETWORK_OR_RATE_LIMIT,
+                        statusMessage = fetchError ?: "Could not check for updates right now."
+                    )
+                }
             }
             return@withContext null
         }
 
         val (installedName, installedCode) = getInstalledVersionInfo()
-        val candidate = SelfUpdateVerifier.selectBestUpdate(
-            releases = releases,
+        val isNewer = SelfUpdateVerifier.isCandidateNewer(
+            candidate = remoteLatest,
             installedVersionCode = installedCode,
-            includeBeta = snap.includeBeta,
-            isFullFlavor = targetFullFlavor,
-            allowSameVersion = allowSameVersion,
-            installedVersionName = installedName
+            installedVersionName = installedName,
+            allowSameVersion = allowSameVersion
         )
 
-        if (candidate == null) {
-            _uiState.update {
-                it.copy(
-                    stage = SelfUpdateStage.UP_TO_DATE,
-                    candidate = null,
-                    verification = null,
-                    failureType = SelfUpdateFailureType.NONE,
-                    isSwitchingToLite = false,
-                    statusMessage = "You're up to date on v$installedName."
-                )
+        if (!isNewer) {
+            if (manual) {
+                _uiState.update {
+                    it.copy(
+                        stage = SelfUpdateStage.UP_TO_DATE,
+                        candidate = null,
+                        verification = null,
+                        failureType = SelfUpdateFailureType.NONE,
+                        isSwitchingToLite = false,
+                        statusMessage = "You're up to date on v$installedName."
+                    )
+                }
             }
             return@withContext null
         }
@@ -614,15 +781,15 @@ class SelfUpdateManager @Inject constructor(
         _uiState.update {
             it.copy(
                 stage = SelfUpdateStage.UPDATE_AVAILABLE,
-                candidate = candidate,
+                candidate = remoteLatest,
                 verification = null,
                 cachedApkPath = null,
                 failureType = SelfUpdateFailureType.NONE,
-                statusMessage = "A2Z DroidHub v${candidate.versionName} is available.",
+                statusMessage = "A2Z DroidHub v${remoteLatest.versionName} is available.",
                 showUpdateDialog = if (manual) true else it.showUpdateDialog
             )
         }
-        candidate
+        remoteLatest
     }
 
     fun switchToLiteBuild() {
@@ -735,19 +902,20 @@ class SelfUpdateManager @Inject constructor(
             )
         }
 
-        val expectedSha = candidate.checksumsUrl?.let { url ->
-            runCatching {
-                val req = Request.Builder()
-                    .url(url)
-                    .header("User-Agent", "A2Z-DroidHub/${com.example.BuildConfig.VERSION_NAME}")
-                    .build()
-                okHttpClient.newCall(req).execute().use { resp ->
-                    if (resp.isSuccessful) {
-                        SelfUpdateVerifier.parseSha256Sums(resp.body?.string(), candidate.assetName)
-                    } else null
-                }
-            }.getOrNull()
-        }
+        val expectedSha = candidate.expectedSha256?.takeIf { it.isNotBlank() }
+            ?: candidate.checksumsUrl?.let { url ->
+                runCatching {
+                    val req = Request.Builder()
+                        .url(url)
+                        .header("User-Agent", "A2Z-DroidHub/${com.example.BuildConfig.VERSION_NAME}")
+                        .build()
+                    okHttpClient.newCall(req).execute().use { resp ->
+                        if (resp.isSuccessful) {
+                            SelfUpdateVerifier.parseSha256Sums(resp.body?.string(), candidate.assetName)
+                        } else null
+                    }
+                }.getOrNull()
+            }
 
         val downloadResult = runCatching {
             val req = Request.Builder()
@@ -1292,28 +1460,22 @@ class SelfUpdateManager @Inject constructor(
             val (silentAllowed, silentReason) = SelfUpdateVerifier.evaluateSilentUpdateSupport(context, shizukuReady)
 
             val snap = selfUpdatePreferences.getSnapshot()
-            var remoteNote = "Using cached release metadata"
-            val releases: List<GitHubReleaseDto> = if (refreshRemote) {
-                val (fetched, err) = fetchReleasesFromGitHub(includeBeta = snap.includeBeta)
-                if (err != null) {
-                    remoteNote = err
-                    parseReleasesJson(snap.cachedReleasesJson)
+            var remoteNote = "Using cached update manifest"
+            val latestAny: SelfUpdateCandidate? = if (refreshRemote) {
+                val (fetched, source, err) = fetchLatestCandidateRateLimitFree(
+                    includeBeta = snap.includeBeta,
+                    targetFullFlavor = FlavorFeatures.isFullVersion
+                )
+                if (err != null || fetched == null) {
+                    remoteNote = err ?: "Could not reach GitHub Releases"
+                    SelfUpdateVerifier.parseUpdateManifestJson(snap.cachedReleasesJson)
                 } else {
-                    remoteNote = "Fetched ${fetched.size} release(s) from GitHub"
+                    remoteNote = "Fetched ${fetched.tagName} via $source"
                     fetched
                 }
             } else {
-                parseReleasesJson(snap.cachedReleasesJson)
+                SelfUpdateVerifier.parseUpdateManifestJson(snap.cachedReleasesJson)
             }
-
-            val latestAny = SelfUpdateVerifier.selectBestUpdate(
-                releases = releases,
-                installedVersionCode = 0,
-                includeBeta = snap.includeBeta,
-                isFullFlavor = FlavorFeatures.isFullVersion,
-                allowSameVersion = true,
-                installedVersionName = "0.0.0"
-            )
 
             val report = _uiState.value.verification
             val sigMatchStatus = when {
@@ -1460,15 +1622,22 @@ class SelfUpdateManager @Inject constructor(
     }
 
     fun dismissDialog() {
+        _uiState.value.candidate?.versionCode?.let { vc ->
+            if (vc > 0) dismissedSessionVersionCode = vc
+        }
         _uiState.update { it.copy(showUpdateDialog = false) }
     }
 
     fun remindLater() {
+        _uiState.value.candidate?.versionCode?.let { vc ->
+            if (vc > 0) dismissedSessionVersionCode = vc
+        }
         _uiState.update { it.copy(showUpdateDialog = false) }
     }
 
     fun skipCurrentVersion() {
         val vc = _uiState.value.candidate?.versionCode ?: return
+        dismissedSessionVersionCode = vc
         scope.launch {
             selfUpdatePreferences.setSkippedVersionCode(vc)
             _uiState.update { it.copy(showUpdateDialog = false, candidate = null, stage = SelfUpdateStage.IDLE) }
@@ -1512,7 +1681,7 @@ class SelfUpdateManager @Inject constructor(
     fun openSystemUninstall(): Boolean = migrationBackupManager.openSystemUninstallScreen()
 
     companion object {
-        private const val APP_START_COOLDOWN_MS = 6L * 60L * 60L * 1000L
+        private const val APP_OPEN_DEBOUNCE_MS = 15_000L
         private const val LATEST_APK_FILE_NAME = "A2Z-DroidHub-latest.apk"
         const val ACTION_SELF_UPDATE_INSTALL_STATUS = "com.deviceinfo.aakif.SELF_UPDATE_INSTALL_STATUS"
     }

@@ -55,8 +55,8 @@ enum class SelfUpdateFailureType(val title: String, val plainFix: String) {
         plainFix = "You cancelled the installation prompt. Tap Update Now whenever you are ready to retry."
     ),
     NETWORK_OR_RATE_LIMIT(
-        title = "GitHub connection or rate limit",
-        plainFix = "Could not reach GitHub releases or the API rate limit was reached. Wait a few minutes and try again."
+        title = "Could not check for updates",
+        plainFix = "Check your internet connection and tap Retry, or open GitHub Releases directly."
     ),
     UNKNOWN(
         title = "Installation could not complete",
@@ -84,7 +84,8 @@ data class SelfUpdateCandidate(
     val assetDownloadUrl: String,
     val assetSizeBytes: Long,
     val checksumsUrl: String?,
-    val flavorLabel: String
+    val flavorLabel: String,
+    val expectedSha256: String? = null
 )
 
 @Immutable

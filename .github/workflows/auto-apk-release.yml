@@ -168,9 +168,30 @@ jobs:
           echo "Verified Release APK Size: ${APK_MB} MB (${APK_BYTES} bytes)"
 
           sha256sum "$RELEASE_APK" | tee SHA256SUMS.txt
-          ls -lh "$RELEASE_APK" SHA256SUMS.txt
+          APK_SHA256=$(awk '{print $1}' SHA256SUMS.txt)
+          VERSION_CODE=$((1000 + GITHUB_RUN_NUMBER))
+          VERSION_NAME="1.0.${GITHUB_RUN_NUMBER}"
+          TAG_NAME="v${VERSION_NAME}"
+          PUBLISHED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 
-      - name: Publish GitHub Release with Signed APK & Checksum
+          PREV_TAG=$(git describe --tags --abbrev=0 2>/dev/null || true)
+          if [ -n "$PREV_TAG" ]; then
+            CHANGELOG=$(git log "${PREV_TAG}..HEAD" --no-merges --pretty=format:"- %s" | head -n 30 || true)
+          else
+            CHANGELOG=$(git log -n 15 --no-merges --pretty=format:"- %s" || true)
+          fi
+          if [ -z "$CHANGELOG" ]; then
+            CHANGELOG="- Bug fixes, UI polish, and performance improvements"
+          fi
+
+          export VERSION_CODE VERSION_NAME TAG_NAME RELEASE_APK APK_BYTES APK_SHA256 PUBLISHED_AT CHANGELOG
+          python3 -c 'import json, os; repo = os.environ.get("GITHUB_REPOSITORY", "princemdaakif/A2Z-DroidHub"); tag = os.environ["TAG_NAME"]; apk_name = os.environ["RELEASE_APK"]; manifest = {"versionCode": int(os.environ["VERSION_CODE"]), "versionName": os.environ["VERSION_NAME"], "tag": tag, "title": f"A2Z DroidHub {tag}", "changelog": os.environ["CHANGELOG"].strip(), "apkName": apk_name, "apkUrl": f"https://github.com/{repo}/releases/download/{tag}/{apk_name}", "apkSize": int(os.environ["APK_BYTES"]), "sha256": os.environ["APK_SHA256"].strip().lower(), "publishedAt": os.environ["PUBLISHED_AT"]}; open("update.json", "w", encoding="utf-8").write(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")'
+
+          echo "=== Generated update.json ==="
+          cat update.json
+          ls -lh "$RELEASE_APK" SHA256SUMS.txt update.json
+
+      - name: Publish GitHub Release with Signed APK, Checksum & update.json
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.${{ github.run_number }}
@@ -180,5 +201,6 @@ jobs:
           files: |
             A2Z-DroidHub-v1.0.${{ github.run_number }}.apk
             SHA256SUMS.txt
+            update.json
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

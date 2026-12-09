@@ -22,9 +22,165 @@ object SelfUpdateVerifier {
 
     const val GITHUB_OWNER = "princemdaakif"
     const val GITHUB_REPO = "A2Z-DroidHub"
+    const val UPDATE_MANIFEST_URL = "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases/latest/download/update.json"
+    const val LATEST_RELEASE_WEB_URL = "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases/latest"
     const val LATEST_RELEASE_API_URL = "https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases/latest"
     const val RELEASES_API_URL = "https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases?per_page=20"
     const val RELEASES_WEB_URL = "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases"
+
+    fun expandedAssetsUrl(tag: String): String =
+        "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases/expanded_assets/$tag"
+
+    fun defaultReleaseApkUrl(tag: String): String =
+        "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases/download/$tag/A2Z-DroidHub-$tag.apk"
+
+    fun defaultChecksumsUrl(tag: String): String =
+        "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases/download/$tag/SHA256SUMS.txt"
+
+    /**
+     * Parses the rate-limit-free `update.json` manifest published on GitHub Releases.
+     */
+    fun parseUpdateManifestJson(rawJson: String): SelfUpdateCandidate? {
+        val trimmed = rawJson.trim()
+        if (!trimmed.startsWith("{")) return null
+        return runCatching {
+            val obj = org.json.JSONObject(trimmed)
+            val tagRaw = obj.optString("tag").trim()
+            val versionNameRaw = obj.optString("versionName").trim()
+                .ifBlank { tagRaw.removePrefix("v").removePrefix("V") }
+            val tag = tagRaw.ifBlank { if (versionNameRaw.isNotBlank()) "v$versionNameRaw" else "" }
+            if (tag.isBlank() || versionNameRaw.isBlank()) return@runCatching null
+
+            val parsedFromTag = ReleaseVersioning.parseTagOrNull(tag)
+            val versionCode = obj.optInt("versionCode", 0).takeIf { it > 0 }
+                ?: parsedFromTag?.versionCode
+                ?: 0
+            if (versionCode <= 0) return@runCatching null
+
+            val apkName = obj.optString("apkName").trim()
+                .ifBlank { "A2Z-DroidHub-$tag.apk" }
+            val apkUrl = obj.optString("apkUrl").trim()
+                .ifBlank { "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases/download/$tag/$apkName" }
+            val apkSize = obj.optLong("apkSize", 0L).coerceAtLeast(0L)
+            val sha256 = obj.optString("sha256").trim().lowercase()
+                .takeIf { it.matches(Regex("^[a-f0-9]{64}$")) }
+            val title = obj.optString("title").trim().ifBlank { "A2Z DroidHub $tag" }
+            val changelog = obj.optString("changelog").trim()
+                .ifBlank { "- Bug fixes, UI polish, and performance improvements" }
+            val publishedAt = obj.optString("publishedAt").trim()
+
+            SelfUpdateCandidate(
+                tagName = tag,
+                releaseName = title,
+                versionName = versionNameRaw,
+                versionCode = versionCode,
+                isPrerelease = tag.contains("-", ignoreCase = true),
+                releaseNotes = changelog,
+                releaseUrl = "$RELEASES_WEB_URL/tag/$tag",
+                publishedAt = publishedAt,
+                assetName = apkName,
+                assetDownloadUrl = apkUrl,
+                assetSizeBytes = apkSize,
+                checksumsUrl = defaultChecksumsUrl(tag),
+                flavorLabel = if (apkName.lowercase().contains("lite")) "Lite" else "Release",
+                expectedSha256 = sha256
+            )
+        }.getOrNull()
+    }
+
+    /**
+     * Checks whether a remote candidate is newer than the currently installed build.
+     * Supports both monotonically increasing CI versionCode (1000 + run_number) and semantic versionName.
+     */
+    fun isCandidateNewer(
+        candidate: SelfUpdateCandidate,
+        installedVersionCode: Int,
+        installedVersionName: String?,
+        allowSameVersion: Boolean = false
+    ): Boolean {
+        if (allowSameVersion) {
+            if (candidate.versionCode >= installedVersionCode && candidate.versionCode > 0) return true
+        } else {
+            if (candidate.versionCode > installedVersionCode && installedVersionCode > 0) return true
+        }
+        val installedParsed = installedVersionName?.takeIf { it.isNotBlank() }?.let {
+            ReleaseVersioning.parseInstalledVersionName(it)
+        }
+        val remoteParsed = ReleaseVersioning.parseTagOrNull(candidate.tagName)
+            ?: ReleaseVersioning.parseTagOrNull("v${candidate.versionName}")
+        if (installedParsed != null && remoteParsed != null) {
+            return if (allowSameVersion) remoteParsed >= installedParsed else remoteParsed > installedParsed
+        }
+        return if (allowSameVersion) {
+            candidate.versionCode >= installedVersionCode
+        } else {
+            candidate.versionCode > installedVersionCode
+        }
+    }
+
+    /**
+     * Extracts tag name (e.g. `v1.0.6`) from GitHub's `/releases/latest` HTTP redirect URL.
+     */
+    fun parseReleaseTagFromRedirectUrl(finalUrl: String): String? {
+        val marker = "/releases/tag/"
+        val idx = finalUrl.indexOf(marker, ignoreCase = true)
+        if (idx < 0) return null
+        val tail = finalUrl.substring(idx + marker.length)
+            .substringBefore('?')
+            .substringBefore('#')
+            .substringBefore('/')
+            .trim()
+        return tail.takeIf { it.isNotBlank() }
+    }
+
+    /**
+     * Extracts signed `.apk` filename & download URL from GitHub release/expanded_assets HTML.
+     */
+    fun extractApkAssetFromHtml(html: String, tag: String): Pair<String, String> {
+        val hrefRegex = Regex("""href="(/$GITHUB_OWNER/$GITHUB_REPO/releases/download/[^"]+\.apk)"""", RegexOption.IGNORE_CASE)
+        val matches = hrefRegex.findAll(html).map { it.groupValues[1] }.toList()
+        val chosenPath = matches.firstOrNull { path ->
+            val lower = path.lowercase()
+            !lower.contains("unsigned") && lower.contains("a2z-droidhub")
+        } ?: matches.firstOrNull { !it.lowercase().contains("unsigned") }
+        if (chosenPath != null) {
+            val fileName = chosenPath.substringAfterLast('/')
+            return fileName to "https://github.com$chosenPath"
+        }
+        val fallbackName = "A2Z-DroidHub-$tag.apk"
+        return fallbackName to defaultReleaseApkUrl(tag)
+    }
+
+    /**
+     * Extracts clean plain-text bullet changelog from GitHub's release HTML body (no API needed).
+     */
+    fun extractChangelogFromReleaseHtml(html: String): String {
+        val bodyMatch = Regex(
+            """<div[^>]*class="[^"]*markdown-body[^"]*"[^>]*>(.*?)</div>""",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
+        ).find(html) ?: return "- Bug fixes, UI polish, and performance improvements"
+        val raw = bodyMatch.groupValues[1]
+            .replace(Regex("""<li[^>]*>""", RegexOption.IGNORE_CASE), "\n- ")
+            .replace(Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE), "\n")
+            .replace(Regex("""</p>""", RegexOption.IGNORE_CASE), "\n")
+            .replace(Regex("""<[^>]+>"""), "")
+            .replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&nbsp;", " ")
+        val lines = raw.lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotBlank() && !it.startsWith("Full Changelog", ignoreCase = true) }
+            .take(20)
+            .toList()
+        return if (lines.isEmpty()) {
+            "- Bug fixes, UI polish, and performance improvements"
+        } else {
+            lines.joinToString("\n")
+        }
+    }
 
     /**
      * Pure release selector supporting both unified CI APKs (`A2Z-DroidHub-v1.0.N.apk`)

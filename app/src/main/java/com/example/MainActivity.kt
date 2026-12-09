@@ -498,7 +498,24 @@ private fun DroidHubDashboardNavHost(
             selfUpdateManager = resolved.first
             selfUpdatePreferences = resolved.second
             migrationBackupManager = resolved.third
+            scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { resolved.first.checkOnAppOpen() }
+            }
         }
+    }
+
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, selfUpdateManager) {
+        val mgr = selfUpdateManager
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_START && mgr != null) {
+                scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching { mgr.checkOnAppOpen() }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     LaunchedEffect(pendingRoute) {
