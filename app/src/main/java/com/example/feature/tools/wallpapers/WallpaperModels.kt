@@ -5,6 +5,7 @@ import com.example.data.local.WallpaperEntity
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
@@ -23,10 +24,10 @@ enum class WallpaperCategory(
         displayName = "All",
         fullTitle = "All Categories",
         tagBadge = "4K · HD",
-        searchQuery = "scenic landscape minimal dark",
+        searchQuery = "scenic dark minimal wallpaper",
         wallhavenQuery = "",
         fallbackThumbUrl = "https://picsum.photos/id/1015/360/640.webp",
-        gradientColors = 0xFF6366F1L to 0xFF06B6D4L
+        gradientColors = 0xFF6366F1L to 0xFF0EA5E9L
     ),
     AMOLED(
         displayName = "AMOLED",
@@ -36,16 +37,16 @@ enum class WallpaperCategory(
         wallhavenQuery = "amoled black dark",
         wallhavenColors = "000000",
         fallbackThumbUrl = "https://picsum.photos/id/1042/360/640.webp",
-        gradientColors = 0xFF090A0FL to 0xFF6D28D9L
+        gradientColors = 0xFF090A0FL to 0xFF4F46E5L
     ),
     NATURE(
         displayName = "Nature",
-        fullTitle = "Nature & Landscapes",
+        fullTitle = "Nature",
         tagBadge = "4K Scenic",
         searchQuery = "nature mountain forest",
         wallhavenQuery = "nature mountain forest",
         fallbackThumbUrl = "https://picsum.photos/id/1018/360/640.webp",
-        gradientColors = 0xFF059669L to 0xFF10B981L
+        gradientColors = 0xFF065F46L to 0xFF10B981L
     ),
     CARS(
         displayName = "Cars",
@@ -54,7 +55,7 @@ enum class WallpaperCategory(
         searchQuery = "supercar sports car motorcycle",
         wallhavenQuery = "supercar sports car motorcycle",
         fallbackThumbUrl = "https://picsum.photos/id/1071/360/640.webp",
-        gradientColors = 0xFFEF4444L to 0xFFF97316L
+        gradientColors = 0xFFB91C1CL to 0xFFF97316L
     ),
     ABSTRACT(
         displayName = "Abstract",
@@ -63,7 +64,7 @@ enum class WallpaperCategory(
         searchQuery = "abstract 3d render fluid",
         wallhavenQuery = "abstract 3d render fluid",
         fallbackThumbUrl = "https://picsum.photos/id/1069/360/640.webp",
-        gradientColors = 0xFFEC4899L to 0xFF8B5CF6L
+        gradientColors = 0xFFBE185DL to 0xFF7C3AEDL
     ),
     ANIME(
         displayName = "Anime",
@@ -73,7 +74,7 @@ enum class WallpaperCategory(
         wallhavenQuery = "anime",
         wallhavenCategories = "010",
         fallbackThumbUrl = "https://picsum.photos/id/1039/360/640.webp",
-        gradientColors = 0xFFA855F7L to 0xFF3B82F6L
+        gradientColors = 0xFF7E22CEL to 0xFF2563EBL
     ),
     SPACE(
         displayName = "Space",
@@ -82,25 +83,25 @@ enum class WallpaperCategory(
         searchQuery = "space nebula galaxy",
         wallhavenQuery = "space nebula galaxy",
         fallbackThumbUrl = "https://picsum.photos/id/1022/360/640.webp",
-        gradientColors = 0xFF312E81L to 0xFF7C3AEDL
+        gradientColors = 0xFF1E1B4BL to 0xFF6366F1L
     ),
     MINIMAL(
         displayName = "Minimal",
-        fullTitle = "Minimal & Clean",
+        fullTitle = "Minimal",
         tagBadge = "Clean UI",
         searchQuery = "minimal minimalism simple",
         wallhavenQuery = "minimal minimalism simple",
         fallbackThumbUrl = "https://picsum.photos/id/1060/360/640.webp",
-        gradientColors = 0xFF475569L to 0xFF0EA5E9L
+        gradientColors = 0xFF334155L to 0xFF0EA5E9L
     ),
     NEON(
-        displayName = "Neon",
+        displayName = "Cyberpunk",
         fullTitle = "Cyberpunk & Neon",
         tagBadge = "Night Glow",
         searchQuery = "cyberpunk neon night",
         wallhavenQuery = "cyberpunk neon night",
         fallbackThumbUrl = "https://picsum.photos/id/1076/360/640.webp",
-        gradientColors = 0xFF9333EAL to 0xFF06B6D4L
+        gradientColors = 0xFF7E22CEL to 0xFF06B6D4L
     ),
     GAMING(
         displayName = "Gaming",
@@ -109,34 +110,34 @@ enum class WallpaperCategory(
         searchQuery = "gaming video game cyber",
         wallhavenQuery = "gaming video game cyber",
         fallbackThumbUrl = "https://picsum.photos/id/1079/360/640.webp",
-        gradientColors = 0xFF7C3AEDL to 0xFF2563EBL
+        gradientColors = 0xFF5B21B6L to 0xFF1D4ED8L
     ),
     ARCHITECTURE(
-        displayName = "Architecture",
-        fullTitle = "Architecture & City",
+        displayName = "City",
+        fullTitle = "City & Architecture",
         tagBadge = "Urban · Night",
         searchQuery = "cityscape architecture night",
         wallhavenQuery = "cityscape architecture night",
         fallbackThumbUrl = "https://picsum.photos/id/1048/360/640.webp",
-        gradientColors = 0xFF334155L to 0xFF6366F1L
+        gradientColors = 0xFF1E293BL to 0xFF4F46E5L
     ),
     AESTHETIC(
         displayName = "Aesthetic",
-        fullTitle = "Aesthetic & Pastel",
+        fullTitle = "Aesthetic",
         tagBadge = "Pastel · Soft",
         searchQuery = "aesthetic gradient pastel",
         wallhavenQuery = "aesthetic gradient pastel",
         fallbackThumbUrl = "https://picsum.photos/id/1080/360/640.webp",
-        gradientColors = 0xFFDB2777L to 0xFF818CF8L
+        gradientColors = 0xFF9D174DL to 0xFF818CF8L
     ),
     ANIMALS(
-        displayName = "Animals",
-        fullTitle = "Animals & Wildlife",
-        tagBadge = "Wildlife",
+        displayName = "Wildlife",
+        fullTitle = "Wildlife",
+        tagBadge = "Wild · 4K",
         searchQuery = "wildlife animals panther lion",
         wallhavenQuery = "wildlife animals panther lion",
         fallbackThumbUrl = "https://picsum.photos/id/1024/360/640.webp",
-        gradientColors = 0xFFD97706L to 0xFF65A30DL
+        gradientColors = 0xFFB45309L to 0xFF4D7C0FL
     );
 
     companion object {
@@ -159,14 +160,19 @@ enum class WallpaperCategory(
             ALL,
             AMOLED,
             NATURE,
-            ABSTRACT,
             CARS,
+            ABSTRACT,
             ANIME,
             SPACE,
-            MINIMAL,
-            NEON,
-            GAMING
+            MINIMAL
         )
+
+        fun matchesEntity(category: WallpaperCategory, entityCategory: String): Boolean {
+            if (category == ALL) return true
+            return entityCategory.equals(category.displayName, ignoreCase = true) ||
+                entityCategory.equals(category.name, ignoreCase = true) ||
+                entityCategory.equals(category.fullTitle, ignoreCase = true)
+        }
     }
 }
 
@@ -178,13 +184,13 @@ enum class WallpaperFeedMode(val label: String) {
 }
 
 enum class CategoryDetailSort(val label: String, val feedMode: WallpaperFeedMode) {
-    TRENDING_TODAY("Trending Today", WallpaperFeedMode.TRENDING),
+    TRENDING_TODAY("Trending", WallpaperFeedMode.TRENDING),
     LATEST("Latest", WallpaperFeedMode.LATEST),
     MOST_POPULAR("Most Popular", WallpaperFeedMode.POPULAR)
 }
 
 enum class WallpaperQualityFilter(val label: String, val badge: String, val minLongEdgePx: Int) {
-    ALL("All Qualities", "ALL", 720),
+    ALL("Auto HD", "HD", 720),
     HD("HD+", "HD", 1280),
     FULL_HD("Full HD+", "FHD", 1920),
     QHD_2K("2K QHD+", "2K", 2560),
@@ -205,6 +211,12 @@ enum class WallpaperSubTab(val label: String) {
     SETTINGS("Settings")
 }
 
+enum class SavedSectionTab(val label: String) {
+    FAVORITES("Favorites"),
+    DOWNLOADED("Downloaded"),
+    HISTORY("History")
+}
+
 enum class WallpaperTarget(val label: String) {
     HOME("Home Screen"),
     LOCK("Lock Screen"),
@@ -220,7 +232,7 @@ enum class WallpaperSourceId(
     OPENVERSE("Openverse", "Creative Commons / Public Domain"),
     WIKIMEDIA("Wikimedia Commons", "CC0 / CC-BY / Public Domain"),
     NASA("NASA Images", "NASA Public Domain Archive"),
-    PICSUM("Picsum", "Fast WebP Photography Archive")
+    PICSUM("Picsum Photos", "Fast WebP Photography Archive")
 }
 
 enum class SourceState { READY, OK, RATE_LIMITED, DISABLED, ERROR }
@@ -238,15 +250,18 @@ data class SourceHealthStatus(
 object WallpaperParsingAndValidation {
 
     private val htmlTagRegex = Regex("<[^>]*>")
+    private val hexColorRegex = Regex("^#[0-9A-Fa-f]{6}$")
     private val supportedMimeTypes = setOf("image/jpeg", "image/jpg", "image/png", "image/webp")
 
     val TRENDING_SEARCH_KEYWORDS = listOf(
         "AMOLED",
-        "BMW",
+        "Supercars",
         "Anime",
         "Minimal",
-        "4K Dark",
-        "Space"
+        "Cyberpunk",
+        "Nature",
+        "Space",
+        "Dark 4K"
     )
 
     fun classifyQualityTier(width: Int, height: Int): String {
@@ -263,7 +278,14 @@ object WallpaperParsingAndValidation {
     fun qualityBadgeLabel(tier: String): String = when (tier) {
         "UHD_4K" -> "4K"
         "QHD_2K" -> "2K"
-        "FULL_HD" -> "FHD"
+        "FULL_HD" -> "HD"
+        else -> "HD"
+    }
+
+    fun qualityDetailedBadgeLabel(tier: String): String = when (tier) {
+        "UHD_4K" -> "4K UHD"
+        "QHD_2K" -> "2K QHD+"
+        "FULL_HD" -> "Full HD+"
         else -> "HD"
     }
 
@@ -273,6 +295,73 @@ object WallpaperParsingAndValidation {
         "FULL_HD" -> 2
         else -> 1
     }
+
+    fun formatAspectRatio(width: Int, height: Int): String {
+        if (width <= 0 || height <= 0) return "9:16"
+        val ratio = width.toFloat() / height.toFloat()
+        val standardRatios = listOf(
+            (9f / 21f) to "9:21",
+            (9f / 20f) to "9:20",
+            (9f / 19.5f) to "9:19.5",
+            (9f / 19f) to "9:19",
+            (9f / 16f) to "9:16",
+            (10f / 16f) to "10:16",
+            (2f / 3f) to "2:3",
+            (3f / 4f) to "3:4",
+            (1f) to "1:1",
+            (4f / 3f) to "4:3",
+            (3f / 2f) to "3:2",
+            (16f / 10f) to "16:10",
+            (16f / 9f) to "16:9",
+            (21f / 9f) to "21:9"
+        )
+        val closest = standardRatios.minByOrNull { abs(it.first - ratio) }
+        if (closest != null && abs(closest.first - ratio) < 0.045f) {
+            return closest.second
+        }
+        val g = gcd(width, height).coerceAtLeast(1)
+        val rw = width / g
+        val rh = height / g
+        return if (rw <= 32 && rh <= 32) "$rw:$rh" else String.format(Locale.US, "%.2f:1", ratio)
+    }
+
+    private fun gcd(a: Int, b: Int): Int {
+        var x = abs(a)
+        var y = abs(b)
+        while (y != 0) {
+            val t = x % y
+            x = y
+            y = t
+        }
+        return x
+    }
+
+    fun extractPaletteColors(entity: WallpaperEntity): List<String> {
+        val colors = LinkedHashSet<String>()
+        if (hexColorRegex.matches(entity.dominantColorHex.trim())) {
+            colors += entity.dominantColorHex.trim().uppercase(Locale.ROOT)
+        }
+        entity.tagsCsv.split(',').forEach { token ->
+            val t = token.trim()
+            if (t.startsWith("hex:", ignoreCase = true)) {
+                val hex = t.substring(4).trim()
+                if (hexColorRegex.matches(hex)) {
+                    colors += hex.uppercase(Locale.ROOT)
+                }
+            }
+        }
+        if (colors.isEmpty()) {
+            colors += "#14161D"
+        }
+        return colors.take(5)
+    }
+
+    fun extractReadableTags(entity: WallpaperEntity): List<String> =
+        entity.tagsCsv.split(',')
+            .map { it.trim() }
+            .filter { it.isNotBlank() && !it.startsWith("hex:", ignoreCase = true) }
+            .distinct()
+            .take(8)
 
     fun isValidImageUrl(url: String?): Boolean {
         if (url.isNullOrBlank()) return false
@@ -322,10 +411,10 @@ object WallpaperParsingAndValidation {
     }
 
     fun formatResolutionLabel(width: Int, height: Int): String =
-        if (width > 0 && height > 0) "${width} × ${height}" else "High-Res"
+        if (width > 0 && height > 0) "${width}×${height}" else "High-Res"
 
     fun formatFileSizeLabel(bytes: Long): String = when {
-        bytes <= 0L -> "Unknown"
+        bytes <= 0L -> "Auto HD"
         bytes < 1024L -> "$bytes B"
         bytes < 1024L * 1024L -> "${bytes / 1024L} KB"
         else -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
@@ -346,7 +435,6 @@ object WallpaperParsingAndValidation {
             if (normId.isEmpty() || normUrl.isEmpty()) continue
             if (!seenIds.add(normId)) continue
             if (!seenUrls.add(normUrl)) continue
-            // Only deduplicate by title when title is non-generic or includes unique id/resolution
             val titleKey = if (normTitle.length > 18) "$normTitle|${item.width}x${item.height}" else "$normTitle|$normId"
             if (!seenTitles.add(titleKey)) continue
             result += item
@@ -373,14 +461,16 @@ object WallpaperParsingAndValidation {
             val largeThumb = thumbs?.optString("large").orEmpty()
             val origThumb = thumbs?.optString("original").orEmpty()
 
-            // Grid cards load data[].thumbs.small (~25KB) on low data or data[].thumbs.large (~60KB) on normal internet
+            // 3-tier progressive URLs:
+            // thumbUrl: tiny ~20-45KB for fast grid scrolling
+            // previewUrl: medium ~140-260KB for crisp fast viewer display
+            // fullUrl: original Full HD / 2K / 4K for HD download & apply
             val thumbUrl = if (lowDataMode) {
                 smallThumb.ifBlank { largeThumb }.ifBlank { origThumb }
             } else {
-                largeThumb.ifBlank { smallThumb }.ifBlank { origThumb }
+                smallThumb.ifBlank { largeThumb }.ifBlank { origThumb }
             }
-            // Full viewer uses fullUrl (data[].path)
-            val previewUrl = fullUrl.ifBlank { origThumb }.ifBlank { largeThumb }
+            val previewUrl = largeThumb.ifBlank { origThumb }.ifBlank { fullUrl }
 
             val mime = item.optString("file_type", "image/jpeg")
             val w = item.optInt("dimension_x", 0)
@@ -389,22 +479,35 @@ object WallpaperParsingAndValidation {
             if (!meetsMinResolution(w, h, 1080)) continue
 
             val colorsArr = item.optJSONArray("colors")
-            val dominantHex = colorsArr?.optString(0)?.takeIf { it.startsWith("#") } ?: "#141824"
+            val paletteHexes = buildList {
+                if (colorsArr != null) {
+                    for (cIdx in 0 until min(colorsArr.length(), 5)) {
+                        val hex = colorsArr.optString(cIdx).trim()
+                        if (hexColorRegex.matches(hex)) add(hex)
+                    }
+                }
+            }
+            val dominantHex = paletteHexes.firstOrNull() ?: "#14161D"
             val whId = item.optString("id").ifBlank { fullUrl.hashCode().toString() }
             val views = item.optLong("views", 0L)
             val favs = item.optLong("favorites", 0L)
             val tier = classifyQualityTier(w, h)
-            val resLabel = item.optString("resolution").ifBlank { formatResolutionLabel(w, h) }
             val catLabel = if (category == WallpaperCategory.ALL) {
                 when {
                     item.optString("category").equals("anime", ignoreCase = true) -> "Anime"
-                    dominantHex == "#000000" -> "AMOLED"
-                    else -> "Wallhaven"
+                    dominantHex.equals("#000000", ignoreCase = true) -> "AMOLED"
+                    else -> "Studio"
                 }
             } else {
                 category.displayName
             }
-            val title = "$catLabel ${qualityBadgeLabel(tier)} · #$whId ($resLabel)"
+            val title = "$catLabel · #$whId"
+            val tagsWithPalette = buildList {
+                add(catLabel.lowercase(Locale.ROOT))
+                if (category != WallpaperCategory.ALL) add(category.displayName.lowercase(Locale.ROOT))
+                add("wallhaven")
+                paletteHexes.forEach { add("hex:$it") }
+            }.joinToString(",")
 
             out += WallpaperEntity(
                 id = "wh_$whId",
@@ -416,7 +519,7 @@ object WallpaperParsingAndValidation {
                 licenseName = WallpaperSourceId.WALLHAVEN.licenseSummary,
                 licenseUrl = item.optString("url"),
                 category = if (category == WallpaperCategory.ALL) catLabel else category.displayName,
-                tagsCsv = "${category.displayName.lowercase(Locale.ROOT)},wallhaven,$whId",
+                tagsCsv = tagsWithPalette,
                 dominantColorHex = dominantHex,
                 thumbUrl = thumbUrl,
                 previewUrl = previewUrl,
@@ -452,9 +555,9 @@ object WallpaperParsingAndValidation {
             val urlBase = item.optString("urlbase").takeIf { it.isNotBlank() } ?: continue
             val prefix = if (urlBase.startsWith("http")) urlBase else "https://www.bing.com$urlBase"
             val thumbUrl = "${prefix}_480x800.jpg"
-            val fullUrl = "${prefix}_1080x1920.jpg"
+            val previewUrl = "${prefix}_1080x1920.jpg"
             val uhdUrl = "${prefix}_UHD.jpg"
-            if (!isValidImageUrl(thumbUrl) || !isValidImageUrl(fullUrl)) continue
+            if (!isValidImageUrl(thumbUrl) || !isValidImageUrl(previewUrl)) continue
 
             val rawTitle = cleanText(item.optString("title"))
                 .ifBlank { cleanText(item.optString("copyright")).substringBefore("(").trim() }
@@ -470,17 +573,17 @@ object WallpaperParsingAndValidation {
                 title = rawTitle,
                 author = copyright,
                 sourcePageUrl = item.optString("copyrightlink").takeIf { it.startsWith("http") } ?: "https://www.bing.com",
-                downloadCallbackUrl = uhdUrl,
+                downloadCallbackUrl = previewUrl,
                 licenseName = WallpaperSourceId.BING.licenseSummary,
                 licenseUrl = "https://www.bing.com",
                 category = catName,
-                tagsCsv = "daily,spotlight,nature,${catName.lowercase(Locale.ROOT)}",
-                dominantColorHex = "#101828",
+                tagsCsv = "daily,spotlight,nature,${catName.lowercase(Locale.ROOT)},hex:#14161D,hex:#38BDF8,hex:#34D399",
+                dominantColorHex = "#14161D",
                 thumbUrl = thumbUrl,
-                previewUrl = fullUrl,
-                fullUrl = fullUrl,
-                width = 1080,
-                height = 1920,
+                previewUrl = previewUrl,
+                fullUrl = uhdUrl,
+                width = 2160,
+                height = 3840,
                 qualityTier = "UHD_4K",
                 feedTag = feedMode.name,
                 popularityScore = 2500L - i * 40L,
@@ -513,7 +616,7 @@ object WallpaperParsingAndValidation {
             if (!isValidImageUrl(fullUrl) || !isValidImageUrl(thumbUrl) || !meetsMinResolution(w, h, 1080)) continue
 
             val ovId = item.optString("id").ifBlank { "${fullUrl.hashCode()}" }
-            val title = cleanText(item.optString("title")).take(54).ifBlank { "${category.displayName} Open Frame" }
+            val title = cleanText(item.optString("title")).take(54).ifBlank { "${category.displayName} Frame" }
             val creator = cleanText(item.optString("creator")).ifBlank { "Openverse Creator" }
             val license = item.optString("license", "cc0").uppercase(Locale.ROOT)
             val tier = classifyQualityTier(w, h)
@@ -528,7 +631,8 @@ object WallpaperParsingAndValidation {
                 licenseName = "Openverse $license",
                 licenseUrl = item.optString("license_url"),
                 category = category.displayName,
-                tagsCsv = category.displayName.lowercase(Locale.ROOT),
+                tagsCsv = "${category.displayName.lowercase(Locale.ROOT)},openverse",
+                dominantColorHex = "#14161D",
                 thumbUrl = thumbUrl,
                 previewUrl = fullUrl,
                 fullUrl = fullUrl,
@@ -564,11 +668,17 @@ object WallpaperParsingAndValidation {
             val mime = info.optString("mime")
             if (!isSupportedImageMime(mime) || mime.contains("tiff") || mime.contains("svg")) continue
             val fullUrl = info.optString("url")
-            // Grid MUST use thumburl (480px), never the raw multi-MB url
             val thumbUrl = info.optString("thumburl")
             val w = info.optInt("width", 0)
             val h = info.optInt("height", 0)
             if (!isValidImageUrl(fullUrl) || !isValidImageUrl(thumbUrl) || !meetsMinResolution(w, h, 1080)) continue
+
+            // Medium 1440px preview derived cleanly from Wikimedia thumbnail URL
+            val previewUrl = if (thumbUrl.contains("/480px-")) {
+                thumbUrl.replace("/480px-", "/1440px-")
+            } else {
+                fullUrl
+            }
 
             val ext = info.optJSONObject("extmetadata")
             val rawTitle = page.optString("title").removePrefix("File:")
@@ -593,9 +703,10 @@ object WallpaperParsingAndValidation {
                 licenseName = license,
                 licenseUrl = licenseUrl.ifBlank { pageUrl },
                 category = category.displayName,
-                tagsCsv = category.displayName.lowercase(Locale.ROOT),
+                tagsCsv = "${category.displayName.lowercase(Locale.ROOT)},wikimedia",
+                dominantColorHex = "#14161D",
                 thumbUrl = thumbUrl,
-                previewUrl = fullUrl,
+                previewUrl = previewUrl,
                 fullUrl = fullUrl,
                 width = w,
                 height = h,
@@ -647,7 +758,7 @@ object WallpaperParsingAndValidation {
                 smallThumbUrl.contains("~thumb.") -> smallThumbUrl.replace("~thumb.", "~medium.")
                 else -> highResUrl
             }
-            val title = cleanText(meta.optString("title")).take(54).ifBlank { "NASA Space Frame #$nasaId" }
+            val title = cleanText(meta.optString("title")).take(54).ifBlank { "NASA Deep Space #$nasaId" }
             val photographer = cleanText(meta.optString("photographer")).ifBlank { "NASA Public Domain" }
             out += WallpaperEntity(
                 id = "nasa_$nasaId",
@@ -658,8 +769,8 @@ object WallpaperParsingAndValidation {
                 licenseName = WallpaperSourceId.NASA.licenseSummary,
                 licenseUrl = "https://www.nasa.gov/multimedia/guidelines/index.html",
                 category = if (category == WallpaperCategory.ALL) WallpaperCategory.SPACE.displayName else category.displayName,
-                tagsCsv = "space,cosmos,nasa,${category.displayName.lowercase(Locale.ROOT)}",
-                dominantColorHex = "#0B1026",
+                tagsCsv = "space,cosmos,nasa,${category.displayName.lowercase(Locale.ROOT)},hex:#0B0C10,hex:#312E81,hex:#38BDF8",
+                dominantColorHex = "#0B0C10",
                 thumbUrl = smallThumbUrl,
                 previewUrl = mediumUrl,
                 fullUrl = highResUrl,
@@ -694,8 +805,8 @@ object WallpaperParsingAndValidation {
             val rawDownloadUrl = item.optString("download_url")
             if (!isValidImageUrl(rawDownloadUrl) || !meetsMinResolution(w, h, 1080)) continue
 
-            // Grid uses https://picsum.photos/id/{id}/360/640.webp; full uses https://picsum.photos/id/{id}/1080/1920.jpg
             val thumbUrl = "https://picsum.photos/id/$pid/360/640.webp"
+            val previewUrl = "https://picsum.photos/id/$pid/720/1280.webp"
             val fullUrl = "https://picsum.photos/id/$pid/1080/1920.jpg"
             val author = item.optString("author").ifBlank { "Curated Photographer" }
             val tier = classifyQualityTier(w, h)
@@ -710,11 +821,12 @@ object WallpaperParsingAndValidation {
                 licenseUrl = item.optString("url"),
                 category = category.displayName,
                 tagsCsv = "curated,photography,${category.displayName.lowercase(Locale.ROOT)}",
+                dominantColorHex = "#14161D",
                 thumbUrl = thumbUrl,
-                previewUrl = fullUrl,
+                previewUrl = previewUrl,
                 fullUrl = fullUrl,
-                width = w,
-                height = h,
+                width = 1080,
+                height = 1920,
                 qualityTier = tier,
                 feedTag = feedMode.name,
                 popularityScore = 340L - i * 2L,
@@ -784,7 +896,7 @@ object WallpaperParsingAndValidation {
                 licenseUrl = o.optString("licenseUrl", ""),
                 category = o.optString("category", "All"),
                 tagsCsv = o.optString("tagsCsv", ""),
-                dominantColorHex = o.optString("dominantColorHex", "#141824"),
+                dominantColorHex = o.optString("dominantColorHex", "#14161D"),
                 thumbUrl = thumb,
                 previewUrl = o.optString("previewUrl", full),
                 fullUrl = full,
