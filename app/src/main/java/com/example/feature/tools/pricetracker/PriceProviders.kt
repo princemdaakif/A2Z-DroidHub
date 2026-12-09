@@ -2,36 +2,45 @@ package com.example.feature.tools.pricetracker
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.webkit.CookieManager
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import com.example.BuildConfig
 import com.example.data.local.PricePointEntity
 import com.example.data.local.TrackedProductEntity
-import com.example.data.local.UserSettings
-import com.squareup.moshi.Moshi
-import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Cookie
+import okhttp3.CookieJar
+import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONArray
 import org.json.JSONObject
-import java.net.URI
 import java.net.URLEncoder
 import java.util.Locale
-import javax.inject.Inject
-import javax.inject.Singleton
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
+import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.roundToInt
 
-enum class ShoppingPlatform(val displayName: String, val searchDomainHint: String) {
-    AMAZON("Amazon India", "amazon.in"),
+enum class ShoppingPlatform(val displayName: String, val hostHint: String) {
+    AMAZON("Amazon", "amazon.in"),
     FLIPKART("Flipkart", "flipkart.com"),
     MYNTRA("Myntra", "myntra.com"),
     CROMA("Croma", "croma.com"),
@@ -39,934 +48,1699 @@ enum class ShoppingPlatform(val displayName: String, val searchDomainHint: Strin
     TATA_CLIQ("Tata CLiQ", "tatacliq.com"),
     MEESHO("Meesho", "meesho.com"),
     AJIO("Ajio", "ajio.com"),
-    OTHER("Web Store", "");
+    JIOMART("JioMart", "jiomart.com"),
+    OTHER("Store", "");
 
     companion object {
-        fun fromStored(raw: String): ShoppingPlatform =
-            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: OTHER
+        fun fromStored(value: String): ShoppingPlatform =
+            entries.firstOrNull { it.name.equals(value, ignoreCase = true) } ?: OTHER
+
+        val primaryIndianStores: List<ShoppingPlatform> = listOf(
+            AMAZON, FLIPKART, MYNTRA, CROMA, RELIANCE_DIGITAL, TATA_CLIQ, AJIO, MEESHO, JIOMART
+        )
+
+        val compareStores: List<ShoppingPlatform> = listOf(
+            AMAZON, FLIPKART, CROMA, RELIANCE_DIGITAL, TATA_CLIQ, MYNTRA
+        )
     }
 }
 
-enum class PriceHistoryRange(val label: String, val durationMs: Long?) {
-    DAILY("1D", 24L * 60L * 60L * 1000L),
-    WEEKLY("7D", 7L * 24L * 60L * 60L * 1000L),
-    MONTHLY("30D", 30L * 24L * 60L * 60L * 1000L),
-    ALL_TIME("All", null)
+enum class PriceAlertMode(val label: String, val subtitle: String) {
+    ANY_DROP("Any price drop", "Notify whenever price decreases"),
+    TARGET_ONLY("Target price", "Notify when price reaches target or lower"),
+    SIGNIFICANT_CHANGE("Significant drop", "Notify when price drops by threshold %");
+
+    companion object {
+        fun fromStored(value: String): PriceAlertMode =
+            entries.firstOrNull { it.name.equals(value, ignoreCase = true) } ?: ANY_DROP
+    }
 }
+
+enum class PriceHistoryRange(val label: String) {
+    DAILY("1D"),
+    WEEKLY("7D"),
+    MONTHLY("30D"),
+    QUARTERLY("90D"),
+    ALL_TIME("All");
+
+    companion object {
+        val chartRanges: List<PriceHistoryRange> = listOf(WEEKLY, MONTHLY, QUARTERLY, ALL_TIME)
+    }
+}
+
+/**
+ * In-memory shared shopping link bus so sharing from Amazon, Flipkart, Myntra, etc.
+ * auto-fills Price Tracker -> Add Product on both cold start and warm onNewIntent.
+ */
+object SharedPriceLinkBus {
+    private val _pendingUrl = MutableStateFlow<String?>(null)
+    val pendingUrl: StateFlow<String?> = _pendingUrl.asStateFlow()
+
+    fun emit(url: String) {
+        val cleaned = PriceParsingAndAlertRules.extractFirstUrl(url) ?: url.trim()
+        if (cleaned.isNotBlank()) {
+            _pendingUrl.value = cleaned
+        }
+    }
+
+    fun consume(): String? {
+        val current = _pendingUrl.value
+        _pendingUrl.value = null
+        return current
+    }
+}
+
+data class PriceAlertEvaluation(
+    val shouldNotify: Boolean,
+    val reason: String,
+    val isSignificantDrop: Boolean = false,
+    val isTargetReached: Boolean = false,
+    val isBackInStock: Boolean = false,
+    val isPriceIncrease: Boolean = false
+)
 
 data class ExtractedProductMetadata(
     val resolvedUrl: String,
     val platform: ShoppingPlatform,
     val title: String,
-    val price: Double?,
-    val currencySymbol: String = "₹",
     val imageUrl: String? = null,
-    val inStock: Boolean = true,
-    val sourceMethod: String = "HTML",
-    val detailsText: String = "",
+    val price: Double? = null,
     val originalPrice: Double? = null,
-    val offers: List<ProductOffer> = emptyList()
+    val currencySymbol: String = "₹",
+    val inStock: Boolean = true,
+    val source: String = "http",
+    val statusMessage: String = "OK",
+    val detailsText: String = "",
+    val offers: List<ProductOffer> = emptyList(),
+    val canonicalUrl: String = resolvedUrl,
+    val canonicalKey: String = "",
+    val confidenceLabel: String = "Verified" // "Verified" or "Estimated"
 )
 
-data class ProductSearchResult(
+data class StoreDealResult(
+    val id: String,
+    val platform: ShoppingPlatform,
     val title: String,
     val url: String,
-    val platform: ShoppingPlatform,
-    val price: Double? = null,
-    val currencySymbol: String = "₹",
     val imageUrl: String? = null,
-    val subtitle: String = ""
+    val currentPrice: Double? = null,
+    val originalPrice: Double? = null,
+    val currencySymbol: String = "₹",
+    val badge: String = "",
+    val variantHints: List<String> = emptyList()
 )
 
-data class PriceAlertDecision(
-    val shouldNotify: Boolean,
-    val reason: String,
-    val dropPct: Int,
-    val reachedTarget: Boolean
+data class CrossStoreCompareItem(
+    val platform: ShoppingPlatform,
+    val title: String,
+    val price: Double?,
+    val originalPrice: Double?,
+    val imageUrl: String?,
+    val productUrl: String?,
+    val searchUrl: String,
+    val variantHints: List<String>,
+    val statusText: String
 )
 
-interface PriceProvider {
-    val platform: ShoppingPlatform
-    suspend fun fetchPrice(resolvedUrl: String, forceWebView: Boolean = false): Result<ExtractedProductMetadata>
+/**
+ * Per-product extended rules & extraction metadata stored safely in SharedPreferences
+ * (zero Room migration risk, instant reactive updates across UI + WorkManager).
+ */
+data class ProductExtraConfig(
+    val backInStockAlert: Boolean = true,
+    val priceIncreaseAlert: Boolean = false,
+    val confidenceLabel: String = "Verified",
+    val canonicalKey: String = ""
+)
+
+object PriceProductExtrasStore {
+    private const val PREF_NAME = "a2z_price_tracker_extras_v1"
+    private val _configs = MutableStateFlow<Map<String, ProductExtraConfig>>(emptyMap())
+    val configs: StateFlow<Map<String, ProductExtraConfig>> = _configs.asStateFlow()
+
+    @Volatile
+    private var loaded = false
+
+    fun ensureLoaded(context: Context) {
+        if (loaded) return
+        synchronized(this) {
+            if (loaded) return
+            val prefs = context.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            val map = LinkedHashMap<String, ProductExtraConfig>()
+            prefs.all.forEach { (key, value) ->
+                val raw = value as? String ?: return@forEach
+                parseConfig(raw)?.let { map[key] = it }
+            }
+            _configs.value = map
+            loaded = true
+        }
+    }
+
+    fun get(context: Context, productId: String): ProductExtraConfig {
+        ensureLoaded(context)
+        return _configs.value[productId] ?: ProductExtraConfig()
+    }
+
+    fun update(context: Context, productId: String, transform: (ProductExtraConfig) -> ProductExtraConfig) {
+        ensureLoaded(context)
+        val current = _configs.value[productId] ?: ProductExtraConfig()
+        val updated = transform(current)
+        save(context, productId, updated)
+    }
+
+    fun save(context: Context, productId: String, config: ProductExtraConfig) {
+        ensureLoaded(context)
+        val json = JSONObject().apply {
+            put("backInStockAlert", config.backInStockAlert)
+            put("priceIncreaseAlert", config.priceIncreaseAlert)
+            put("confidenceLabel", config.confidenceLabel)
+            put("canonicalKey", config.canonicalKey)
+        }.toString()
+        context.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(productId, json)
+            .apply()
+        val next = _configs.value.toMutableMap()
+        next[productId] = config
+        _configs.value = next
+    }
+
+    fun remove(context: Context, productId: String) {
+        ensureLoaded(context)
+        context.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .remove(productId)
+            .apply()
+        val next = _configs.value.toMutableMap()
+        next.remove(productId)
+        _configs.value = next
+    }
+
+    private fun parseConfig(raw: String): ProductExtraConfig? = runCatching {
+        val obj = JSONObject(raw)
+        ProductExtraConfig(
+            backInStockAlert = obj.optBoolean("backInStockAlert", true),
+            priceIncreaseAlert = obj.optBoolean("priceIncreaseAlert", false),
+            confidenceLabel = obj.optString("confidenceLabel", "Verified").ifBlank { "Verified" },
+            canonicalKey = obj.optString("canonicalKey", "")
+        )
+    }.getOrNull()
 }
 
 object PriceParsingAndAlertRules {
+    private val urlRegex = Regex("""https?://[^\s"'<>\]\)]+""", RegexOption.IGNORE_CASE)
+    private val amazonAsinRegex = Regex("""(?:/dp/|/gp/product/|/gp/aw/d/|/product/)([A-Z0-9]{10})(?:[/?#]|$)""", RegexOption.IGNORE_CASE)
+    private val flipkartItmRegex = Regex("""(/p/itm[a-zA-Z0-9]+)""", RegexOption.IGNORE_CASE)
 
-    private val URL_REGEX = Regex("""https?://[^\s<>"'\])]+""", RegexOption.IGNORE_CASE)
-
-    private val KNOWN_EXTRA_COMMERCE_HOSTS = listOf(
-        "nykaa.", "snapdeal.", "vijaysales.", "boat-lifestyle.", "firstcry.",
-        "jiomart.", "bigbasket.", "purplle.", "lenskart.", "zeptonow.",
-        "blinkit.", "swiggy.", "pepperfry.", "fabindia.", "urbanladder.",
-        "apple.com", "samsung.com", "oneplus.", "mi.com", "realme.com"
+    private val trackingParams = setOf(
+        "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content",
+        "ref", "ref_", "tag", "psc", "sr", "s", "dib", "dib_tag", "keywords",
+        "sp_csd", "qid", "lid", "marketplace", "otracker", "otracker1", "fm",
+        "iid", "ppt", "ppn", "ssid", "qh", "affid", "cmpid", "gclid", "fbclid",
+        "th", "smid", "linkcode", "linkid", "ascsubtag", "creative", "creativeasin",
+        "content-id", "crid", "sprefix", "cv_ct_cx", "sattr", "st", "q", "store"
     )
 
-    fun extractFirstUrl(sharedTextOrUrl: String): String? {
-        val m = URL_REGEX.find(sharedTextOrUrl.trim()) ?: return null
-        return m.value.trimEnd('.', ',', ';', ')')
+    private val shoppingHostTokens = listOf(
+        "amazon.", "amzn.in", "amzn.to", "a.co",
+        "flipkart.com", "dl.flipkart.com", "fkrt.it", "fkrt.co",
+        "myntra.com", "myntr.it",
+        "croma.com", "reliancedigital.in", "tatacliq.com",
+        "meesho.com", "msho.in", "ajio.com", "jiomart.com",
+        "nykaa.com", "snapdeal.com", "shopclues.com", "vijaysales.com"
+    )
+
+    private val emiExchangeNoiseRegex = Regex(
+        """(?i)(?:\bemi\b|/\s*month|/\s*mo\b|per\s*month|no\s*cost\s*emi|exchange|up\s*to\s*₹?\s*[\d,]+\s*off|bank\s*offer|cashback|instant\s*discount|with\s*exchange|save\s*extra|coupon)"""
+    )
+
+    private val variantRegex = Regex(
+        """\b(\d{1,2}\s*GB\s*RAM|\d{2,4}\s*GB|\d\s*TB|5G|4G|Wi-?Fi|OLED|AMOLED|Pro\s*Max|Ultra|Plus|Pro|Max|Mini|Lite|Black|White|Blue|Green|Silver|Gold|Titanium|Midnight|Starlight|Graphite|Purple|Pink|Red|Orange|Grey|Gray|Beige|Navy)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun extractFirstUrl(rawText: String?): String? {
+        if (rawText.isNullOrBlank()) return null
+        val match = urlRegex.find(rawText)?.value ?: return null
+        return match.trimEnd('.', ',', ';', '!', ')', ']', '"', '\'')
     }
 
-    fun detectPlatform(url: String, allowGenericHttp: Boolean = false): ShoppingPlatform? {
-        val trimmed = url.trim()
-        val parsedUri = runCatching { URI(trimmed) }.getOrNull()
-        val scheme = parsedUri?.scheme?.lowercase(Locale.US).orEmpty()
-        val host = parsedUri?.host.orEmpty().lowercase(Locale.US)
-        if (host.isBlank()) return null
+    fun isShoppingUrl(rawText: String?): Boolean {
+        val url = extractFirstUrl(rawText)?.lowercase(Locale.US) ?: return false
+        return shoppingHostTokens.any { url.contains(it) }
+    }
+
+    fun detectPlatform(url: String): ShoppingPlatform {
+        val lower = url.lowercase(Locale.US)
         return when {
-            host.contains("amazon.") || host.contains("amzn.") || host == "a.co" || host.endsWith(".a.co") -> ShoppingPlatform.AMAZON
-            host.contains("flipkart.") || host.contains("fkrt.") -> ShoppingPlatform.FLIPKART
-            host.contains("myntra.") || host.contains("myntr.") -> ShoppingPlatform.MYNTRA
-            host.contains("croma.") -> ShoppingPlatform.CROMA
-            host.contains("reliancedigital.") -> ShoppingPlatform.RELIANCE_DIGITAL
-            host.contains("tatacliq.") -> ShoppingPlatform.TATA_CLIQ
-            host.contains("meesho.") || host.contains("msho.") -> ShoppingPlatform.MEESHO
-            host.contains("ajio.") -> ShoppingPlatform.AJIO
-            KNOWN_EXTRA_COMMERCE_HOSTS.any { host.contains(it) } -> ShoppingPlatform.OTHER
-            allowGenericHttp && (scheme == "http" || scheme == "https") -> ShoppingPlatform.OTHER
-            else -> null
-        }
-    }
-
-    fun isShoppingUrl(text: String): Boolean {
-        val u = extractFirstUrl(text) ?: return false
-        if (detectPlatform(u, allowGenericHttp = false) != null) return true
-        val lower = u.lowercase(Locale.US)
-        val isVideoSite = lower.contains("youtube.com") || lower.contains("youtu.be") ||
-            lower.contains("instagram.com") || lower.contains("facebook.com") ||
-            lower.contains("x.com") || lower.contains("twitter.com") || lower.contains("reddit.com")
-        if (isVideoSite) return false
-        return lower.contains("/dp/") || lower.contains("/gp/product/") ||
-            lower.contains("/product/") || lower.contains("/p/") ||
-            lower.contains("pid=")
-    }
-
-    fun parseNumericPrice(raw: String?): Double? {
-        if (raw.isNullOrBlank()) return null
-        val cleaned = raw
-            .replace(",", "")
-            .replace(Regex("[^0-9.]"), " ")
-            .trim()
-            .split(Regex("\\s+"))
-            .firstOrNull { it.isNotBlank() && it.any(Char::isDigit) } ?: return null
-        val d = cleaned.toDoubleOrNull() ?: return null
-        return if (d > 0.0 && d < 50_000_000.0) d else null
-    }
-
-    fun parseFromHtmlDocument(
-        html: String,
-        resolvedUrl: String,
-        platform: ShoppingPlatform,
-        sourceMethod: String = "HTML_META"
-    ): ExtractedProductMetadata? {
-        val ldRegex = Regex(
-            """<script[^>]*type=["']application/ld\+json["'][^>]*>(.*?)</script>""",
-            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
-        )
-        var title: String? = null
-        var imageUrl: String? = null
-        var price: Double? = null
-        var currency = "₹"
-        var inStock = true
-        var brand: String? = null
-        var description: String? = null
-
-        ldRegex.findAll(html).forEach { match ->
-            val rawJson = match.groupValues.getOrNull(1)?.trim().orEmpty()
-            if (rawJson.isEmpty()) return@forEach
-            val objects = flattenJsonLdObjects(rawJson)
-            objects.forEach { obj ->
-                if (title.isNullOrBlank()) {
-                    obj.stringOrNull("name")?.takeIf { it.isNotBlank() }?.let { title = decodeHtmlEntities(it) }
-                }
-                if (description.isNullOrBlank()) {
-                    obj.stringOrNull("description")?.takeIf { it.isNotBlank() }?.let {
-                        description = decodeHtmlEntities(it).replace(Regex("<[^>]+>"), " ").replace(Regex("\\s+"), " ").trim()
-                    }
-                }
-                if (brand.isNullOrBlank()) {
-                    brand = when (val b = obj["brand"]) {
-                        is String -> b
-                        is Map<*, *> -> b.stringOrNull("name")
-                        else -> null
-                    }?.let { decodeHtmlEntities(it) }
-                }
-                if (imageUrl.isNullOrBlank()) {
-                    imageUrl = extractImageFromJsonLd(obj)
-                }
-                val offersRaw = obj["offers"]
-                val offersList: List<Map<*, *>> = when (offersRaw) {
-                    is Map<*, *> -> listOf(offersRaw)
-                    is List<*> -> offersRaw.mapNotNull { it as? Map<*, *> }
-                    else -> emptyList()
-                }
-                offersList.forEach { offer ->
-                    val p = parseNumericPrice(offer.stringOrNull("price"))
-                        ?: parseNumericPrice(offer.stringOrNull("lowPrice"))
-                    if (price == null && p != null) {
-                        price = p
-                        val curr = offer.stringOrNull("priceCurrency").orEmpty()
-                        currency = currencySymbolForCode(curr)
-                        val avail = offer.stringOrNull("availability").orEmpty().lowercase(Locale.US)
-                        if (avail.contains("outofstock") || avail.contains("soldout")) inStock = false
-                    }
-                }
-            }
-        }
-
-        // OpenGraph & Meta tags fallback
-        if (title.isNullOrBlank()) {
-            title = extractMetaContent(html, "og:title")
-                ?: extractMetaContent(html, "twitter:title")
-                ?: Regex("""<title[^>]*>(.*?)</title>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
-                    .find(html)?.groupValues?.getOrNull(1)?.let { decodeHtmlEntities(it) }
-        }
-        if (description.isNullOrBlank()) {
-            description = extractMetaContent(html, "og:description")
-                ?: extractMetaContent(html, "description")
-        }
-        if (imageUrl.isNullOrBlank()) {
-            imageUrl = extractMetaContent(html, "og:image") ?: extractMetaContent(html, "twitter:image")
-        }
-        if (price == null) {
-            val metaPrice = extractMetaContent(html, "product:price:amount")
-                ?: extractMetaContent(html, "og:price:amount")
-                ?: extractMetaItemprop(html, "price")
-            price = parseNumericPrice(metaPrice)
-        }
-        if (price == null) {
-            // Store-specific JSON / embedded HTML price patterns
-            val storeRegexes = listOf(
-                Regex(""""priceAmount"\s*:\s*([0-9]+(?:\.[0-9]+)?)"""),
-                Regex(""""sellingPrice"\s*:\s*\{\s*"[^"]*"\s*:\s*"?([0-9,]+(?:\.[0-9]+)?)"?"""),
-                Regex(""""sellingPrice"\s*:\s*([0-9,]+(?:\.[0-9]+)?)"""),
-                Regex(""""finalPrice"\s*:\s*\{\s*"value"\s*:\s*([0-9,]+(?:\.[0-9]+)?)"""),
-                Regex(""""discounted"\s*:\s*([0-9]+(?:\.[0-9]+)?)"""),
-                Regex(""""offerPrice"\s*:\s*"?([0-9,]+(?:\.[0-9]+)?)"?"""),
-                Regex(""""priceValue"\s*:\s*"?([0-9,]+(?:\.[0-9]+)?)"?"""),
-                Regex("""class=["'][^"']*a-price-whole[^"']*["'][^>]*>([0-9,]+)""")
-            )
-            for (rx in storeRegexes) {
-                val cand = parseNumericPrice(rx.find(html)?.groupValues?.getOrNull(1))
-                if (cand != null) {
-                    price = cand
-                    break
-                }
-            }
-        }
-        val metaCurrency = extractMetaContent(html, "product:price:currency")
-            ?: extractMetaContent(html, "og:price:currency")
-        if (!metaCurrency.isNullOrBlank()) {
-            currency = currencySymbolForCode(metaCurrency)
-        }
-
-        if (price == null && title.isNullOrBlank()) return null
-
-        val cleanedTitle = cleanStoreTitleSuffix(title?.trim().orEmpty())
-            .take(150)
-            .ifBlank { "${platform.displayName} Product" }
-
-        val detailsParts = buildList {
-            if (!brand.isNullOrBlank()) add("Brand: $brand")
-            add(if (inStock) "In stock" else "Currently out of stock")
-            if (!description.isNullOrBlank() && !description.equals(cleanedTitle, ignoreCase = true)) {
-                add(description.take(200))
-            }
-        }
-        val originalPrice = PriceDiscountEngine.extractOriginalPriceFromHtml(html, price)
-        val offers = PriceDiscountEngine.extractOffersFromHtml(html, platform, price)
-
-        return ExtractedProductMetadata(
-            resolvedUrl = resolvedUrl,
-            platform = platform,
-            title = cleanedTitle,
-            price = price,
-            currencySymbol = currency,
-            imageUrl = normalizeUrl(imageUrl, resolvedUrl),
-            inStock = inStock,
-            sourceMethod = sourceMethod,
-            detailsText = detailsParts.joinToString(" · "),
-            originalPrice = originalPrice,
-            offers = offers
-        )
-    }
-
-    fun parseSearchResultsFromHtml(
-        html: String,
-        platform: ShoppingPlatform,
-        baseUrl: String
-    ): List<ProductSearchResult> {
-        val results = mutableListOf<ProductSearchResult>()
-        val seenUrls = mutableSetOf<String>()
-
-        when (platform) {
-            ShoppingPlatform.AMAZON -> {
-                val asinRegex = Regex("""data-asin=["']([A-Z0-9]{10})["']""", RegexOption.IGNORE_CASE)
-                val blocks = html.split("data-component-type=\"s-search-result\"").drop(1)
-                blocks.take(10).forEach { block ->
-                    val asin = asinRegex.find(block)?.groupValues?.getOrNull(1)
-                    val title = Regex("""<h2[^>]*>.*?<span[^>]*>([^<]{4,160})</span>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
-                        .find(block)?.groupValues?.getOrNull(1)?.let { decodeHtmlEntities(it) }
-                    val priceStr = Regex("""class=["'][^"']*a-price-whole[^"']*["'][^>]*>([0-9,]+)""")
-                        .find(block)?.groupValues?.getOrNull(1)
-                    val img = Regex("""<img[^>]*class=["'][^"']*s-image[^"']*["'][^>]*src=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
-                        .find(block)?.groupValues?.getOrNull(1)
-                    val href = Regex("""href=["']([^"']*/dp/[A-Z0-9]{10}[^"']*)["']""", RegexOption.IGNORE_CASE)
-                        .find(block)?.groupValues?.getOrNull(1)
-                    val url = when {
-                        !asin.isNullOrBlank() -> "https://www.amazon.in/dp/$asin"
-                        !href.isNullOrBlank() -> normalizeUrl(href, baseUrl)
-                        else -> null
-                    }
-                    if (!title.isNullOrBlank() && !url.isNullOrBlank() && seenUrls.add(url)) {
-                        results += ProductSearchResult(
-                            title = title,
-                            url = url,
-                            platform = ShoppingPlatform.AMAZON,
-                            price = parseNumericPrice(priceStr),
-                            currencySymbol = "₹",
-                            imageUrl = normalizeUrl(img, baseUrl),
-                            subtitle = "Amazon India"
-                        )
-                    }
-                }
-            }
-            ShoppingPlatform.FLIPKART -> {
-                val anchorRegex = Regex(
-                    """href=["'](/[^"']+/p/itm[^"']*)["'][^>]*>(.*?)</a>""",
-                    setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
-                )
-                anchorRegex.findAll(html).take(20).forEach { m ->
-                    val href = m.groupValues[1]
-                    val inner = m.groupValues[2]
-                    val fullUrl = "https://www.flipkart.com$href"
-                    val titleAttr = Regex("""title=["']([^"']{4,160})["']""", RegexOption.IGNORE_CASE)
-                        .find(m.value)?.groupValues?.getOrNull(1)
-                        ?: Regex(""">([^<]{8,140})<""").find(inner)?.groupValues?.getOrNull(1)
-                    val priceMatch = Regex("""₹\s*([0-9,]+)""").find(inner)?.groupValues?.getOrNull(1)
-                    val img = Regex("""src=["'](https?://[^"']+)["']""", RegexOption.IGNORE_CASE)
-                        .find(inner)?.groupValues?.getOrNull(1)
-                    val cleanTitle = titleAttr?.let { decodeHtmlEntities(it).trim() }.orEmpty()
-                    if (cleanTitle.length >= 6 && seenUrls.add(fullUrl)) {
-                        results += ProductSearchResult(
-                            title = cleanTitle,
-                            url = fullUrl,
-                            platform = ShoppingPlatform.FLIPKART,
-                            price = parseNumericPrice(priceMatch),
-                            currencySymbol = "₹",
-                            imageUrl = img,
-                            subtitle = "Flipkart"
-                        )
-                    }
-                }
-            }
-            else -> {
-                // Generic JSON-LD ItemList or anchor/product parser (works on Croma, Reliance Digital, Tata CLiQ, Myntra, etc.)
-                val ldRegex = Regex(
-                    """<script[^>]*type=["']application/ld\+json["'][^>]*>(.*?)</script>""",
-                    setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
-                )
-                ldRegex.findAll(html).forEach { match ->
-                    val objs = flattenJsonLdObjects(match.groupValues.getOrNull(1).orEmpty())
-                    objs.forEach { obj ->
-                        val items = obj["itemListElement"] as? List<*> ?: return@forEach
-                        items.forEach { raw ->
-                            val map = raw as? Map<*, *> ?: return@forEach
-                            val itemObj = (map["item"] as? Map<*, *>) ?: map
-                            val name = itemObj.stringOrNull("name")?.let { decodeHtmlEntities(it) } ?: return@forEach
-                            val itemUrl = normalizeUrl(itemObj.stringOrNull("url") ?: map.stringOrNull("url"), baseUrl)
-                                ?: return@forEach
-                            val offers = itemObj["offers"] as? Map<*, *>
-                            val price = parseNumericPrice(offers?.stringOrNull("price") ?: itemObj.stringOrNull("price"))
-                            val img = extractImageFromJsonLd(itemObj)
-                            if (seenUrls.add(itemUrl)) {
-                                results += ProductSearchResult(
-                                    title = name,
-                                    url = itemUrl,
-                                    platform = detectPlatform(itemUrl, allowGenericHttp = true) ?: platform,
-                                    price = price,
-                                    currencySymbol = "₹",
-                                    imageUrl = normalizeUrl(img, baseUrl),
-                                    subtitle = platform.displayName
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        return results.take(12)
-    }
-
-    fun evaluateAlert(
-        product: TrackedProductEntity,
-        newPrice: Double,
-        alertsEnabled: Boolean = true,
-        notifyOnTargetReached: Boolean = true,
-        notifyOnSignificantDrop: Boolean = true,
-        globalSignificantPct: Int = 10
-    ): PriceAlertDecision {
-        val oldPrice = product.currentPrice ?: return PriceAlertDecision(false, "", 0, false)
-        if (!alertsEnabled || !product.alertEnabled || product.isPaused) {
-            return PriceAlertDecision(false, "", 0, false)
-        }
-        if (newPrice >= oldPrice) {
-            return PriceAlertDecision(false, "", 0, false)
-        }
-        if (product.lastNotifiedPrice != null && product.lastNotifiedPrice == newPrice) {
-            return PriceAlertDecision(false, "", 0, false)
-        }
-        val dropPct = computeDropPercent(oldPrice, newPrice)
-        val target = product.targetPrice
-        val reachedTarget = target != null && newPrice <= target
-        val sigThreshold = product.significantDropPct.coerceIn(3, 50).takeIf { it > 0 } ?: globalSignificantPct.coerceIn(3, 50)
-        val isSignificantDrop = dropPct >= sigThreshold
-
-        return when {
-            reachedTarget && notifyOnTargetReached -> {
-                PriceAlertDecision(
-                    shouldNotify = true,
-                    reason = "Target price reached",
-                    dropPct = dropPct,
-                    reachedTarget = true
-                )
-            }
-            product.alertMode == "TARGET_ONLY" -> {
-                if (reachedTarget) {
-                    PriceAlertDecision(true, "Target price reached", dropPct, true)
-                } else {
-                    PriceAlertDecision(false, "", dropPct, false)
-                }
-            }
-            product.alertMode == "SIGNIFICANT_CHANGE" -> {
-                if (isSignificantDrop) {
-                    PriceAlertDecision(true, "Significant drop (-$dropPct%)", dropPct, reachedTarget)
-                } else {
-                    PriceAlertDecision(false, "", dropPct, reachedTarget)
-                }
-            }
-            isSignificantDrop && notifyOnSignificantDrop -> {
-                PriceAlertDecision(true, "Significant drop (-$dropPct%)", dropPct, reachedTarget)
-            }
-            else -> {
-                PriceAlertDecision(true, "Price dropped (-$dropPct%)", dropPct, reachedTarget)
-            }
+            lower.contains("amazon.") || lower.contains("amzn.in") || lower.contains("amzn.to") || lower.contains("a.co/") -> ShoppingPlatform.AMAZON
+            lower.contains("flipkart.com") || lower.contains("fkrt.it") || lower.contains("fkrt.co") -> ShoppingPlatform.FLIPKART
+            lower.contains("myntra.com") || lower.contains("myntr.it") -> ShoppingPlatform.MYNTRA
+            lower.contains("croma.com") -> ShoppingPlatform.CROMA
+            lower.contains("reliancedigital.in") -> ShoppingPlatform.RELIANCE_DIGITAL
+            lower.contains("tatacliq.com") -> ShoppingPlatform.TATA_CLIQ
+            lower.contains("meesho.com") || lower.contains("msho.in") -> ShoppingPlatform.MEESHO
+            lower.contains("ajio.com") -> ShoppingPlatform.AJIO
+            lower.contains("jiomart.com") -> ShoppingPlatform.JIOMART
+            else -> ShoppingPlatform.OTHER
         }
     }
 
     /**
-     * Legacy compatibility helper preserving existing unit tests & callers.
+     * Normalizes product URLs by extracting canonical product identifiers (Amazon ASIN,
+     * Flipkart PID/ITM) and stripping tracking/affiliate parameters to prevent duplicates.
      */
-    fun shouldNotifyDrop(product: TrackedProductEntity, newPrice: Double): Boolean =
-        evaluateAlert(product, newPrice).shouldNotify
+    fun normalizeCanonicalUrl(rawUrl: String, platform: ShoppingPlatform = detectPlatform(rawUrl)): String {
+        val cleaned = extractFirstUrl(rawUrl) ?: rawUrl.trim()
+        if (cleaned.isBlank()) return cleaned
+        return runCatching {
+            val uri = Uri.parse(cleaned)
+            val host = uri.host?.lowercase(Locale.US).orEmpty()
+            val scheme = uri.scheme?.lowercase(Locale.US)?.ifBlank { "https" } ?: "https"
+            when (platform) {
+                ShoppingPlatform.AMAZON -> {
+                    val asin = amazonAsinRegex.find(cleaned)?.groupValues?.getOrNull(1)?.uppercase(Locale.US)
+                    if (!asin.isNullOrBlank()) {
+                        val amazonHost = if (host.contains("amazon.")) host else "www.amazon.in"
+                        return@runCatching "https://$amazonHost/dp/$asin"
+                    }
+                }
+                ShoppingPlatform.FLIPKART -> {
+                    val pid = uri.getQueryParameter("pid")?.trim()?.takeIf { it.isNotBlank() }
+                    val path = uri.encodedPath.orEmpty()
+                    val itmMatch = flipkartItmRegex.find(path)?.groupValues?.getOrNull(1)
+                    if (!itmMatch.isNullOrBlank()) {
+                        val slugPrefix = path.substringBefore("/p/itm").trimEnd('/')
+                        val cleanPath = if (slugPrefix.isNotBlank()) "$slugPrefix$itmMatch" else itmMatch
+                        return@runCatching if (pid != null) {
+                            "https://www.flipkart.com$cleanPath?pid=$pid"
+                        } else {
+                            "https://www.flipkart.com$cleanPath"
+                        }
+                    }
+                }
+                else -> Unit
+            }
+            val keptParams = uri.queryParameterNames
+                .filterNot { name ->
+                    val lower = name.lowercase(Locale.US)
+                    lower in trackingParams || lower.startsWith("utm_") || lower.startsWith("pf_rd") || lower.startsWith("pd_rd")
+                }
+                .sorted()
+            val builder = Uri.Builder()
+                .scheme(scheme)
+                .encodedAuthority(uri.encodedAuthority ?: host)
+                .encodedPath(uri.encodedPath.orEmpty())
+            keptParams.forEach { param ->
+                uri.getQueryParameter(param)?.let { value ->
+                    builder.appendQueryParameter(param, value)
+                }
+            }
+            builder.build().toString()
+        }.getOrDefault(cleaned)
+    }
+
+    /**
+     * Generates a stable deduplication key per product across affiliate/tracking link variants.
+     */
+    fun extractCanonicalProductKey(url: String, platform: ShoppingPlatform = detectPlatform(url)): String {
+        val canonical = normalizeCanonicalUrl(url, platform)
+        return when (platform) {
+            ShoppingPlatform.AMAZON -> {
+                val asin = amazonAsinRegex.find(canonical)?.groupValues?.getOrNull(1)?.uppercase(Locale.US)
+                if (!asin.isNullOrBlank()) "AMAZON:$asin" else "AMAZON:${canonical.lowercase(Locale.US)}"
+            }
+            ShoppingPlatform.FLIPKART -> {
+                val uri = runCatching { Uri.parse(canonical) }.getOrNull()
+                val pid = uri?.getQueryParameter("pid")?.trim()?.uppercase(Locale.US)
+                if (!pid.isNullOrBlank()) {
+                    "FLIPKART:PID:$pid"
+                } else {
+                    val itm = flipkartItmRegex.find(canonical)?.groupValues?.getOrNull(1)?.uppercase(Locale.US)
+                    if (!itm.isNullOrBlank()) "FLIPKART:$itm" else "FLIPKART:${canonical.lowercase(Locale.US)}"
+                }
+            }
+            else -> {
+                val stripped = canonical.substringAfter("://").substringBefore("#").lowercase(Locale.US).trimEnd('/')
+                "${platform.name}:$stripped"
+            }
+        }
+    }
+
+    fun isEmiOrExchangeContext(text: String): Boolean = emiExchangeNoiseRegex.containsMatchIn(text)
+
+    /**
+     * Rejects corrupted zero/negative prices or sudden >90% glitch drops vs existing tracked price.
+     */
+    fun isPriceSanityOutlier(newPrice: Double?, previousPrice: Double?): Boolean {
+        if (newPrice == null || !newPrice.isFinite() || newPrice <= 0.0 || newPrice > 2_500_000.0) return true
+        if (previousPrice != null && previousPrice > 100.0 && newPrice < previousPrice * 0.10) {
+            return true
+        }
+        return false
+    }
+
+    fun extractVariantHints(title: String): List<String> {
+        if (title.isBlank()) return emptyList()
+        val found = LinkedHashSet<String>()
+        variantRegex.findAll(title).forEach { m ->
+            val token = m.value.trim().replace(Regex("\\s+"), " ")
+            if (token.isNotBlank()) found += token
+        }
+        return found.take(4).toList()
+    }
+
+    fun parsePriceText(raw: String?): Double? {
+        if (raw.isNullOrBlank()) return null
+        val cleaned = raw
+            .replace("₹", "")
+            .replace("Rs.", "", ignoreCase = true)
+            .replace("Rs", "", ignoreCase = true)
+            .replace("INR", "", ignoreCase = true)
+            .replace("$", "")
+            .replace("€", "")
+            .replace("£", "")
+            .replace(",", "")
+            .replace("\u00A0", "")
+            .trim()
+        val match = Regex("""(\d+(?:\.\d{1,2})?)""").find(cleaned)?.groupValues?.getOrNull(1) ?: return null
+        val value = match.toDoubleOrNull() ?: return null
+        return if (value in 1.0..2_500_000.0) value else null
+    }
+
+    fun computeDropPercent(previousPrice: Double, currentPrice: Double): Int {
+        if (previousPrice <= 0.0 || currentPrice >= previousPrice) return 0
+        return (((previousPrice - currentPrice) / previousPrice) * 100.0).toInt().coerceIn(0, 99)
+    }
+
+    fun shouldNotifyDrop(
+        product: TrackedProductEntity,
+        newPrice: Double?,
+        alertsEnabled: Boolean
+    ): Boolean = evaluateAlert(
+        product = product,
+        newPrice = newPrice,
+        alertsEnabled = alertsEnabled,
+        notifyOnTarget = true,
+        notifyOnSignificantDrop = true,
+        globalSignificantDropPct = product.significantDropPct
+    ).shouldNotify
+
+    fun evaluateAlert(
+        product: TrackedProductEntity,
+        newPrice: Double?,
+        alertsEnabled: Boolean,
+        notifyOnTarget: Boolean = true,
+        notifyOnSignificantDrop: Boolean = true,
+        globalSignificantDropPct: Int = 10,
+        newInStock: Boolean = product.inStock,
+        backInStockAlertsEnabled: Boolean = true,
+        productBackInStockEnabled: Boolean = true,
+        productPriceIncreaseEnabled: Boolean = false
+    ): PriceAlertEvaluation {
+        if (!alertsEnabled || !product.alertEnabled || product.isPaused) {
+            return PriceAlertEvaluation(false, "Alerts muted")
+        }
+
+        // Back-in-stock detection works even if price didn't drop
+        if (!product.inStock && newInStock && backInStockAlertsEnabled && productBackInStockEnabled) {
+            return PriceAlertEvaluation(
+                shouldNotify = true,
+                reason = "Back in stock!",
+                isBackInStock = true
+            )
+        }
+
+        if (newPrice == null || newPrice <= 0.0) {
+            return PriceAlertEvaluation(false, "No price")
+        }
+
+        val lastNotified = product.lastNotifiedPrice
+        if (lastNotified != null && abs(lastNotified - newPrice) < 0.5) {
+            return PriceAlertEvaluation(false, "Already notified at this price")
+        }
+
+        val oldPrice = product.currentPrice
+        val mode = PriceAlertMode.fromStored(product.alertMode)
+        val dropPct = if (oldPrice != null && oldPrice > 0.0 && newPrice < oldPrice) {
+            ((oldPrice - newPrice) / oldPrice) * 100.0
+        } else 0.0
+        val effectiveThreshold = max(1, min(90, if (product.significantDropPct > 0) product.significantDropPct else globalSignificantDropPct))
+        val target = product.targetPrice
+        val reachedTarget = target != null && newPrice <= target + 0.001
+
+        if (reachedTarget && notifyOnTarget) {
+            return PriceAlertEvaluation(
+                shouldNotify = true,
+                reason = "Target price reached (${product.currencySymbol}${target.toInt()})",
+                isTargetReached = true,
+                isSignificantDrop = dropPct >= effectiveThreshold
+            )
+        }
+
+        if (notifyOnSignificantDrop && dropPct >= effectiveThreshold) {
+            return PriceAlertEvaluation(
+                shouldNotify = true,
+                reason = "Significant drop (-${dropPct.toInt()}%)",
+                isSignificantDrop = true
+            )
+        }
+
+        if (productPriceIncreaseEnabled && oldPrice != null && newPrice > oldPrice + 1.0) {
+            val incPct = ((newPrice - oldPrice) / oldPrice * 100.0).toInt()
+            return PriceAlertEvaluation(
+                shouldNotify = true,
+                reason = "Price increased (+$incPct%)",
+                isPriceIncrease = true
+            )
+        }
+
+        return when (mode) {
+            PriceAlertMode.TARGET_ONLY -> {
+                if (reachedTarget) {
+                    PriceAlertEvaluation(true, "Target price reached", isTargetReached = true)
+                } else {
+                    PriceAlertEvaluation(false, "Above target price")
+                }
+            }
+            PriceAlertMode.SIGNIFICANT_CHANGE -> {
+                if (dropPct >= effectiveThreshold) {
+                    PriceAlertEvaluation(true, "Dropped ${dropPct.toInt()}%", isSignificantDrop = true)
+                } else {
+                    PriceAlertEvaluation(false, "Drop below $effectiveThreshold% threshold")
+                }
+            }
+            PriceAlertMode.ANY_DROP -> {
+                val refPrice = oldPrice ?: product.lowestPrice
+                if (refPrice != null && newPrice < refPrice - 0.5) {
+                    PriceAlertEvaluation(true, "Price dropped", isSignificantDrop = dropPct >= effectiveThreshold)
+                } else {
+                    PriceAlertEvaluation(false, "No drop")
+                }
+            }
+        }
+    }
 
     fun filterHistoryByRange(
         points: List<PricePointEntity>,
         range: PriceHistoryRange,
         nowMs: Long = System.currentTimeMillis()
     ): List<PricePointEntity> {
-        val window = range.durationMs ?: return points
-        val cutoff = nowMs - window
+        if (points.isEmpty() || range == PriceHistoryRange.ALL_TIME) return points
+        val cutoff = when (range) {
+            PriceHistoryRange.DAILY -> nowMs - 24L * 60L * 60L * 1000L
+            PriceHistoryRange.WEEKLY -> nowMs - 7L * 24L * 60L * 60L * 1000L
+            PriceHistoryRange.MONTHLY -> nowMs - 30L * 24L * 60L * 60L * 1000L
+            PriceHistoryRange.QUARTERLY -> nowMs - 90L * 24L * 60L * 60L * 1000L
+            PriceHistoryRange.ALL_TIME -> 0L
+        }
         val filtered = points.filter { it.timestampMs >= cutoff }
-        return if (filtered.isNotEmpty()) filtered else points.takeLast(1)
+        return if (filtered.isEmpty() && points.isNotEmpty()) listOf(points.last()) else filtered
     }
 
-    fun computeDropPercent(oldPrice: Double, newPrice: Double): Int {
-        if (oldPrice <= 0.0 || newPrice >= oldPrice) return 0
-        return (((oldPrice - newPrice) / oldPrice) * 100.0).roundToInt().coerceIn(1, 99)
-    }
-
-    fun computeBackoffDelayMs(consecutiveFailures: Int): Long {
-        val exp = 1L shl consecutiveFailures.coerceIn(0, 5)
-        return min(6L * 60L * 60L * 1000L, 15L * 60L * 1000L * exp)
-    }
-
-    private val moshiAnyAdapter = Moshi.Builder().build().adapter(Any::class.java).lenient()
-
-    private fun Map<*, *>.stringOrNull(key: String): String? {
-        val v = this[key] ?: return null
-        return v.toString().takeUnless { it == "null" || it.isBlank() }
-    }
-
-    private fun flattenJsonLdObjects(rawJson: String): List<Map<*, *>> {
-        val out = mutableListOf<Map<*, *>>()
-        fun addObj(obj: Map<*, *>) {
-            out += obj
-            val graph = obj["@graph"] as? List<*> ?: return
-            graph.forEach { el -> (el as? Map<*, *>)?.let { out += it } }
+    fun computeBackoffMs(consecutiveFailures: Int): Long {
+        if (consecutiveFailures <= 0) return 0L
+        val minutes = when (consecutiveFailures) {
+            1 -> 5L
+            2 -> 15L
+            3 -> 45L
+            else -> 120L
         }
-        runCatching {
-            val parsed = moshiAnyAdapter.fromJson(rawJson.trim())
-            when (parsed) {
-                is List<*> -> parsed.forEach { el -> (el as? Map<*, *>)?.let { addObj(it) } }
-                is Map<*, *> -> addObj(parsed)
-                else -> Unit
-            }
+        return minutes * 60_000L
+    }
+}
+
+interface PriceProvider {
+    val name: String
+    fun supports(platform: ShoppingPlatform): Boolean
+    suspend fun fetch(url: String, platform: ShoppingPlatform): ExtractedProductMetadata?
+}
+
+/**
+ * Lightweight in-memory CookieJar so Amazon/Flipkart/Croma/Reliance redirects
+ * retain session cookies cleanly during multi-hop resolution.
+ */
+private class InMemoryCookieJar : CookieJar {
+    private val store = ConcurrentHashMap<String, MutableList<Cookie>>()
+
+    override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+        if (cookies.isEmpty()) return
+        val host = url.host
+        val list = store.getOrPut(host) { mutableListOf() }
+        synchronized(list) {
+            val now = System.currentTimeMillis()
+            list.removeAll { it.expiresAt < now || cookies.any { c -> c.name == it.name && c.path == it.path } }
+            list.addAll(cookies)
         }
-        return out
     }
 
-    private fun extractImageFromJsonLd(obj: Map<*, *>): String? {
-        return when (val img = obj["image"]) {
-            is String -> img
-            is List<*> -> img.firstNotNullOfOrNull { el ->
-                when (el) {
-                    is String -> el
-                    is Map<*, *> -> el.stringOrNull("url")
-                    else -> null
+    override fun loadForRequest(url: HttpUrl): List<Cookie> {
+        val now = System.currentTimeMillis()
+        val result = mutableListOf<Cookie>()
+        store.forEach { (host, list) ->
+            if (url.host == host || url.host.endsWith(".$host")) {
+                synchronized(list) {
+                    list.removeAll { it.expiresAt < now }
+                    result.addAll(list.filter { it.matches(url) })
                 }
             }
-            is Map<*, *> -> img.stringOrNull("url")
+        }
+        return result
+    }
+}
+
+/**
+ * Stage 1 & Stage 2 HTTP extractor with CookieJar, realistic mobile browser headers,
+ * JSON-LD + embedded JSON state (Flipkart __INITIAL_STATE__, Myntra pdpData, Next.js __NEXT_DATA__),
+ * and EMI/Exchange-filtered store-specific primary buy-box selectors.
+ */
+class GenericHtmlPriceProvider(
+    private val httpClient: OkHttpClient = defaultHttpClient()
+) : PriceProvider {
+    override val name: String = "http_structured"
+
+    override fun supports(platform: ShoppingPlatform): Boolean = true
+
+    override suspend fun fetch(url: String, platform: ShoppingPlatform): ExtractedProductMetadata? =
+        withContext(Dispatchers.IO) {
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", MOBILE_UA)
+                .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8")
+                .header("Accept-Language", "en-IN,en-GB;q=0.9,en-US;q=0.8,en;q=0.7")
+                .header("Cache-Control", "no-cache")
+                .header("Sec-CH-UA-Mobile", "?1")
+                .header("Sec-Fetch-Dest", "document")
+                .header("Sec-Fetch-Mode", "navigate")
+                .header("Upgrade-Insecure-Requests", "1")
+                .build()
+
+            val response = runCatching { httpClient.newCall(req).execute() }.getOrNull() ?: return@withContext null
+            response.use { resp ->
+                val finalUrl = resp.request.url.toString()
+                val detected = PriceParsingAndAlertRules.detectPlatform(finalUrl).let {
+                    if (it == ShoppingPlatform.OTHER) platform else it
+                }
+                val canonicalUrl = PriceParsingAndAlertRules.normalizeCanonicalUrl(finalUrl, detected)
+                val canonicalKey = PriceParsingAndAlertRules.extractCanonicalProductKey(canonicalUrl, detected)
+
+                if (!resp.isSuccessful) {
+                    return@withContext ExtractedProductMetadata(
+                        resolvedUrl = finalUrl,
+                        canonicalUrl = canonicalUrl,
+                        canonicalKey = canonicalKey,
+                        platform = detected,
+                        title = fallbackTitleFromUrl(canonicalUrl, detected),
+                        price = null,
+                        source = "http_${resp.code}",
+                        statusMessage = "Store blocked direct fetch (HTTP ${resp.code})",
+                        confidenceLabel = "Estimated"
+                    )
+                }
+
+                val html = runCatching { resp.body?.string().orEmpty() }.getOrDefault("")
+                if (html.length < 300) return@withContext null
+
+                parseHtmlDocument(
+                    html = html,
+                    finalUrl = finalUrl,
+                    canonicalUrl = canonicalUrl,
+                    canonicalKey = canonicalKey,
+                    detected = detected
+                )
+            }
+        }
+
+    private fun parseHtmlDocument(
+        html: String,
+        finalUrl: String,
+        canonicalUrl: String,
+        canonicalKey: String,
+        detected: ShoppingPlatform
+    ): ExtractedProductMetadata {
+        val jsonLd = extractFromJsonLd(html)
+        val embeddedState = extractFromEmbeddedJsonState(html, detected)
+
+        val ogTitle = extractMeta(html, "og:title") ?: extractMeta(html, "twitter:title")
+        val htmlTitle = Regex("""<title[^>]*>(.*?)</title>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+            .find(html)?.groupValues?.getOrNull(1)?.let { cleanHtmlText(it) }
+        val ogImage = extractMeta(html, "og:image") ?: extractMeta(html, "twitter:image")
+        val ogDesc = extractMeta(html, "og:description") ?: extractMeta(html, "description")
+
+        val metaPrice = listOf(
+            extractMeta(html, "product:price:amount"),
+            extractMeta(html, "og:price:amount"),
+            extractMeta(html, "twitter:data1"),
+            extractItempropPrice(html)
+        ).firstNotNullOfOrNull { PriceParsingAndAlertRules.parsePriceText(it) }
+
+        val buyBoxPrice = extractBuyBoxPrice(html, detected)
+        val buyBoxMrp = extractBuyBoxMrp(html, detected)
+
+        val chosenPrice: Double?
+        val confidence: String
+        val sourceTag: String
+
+        when {
+            jsonLd.price != null -> {
+                chosenPrice = jsonLd.price
+                confidence = "Verified"
+                sourceTag = "json_ld"
+            }
+            embeddedState.price != null -> {
+                chosenPrice = embeddedState.price
+                confidence = "Verified"
+                sourceTag = "embedded_state"
+            }
+            buyBoxPrice != null -> {
+                chosenPrice = buyBoxPrice
+                confidence = "Verified"
+                sourceTag = "buy_box"
+            }
+            metaPrice != null -> {
+                chosenPrice = metaPrice
+                confidence = "Verified"
+                sourceTag = "meta_og"
+            }
+            else -> {
+                val loose = extractLooseFilteredInrPrice(html)
+                chosenPrice = loose
+                confidence = if (loose != null) "Estimated" else "Estimated"
+                sourceTag = if (loose != null) "html_fallback" else "http_no_price"
+            }
+        }
+
+        val mrp = listOfNotNull(
+            jsonLd.originalPrice,
+            embeddedState.originalPrice,
+            buyBoxMrp
+        ).firstOrNull { chosenPrice == null || it > chosenPrice }
+
+        val title = listOfNotNull(
+            jsonLd.title,
+            embeddedState.title,
+            ogTitle,
+            htmlTitle
+        ).map { cleanStoreTitle(it) }
+            .firstOrNull { it.length >= 4 && !looksLikeBotWallTitle(it) }
+            ?: fallbackTitleFromUrl(canonicalUrl, detected)
+
+        val image = listOfNotNull(jsonLd.image, embeddedState.image, ogImage)
+            .firstOrNull { it.startsWith("http") }
+
+        val lowerHtml = html.lowercase(Locale.US)
+        val outOfStock = jsonLd.inStock == false ||
+            embeddedState.inStock == false ||
+            lowerHtml.contains("currently unavailable") ||
+            lowerHtml.contains("\"availability\":\"outofstock\"") ||
+            lowerHtml.contains("http://schema.org/outofstock") ||
+            lowerHtml.contains("https://schema.org/outofstock") ||
+            lowerHtml.contains("this item is currently out of stock") ||
+            lowerHtml.contains("sold out")
+
+        val details = listOfNotNull(jsonLd.description, ogDesc)
+            .map { cleanHtmlText(it) }
+            .firstOrNull { it.length >= 16 }
+            .orEmpty()
+            .take(360)
+
+        val offers = PriceDiscountEngine.extractOffersFromHtml(html, detected, chosenPrice, mrp)
+
+        return ExtractedProductMetadata(
+            resolvedUrl = finalUrl,
+            canonicalUrl = canonicalUrl,
+            canonicalKey = canonicalKey,
+            platform = detected,
+            title = title,
+            imageUrl = image,
+            price = chosenPrice,
+            originalPrice = mrp,
+            currencySymbol = "₹",
+            inStock = !outOfStock,
+            source = sourceTag,
+            statusMessage = when {
+                chosenPrice != null && confidence == "Verified" -> "Verified from ${detected.displayName}"
+                chosenPrice != null -> "Estimated price (check on store)"
+                else -> "Price hidden behind JS"
+            },
+            detailsText = details,
+            offers = offers,
+            confidenceLabel = confidence
+        )
+    }
+
+    private data class StructuredPartial(
+        val title: String? = null,
+        val image: String? = null,
+        val price: Double? = null,
+        val originalPrice: Double? = null,
+        val inStock: Boolean? = null,
+        val description: String? = null
+    )
+
+    private fun extractFromJsonLd(html: String): StructuredPartial {
+        val scriptRegex = Regex(
+            """<script[^>]*type=["']application/ld\+json["'][^>]*>(.*?)</script>""",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+        )
+        var best = StructuredPartial()
+        for (match in scriptRegex.findAll(html)) {
+            val raw = match.groupValues.getOrNull(1)?.trim().orEmpty()
+            if (raw.isBlank()) continue
+            val candidates = mutableListOf<JSONObject>()
+            runCatching {
+                if (raw.startsWith("[")) {
+                    val arr = JSONArray(raw)
+                    for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { candidates += it }
+                } else {
+                    val obj = JSONObject(raw)
+                    candidates += obj
+                    obj.optJSONArray("@graph")?.let { graph ->
+                        for (i in 0 until graph.length()) graph.optJSONObject(i)?.let { candidates += it }
+                    }
+                }
+            }
+            for (obj in candidates) {
+                val type = obj.optString("@type").lowercase(Locale.US)
+                if (!type.contains("product")) continue
+                val title = obj.optString("name").takeIf { it.isNotBlank() }
+                val desc = obj.optString("description").takeIf { it.isNotBlank() }
+                val img = when (val rawImg = obj.opt("image")) {
+                    is String -> rawImg
+                    is JSONArray -> rawImg.optString(0)
+                    is JSONObject -> rawImg.optString("url")
+                    else -> null
+                }?.takeIf { it.startsWith("http") }
+
+                var price: Double? = null
+                var highPrice: Double? = null
+                var inStock: Boolean? = null
+                val offersObj = obj.opt("offers")
+                val offerList = when (offersObj) {
+                    is JSONObject -> listOf(offersObj)
+                    is JSONArray -> (0 until offersObj.length()).mapNotNull { offersObj.optJSONObject(it) }
+                    else -> emptyList()
+                }
+                for (offer in offerList) {
+                    val currency = offer.optString("priceCurrency", "INR").uppercase(Locale.US)
+                    if (currency.isNotBlank() && currency != "INR" && currency != "₹") continue
+                    val p = PriceParsingAndAlertRules.parsePriceText(
+                        offer.optString("price").ifBlank { offer.optString("lowPrice") }
+                    )
+                    if (p != null) {
+                        price = p
+                        val hp = PriceParsingAndAlertRules.parsePriceText(offer.optString("highPrice"))
+                        if (hp != null && hp > p) highPrice = hp
+                        val avail = offer.optString("availability").lowercase(Locale.US)
+                        if (avail.isNotBlank()) {
+                            inStock = !avail.contains("outofstock") && !avail.contains("soldout")
+                        }
+                        break
+                    }
+                }
+                best = StructuredPartial(
+                    title = best.title ?: title,
+                    image = best.image ?: img,
+                    price = best.price ?: price,
+                    originalPrice = best.originalPrice ?: highPrice,
+                    inStock = best.inStock ?: inStock,
+                    description = best.description ?: desc
+                )
+                if (best.price != null && best.title != null) return best
+            }
+        }
+        return best
+    }
+
+    /**
+     * Stage 1B: Extracts product pricing from store-specific embedded JSON blobs
+     * (Flipkart __INITIAL_STATE__, Myntra pdpData, Next.js __NEXT_DATA__).
+     */
+    private fun extractFromEmbeddedJsonState(html: String, platform: ShoppingPlatform): StructuredPartial {
+        return when (platform) {
+            ShoppingPlatform.FLIPKART -> {
+                val price = listOf(
+                    Regex(""""finalPrice"\s*:\s*\{[^}]{0,120}"value"\s*:\s*(\d+(?:\.\d{1,2})?)"""),
+                    Regex(""""sellingPrice"\s*:\s*\{[^}]{0,80}"value"\s*:\s*(\d+(?:\.\d{1,2})?)"""),
+                    Regex(""""fsp"\s*:\s*(\d+(?:\.\d{1,2})?)"""),
+                    Regex(""""sellingPrice"\s*:\s*(\d+(?:\.\d{1,2})?)""")
+                ).firstNotNullOfOrNull { it.find(html)?.groupValues?.getOrNull(1)?.toDoubleOrNull() }
+                    ?.takeIf { it in 1.0..2_500_000.0 }
+
+                val mrp = listOf(
+                    Regex(""""mrp"\s*:\s*\{[^}]{0,80}"value"\s*:\s*(\d+(?:\.\d{1,2})?)"""),
+                    Regex(""""mrp"\s*:\s*(\d+(?:\.\d{1,2})?)""")
+                ).firstNotNullOfOrNull { it.find(html)?.groupValues?.getOrNull(1)?.toDoubleOrNull() }
+                    ?.takeIf { price == null || it > price }
+
+                val title = Regex(""""newTitle"\s*:\s*"([^"]{6,180})"""").find(html)?.groupValues?.getOrNull(1)
+                    ?: Regex(""""title"\s*:\s*"([^"]{8,180})"""").find(html)?.groupValues?.getOrNull(1)
+                val outOfStock = Regex(""""availabilityStatus"\s*:\s*"(OUT_OF_STOCK|COMING_SOON|SOLD_OUT)"""").containsMatchIn(html)
+                StructuredPartial(
+                    title = title?.let { cleanHtmlText(it) },
+                    price = price,
+                    originalPrice = mrp,
+                    inStock = if (outOfStock) false else null
+                )
+            }
+
+            ShoppingPlatform.MYNTRA -> {
+                val price = listOf(
+                    Regex(""""price"\s*:\s*\{[^}]{0,140}"discounted"\s*:\s*(\d+(?:\.\d{1,2})?)"""),
+                    Regex(""""discountedPrice"\s*:\s*(\d+(?:\.\d{1,2})?)""")
+                ).firstNotNullOfOrNull { it.find(html)?.groupValues?.getOrNull(1)?.toDoubleOrNull() }
+                    ?.takeIf { it in 1.0..2_500_000.0 }
+                val mrp = Regex(""""price"\s*:\s*\{[^}]{0,140}"mrp"\s*:\s*(\d+(?:\.\d{1,2})?)""")
+                    .find(html)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
+                    ?.takeIf { price == null || it > price }
+                val title = Regex(""""pdpData"\s*:\s*\{[^}]{0,300}"name"\s*:\s*"([^"]{5,160})"""").find(html)?.groupValues?.getOrNull(1)
+                val outOfStock = Regex(""""outOfStock"\s*:\s*true""").containsMatchIn(html)
+                StructuredPartial(
+                    title = title?.let { cleanHtmlText(it) },
+                    price = price,
+                    originalPrice = mrp,
+                    inStock = if (outOfStock) false else null
+                )
+            }
+
+            ShoppingPlatform.CROMA, ShoppingPlatform.RELIANCE_DIGITAL, ShoppingPlatform.TATA_CLIQ,
+            ShoppingPlatform.JIOMART, ShoppingPlatform.AJIO, ShoppingPlatform.MEESHO -> {
+                val nextBlock = Regex("""<script[^>]*id=["']__NEXT_DATA__["'][^>]*>(.*?)</script>""", RegexOption.DOT_MATCHES_ALL)
+                    .find(html)?.groupValues?.getOrNull(1) ?: html
+                val price = listOf(
+                    Regex(""""(?:sellingPrice|offerPrice|discountedPrice|sp|salePrice|priceValue)"\s*:\s*"?(\d+(?:\.\d{1,2})?)"?"""),
+                    Regex(""""price"\s*:\s*\{[^}]{0,120}"value"\s*:\s*(\d+(?:\.\d{1,2})?)""")
+                ).firstNotNullOfOrNull { it.find(nextBlock)?.groupValues?.getOrNull(1)?.toDoubleOrNull() }
+                    ?.takeIf { it in 1.0..2_500_000.0 }
+                val mrp = Regex(""""(?:mrp|maxRetailPrice|listPrice|wasPrice)"\s*:\s*"?(\d+(?:\.\d{1,2})?)"?""")
+                    .find(nextBlock)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
+                    ?.takeIf { price == null || it > price }
+                StructuredPartial(price = price, originalPrice = mrp)
+            }
+
+            else -> StructuredPartial()
+        }
+    }
+
+    /**
+     * Stage 2: Store-specific primary buy-box selectors, strictly scoped away from
+     * EMI ("/month"), exchange ("Up to ₹... off"), and related product carousels.
+     */
+    private fun extractBuyBoxPrice(html: String, platform: ShoppingPlatform): Double? {
+        return when (platform) {
+            ShoppingPlatform.AMAZON -> {
+                // Scope strictly to primary buy-box containers first
+                val buyBoxChunk = listOf(
+                    "corePriceDisplay_desktop_feature_div",
+                    "corePrice_feature_div",
+                    "apex_desktop",
+                    "apexPriceToPay"
+                ).firstNotNullOfOrNull { marker ->
+                    val idx = html.indexOf(marker)
+                    if (idx >= 0) html.substring(idx, min(html.length, idx + 4500)) else null
+                } ?: html
+
+                val patterns = listOf(
+                    Regex("""class=["'][^"']*(?:priceToPay|apexPriceToPay)[^"']*["'][\s\S]{0,400}?class=["']a-price-whole["'][^>]*>([\d,]+)"""),
+                    Regex("""id=["']priceblock_(?:ourprice|dealprice|saleprice)["'][^>]*>\s*₹?\s*([\d,]+(?:\.\d{1,2})?)"""),
+                    Regex("""class=["']a-price-whole["'][^>]*>([\d,]+)</span>"""),
+                    Regex(""""priceAmount"\s*:\s*(\d+(?:\.\d{1,2})?)""")
+                )
+                patterns.firstNotNullOfOrNull { regex ->
+                    regex.find(buyBoxChunk)?.let { match ->
+                        val ctxStart = max(0, match.range.first - 90)
+                        val ctxEnd = min(buyBoxChunk.length, match.range.last + 90)
+                        val snippet = buyBoxChunk.substring(ctxStart, ctxEnd)
+                        if (PriceParsingAndAlertRules.isEmiOrExchangeContext(snippet)) null
+                        else PriceParsingAndAlertRules.parsePriceText(match.groupValues.getOrNull(1))
+                    }
+                }
+            }
+
+            ShoppingPlatform.FLIPKART -> {
+                val patterns = listOf(
+                    Regex("""class=["'][^"']*(?:Nx9bqj|CxhGGd|hZ3P6w|_30jeq3)[^"']*["'][^>]*>\s*₹\s*([\d,]+)"""),
+                    Regex("""<div[^>]*class=["'][^"']*_16Jk6d[^"']*["'][^>]*>\s*₹\s*([\d,]+)""")
+                )
+                patterns.firstNotNullOfOrNull { regex ->
+                    regex.find(html)?.groupValues?.getOrNull(1)?.let { PriceParsingAndAlertRules.parsePriceText(it) }
+                }
+            }
+
+            ShoppingPlatform.MYNTRA -> {
+                Regex("""class=["'][^"']*pdp-price[^"']*["'][^>]*>[\s\S]{0,80}?₹\s*([\d,]+)""")
+                    .find(html)?.groupValues?.getOrNull(1)?.let { PriceParsingAndAlertRules.parsePriceText(it) }
+            }
+
+            ShoppingPlatform.CROMA -> {
+                Regex("""(?:id=["']pdp-product-price["']|class=["'][^"']*(?:pdpPrice|amount)[^"']*["'])[^>]*>[\s\S]{0,80}?₹\s*([\d,]+)""")
+                    .find(html)?.groupValues?.getOrNull(1)?.let { PriceParsingAndAlertRules.parsePriceText(it) }
+            }
+
+            ShoppingPlatform.RELIANCE_DIGITAL -> {
+                Regex("""class=["'][^"']*(?:pdp__offerPrice|TextWeb__Text)[^"']*["'][^>]*>\s*₹\s*([\d,]+(?:\.\d{1,2})?)""")
+                    .find(html)?.groupValues?.getOrNull(1)?.let { PriceParsingAndAlertRules.parsePriceText(it) }
+            }
+
+            ShoppingPlatform.TATA_CLIQ -> {
+                Regex("""class=["'][^"']*ProductDetailsMainCard__price[^"']*["'][^>]*>[\s\S]{0,80}?₹\s*([\d,]+)""")
+                    .find(html)?.groupValues?.getOrNull(1)?.let { PriceParsingAndAlertRules.parsePriceText(it) }
+            }
+
+            ShoppingPlatform.AJIO -> {
+                Regex("""class=["'][^"']*prod-sp[^"']*["'][^>]*>\s*₹\s*([\d,]+)""")
+                    .find(html)?.groupValues?.getOrNull(1)?.let { PriceParsingAndAlertRules.parsePriceText(it) }
+            }
+
+            ShoppingPlatform.JIOMART -> {
+                Regex("""id=["']final_price["'][^>]*>\s*₹\s*([\d,]+(?:\.\d{1,2})?)""")
+                    .find(html)?.groupValues?.getOrNull(1)?.let { PriceParsingAndAlertRules.parsePriceText(it) }
+            }
+
             else -> null
         }
     }
 
-    private fun normalizeUrl(raw: String?, baseUrl: String): String? {
-        val trimmed = raw?.trim().orEmpty()
-        if (trimmed.isBlank()) return null
-        return when {
-            trimmed.startsWith("http://") || trimmed.startsWith("https://") -> trimmed
-            trimmed.startsWith("//") -> "https:$trimmed"
-            trimmed.startsWith("/") -> runCatching {
-                val u = URI(baseUrl)
-                "${u.scheme}://${u.host}$trimmed"
-            }.getOrNull()
-            else -> null
+    private fun extractBuyBoxMrp(html: String, platform: ShoppingPlatform): Double? {
+        val patterns = when (platform) {
+            ShoppingPlatform.AMAZON -> listOf(
+                Regex("""class=["'][^"']*basisPrice[^"']*["'][\s\S]{0,250}?₹\s*([\d,]+)"""),
+                Regex("""M\.R\.P\.:\s*</span>[\s\S]{0,160}?₹\s*([\d,]+)""", RegexOption.IGNORE_CASE)
+            )
+            ShoppingPlatform.FLIPKART -> listOf(
+                Regex("""class=["'][^"']*(?:yRaY8j|_3I9_wc)[^"']*["'][^>]*>\s*₹\s*([\d,]+)""")
+            )
+            else -> listOf(
+                Regex("""(?:M\.?R\.?P\.?|Original Price)[^₹\d]{0,30}₹\s*([\d,]+)""", RegexOption.IGNORE_CASE)
+            )
+        }
+        return patterns.firstNotNullOfOrNull { regex ->
+            regex.find(html)?.groupValues?.getOrNull(1)?.let { PriceParsingAndAlertRules.parsePriceText(it) }
         }
     }
 
-    private fun cleanStoreTitleSuffix(title: String): String {
-        return title
-            .replace(Regex("""\s*[:|-]\s*Amazon\.in.*$""", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("""\s*[:|-]\s*Flipkart\.com.*$""", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("""\s*[:|-]\s*Buy\s+Online\s+at\s+Best\s+Price.*$""", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("""\s*[:|-]\s*Croma.*$""", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("""\s*[:|-]\s*Reliance Digital.*$""", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("""\s*[:|-]\s*Tata CLiQ.*$""", RegexOption.IGNORE_CASE), "")
-            .trim()
+    /**
+     * Last-resort HTML price scan that strictly skips EMI, exchange, cashback, and bank-offer text.
+     */
+    private fun extractLooseFilteredInrPrice(html: String): Double? {
+        val visibleOnly = html
+            .replace(Regex("""<script[\s\S]*?</script>""", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("""<style[\s\S]*?</style>""", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("""<[^>]+>"""), " ")
+            .replace(Regex("""\s+"""), " ")
+
+        val regex = Regex("""₹\s*([\d,]{2,9}(?:\.\d{1,2})?)""")
+        for (match in regex.findAll(visibleOnly)) {
+            val start = max(0, match.range.first - 60)
+            val end = min(visibleOnly.length, match.range.last + 60)
+            val context = visibleOnly.substring(start, end)
+            if (PriceParsingAndAlertRules.isEmiOrExchangeContext(context)) continue
+            val value = PriceParsingAndAlertRules.parsePriceText(match.groupValues.getOrNull(1))
+            if (value != null && value >= 49.0) return value
+        }
+        return null
     }
 
-    private fun extractMetaContent(html: String, propOrName: String): String? {
-        val r1 = Regex(
-            """<meta[^>]+(?:property|name)=["']$propOrName["'][^>]*content=["']([^"']+)["']""",
-            RegexOption.IGNORE_CASE
-        )
-        val r2 = Regex(
-            """<meta[^>]+content=["']([^"']+)["'][^>]*(?:property|name)=["']$propOrName["']""",
-            RegexOption.IGNORE_CASE
-        )
-        return (r1.find(html) ?: r2.find(html))?.groupValues?.getOrNull(1)?.let { decodeHtmlEntities(it) }
+    private fun extractMeta(html: String, propertyName: String): String? {
+        val escaped = Regex.escape(propertyName)
+        val p1 = Regex("""<meta[^>]+(?:property|name)=["']$escaped["'][^>]+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+        val p2 = Regex("""<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["']$escaped["']""", RegexOption.IGNORE_CASE)
+        val raw = p1.find(html)?.groupValues?.getOrNull(1) ?: p2.find(html)?.groupValues?.getOrNull(1)
+        return raw?.let { cleanHtmlText(it) }?.takeIf { it.isNotBlank() }
     }
 
-    private fun extractMetaItemprop(html: String, prop: String): String? {
-        val r = Regex("""itemprop=["']$prop["'][^>]*content=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+    private fun extractItempropPrice(html: String): String? {
+        val r = Regex("""itemprop=["']price["'][^>]+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
         return r.find(html)?.groupValues?.getOrNull(1)
     }
 
-    private fun decodeHtmlEntities(raw: String): String = raw
+    private fun looksLikeBotWallTitle(title: String): Boolean {
+        val lower = title.lowercase(Locale.US)
+        return lower.contains("access denied") ||
+            lower.contains("robot check") ||
+            lower.contains("captcha") ||
+            lower.contains("just a moment") ||
+            lower.contains("403 forbidden") ||
+            lower == "amazon.in" ||
+            lower == "flipkart.com"
+    }
+
+    private fun cleanStoreTitle(raw: String): String = cleanHtmlText(raw)
+        .replace(Regex("""\s*[:|\-]\s*(Amazon\.in|Flipkart\.com|Myntra|Croma|Reliance Digital|Tata CLiQ|AJIO|Meesho|JioMart).*$""", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("""^Buy\s+""", RegexOption.IGNORE_CASE), "")
+        .trim()
+        .take(160)
+
+    private fun cleanHtmlText(raw: String): String = raw
         .replace("&amp;", "&")
         .replace("&quot;", "\"")
         .replace("&#39;", "'")
         .replace("&apos;", "'")
         .replace("&lt;", "<")
         .replace("&gt;", ">")
+        .replace("&#x27;", "'")
         .replace("&#8377;", "₹")
+        .replace("&nbsp;", " ")
+        .replace(Regex("""\\u0026"""), "&")
+        .replace(Regex("""\s+"""), " ")
         .trim()
 
-    private fun currencySymbolForCode(code: String): String = when (code.uppercase(Locale.US)) {
-        "USD" -> "$"
-        "EUR" -> "€"
-        "GBP" -> "£"
-        else -> "₹"
+    companion object {
+        const val MOBILE_UA =
+            "Mozilla/5.0 (Linux; Android 15; Pixel 9 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Mobile Safari/537.36"
+
+        fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .cookieJar(InMemoryCookieJar())
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .build()
+
+        fun fallbackTitleFromUrl(url: String, platform: ShoppingPlatform): String {
+            val seg = runCatching { Uri.parse(url).pathSegments.orEmpty() }.getOrDefault(emptyList())
+                .firstOrNull { it.length > 5 && !it.equals("dp", true) && !it.equals("p", true) && !it.startsWith("itm", true) }
+                ?.replace('-', ' ')
+                ?.replace('_', ' ')
+                ?.trim()
+            return if (!seg.isNullOrBlank()) {
+                seg.replaceFirstChar { it.uppercase() }.take(120)
+            } else {
+                "${platform.displayName} Product"
+            }
+        }
     }
 }
 
-@Singleton
-class HiddenWebViewPriceExtractor @Inject constructor(
-    @ApplicationContext private val context: Context
-) {
-    /**
-     * Offscreen read-only WebView extractor reading standard JSON-LD `offers` and OpenGraph/product meta tags.
-     */
+/**
+ * Stage 3: Automatic Offscreen WebView JS Fallback with 12-second timeout.
+ * Renders JS-heavy Indian storefronts (Flipkart, Myntra, Croma, Reliance Digital, JioMart, Tata CLiQ),
+ * targets primary buy-box DOM nodes while strictly filtering out EMI/exchange nodes,
+ * and always cleans up and destroys the WebView after extraction.
+ */
+class HiddenWebViewPriceExtractor(private val appContext: Context) {
+
     @SuppressLint("SetJavaScriptEnabled")
-    suspend fun extractMetadata(url: String, platform: ShoppingPlatform): ExtractedProductMetadata? {
-        return withTimeoutOrNull(14_000L) {
+    suspend fun extract(url: String, platform: ShoppingPlatform, timeoutMs: Long = 12_000L): ExtractedProductMetadata? {
+        return withTimeoutOrNull(timeoutMs) {
             withContext(Dispatchers.Main) {
                 suspendCancellableCoroutine { cont ->
-                    val webView = WebView(context).apply {
-                        settings.javaScriptEnabled = true
-                        settings.domStorageEnabled = true
-                        settings.loadsImagesAutomatically = false
-                        settings.blockNetworkImage = true
+                    val mainHandler = Handler(Looper.getMainLooper())
+                    var finished = false
+                    val webView = runCatching { WebView(appContext) }.getOrNull()
+                    if (webView == null) {
+                        if (cont.isActive) cont.resume(null)
+                        return@suspendCancellableCoroutine
                     }
-                    var completed = false
-                    fun finish(meta: ExtractedProductMetadata?) {
-                        if (completed) return
-                        completed = true
+
+                    fun cleanupAndResume(result: ExtractedProductMetadata?) {
+                        if (finished) return
+                        finished = true
+                        mainHandler.removeCallbacksAndMessages(null)
                         runCatching {
                             webView.stopLoading()
+                            webView.webViewClient = WebViewClient()
+                            webView.loadUrl("about:blank")
+                            webView.clearHistory()
                             webView.destroy()
                         }
-                        if (cont.isActive) cont.resume(meta)
-                    }
-
-                    val handler = Handler(Looper.getMainLooper())
-                    val jsScript = """
-                        (function() {
-                          try {
-                            var out = { title: document.title || "", image: "", price: "", mrp: "", currency: "INR", inStock: true, details: "", offerHtml: "" };
-                            var ogTitle = document.querySelector('meta[property="og:title"]');
-                            if (ogTitle && ogTitle.content) out.title = ogTitle.content;
-                            var ogDesc = document.querySelector('meta[property="og:description"], meta[name="description"]');
-                            if (ogDesc && ogDesc.content) out.details = ogDesc.content.slice(0, 180);
-                            var ogImg = document.querySelector('meta[property="og:image"]');
-                            if (ogImg && ogImg.content) out.image = ogImg.content;
-                            var mPrice = document.querySelector('meta[property="product:price:amount"], meta[property="og:price:amount"], meta[itemprop="price"]');
-                            if (mPrice && mPrice.content) out.price = mPrice.content;
-                            var lds = document.querySelectorAll('script[type="application/ld+json"]');
-                            for (var i = 0; i < lds.length; i++) {
-                              try {
-                                var parsed = JSON.parse(lds[i].textContent || "{}");
-                                var arr = Array.isArray(parsed) ? parsed : (parsed["@graph"] || [parsed]);
-                                for (var j = 0; j < arr.length; j++) {
-                                  var item = arr[j];
-                                  if (!out.title && item.name) out.title = item.name;
-                                  if (!out.details && item.description) out.details = String(item.description).slice(0, 180);
-                                  if (!out.image && item.image) out.image = Array.isArray(item.image) ? item.image[0] : (item.image.url || item.image);
-                                  var off = item.offers;
-                                  if (Array.isArray(off)) off = off[0];
-                                  if (off && (off.price || off.lowPrice)) {
-                                    out.price = String(off.price || off.lowPrice);
-                                    if (off.highPrice) out.mrp = String(off.highPrice);
-                                    if (off.priceCurrency) out.currency = off.priceCurrency;
-                                    if (off.availability && off.availability.toLowerCase().indexOf('outofstock') >= 0) out.inStock = false;
-                                  }
-                                }
-                              } catch (e) {}
-                            }
-                            if (!out.price) {
-                              var apw = document.querySelector('.a-price-whole');
-                              if (apw && apw.textContent) out.price = apw.textContent;
-                            }
-                            if (!out.mrp) {
-                              var mrpEl = document.querySelector('.a-text-price .a-offscreen, .basisPrice .a-offscreen, .yRaY8j, .pdp-mrp, .old-price');
-                              if (mrpEl && mrpEl.textContent) out.mrp = mrpEl.textContent;
-                            }
-                            var offerNodes = document.querySelectorAll('#promoPriceBlockMessage_feature_div, #itembox-InstantBankDiscount, .couponLabelText, [class*="offer"], [class*="Offer"], [class*="coupon"], [class*="Coupon"]');
-                            var snippets = [];
-                            for (var k = 0; k < Math.min(offerNodes.length, 10); k++) {
-                              var txt = (offerNodes[k].innerText || "").trim();
-                              if (txt && txt.length >= 12 && txt.length <= 240) snippets.push(txt);
-                            }
-                            out.offerHtml = snippets.join("\n");
-                            return JSON.stringify(out);
-                          } catch (e) { return "{}"; }
-                        })();
-                    """.trimIndent()
-
-                    webView.webViewClient = object : WebViewClient() {
-                        override fun onPageFinished(view: WebView?, loadedUrl: String?) {
-                            handler.postDelayed({
-                                if (completed) return@postDelayed
-                                webView.evaluateJavascript(jsScript) { jsonStr ->
-                                    val meta = runCatching {
-                                        val unquoted = JSONObject("{\"v\":$jsonStr}").optString("v", "{}")
-                                        val obj = JSONObject(unquoted)
-                                        val p = PriceParsingAndAlertRules.parseNumericPrice(obj.optString("price"))
-                                        val mrpRaw = PriceParsingAndAlertRules.parseNumericPrice(obj.optString("mrp"))
-                                        val mrp = if (mrpRaw != null && (p == null || mrpRaw > p * 1.005)) mrpRaw else null
-                                        val title = obj.optString("title").trim()
-                                        val offerSnippet = obj.optString("offerHtml")
-                                        val combinedOffers = if (offerSnippet.isNotBlank() || mrp != null) {
-                                            val syntheticHtml = buildString {
-                                                if (mrp != null) append("M.R.P. ₹${mrp.toInt()}\n")
-                                                append(offerSnippet)
-                                            }
-                                            PriceDiscountEngine.extractOffersFromHtml(syntheticHtml, platform, p)
-                                        } else emptyList()
-                                        if (p == null && title.isBlank()) null
-                                        else ExtractedProductMetadata(
-                                            resolvedUrl = loadedUrl ?: url,
-                                            platform = platform,
-                                            title = title.ifBlank { "${platform.displayName} Product" }.take(150),
-                                            price = p,
-                                            currencySymbol = if (obj.optString("currency") == "USD") "$" else "₹",
-                                            imageUrl = obj.optString("image").takeIf { it.startsWith("http") },
-                                            inStock = obj.optBoolean("inStock", true),
-                                            sourceMethod = "WEBVIEW_JSONLD",
-                                            detailsText = obj.optString("details").trim(),
-                                            originalPrice = mrp,
-                                            offers = combinedOffers
-                                        )
-                                    }.getOrNull()
-                                    finish(meta)
-                                }
-                            }, 1_000L)
-                        }
-
-                        override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
-                            if (request?.isForMainFrame == true) finish(null)
-                        }
+                        if (cont.isActive) cont.resume(result)
                     }
 
                     cont.invokeOnCancellation {
-                        handler.post {
-                            runCatching {
-                                webView.stopLoading()
-                                webView.destroy()
+                        mainHandler.post { cleanupAndResume(null) }
+                    }
+
+                    webView.settings.apply {
+                        javaScriptEnabled = true
+                        domStorageEnabled = true
+                        loadsImagesAutomatically = false
+                        blockNetworkImage = true
+                        cacheMode = WebSettings.LOAD_DEFAULT
+                        mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                        userAgentString = GenericHtmlPriceProvider.MOBILE_UA
+                    }
+                    runCatching {
+                        CookieManager.getInstance().setAcceptCookie(true)
+                        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
+                    }
+
+                    val scrapeRunnable = Runnable {
+                        if (finished) return@Runnable
+                        webView.evaluateJavascript(EXTRACTION_JS) { rawJson ->
+                            val parsed = parseJsResult(rawJson, webView.url ?: url, platform)
+                            cleanupAndResume(parsed)
+                        }
+                    }
+
+                    webView.webViewClient = object : WebViewClient() {
+                        override fun onPageFinished(view: WebView?, loadedUrl: String?) {
+                            mainHandler.removeCallbacks(scrapeRunnable)
+                            mainHandler.postDelayed(scrapeRunnable, 1_900L)
+                        }
+
+                        override fun onReceivedError(
+                            view: WebView?,
+                            request: WebResourceRequest?,
+                            error: WebResourceError?
+                        ) {
+                            if (request?.isForMainFrame == true) {
+                                cleanupAndResume(null)
                             }
                         }
                     }
-                    webView.loadUrl(url)
+
+                    mainHandler.postDelayed(scrapeRunnable, 8_500L)
+                    runCatching { webView.loadUrl(url) }.onFailure { cleanupAndResume(null) }
                 }
             }
         }
     }
-}
 
-open class BasePlatformPriceProvider(
-    override val platform: ShoppingPlatform,
-    private val okHttpClient: OkHttpClient,
-    private val webViewExtractor: HiddenWebViewPriceExtractor
-) : PriceProvider {
-
-    protected open suspend fun tryAffiliateApi(resolvedUrl: String): ExtractedProductMetadata? = null
-
-    override suspend fun fetchPrice(resolvedUrl: String, forceWebView: Boolean): Result<ExtractedProductMetadata> {
-        val apiHit = runCatching { tryAffiliateApi(resolvedUrl) }.getOrNull()
-        if (apiHit != null && apiHit.price != null) {
-            return Result.success(apiHit)
+    private fun parseJsResult(rawJson: String?, fallbackUrl: String, fallbackPlatform: ShoppingPlatform): ExtractedProductMetadata? {
+        if (rawJson.isNullOrBlank() || rawJson == "null") return null
+        val unquoted = runCatching { JSONObject("{\"v\":$rawJson}").optString("v") }.getOrDefault(rawJson)
+        val obj = runCatching { JSONObject(unquoted) }.getOrNull() ?: return null
+        val finalUrl = obj.optString("url").ifBlank { fallbackUrl }
+        val platform = PriceParsingAndAlertRules.detectPlatform(finalUrl).let {
+            if (it == ShoppingPlatform.OTHER) fallbackPlatform else it
         }
-
-        if (!forceWebView) {
-            val htmlMeta = withContext(Dispatchers.IO) {
-                runCatching {
-                    val req = Request.Builder()
-                        .url(resolvedUrl)
-                        .header("User-Agent", MOBILE_BROWSER_UA)
-                        .header("Accept-Language", "en-IN,en;q=0.9")
-                        .build()
-                    okHttpClient.newCall(req).execute().use { resp ->
-                        if (!resp.isSuccessful) return@use null
-                        val finalUrl = resp.request.url.toString()
-                        val body = resp.body?.string()?.take(500_000).orEmpty()
-                        PriceParsingAndAlertRules.parseFromHtmlDocument(body, finalUrl, platform)
-                    }
-                }.getOrNull()
-            }
-            if (htmlMeta?.price != null) {
-                return Result.success(htmlMeta)
-            }
-        }
-
-        val webMeta = runCatching { webViewExtractor.extractMetadata(resolvedUrl, platform) }.getOrNull()
-        return if (webMeta?.price != null) {
-            Result.success(webMeta)
-        } else if (webMeta != null && !webMeta.title.isBlank()) {
-            Result.success(webMeta)
+        val canonicalUrl = PriceParsingAndAlertRules.normalizeCanonicalUrl(finalUrl, platform)
+        val canonicalKey = PriceParsingAndAlertRules.extractCanonicalProductKey(canonicalUrl, platform)
+        val price = PriceParsingAndAlertRules.parsePriceText(obj.optString("price"))
+        val mrp = PriceParsingAndAlertRules.parsePriceText(obj.optString("mrp"))
+            ?.takeIf { price == null || it > price }
+        val title = obj.optString("title").trim()
+            .replace(Regex("""\s*[:|\-]\s*(Amazon\.in|Flipkart\.com|Myntra|Croma|Reliance Digital|Tata CLiQ|AJIO|Meesho|JioMart).*$""", RegexOption.IGNORE_CASE), "")
+            .ifBlank { GenericHtmlPriceProvider.fallbackTitleFromUrl(canonicalUrl, platform) }
+            .take(160)
+        val image = obj.optString("image").trim().takeIf { it.startsWith("http") }
+        val inStock = obj.optBoolean("inStock", true)
+        val confidence = obj.optString("confidence", if (price != null) "Verified" else "Estimated")
+        val offerSnippet = obj.optString("offerText", "").trim()
+        val offers = if (offerSnippet.isNotBlank()) {
+            PriceDiscountEngine.extractOffersFromHtml(offerSnippet, platform, price, mrp)
         } else {
-            Result.failure(IllegalStateException("Price unavailable from ${platform.displayName}"))
+            emptyList()
         }
+        return ExtractedProductMetadata(
+            resolvedUrl = finalUrl,
+            canonicalUrl = canonicalUrl,
+            canonicalKey = canonicalKey,
+            platform = platform,
+            title = title,
+            imageUrl = image,
+            price = price,
+            originalPrice = mrp,
+            currencySymbol = "₹",
+            inStock = inStock,
+            source = "webview_js",
+            statusMessage = if (price != null) "Verified via live page render" else "Page loaded, price unavailable",
+            offers = offers,
+            confidenceLabel = if (price != null) confidence else "Estimated"
+        )
     }
 
     companion object {
-        const val MOBILE_BROWSER_UA =
-            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
-    }
-}
-
-class AmazonPriceProvider @Inject constructor(
-    okHttpClient: OkHttpClient,
-    webViewExtractor: HiddenWebViewPriceExtractor
-) : BasePlatformPriceProvider(ShoppingPlatform.AMAZON, okHttpClient, webViewExtractor) {
-    override suspend fun tryAffiliateApi(resolvedUrl: String): ExtractedProductMetadata? {
-        if (BuildConfig.AMAZON_PAAPI_ACCESS_KEY.isBlank() ||
-            BuildConfig.AMAZON_PAAPI_SECRET_KEY.isBlank() ||
-            BuildConfig.AMAZON_PARTNER_TAG.isBlank()
-        ) return null
-        return null
-    }
-}
-
-class FlipkartPriceProvider @Inject constructor(
-    private val okHttpClient: OkHttpClient,
-    webViewExtractor: HiddenWebViewPriceExtractor
-) : BasePlatformPriceProvider(ShoppingPlatform.FLIPKART, okHttpClient, webViewExtractor) {
-    override suspend fun tryAffiliateApi(resolvedUrl: String): ExtractedProductMetadata? {
-        val affId = BuildConfig.FLIPKART_AFFILIATE_ID
-        val affToken = BuildConfig.FLIPKART_AFFILIATE_TOKEN
-        if (affId.isBlank() || affToken.isBlank()) return null
-        val pid = Regex("""[?&]pid=([A-Z0-9]+)""", RegexOption.IGNORE_CASE).find(resolvedUrl)?.groupValues?.getOrNull(1)
-            ?: return null
-        return withContext(Dispatchers.IO) {
-            runCatching {
-                val req = Request.Builder()
-                    .url("https://affiliate-api.flipkart.net/affiliate/1.0/product.json?id=$pid")
-                    .header("Fk-Affiliate-Id", affId)
-                    .header("Fk-Affiliate-Token", affToken)
-                    .build()
-                okHttpClient.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) return@use null
-                    val json = JSONObject(resp.body?.string().orEmpty())
-                    val info = json.optJSONObject("productBaseInfoV1") ?: return@use null
-                    val title = info.optString("title")
-                    val desc = info.optString("productDescription")
-                    val priceObj = info.optJSONObject("flipkartSpecialPrice") ?: info.optJSONObject("flipkartSellingPrice")
-                    val amount = priceObj?.optDouble("amount")?.takeIf { it > 0 }
-                    val image = info.optJSONObject("imageUrls")?.optString("400x400")
-                    ExtractedProductMetadata(
-                        resolvedUrl = resolvedUrl,
-                        platform = ShoppingPlatform.FLIPKART,
-                        title = title.ifBlank { "Flipkart Product" },
-                        price = amount,
-                        currencySymbol = "₹",
-                        imageUrl = image,
-                        inStock = info.optBoolean("inStock", true),
-                        sourceMethod = "FLIPKART_AFFILIATE_API",
-                        detailsText = desc.take(180)
-                    )
+        /**
+         * Shared JS DOM extractor used both by HiddenWebViewPriceExtractor AND
+         * the interactive "Verify in In-App Browser" sheet.
+         * Targets store-specific buy-box selectors first and strictly skips EMI/exchange text.
+         */
+        val EXTRACTION_JS = """
+            (function() {
+              try {
+                var emiRe = /(emi|\/\s*month|\/\s*mo\b|per\s*month|exchange|up\s*to\s*₹?\s*[\d,]+\s*off|bank\s*offer|cashback|instant\s*discount|save\s*extra)/i;
+                function isNoise(el, txt) {
+                  if (!txt) return true;
+                  if (emiRe.test(txt)) return true;
+                  var p = el ? el.parentElement : null;
+                  if (p && p.innerText && p.innerText.length < 180 && emiRe.test(p.innerText)) return true;
+                  return false;
                 }
-            }.getOrNull()
-        }
+                function parseInr(str) {
+                  if (!str) return '';
+                  var m = str.replace(/,/g, '').match(/(\d+(?:\.\d{1,2})?)/);
+                  if (!m) return '';
+                  var n = parseFloat(m[1]);
+                  return (n >= 10 && n <= 2500000) ? String(n) : '';
+                }
+                var price = '';
+                var mrp = '';
+                var confidence = 'Verified';
+
+                // 1. JSON-LD check
+                var scripts = document.querySelectorAll('script[type="application/ld+json"]');
+                for (var i = 0; i < scripts.length; i++) {
+                  try {
+                    var j = JSON.parse(scripts[i].textContent || '{}');
+                    var arr = Array.isArray(j) ? j : (j['@graph'] || [j]);
+                    for (var k = 0; k < arr.length; k++) {
+                      var item = arr[k];
+                      if (item && String(item['@type'] || '').toLowerCase().indexOf('product') >= 0) {
+                        var off = Array.isArray(item.offers) ? item.offers[0] : item.offers;
+                        if (off && (off.price || off.lowPrice)) {
+                          price = parseInr(String(off.price || off.lowPrice));
+                          if (off.highPrice) mrp = parseInr(String(off.highPrice));
+                          if (price) break;
+                        }
+                      }
+                    }
+                  } catch(e) {}
+                  if (price) break;
+                }
+
+                // 2. Primary Buy-Box selectors across Indian stores
+                if (!price) {
+                  var priceSelectors = [
+                    '#corePriceDisplay_desktop_feature_div .priceToPay .a-price-whole',
+                    '#corePrice_feature_div .priceToPay .a-price-whole',
+                    '.apexPriceToPay .a-offscreen',
+                    '.priceToPay .a-offscreen',
+                    '#priceblock_ourprice', '#priceblock_dealprice',
+                    '.Nx9bqj.CxhGGd', '.Nx9bqj', '._30jeq3._16Jk6d', '._30jeq3',
+                    '.pdp-price strong', '.pdp-price',
+                    '#pdp-product-price', '.pdpPrice .amount', '.new-price .amount',
+                    '.pdp__offerPrice', '[data-testid="offer-price"]',
+                    '.ProductDetailsMainCard__price h3', '.prod-sp', '#final_price',
+                    '[itemprop="price"]'
+                  ];
+                  for (var s = 0; s < priceSelectors.length; s++) {
+                    var el = document.querySelector(priceSelectors[s]);
+                    if (el) {
+                      var raw = el.getAttribute('content') || el.innerText || el.textContent || '';
+                      if (!isNoise(el, raw)) {
+                        var parsed = parseInr(raw);
+                        if (parsed) { price = parsed; break; }
+                      }
+                    }
+                  }
+                }
+
+                // 3. MRP selectors
+                if (!mrp) {
+                  var mrpSelectors = [
+                    '#corePriceDisplay_desktop_feature_div .basisPrice .a-offscreen',
+                    '.basisPrice .a-offscreen',
+                    '.yRaY8j.A6+E6v', '.yRaY8j', '._3I9_wc._2p6lqe', '._3I9_wc',
+                    '.pdp-mrp s', '.pdp-mrp', '.old-price', '.pdp__mrpPrice', '.prod-cp'
+                  ];
+                  for (var m = 0; m < mrpSelectors.length; m++) {
+                    var mel = document.querySelector(mrpSelectors[m]);
+                    if (mel) {
+                      var mp = parseInr(mel.innerText || mel.textContent || '');
+                      if (mp && (!price || parseFloat(mp) > parseFloat(price))) { mrp = mp; break; }
+                    }
+                  }
+                }
+
+                // 4. Filtered fallback scan
+                if (!price) {
+                  confidence = 'Estimated';
+                  var bodyTxt = (document.body && document.body.innerText) ? document.body.innerText : '';
+                  var lines = bodyTxt.split(/\n+/);
+                  for (var l = 0; l < lines.length; l++) {
+                    var line = lines[l].trim();
+                    if (line.indexOf('₹') >= 0 && line.length < 90 && !emiRe.test(line)) {
+                      var lp = parseInr(line.substring(line.indexOf('₹')));
+                      if (lp && parseFloat(lp) >= 49) { price = lp; break; }
+                    }
+                  }
+                }
+
+                var ogTitle = document.querySelector('meta[property="og:title"]');
+                var h1 = document.querySelector('h1');
+                var title = (document.querySelector('#productTitle') && document.querySelector('#productTitle').innerText)
+                  || (h1 && h1.innerText && h1.innerText.trim().length > 6 ? h1.innerText.trim() : '')
+                  || (ogTitle ? ogTitle.getAttribute('content') : '')
+                  || document.title || '';
+
+                var ogImg = document.querySelector('meta[property="og:image"]');
+                var heroImg = document.querySelector('#landingImage, img._396cs4, img.DByuf4, img.image-grid-image, .pdp-image img');
+                var image = (ogImg ? ogImg.getAttribute('content') : '') || (heroImg ? (heroImg.src || '') : '');
+
+                var allTxt = ((document.body && document.body.innerText) ? document.body.innerText : '').toLowerCase();
+                var inStock = !(
+                  allTxt.indexOf('currently unavailable') >= 0 ||
+                  allTxt.indexOf('out of stock') >= 0 ||
+                  allTxt.indexOf('sold out') >= 0 ||
+                  allTxt.indexOf('notify me when available') >= 0
+                );
+
+                // Collect brief visible bank/coupon offer snippet
+                var offerLines = [];
+                var bodyLines = ((document.body && document.body.innerText) ? document.body.innerText : '').split(/\n+/);
+                for (var o = 0; o < bodyLines.length && offerLines.length < 6; o++) {
+                  var ol = bodyLines[o].trim();
+                  if (ol.length >= 12 && ol.length <= 140 && /(bank offer|instant discount|coupon|cashback|no cost emi|hdfc|icici|sbi|axis)/i.test(ol)) {
+                    offerLines.push(ol);
+                  }
+                }
+
+                return JSON.stringify({
+                  url: location.href,
+                  title: title.trim(),
+                  image: image,
+                  price: price,
+                  mrp: mrp,
+                  inStock: inStock,
+                  confidence: confidence,
+                  offerText: offerLines.join(' | ')
+                });
+              } catch (e) {
+                return JSON.stringify({ url: location.href, title: document.title || '', price: '', inStock: true, confidence: 'Estimated' });
+              }
+            })();
+        """.trimIndent()
     }
 }
 
-class MyntraPriceProvider @Inject constructor(
-    okHttpClient: OkHttpClient,
-    webViewExtractor: HiddenWebViewPriceExtractor
-) : BasePlatformPriceProvider(ShoppingPlatform.MYNTRA, okHttpClient, webViewExtractor)
-
-class CromaPriceProvider @Inject constructor(
-    okHttpClient: OkHttpClient,
-    webViewExtractor: HiddenWebViewPriceExtractor
-) : BasePlatformPriceProvider(ShoppingPlatform.CROMA, okHttpClient, webViewExtractor)
-
-class RelianceDigitalPriceProvider @Inject constructor(
-    okHttpClient: OkHttpClient,
-    webViewExtractor: HiddenWebViewPriceExtractor
-) : BasePlatformPriceProvider(ShoppingPlatform.RELIANCE_DIGITAL, okHttpClient, webViewExtractor)
-
-class TataCliqPriceProvider @Inject constructor(
-    okHttpClient: OkHttpClient,
-    webViewExtractor: HiddenWebViewPriceExtractor
-) : BasePlatformPriceProvider(ShoppingPlatform.TATA_CLIQ, okHttpClient, webViewExtractor)
-
-class MeeshoPriceProvider @Inject constructor(
-    okHttpClient: OkHttpClient,
-    webViewExtractor: HiddenWebViewPriceExtractor
-) : BasePlatformPriceProvider(ShoppingPlatform.MEESHO, okHttpClient, webViewExtractor)
-
-class AjioPriceProvider @Inject constructor(
-    okHttpClient: OkHttpClient,
-    webViewExtractor: HiddenWebViewPriceExtractor
-) : BasePlatformPriceProvider(ShoppingPlatform.AJIO, okHttpClient, webViewExtractor)
-
-class GenericWebPriceProvider @Inject constructor(
-    okHttpClient: OkHttpClient,
-    webViewExtractor: HiddenWebViewPriceExtractor
-) : BasePlatformPriceProvider(ShoppingPlatform.OTHER, okHttpClient, webViewExtractor)
-
-@Singleton
-class PriceFetcherRouter @Inject constructor(
-    private val okHttpClient: OkHttpClient,
-    amazon: AmazonPriceProvider,
-    flipkart: FlipkartPriceProvider,
-    myntra: MyntraPriceProvider,
-    croma: CromaPriceProvider,
-    relianceDigital: RelianceDigitalPriceProvider,
-    tataCliq: TataCliqPriceProvider,
-    meesho: MeeshoPriceProvider,
-    ajio: AjioPriceProvider,
-    genericWeb: GenericWebPriceProvider
+class PriceProviderRouter(
+    private val appContext: Context,
+    private val httpClient: OkHttpClient = GenericHtmlPriceProvider.defaultHttpClient()
 ) {
-    private val providers: Map<ShoppingPlatform, PriceProvider> = mapOf(
-        ShoppingPlatform.AMAZON to amazon,
-        ShoppingPlatform.FLIPKART to flipkart,
-        ShoppingPlatform.MYNTRA to myntra,
-        ShoppingPlatform.CROMA to croma,
-        ShoppingPlatform.RELIANCE_DIGITAL to relianceDigital,
-        ShoppingPlatform.TATA_CLIQ to tataCliq,
-        ShoppingPlatform.MEESHO to meesho,
-        ShoppingPlatform.AJIO to ajio,
-        ShoppingPlatform.OTHER to genericWeb
-    )
-
-    suspend fun resolveAndFetch(rawInputUrl: String): Result<ExtractedProductMetadata> {
-        val extractedUrl = PriceParsingAndAlertRules.extractFirstUrl(rawInputUrl) ?: rawInputUrl.trim()
-        val finalUrl = resolveShortLink(extractedUrl)
-        val platform = PriceParsingAndAlertRules.detectPlatform(finalUrl, allowGenericHttp = true)
-            ?: PriceParsingAndAlertRules.detectPlatform(extractedUrl, allowGenericHttp = true)
-            ?: return Result.failure(IllegalArgumentException("Enter a valid http/https product URL from Amazon, Flipkart, Myntra, Croma, Reliance Digital, Tata CLiQ, or any compatible store."))
-        val provider = providers[platform] ?: return Result.failure(IllegalStateException("Provider missing"))
-        return provider.fetchPrice(finalUrl)
-    }
-
-    suspend fun resolveShortLink(url: String): String = withContext(Dispatchers.IO) {
-        runCatching {
-            val req = Request.Builder()
-                .url(url)
-                .header("User-Agent", BasePlatformPriceProvider.MOBILE_BROWSER_UA)
-                .build()
-            okHttpClient.newCall(req).execute().use { resp ->
-                resp.request.url.toString()
-            }
-        }.getOrDefault(url)
-    }
+    private val httpProvider = GenericHtmlPriceProvider(httpClient)
+    private val webViewExtractor = HiddenWebViewPriceExtractor(appContext)
 
     /**
-     * Real live product search across selected Indian e-commerce store search pages.
-     * Never returns fake/placeholder entries; returns failure if network/search endpoints reject requests.
+     * 3-Stage accurate price fetch pipeline:
+     * Stage 1 (Structured JSON-LD / Embedded State) -> Stage 2 (Buy-Box Selectors) ->
+     * Stage 3 (Optional Offscreen WebView JS Fallback, 12s timeout) + Sanity Guard retry!
      */
-    suspend fun searchProducts(query: String, platform: ShoppingPlatform): Result<List<ProductSearchResult>> =
-        withContext(Dispatchers.IO) {
-            val q = query.trim()
-            if (q.length < 2) {
-                return@withContext Result.failure(IllegalArgumentException("Enter at least 2 characters to search."))
-            }
-            val encoded = URLEncoder.encode(q, "UTF-8")
-            val searchUrl = when (platform) {
-                ShoppingPlatform.AMAZON -> "https://www.amazon.in/s?k=$encoded"
-                ShoppingPlatform.FLIPKART -> "https://www.flipkart.com/search?q=$encoded"
-                ShoppingPlatform.MYNTRA -> "https://www.myntra.com/${q.lowercase(Locale.US).replace(Regex("\\s+"), "-")}"
-                ShoppingPlatform.CROMA -> "https://www.croma.com/searchB?q=$encoded%3Arelevance"
-                ShoppingPlatform.RELIANCE_DIGITAL -> "https://www.reliancedigital.in/search?q=$encoded:relevance"
-                ShoppingPlatform.TATA_CLIQ -> "https://www.tatacliq.com/search/?searchCategory=all&text=$encoded"
-                ShoppingPlatform.MEESHO -> "https://www.meesho.com/search?q=$encoded"
-                ShoppingPlatform.AJIO -> "https://www.ajio.com/search/?text=$encoded"
-                ShoppingPlatform.OTHER -> "https://www.amazon.in/s?k=$encoded"
-            }
+    suspend fun resolveAndFetch(
+        rawInput: String,
+        previousKnownPrice: Double? = null,
+        allowWebViewFallback: Boolean = true
+    ): ExtractedProductMetadata? {
+        val extractedUrl = PriceParsingAndAlertRules.extractFirstUrl(rawInput) ?: return null
+        val initialPlatform = PriceParsingAndAlertRules.detectPlatform(extractedUrl)
 
-            runCatching {
-                val req = Request.Builder()
-                    .url(searchUrl)
-                    .header("User-Agent", BasePlatformPriceProvider.MOBILE_BROWSER_UA)
-                    .header("Accept-Language", "en-IN,en;q=0.9")
-                    .build()
-                okHttpClient.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) {
-                        error("${platform.displayName} search returned HTTP ${resp.code}. Use Search in Browser or paste product link directly.")
-                    }
-                    val html = resp.body?.string()?.take(500_000).orEmpty()
-                    val parsed = PriceParsingAndAlertRules.parseSearchResultsFromHtml(html, platform, searchUrl)
-                    if (parsed.isEmpty()) {
-                        error("No parseable search cards returned by ${platform.displayName} (store may require interactive JS/browser). Tap Open Store Search below to copy/share the link.")
-                    }
-                    parsed
-                }
-            }
+        val httpMeta = runCatching { httpProvider.fetch(extractedUrl, initialPlatform) }.getOrNull()
+        val resolvedTarget = httpMeta?.canonicalUrl ?: httpMeta?.resolvedUrl ?: extractedUrl
+        val resolvedPlatform = httpMeta?.platform ?: initialPlatform
+
+        // Check if Stage 1+2 succeeded with a clean, verified, non-outlier price
+        val httpPriceValid = httpMeta?.price != null &&
+            !PriceParsingAndAlertRules.isPriceSanityOutlier(httpMeta.price, previousKnownPrice) &&
+            httpMeta.confidenceLabel == "Verified"
+
+        if (httpPriceValid && httpMeta != null) {
+            return httpMeta
         }
 
-    fun buildBrowserSearchUrl(query: String, platform: ShoppingPlatform): String {
+        // Stage 3: Offscreen WebView JS fallback when enabled
+        val webMeta = if (allowWebViewFallback) {
+            runCatching { webViewExtractor.extract(resolvedTarget, resolvedPlatform, timeoutMs = 12_000L) }.getOrNull()
+        } else {
+            null
+        }
+
+        val candidate = chooseBestCandidate(httpMeta, webMeta, previousKnownPrice)
+        if (candidate?.price != null && PriceParsingAndAlertRules.isPriceSanityOutlier(candidate.price, previousKnownPrice)) {
+            // Sanity guard: retry once via WebView to verify sudden >90% drop before trusting it
+            val retry = if (allowWebViewFallback) {
+                runCatching { webViewExtractor.extract(resolvedTarget, resolvedPlatform, timeoutMs = 12_000L) }.getOrNull()
+            } else {
+                runCatching { httpProvider.fetch(resolvedTarget, resolvedPlatform) }.getOrNull()
+            }
+            if (retry?.price != null && abs(retry.price - candidate.price) / max(1.0, candidate.price) < 0.05) {
+                return retry.copy(confidenceLabel = "Verified", statusMessage = "Confirmed on retry")
+            }
+            // Reject unconfirmed glitch drop — preserve metadata but null out corrupted price
+            return candidate.copy(
+                price = null,
+                confidenceLabel = "Estimated",
+                statusMessage = "Unusual price spike/drop ignored — verify on store"
+            )
+        }
+
+        if (candidate != null) return candidate
+
+        val canonical = PriceParsingAndAlertRules.normalizeCanonicalUrl(extractedUrl, initialPlatform)
+        return ExtractedProductMetadata(
+            resolvedUrl = extractedUrl,
+            canonicalUrl = canonical,
+            canonicalKey = PriceParsingAndAlertRules.extractCanonicalProductKey(canonical, initialPlatform),
+            platform = initialPlatform,
+            title = GenericHtmlPriceProvider.fallbackTitleFromUrl(canonical, initialPlatform),
+            price = null,
+            source = "unresolved",
+            statusMessage = "Could not extract price automatically — tap Verify in Browser",
+            confidenceLabel = "Estimated"
+        )
+    }
+
+    private fun chooseBestCandidate(
+        httpMeta: ExtractedProductMetadata?,
+        webMeta: ExtractedProductMetadata?,
+        previousKnownPrice: Double?
+    ): ExtractedProductMetadata? {
+        if (httpMeta == null) return webMeta
+        if (webMeta == null) return httpMeta
+
+        val httpOk = httpMeta.price != null && !PriceParsingAndAlertRules.isPriceSanityOutlier(httpMeta.price, previousKnownPrice)
+        val webOk = webMeta.price != null && !PriceParsingAndAlertRules.isPriceSanityOutlier(webMeta.price, previousKnownPrice)
+
+        val bestPrice = when {
+            webOk && (webMeta.confidenceLabel == "Verified" || !httpOk || httpMeta.confidenceLabel != "Verified") -> webMeta.price
+            httpOk -> httpMeta.price
+            else -> webMeta.price ?: httpMeta.price
+        }
+        val bestConfidence = when {
+            webOk && webMeta.confidenceLabel == "Verified" -> "Verified"
+            httpOk && httpMeta.confidenceLabel == "Verified" -> "Verified"
+            else -> "Estimated"
+        }
+        val bestTitle = listOf(webMeta.title, httpMeta.title)
+            .firstOrNull { it.length >= 6 && !it.endsWith("Product") }
+            ?: httpMeta.title
+
+        return httpMeta.copy(
+            resolvedUrl = webMeta.resolvedUrl.ifBlank { httpMeta.resolvedUrl },
+            canonicalUrl = webMeta.canonicalUrl.ifBlank { httpMeta.canonicalUrl },
+            canonicalKey = webMeta.canonicalKey.ifBlank { httpMeta.canonicalKey },
+            platform = if (webMeta.platform != ShoppingPlatform.OTHER) webMeta.platform else httpMeta.platform,
+            title = bestTitle,
+            imageUrl = webMeta.imageUrl ?: httpMeta.imageUrl,
+            price = bestPrice,
+            originalPrice = webMeta.originalPrice ?: httpMeta.originalPrice,
+            inStock = webMeta.inStock && httpMeta.inStock,
+            source = if (webOk) webMeta.source else httpMeta.source,
+            statusMessage = if (bestPrice != null) {
+                if (bestConfidence == "Verified") "Verified price" else "Estimated — verify on store"
+            } else {
+                webMeta.statusMessage.ifBlank { httpMeta.statusMessage }
+            },
+            offers = (httpMeta.offers + webMeta.offers).distinctBy { it.title.lowercase(Locale.US) }.take(8),
+            confidenceLabel = bestConfidence
+        )
+    }
+
+    fun buildStoreSearchUrl(query: String, platform: ShoppingPlatform): String {
         val q = URLEncoder.encode(query.trim(), "UTF-8")
         return when (platform) {
             ShoppingPlatform.AMAZON -> "https://www.amazon.in/s?k=$q"
             ShoppingPlatform.FLIPKART -> "https://www.flipkart.com/search?q=$q"
-            ShoppingPlatform.MYNTRA -> "https://www.myntra.com/${query.trim().lowercase(Locale.US).replace(Regex("\\s+"), "-")}"
-            ShoppingPlatform.CROMA -> "https://www.croma.com/searchB?q=$q"
-            ShoppingPlatform.RELIANCE_DIGITAL -> "https://www.reliancedigital.in/search?q=$q"
-            ShoppingPlatform.TATA_CLIQ -> "https://www.tatacliq.com/search/?text=$q"
+            ShoppingPlatform.MYNTRA -> "https://www.myntra.com/${q.replace("+", "-")}"
+            ShoppingPlatform.CROMA -> "https://www.croma.com/searchB?q=$q%3Arelevance"
+            ShoppingPlatform.RELIANCE_DIGITAL -> "https://www.reliancedigital.in/search?q=$q:relevance"
+            ShoppingPlatform.TATA_CLIQ -> "https://www.tatacliq.com/search/?searchCategory=all&text=$q"
             ShoppingPlatform.MEESHO -> "https://www.meesho.com/search?q=$q"
             ShoppingPlatform.AJIO -> "https://www.ajio.com/search/?text=$q"
-            ShoppingPlatform.OTHER -> "https://duckduckgo.com/?q=$q+price+india"
+            ShoppingPlatform.JIOMART -> "https://www.jiomart.com/search/$q"
+            ShoppingPlatform.OTHER -> "https://www.google.com/search?q=$q+india+price"
         }
+    }
+
+    /**
+     * Real multi-store search across Indian stores with variant hint extraction.
+     */
+    suspend fun searchLiveDeals(
+        query: String,
+        platforms: List<ShoppingPlatform> = listOf(ShoppingPlatform.AMAZON, ShoppingPlatform.FLIPKART)
+    ): List<StoreDealResult> = coroutineScope {
+        val cleanQuery = query.trim()
+        if (cleanQuery.isBlank()) return@coroutineScope emptyList()
+        platforms.distinct().map { platform ->
+            async(Dispatchers.IO) {
+                runCatching { searchSingleStore(cleanQuery, platform) }.getOrDefault(emptyList())
+            }
+        }.awaitAll().flatten()
+    }
+
+    /**
+     * Real Cross-Store Compare across Amazon, Flipkart, Croma, Reliance Digital, Tata CLiQ, and Myntra.
+     * Returns one side-by-side comparison row per store (with live parsed price if available + 1-tap open/track).
+     */
+    suspend fun compareAcrossStores(
+        query: String,
+        stores: List<ShoppingPlatform> = ShoppingPlatform.compareStores
+    ): List<CrossStoreCompareItem> = coroutineScope {
+        val cleanQuery = query.trim()
+        if (cleanQuery.isBlank()) return@coroutineScope emptyList()
+        stores.distinct().map { store ->
+            async(Dispatchers.IO) {
+                val searchUrl = buildStoreSearchUrl(cleanQuery, store)
+                val hits = runCatching { searchSingleStore(cleanQuery, store) }.getOrDefault(emptyList())
+                val best = hits.firstOrNull { it.currentPrice != null } ?: hits.firstOrNull()
+                if (best != null) {
+                    CrossStoreCompareItem(
+                        platform = store,
+                        title = best.title,
+                        price = best.currentPrice,
+                        originalPrice = best.originalPrice,
+                        imageUrl = best.imageUrl,
+                        productUrl = best.url,
+                        searchUrl = searchUrl,
+                        variantHints = best.variantHints.ifEmpty { PriceParsingAndAlertRules.extractVariantHints(best.title) },
+                        statusText = if (best.currentPrice != null) "Live listing found" else "Listing found — open to check price"
+                    )
+                } else {
+                    CrossStoreCompareItem(
+                        platform = store,
+                        title = cleanQuery,
+                        price = null,
+                        originalPrice = null,
+                        imageUrl = null,
+                        productUrl = null,
+                        searchUrl = searchUrl,
+                        variantHints = PriceParsingAndAlertRules.extractVariantHints(cleanQuery),
+                        statusText = "Open ${store.displayName} search to compare"
+                    )
+                }
+            }
+        }.awaitAll().sortedWith(compareBy<CrossStoreCompareItem> { it.price == null }.thenBy { it.price ?: Double.MAX_VALUE })
+    }
+
+    private fun searchSingleStore(query: String, platform: ShoppingPlatform): List<StoreDealResult> {
+        val url = buildStoreSearchUrl(query, platform)
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", GenericHtmlPriceProvider.MOBILE_UA)
+            .header("Accept-Language", "en-IN,en;q=0.9")
+            .build()
+        val resp = runCatching { httpClient.newCall(req).execute() }.getOrNull() ?: return emptyList()
+        val html = resp.use { if (it.isSuccessful) it.body?.string().orEmpty() else "" }
+        if (html.length < 400) return emptyList()
+
+        return when (platform) {
+            ShoppingPlatform.AMAZON -> parseAmazonSearchHtml(html)
+            ShoppingPlatform.FLIPKART -> parseFlipkartSearchHtml(html)
+            else -> parseGenericStoreSearchHtml(html, platform, url)
+        }
+    }
+
+    private fun parseAmazonSearchHtml(html: String): List<StoreDealResult> {
+        val results = mutableListOf<StoreDealResult>()
+        val asinRegex = Regex("""data-asin=["']([A-Z0-9]{10})["']""")
+        val seen = HashSet<String>()
+        for (match in asinRegex.findAll(html)) {
+            val asin = match.groupValues.getOrNull(1).orEmpty()
+            if (asin.isBlank() || !seen.add(asin)) continue
+            val chunk = html.substring(match.range.first, min(html.length, match.range.first + 5500))
+            val title = Regex("""<span class=["']a-size-(?:base-plus|medium|base)[^"']*["'][^>]*>([^<]{8,180})</span>""")
+                .find(chunk)?.groupValues?.getOrNull(1)?.trim()
+                ?: Regex("""<h2[^>]*>[\s\S]{0,200}?<span[^>]*>([^<]{8,180})</span>""")
+                    .find(chunk)?.groupValues?.getOrNull(1)?.trim()
+                ?: continue
+            val price = Regex("""class=["']a-price-whole["'][^>]*>([\d,]+)</span>""")
+                .find(chunk)?.groupValues?.getOrNull(1)?.let { PriceParsingAndAlertRules.parsePriceText(it) }
+            val mrp = Regex("""class=["']a-price a-text-price["'][\s\S]{0,160}?₹([\d,]+)""")
+                .find(chunk)?.groupValues?.getOrNull(1)?.let { PriceParsingAndAlertRules.parsePriceText(it) }
+            val img = Regex("""src=["'](https://m\.media-amazon\.com/images/I/[^"']+)["']""")
+                .find(chunk)?.groupValues?.getOrNull(1)
+            val discountPct = if (price != null && mrp != null && mrp > price) {
+                (((mrp - price) / mrp) * 100.0).toInt()
+            } else 0
+            results += StoreDealResult(
+                id = "amz_$asin",
+                platform = ShoppingPlatform.AMAZON,
+                title = title.replace("&amp;", "&").replace("&#39;", "'"),
+                url = "https://www.amazon.in/dp/$asin",
+                imageUrl = img,
+                currentPrice = price,
+                originalPrice = mrp,
+                badge = if (discountPct >= 10) "$discountPct% OFF" else "Amazon.in",
+                variantHints = PriceParsingAndAlertRules.extractVariantHints(title)
+            )
+            if (results.size >= 8) break
+        }
+        return results
+    }
+
+    private fun parseFlipkartSearchHtml(html: String): List<StoreDealResult> {
+        val results = mutableListOf<StoreDealResult>()
+        val linkRegex = Regex("""href=["'](/[^"']+/p/itm[^"']+)["']""")
+        val seen = HashSet<String>()
+        for (match in linkRegex.findAll(html)) {
+            val rel = match.groupValues.getOrNull(1).orEmpty()
+            val fullUrl = PriceParsingAndAlertRules.normalizeCanonicalUrl(
+                "https://www.flipkart.com$rel",
+                ShoppingPlatform.FLIPKART
+            )
+            val key = PriceParsingAndAlertRules.extractCanonicalProductKey(fullUrl, ShoppingPlatform.FLIPKART)
+            if (!seen.add(key)) continue
+            val start = max(0, match.range.first - 200)
+            val end = min(html.length, match.range.last + 2600)
+            val chunk = html.substring(start, end)
+            val title = Regex("""title=["']([^"']{8,160})["']""").find(chunk)?.groupValues?.getOrNull(1)
+                ?: Regex("""class=["'][^"']*(?:KzDlHZ|wjcEIp|_4rR01T)[^"']*["'][^>]*>([^<]{8,160})<""")
+                    .find(chunk)?.groupValues?.getOrNull(1)
+                ?: continue
+            val price = Regex("""₹\s*([\d,]{2,9})""").find(chunk)?.groupValues?.getOrNull(1)
+                ?.let { PriceParsingAndAlertRules.parsePriceText(it) }
+            val img = Regex("""src=["'](https://rukminim[^"']+)["']""").find(chunk)?.groupValues?.getOrNull(1)
+            results += StoreDealResult(
+                id = "fk_${key.hashCode()}",
+                platform = ShoppingPlatform.FLIPKART,
+                title = title.replace("&amp;", "&"),
+                url = fullUrl,
+                imageUrl = img,
+                currentPrice = price,
+                badge = "Flipkart",
+                variantHints = PriceParsingAndAlertRules.extractVariantHints(title)
+            )
+            if (results.size >= 8) break
+        }
+        return results
+    }
+
+    private fun parseGenericStoreSearchHtml(
+        html: String,
+        platform: ShoppingPlatform,
+        fallbackSearchUrl: String
+    ): List<StoreDealResult> {
+        val results = mutableListOf<StoreDealResult>()
+        val scriptRegex = Regex(
+            """<script[^>]*type=["']application/ld\+json["'][^>]*>(.*?)</script>""",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+        )
+        for (match in scriptRegex.findAll(html)) {
+            val raw = match.groupValues.getOrNull(1)?.trim().orEmpty()
+            runCatching {
+                val obj = JSONObject(raw)
+                val items = obj.optJSONArray("itemListElement") ?: return@runCatching
+                for (i in 0 until min(items.length(), 6)) {
+                    val item = items.optJSONObject(i)?.optJSONObject("item") ?: items.optJSONObject(i) ?: continue
+                    val title = item.optString("name").takeIf { it.length >= 6 } ?: continue
+                    val link = item.optString("url").takeIf { it.startsWith("http") } ?: fallbackSearchUrl
+                    val offer = item.optJSONObject("offers")
+                    val price = PriceParsingAndAlertRules.parsePriceText(offer?.optString("price"))
+                    val img = item.optString("image").takeIf { it.startsWith("http") }
+                    results += StoreDealResult(
+                        id = "${platform.name.lowercase(Locale.US)}_$i",
+                        platform = platform,
+                        title = title,
+                        url = PriceParsingAndAlertRules.normalizeCanonicalUrl(link, platform),
+                        imageUrl = img,
+                        currentPrice = price,
+                        badge = platform.displayName,
+                        variantHints = PriceParsingAndAlertRules.extractVariantHints(title)
+                    )
+                }
+            }
+            if (results.isNotEmpty()) break
+        }
+        return results
     }
 }

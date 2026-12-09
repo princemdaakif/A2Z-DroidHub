@@ -1,7 +1,6 @@
 package com.example.feature.tools.pricetracker
 
-import android.app.NotificationChannel
-import android.app.NotificationManager
+import android.app.Notification
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
@@ -15,6 +14,7 @@ import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -23,152 +23,285 @@ import com.example.R
 import com.example.data.local.PreferencesRepository
 import com.example.data.local.PricePointEntity
 import com.example.data.local.PriceTrackerDao
+import com.example.data.local.TrackedProductEntity
 import com.example.feature.home.widget.WidgetRefreshWorker
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
-import dagger.hilt.android.AndroidEntryPoint
+import dagger.hilt.EntryPoint
+import dagger.hilt.InstallIn
+import dagger.hilt.android.EntryPointAccessors
+import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.concurrent.TimeUnit
-import javax.inject.Inject
+import kotlin.math.abs
 
 @HiltWorker
 class PriceTrackerWorker @AssistedInject constructor(
     @Assisted appContext: Context,
-    @Assisted workerParams: WorkerParameters,
+    @Assisted params: WorkerParameters,
     private val dao: PriceTrackerDao,
-    private val preferencesRepository: PreferencesRepository,
-    private val router: PriceFetcherRouter,
-    private val alertManager: PriceAlertNotificationManager
-) : CoroutineWorker(appContext, workerParams) {
+    private val prefs: PreferencesRepository
+) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
-        val settings = preferencesRepository.getSnapshot()
+        val settings = prefs.settingsFlow.first()
         if (settings.offlineModeEnabled) return Result.success()
-
-        val now = System.currentTimeMillis()
-        val products = dao.getProducts()
+        val products = dao.getProducts().filterNot { it.isPaused }
         if (products.isEmpty()) return Result.success()
 
-        products.forEach { product ->
-            if (product.isPaused || product.nextRetryAfterMs > now) return@forEach
-            val res = router.resolveAndFetch(product.resolvedUrl.ifBlank { product.url })
-            val meta = res.getOrNull()
-            if (meta?.price != null) {
-                val newPrice = meta.price
-                val oldPrice = product.currentPrice
-                val decision = PriceParsingAndAlertRules.evaluateAlert(
-                    product = product,
-                    newPrice = newPrice,
-                    alertsEnabled = settings.priceAlertsEnabled,
-                    notifyOnTargetReached = settings.priceNotifyOnTargetReached,
-                    notifyOnSignificantDrop = settings.priceNotifyOnSignificantDrop,
-                    globalSignificantPct = settings.priceSignificantDropPct
-                )
-                if (decision.shouldNotify && oldPrice != null) {
-                    alertManager.notifyPriceDrop(product, oldPrice, newPrice, decision.reason)
-                }
-                val nextLow = listOfNotNull(product.lowestPrice, newPrice).minOrNull()
-                val nextHigh = listOfNotNull(product.highestPrice, newPrice).maxOrNull()
-                val noteText = when {
-                    decision.shouldNotify -> decision.reason
-                    oldPrice != null && newPrice < oldPrice -> "Dropped -${PriceParsingAndAlertRules.computeDropPercent(oldPrice, newPrice)}%"
-                    oldPrice != null && newPrice > oldPrice -> "Increased"
-                    else -> "Checked"
-                }
-                dao.upsertProduct(
-                    product.copy(
-                        title = meta.title.ifBlank { product.title },
-                        imageUrl = meta.imageUrl ?: product.imageUrl,
-                        currencySymbol = meta.currencySymbol,
-                        detailsText = meta.detailsText.ifBlank { product.detailsText },
-                        previousPrice = if (oldPrice != null && oldPrice != newPrice) oldPrice else product.previousPrice,
-                        currentPrice = newPrice,
-                        originalPrice = meta.originalPrice ?: product.originalPrice,
-                        lowestPrice = nextLow,
-                        highestPrice = nextHigh,
-                        offersJson = if (meta.offers.isNotEmpty()) {
-                            PriceDiscountEngine.serializeOffers(meta.offers)
-                        } else {
-                            product.offersJson
-                        },
-                        lastNotifiedPrice = if (decision.shouldNotify) newPrice else product.lastNotifiedPrice,
-                        lastAlertAtMs = if (decision.shouldNotify) now else product.lastAlertAtMs,
-                        lastAlertReason = if (decision.shouldNotify) decision.reason else product.lastAlertReason,
-                        lastCheckedMs = now,
-                        consecutiveFailures = 0,
-                        nextRetryAfterMs = 0L,
-                        statusMessage = "",
-                        inStock = meta.inStock
-                    )
-                )
-                dao.insertPricePoint(
-                    PricePointEntity(
-                        productId = product.id,
-                        price = newPrice,
-                        timestampMs = now,
-                        source = meta.sourceMethod,
-                        note = noteText,
-                        isAlertTriggered = decision.shouldNotify
-                    )
-                )
-            } else {
-                val failures = product.consecutiveFailures + 1
-                val delayMs = PriceParsingAndAlertRules.computeBackoffDelayMs(failures)
-                dao.upsertProduct(
-                    product.copy(
-                        lastCheckedMs = now,
-                        consecutiveFailures = failures,
-                        nextRetryAfterMs = now + delayMs,
-                        statusMessage = "Price unavailable"
-                    )
-                )
-            }
+        val router = PriceProviderRouter(applicationContext)
+        val notifier = PriceAlertNotificationManager(applicationContext)
+        val now = System.currentTimeMillis()
+        var checkedAny = false
+
+        for (product in products) {
+            if (product.nextRetryAfterMs > now) continue
+            checkedAny = true
+            refreshSingleProduct(
+                context = applicationContext,
+                dao = dao,
+                router = router,
+                notifier = notifier,
+                product = product,
+                alertsEnabled = settings.priceAlertsEnabled,
+                notifyOnTarget = settings.priceNotifyOnTargetReached,
+                notifyOnSignificant = settings.priceNotifyOnSignificantDrop,
+                globalSignificantPct = settings.priceSignificantDropPct,
+                backInStockAlertsEnabled = settings.priceBackInStockAlertsEnabled,
+                quietHoursEnabled = settings.priceQuietHoursEnabled,
+                quietStartHour = settings.priceQuietStartHour,
+                quietEndHour = settings.priceQuietEndHour,
+                allowWebViewFallback = settings.priceAutoWebViewFallback
+            )
         }
-        WidgetRefreshWorker.updateAllWidgets(applicationContext)
+        if (checkedAny) {
+            WidgetRefreshWorker.triggerImmediate(applicationContext)
+        }
         return Result.success()
     }
 
     companion object {
-        const val WORK_NAME = "droidhub_price_tracker_periodic"
+        private const val UNIQUE_PERIODIC_WORK = "droidhub_price_tracker_periodic"
 
         fun schedule(workManager: WorkManager, intervalMinutes: Int, wifiOnly: Boolean = false) {
-            val clampedMin = intervalMinutes.coerceAtLeast(15).toLong()
+            val safeInterval = intervalMinutes.coerceAtLeast(15).toLong()
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
                 .build()
-            val req = PeriodicWorkRequestBuilder<PriceTrackerWorker>(clampedMin, TimeUnit.MINUTES)
+            val request = PeriodicWorkRequestBuilder<PriceTrackerWorker>(safeInterval, TimeUnit.MINUTES)
                 .setConstraints(constraints)
                 .build()
             workManager.enqueueUniquePeriodicWork(
-                WORK_NAME,
+                UNIQUE_PERIODIC_WORK,
                 ExistingPeriodicWorkPolicy.UPDATE,
-                req
+                request
             )
         }
 
-        fun cancel(workManager: WorkManager) {
-            workManager.cancelUniqueWork(WORK_NAME)
+        fun schedulePeriodic(context: Context, intervalMinutes: Int, wifiOnly: Boolean) {
+            schedule(WorkManager.getInstance(context), intervalMinutes, wifiOnly)
+        }
+
+        fun runNow(context: Context) {
+            val request = OneTimeWorkRequestBuilder<PriceTrackerWorker>()
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                .build()
+            WorkManager.getInstance(context).enqueue(request)
+        }
+
+        suspend fun refreshSingleProduct(
+            context: Context,
+            dao: PriceTrackerDao,
+            router: PriceProviderRouter,
+            notifier: PriceAlertNotificationManager,
+            product: TrackedProductEntity,
+            alertsEnabled: Boolean,
+            notifyOnTarget: Boolean = true,
+            notifyOnSignificant: Boolean = true,
+            globalSignificantPct: Int = 10,
+            backInStockAlertsEnabled: Boolean = true,
+            quietHoursEnabled: Boolean = false,
+            quietStartHour: Int = 23,
+            quietEndHour: Int = 7,
+            allowWebViewFallback: Boolean = true
+        ): TrackedProductEntity {
+            val now = System.currentTimeMillis()
+            val extra = PriceProductExtrasStore.get(context, product.id)
+            val meta = runCatching {
+                router.resolveAndFetch(
+                    rawInput = product.resolvedUrl.ifBlank { product.url },
+                    previousKnownPrice = product.currentPrice,
+                    allowWebViewFallback = allowWebViewFallback
+                )
+            }.getOrNull()
+
+            if (meta == null || (meta.price == null && meta.inStock == product.inStock)) {
+                val failures = product.consecutiveFailures + 1
+                val backoff = PriceParsingAndAlertRules.computeBackoffMs(failures)
+                val failed = product.copy(
+                    lastCheckedMs = now,
+                    consecutiveFailures = failures,
+                    nextRetryAfterMs = now + backoff,
+                    statusMessage = meta?.statusMessage ?: "Price unavailable · retry later"
+                )
+                dao.upsertProduct(failed)
+                return failed
+            }
+
+            val newPrice = meta.price ?: product.currentPrice
+            val oldPrice = product.currentPrice
+            val priceChanged = newPrice != null && (oldPrice == null || abs(oldPrice - newPrice) >= 0.5)
+            val stockReturned = !product.inStock && meta.inStock
+            val wentOutOfStock = product.inStock && !meta.inStock
+
+            val evaluation = PriceParsingAndAlertRules.evaluateAlert(
+                product = product,
+                newPrice = newPrice,
+                alertsEnabled = alertsEnabled,
+                notifyOnTarget = notifyOnTarget,
+                notifyOnSignificantDrop = notifyOnSignificant,
+                globalSignificantDropPct = globalSignificantPct,
+                newInStock = meta.inStock,
+                backInStockAlertsEnabled = backInStockAlertsEnabled,
+                productBackInStockEnabled = extra.backInStockAlert,
+                productPriceIncreaseEnabled = extra.priceIncreaseAlert
+            )
+
+            val updatedLow = when {
+                newPrice == null -> product.lowestPrice
+                product.lowestPrice == null -> newPrice
+                else -> minOf(product.lowestPrice, newPrice)
+            }
+            val updatedHigh = when {
+                newPrice == null -> product.highestPrice
+                product.highestPrice == null -> newPrice
+                else -> maxOf(product.highestPrice, newPrice)
+            }
+            val mergedOffersJson = if (meta.offers.isNotEmpty()) {
+                PriceDiscountEngine.toJson(meta.offers)
+            } else {
+                product.offersJson
+            }
+
+            val updated = product.copy(
+                resolvedUrl = meta.canonicalUrl.ifBlank { meta.resolvedUrl.ifBlank { product.resolvedUrl } },
+                platform = if (meta.platform != ShoppingPlatform.OTHER) meta.platform.name else product.platform,
+                title = meta.title.ifBlank { product.title },
+                imageUrl = meta.imageUrl ?: product.imageUrl,
+                currencySymbol = meta.currencySymbol.ifBlank { product.currencySymbol },
+                previousPrice = if (priceChanged) oldPrice else product.previousPrice,
+                currentPrice = newPrice,
+                originalPrice = meta.originalPrice ?: product.originalPrice,
+                lowestPrice = updatedLow,
+                highestPrice = updatedHigh,
+                lastNotifiedPrice = if (evaluation.shouldNotify && !evaluation.isBackInStock && newPrice != null) newPrice else product.lastNotifiedPrice,
+                lastCheckedMs = now,
+                consecutiveFailures = 0,
+                nextRetryAfterMs = 0L,
+                statusMessage = when {
+                    evaluation.shouldNotify -> evaluation.reason
+                    wentOutOfStock -> "Out of stock"
+                    else -> meta.statusMessage
+                },
+                inStock = meta.inStock,
+                detailsText = meta.detailsText.ifBlank { product.detailsText },
+                offersJson = mergedOffersJson,
+                lastAlertAtMs = if (evaluation.shouldNotify) now else product.lastAlertAtMs,
+                lastAlertReason = if (evaluation.shouldNotify) evaluation.reason else product.lastAlertReason
+            )
+            dao.upsertProduct(updated)
+
+            PriceProductExtrasStore.update(context, product.id) { current ->
+                current.copy(
+                    confidenceLabel = meta.confidenceLabel,
+                    canonicalKey = meta.canonicalKey.ifBlank { current.canonicalKey }
+                )
+            }
+
+            if (newPrice != null) {
+                val existing = dao.getPricePoints(product.id)
+                val lastPoint = existing.lastOrNull()
+                val shouldInsertPoint = lastPoint == null ||
+                    abs(lastPoint.price - newPrice) >= 0.5 ||
+                    (now - lastPoint.timestampMs) >= 30L * 60_000L ||
+                    evaluation.shouldNotify ||
+                    stockReturned ||
+                    wentOutOfStock
+
+                if (shouldInsertPoint) {
+                    val eventNote = when {
+                        evaluation.isBackInStock || stockReturned -> "Back in stock"
+                        wentOutOfStock -> "Out of stock"
+                        evaluation.shouldNotify -> evaluation.reason
+                        oldPrice != null && newPrice < oldPrice - 0.5 -> "Dropped from ₹${oldPrice.toInt()} → ₹${newPrice.toInt()}"
+                        oldPrice != null && newPrice > oldPrice + 0.5 -> "Increased from ₹${oldPrice.toInt()} → ₹${newPrice.toInt()}"
+                        else -> "Checked (${meta.confidenceLabel})"
+                    }
+                    dao.insertPricePoint(
+                        PricePointEntity(
+                            productId = product.id,
+                            price = newPrice,
+                            timestampMs = now,
+                            source = meta.source,
+                            note = eventNote,
+                            isAlertTriggered = evaluation.shouldNotify
+                        )
+                    )
+                }
+            }
+
+            if (evaluation.shouldNotify) {
+                when {
+                    evaluation.isBackInStock -> notifier.notifyBackInStock(
+                        product = updated,
+                        currentPrice = newPrice,
+                        quietHoursEnabled = quietHoursEnabled,
+                        quietStartHour = quietStartHour,
+                        quietEndHour = quietEndHour
+                    )
+                    evaluation.isPriceIncrease && oldPrice != null && newPrice != null -> notifier.notifyPriceIncrease(
+                        product = updated,
+                        oldPrice = oldPrice,
+                        newPrice = newPrice,
+                        quietHoursEnabled = quietHoursEnabled,
+                        quietStartHour = quietStartHour,
+                        quietEndHour = quietEndHour
+                    )
+                    newPrice != null -> notifier.notifyPriceDrop(
+                        product = updated,
+                        oldPrice = oldPrice,
+                        newPrice = newPrice,
+                        reason = evaluation.reason,
+                        quietHoursEnabled = quietHoursEnabled,
+                        quietStartHour = quietStartHour,
+                        quietEndHour = quietEndHour
+                    )
+                }
+            }
+            return updated
         }
     }
 }
 
-@AndroidEntryPoint
-class PriceTrackerLiveService : Service() {
+class LivePriceMonitorService : Service() {
 
-    @Inject lateinit var dao: PriceTrackerDao
-    @Inject lateinit var preferencesRepository: PreferencesRepository
-    @Inject lateinit var router: PriceFetcherRouter
-    @Inject lateinit var alertManager: PriceAlertNotificationManager
+    @EntryPoint
+    @InstallIn(SingletonComponent::class)
+    interface LivePriceEntryPoint {
+        fun priceTrackerDao(): PriceTrackerDao
+        fun preferencesRepository(): PreferencesRepository
+    }
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private var loopJob: Job? = null
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var monitorJob: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -177,130 +310,97 @@ class PriceTrackerLiveService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        startAsForeground()
-        if (loopJob == null) {
-            loopJob = scope.launch {
-                while (isActive) {
-                    val s = preferencesRepository.getSnapshot()
-                    if (!s.priceLiveModeEnabled || s.offlineModeEnabled) {
-                        stopSelf()
-                        break
-                    }
-                    runLivePass(s)
-                    delay(60_000L)
-                }
-            }
+        val notifier = PriceAlertNotificationManager(applicationContext)
+        notifier.ensureChannels()
+        val notif = buildNotification("Monitoring top 5 tracked items (every 1 min)")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            startForeground(NOTIF_ID, notif)
         }
+        startMonitorLoop()
         return START_STICKY
     }
 
-    private suspend fun runLivePass(settings: com.example.data.local.UserSettings) {
-        val now = System.currentTimeMillis()
-        // Enforces 5-product ceiling for battery safety in 1-minute Live Mode & skips paused items
-        val products = dao.getProducts().filterNot { it.isPaused }.take(MAX_LIVE_PRODUCTS)
-        products.forEach { product ->
-            val meta = router.resolveAndFetch(product.resolvedUrl.ifBlank { product.url }).getOrNull() ?: return@forEach
-            val newPrice = meta.price ?: return@forEach
-            val oldPrice = product.currentPrice
-            val decision = PriceParsingAndAlertRules.evaluateAlert(
-                product = product,
-                newPrice = newPrice,
-                alertsEnabled = settings.priceAlertsEnabled,
-                notifyOnTargetReached = settings.priceNotifyOnTargetReached,
-                notifyOnSignificantDrop = settings.priceNotifyOnSignificantDrop,
-                globalSignificantPct = settings.priceSignificantDropPct
-            )
-            if (decision.shouldNotify && oldPrice != null) {
-                alertManager.notifyPriceDrop(product, oldPrice, newPrice, decision.reason)
+    private fun startMonitorLoop() {
+        if (monitorJob?.isActive == true) return
+        monitorJob = scope.launch {
+            val ep = EntryPointAccessors.fromApplication(applicationContext, LivePriceEntryPoint::class.java)
+            val dao = ep.priceTrackerDao()
+            val prefs = ep.preferencesRepository()
+            val router = PriceProviderRouter(applicationContext)
+            val notifier = PriceAlertNotificationManager(applicationContext)
+
+            while (isActive) {
+                val settings = prefs.settingsFlow.first()
+                if (!settings.priceLiveModeEnabled || settings.offlineModeEnabled) {
+                    stopSelf()
+                    break
+                }
+                val topProducts = dao.getProducts()
+                    .filterNot { it.isPaused }
+                    .sortedByDescending { it.isWatchlisted }
+                    .take(5)
+                if (topProducts.isNotEmpty()) {
+                    topProducts.forEach { product ->
+                        PriceTrackerWorker.refreshSingleProduct(
+                            context = applicationContext,
+                            dao = dao,
+                            router = router,
+                            notifier = notifier,
+                            product = product,
+                            alertsEnabled = settings.priceAlertsEnabled,
+                            notifyOnTarget = settings.priceNotifyOnTargetReached,
+                            notifyOnSignificant = settings.priceNotifyOnSignificantDrop,
+                            globalSignificantPct = settings.priceSignificantDropPct,
+                            backInStockAlertsEnabled = settings.priceBackInStockAlertsEnabled,
+                            quietHoursEnabled = settings.priceQuietHoursEnabled,
+                            quietStartHour = settings.priceQuietStartHour,
+                            quietEndHour = settings.priceQuietEndHour,
+                            allowWebViewFallback = settings.priceAutoWebViewFallback
+                        )
+                    }
+                    WidgetRefreshWorker.triggerImmediate(applicationContext)
+                }
+                delay(60_000L)
             }
-            val noteText = when {
-                decision.shouldNotify -> decision.reason
-                oldPrice != null && newPrice < oldPrice -> "Dropped -${PriceParsingAndAlertRules.computeDropPercent(oldPrice, newPrice)}%"
-                else -> "Live check"
-            }
-            dao.upsertProduct(
-                product.copy(
-                    previousPrice = if (oldPrice != null && oldPrice != newPrice) oldPrice else product.previousPrice,
-                    currentPrice = newPrice,
-                    originalPrice = meta.originalPrice ?: product.originalPrice,
-                    lowestPrice = listOfNotNull(product.lowestPrice, newPrice).minOrNull(),
-                    highestPrice = listOfNotNull(product.highestPrice, newPrice).maxOrNull(),
-                    offersJson = if (meta.offers.isNotEmpty()) {
-                        PriceDiscountEngine.serializeOffers(meta.offers)
-                    } else {
-                        product.offersJson
-                    },
-                    lastNotifiedPrice = if (decision.shouldNotify) newPrice else product.lastNotifiedPrice,
-                    lastAlertAtMs = if (decision.shouldNotify) now else product.lastAlertAtMs,
-                    lastAlertReason = if (decision.shouldNotify) decision.reason else product.lastAlertReason,
-                    lastCheckedMs = now,
-                    consecutiveFailures = 0,
-                    nextRetryAfterMs = 0L,
-                    statusMessage = "",
-                    inStock = meta.inStock
-                )
-            )
-            dao.insertPricePoint(
-                PricePointEntity(
-                    productId = product.id,
-                    price = newPrice,
-                    timestampMs = now,
-                    source = "LIVE_CHECK",
-                    note = noteText,
-                    isAlertTriggered = decision.shouldNotify
-                )
-            )
         }
-        WidgetRefreshWorker.updateAllWidgets(applicationContext)
     }
 
-    private fun startAsForeground() {
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            nm.createNotificationChannel(
-                NotificationChannel(LIVE_CHANNEL_ID, "Live Price Monitor", NotificationManager.IMPORTANCE_LOW)
-            )
-        }
-        val stopIntent = Intent(this, PriceTrackerLiveService::class.java).apply { action = ACTION_STOP }
-        val stopPi = PendingIntent.getService(
-            this, 1, stopIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+    private fun buildNotification(text: String): Notification {
         val openIntent = Intent(this, MainActivity::class.java).apply {
-            putExtra(MainActivity.EXTRA_START_ROUTE, "tool/price_tracker")
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra("route", "tool/price_tracker")
         }
         val openPi = PendingIntent.getActivity(
-            this, 2, openIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            this, 8701, openIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val notif = NotificationCompat.Builder(this, LIVE_CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_stat_droidhub)
-            .setContentTitle("Live Price Mode active (every 1 min)")
-            .setContentText("Monitoring up to 5 products. Stop when finished to save battery.")
+        val stopIntent = Intent(this, LivePriceMonitorService::class.java).apply { action = ACTION_STOP }
+        val stopPi = PendingIntent.getService(
+            this, 8702, stopIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return NotificationCompat.Builder(this, PriceAlertNotificationManager.CHANNEL_LIVE_MONITOR)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle("A2Z Price Tracker · Live Mode")
+            .setContentText(text)
             .setOngoing(true)
             .setContentIntent(openPi)
             .addAction(0, "Stop", stopPi)
             .build()
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(LIVE_NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        } else {
-            startForeground(LIVE_NOTIF_ID, notif)
-        }
     }
 
     override fun onDestroy() {
-        loopJob?.cancel()
+        monitorJob?.cancel()
         scope.cancel()
         super.onDestroy()
     }
 
     companion object {
-        const val MAX_LIVE_PRODUCTS = 5
-        private const val LIVE_CHANNEL_ID = "price_tracker_live"
-        private const val LIVE_NOTIF_ID = 5299
-        const val ACTION_STOP = "com.example.PRICE_LIVE_STOP"
+        private const val NOTIF_ID = 8700
+        private const val ACTION_STOP = "com.example.pricetracker.STOP_LIVE"
 
         fun start(context: Context) {
-            val intent = Intent(context, PriceTrackerLiveService::class.java)
+            val intent = Intent(context, LivePriceMonitorService::class.java)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
             } else {
@@ -309,7 +409,7 @@ class PriceTrackerLiveService : Service() {
         }
 
         fun stop(context: Context) {
-            context.stopService(Intent(context, PriceTrackerLiveService::class.java))
+            context.stopService(Intent(context, LivePriceMonitorService::class.java))
         }
     }
 }

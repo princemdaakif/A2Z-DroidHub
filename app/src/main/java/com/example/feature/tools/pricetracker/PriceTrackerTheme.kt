@@ -1,471 +1,248 @@
 package com.example.feature.tools.pricetracker
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.HelpOutline
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.LocalOffer
-import androidx.compose.material.icons.rounded.ShoppingBag
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import coil.compose.SubcomposeAsyncImage
 import com.example.core.ui.DsType
-import com.example.ui.theme.DroidHubShapes
-import com.example.ui.theme.DroidHubTypography
-import java.text.NumberFormat
 import java.util.Locale
-import kotlin.math.round
+import kotlin.math.abs
 
+/**
+ * Flagship Obsidian Material 3 palette for A2Z DroidHub's Price Tracker module.
+ * Unified with the main app's deep obsidian surfaces (#0B0C10 / #14161D / #222634)
+ * and crisp semantic accents (Emerald, Cyan, Amber, Rose, Indigo).
+ */
 object PtPalette {
-    val Background = Color(0xFF060D14)
-    val SurfaceLow = Color(0xFF0B1420)
-    val Surface = Color(0xFF101C2B)
-    val SurfaceHigh = Color(0xFF162538)
-    val SurfaceHighest = Color(0xFF1E324A)
-    val Border = Color(0xFF233852)
+    // Core Obsidian Surfaces
+    val Background = Color(0xFF0B0C10)
+    val BackgroundTop = Color(0xFF0B0C10)
+    val BackgroundBottom = Color(0xFF0B0C10)
+    val Surface = Color(0xFF14161D)
+    val SurfaceAlt = Color(0xFF191C26)
+    val SurfaceHigh = Color(0xFF1F2330)
+    val NavBarBg = Color(0xFF101218)
+    val CardBg = Surface
+    val Border = Color(0xFF222634)
+    val SurfaceBorder = Border
+    val Divider = Color(0xFF1F2330)
 
-    val Teal = Color(0xFF14B8A6)
-    val TealBright = Color(0xFF2DD4BF)
-    val TealContainer = Color(0xFF0C383B)
-    val OnTealContainer = Color(0xFF8EF5E8)
+    // Typography
+    val TextPrimary = Color(0xFFF3F4F6)
+    val TextSecondary = Color(0xFF9CA3AF)
+    val TextMuted = Color(0xFF6B7280)
 
-    val Blue = Color(0xFF38BDF8)
-    val BlueContainer = Color(0xFF10324D)
-    val OnBlueContainer = Color(0xFFBAE6FD)
+    // Semantic Accents
+    val Emerald = Color(0xFF34D399)
+    val EmeraldDeep = Color(0xFF10B981)
+    val EmeraldContainer = Color(0xFF0C2A21)
 
-    val DropGreen = Color(0xFF10B981)
-    val WarnAmber = Color(0xFFF59E0B)
-    val ErrorCoral = Color(0xFFFB7185)
+    val Cyan = Color(0xFF38BDF8)
+    val CyanContainer = Color(0xFF0E2638)
 
-    val TextPrimary = Color(0xFFF1F5F9)
-    val TextSecondary = Color(0xFF94A3B8)
+    val Amber = Color(0xFFFBBF24)
+    val AmberContainer = Color(0xFF2D2109)
 
-    val HeroGradient = Brush.linearGradient(
-        colors = listOf(Color(0xFF0D2538), Color(0xFF0A3336), Color(0xFF0E1D2F))
-    )
-    val TealBlueGradient = Brush.horizontalGradient(
-        colors = listOf(Color(0xFF14B8A6), Color(0xFF0EA5E9))
-    )
-}
+    val Rose = Color(0xFFFB7185)
+    val RoseContainer = Color(0xFF31141C)
 
-private val PtDarkColorScheme = darkColorScheme(
-    primary = PtPalette.Teal,
-    onPrimary = Color(0xFF022623),
-    primaryContainer = PtPalette.TealContainer,
-    onPrimaryContainer = PtPalette.OnTealContainer,
-    secondary = PtPalette.Blue,
-    onSecondary = Color(0xFF042437),
-    secondaryContainer = PtPalette.BlueContainer,
-    onSecondaryContainer = PtPalette.OnBlueContainer,
-    tertiary = PtPalette.TealBright,
-    onTertiary = Color(0xFF032320),
-    tertiaryContainer = Color(0xFF10373A),
-    onTertiaryContainer = Color(0xFFA7F3D0),
-    background = PtPalette.Background,
-    onBackground = PtPalette.TextPrimary,
-    surface = PtPalette.SurfaceLow,
-    onSurface = PtPalette.TextPrimary,
-    surfaceVariant = PtPalette.SurfaceHigh,
-    onSurfaceVariant = PtPalette.TextSecondary,
-    surfaceContainerLowest = PtPalette.Background,
-    surfaceContainerLow = PtPalette.SurfaceLow,
-    surfaceContainer = PtPalette.Surface,
-    surfaceContainerHigh = PtPalette.SurfaceHigh,
-    surfaceContainerHighest = PtPalette.SurfaceHighest,
-    outline = PtPalette.Border,
-    outlineVariant = Color(0xFF1A2B3F),
-    error = PtPalette.ErrorCoral,
-    onError = Color(0xFF3F0712),
-    errorContainer = Color(0xFF4C1120),
-    onErrorContainer = Color(0xFFFECDD3)
-)
+    val Indigo = Color(0xFF818CF8)
+    val IndigoContainer = Color(0xFF1D1F3B)
 
-@Composable
-fun PriceTrackerDarkTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = PtDarkColorScheme,
-        typography = DroidHubTypography,
-        shapes = DroidHubShapes,
-        content = content
-    )
+    // Backward-compatible semantic aliases
+    val TealBright = Emerald
+    val BlueBright = Cyan
+    val DropGreen = Emerald
+    val WarnAmber = Amber
+    val ErrorCoral = Rose
+    val TealContainer = EmeraldContainer
+    val OnTealContainer = Emerald
+    val BlueContainer = CyanContainer
+    val OnBlueContainer = Cyan
+    val PurpleBadge = Indigo
+
+    fun storeAccent(platform: ShoppingPlatform): Color = when (platform) {
+        ShoppingPlatform.AMAZON -> Color(0xFFF59E0B)
+        ShoppingPlatform.FLIPKART -> Color(0xFF38BDF8)
+        ShoppingPlatform.MYNTRA -> Color(0xFFF472B6)
+        ShoppingPlatform.CROMA -> Color(0xFF34D399)
+        ShoppingPlatform.RELIANCE_DIGITAL -> Color(0xFF60A5FA)
+        ShoppingPlatform.TATA_CLIQ -> Color(0xFFA78BFA)
+        ShoppingPlatform.AJIO -> Color(0xFF2DD4BF)
+        ShoppingPlatform.MEESHO -> Color(0xFFFB7185)
+        ShoppingPlatform.JIOMART -> Color(0xFF22D3EE)
+        ShoppingPlatform.OTHER -> TextSecondary
+    }
 }
 
 @Composable
-internal fun PtGlassCard(
+fun PtGlassCard(
     modifier: Modifier = Modifier,
+    borderColor: Color = PtPalette.Border,
     containerColor: Color = PtPalette.Surface,
-    borderColor: Color = PtPalette.Border.copy(alpha = 0.72f),
-    contentPadding: PaddingValues = PaddingValues(16.dp),
+    cornerRadius: Dp = 18.dp,
+    contentPadding: PaddingValues = PaddingValues(14.dp),
     content: @Composable ColumnScope.() -> Unit
 ) {
     Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        modifier = modifier,
+        shape = RoundedCornerShape(cornerRadius),
         color = containerColor,
         border = BorderStroke(1.dp, borderColor)
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(contentPadding),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(contentPadding),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
             content = content
         )
     }
 }
 
 @Composable
-internal fun PtOverviewCard(
-    title: String,
-    value: String,
-    subtitle: String,
-    icon: ImageVector,
-    accentColor: Color,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(18.dp),
-        color = PtPalette.Surface,
-        border = BorderStroke(1.dp, PtPalette.Border.copy(alpha = 0.7f))
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(accentColor.copy(alpha = 0.16f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = accentColor,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                Text(
-                    text = value,
-                    style = DsType.screenTitle.copy(fontFamily = DsType.mono.fontFamily),
-                    color = PtPalette.TextPrimary
-                )
-            }
-            Text(
-                text = title,
-                style = DsType.titleSmall,
-                color = PtPalette.TextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = subtitle,
-                style = DsType.labelSmall,
-                color = PtPalette.TextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-@Composable
-internal fun PtPillBadge(
+fun PtPillBadge(
     text: String,
-    containerColor: Color = PtPalette.SurfaceHigh,
-    contentColor: Color = PtPalette.TextSecondary,
+    containerColor: Color,
+    contentColor: Color,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        modifier = modifier,
-        shape = CircleShape,
-        color = containerColor
+    Box(
+        modifier = modifier
+            .background(containerColor, RoundedCornerShape(999.dp))
+            .padding(horizontal = 8.dp, vertical = 3.dp)
     ) {
         Text(
             text = text,
             style = DsType.labelSmall.copy(fontWeight = FontWeight.SemiBold),
             color = contentColor,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
 
+/**
+ * Compact sparkline trend graph rendered inside Tracked Product cards.
+ */
 @Composable
-internal fun PtVerificationBadge(status: OfferVerificationStatus) {
-    val (bg, fg, icon) = when (status) {
-        OfferVerificationStatus.VERIFIED -> Triple(
-            PtPalette.DropGreen.copy(alpha = 0.18f),
-            PtPalette.DropGreen,
-            Icons.Rounded.CheckCircle
-        )
-        OfferVerificationStatus.UNVERIFIED -> Triple(
-            PtPalette.WarnAmber.copy(alpha = 0.18f),
-            PtPalette.WarnAmber,
-            Icons.Rounded.HelpOutline
-        )
-        OfferVerificationStatus.EXPIRED -> Triple(
-            PtPalette.ErrorCoral.copy(alpha = 0.18f),
-            PtPalette.ErrorCoral,
-            Icons.Rounded.ErrorOutline
-        )
-    }
-    Surface(
-        shape = CircleShape,
-        color = bg
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(13.dp))
-            Text(
-                text = status.label,
-                style = DsType.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = fg
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-internal fun PtOfferCard(
-    offer: ProductOffer,
-    sellingPrice: Double?,
-    currencySymbol: String,
+fun PtMiniSparkline(
+    values: List<Double>,
+    lineColor: Color,
     modifier: Modifier = Modifier
 ) {
-    var expandedGuide by remember(offer.id) { mutableStateOf(false) }
-    val savings = remember(offer, sellingPrice) { offer.computedSavingsOn(sellingPrice) }
+    Canvas(modifier = modifier) {
+        val pts = when {
+            values.size >= 2 -> values.takeLast(16)
+            values.size == 1 -> listOf(values.first(), values.first())
+            else -> return@Canvas
+        }
+        val minV = pts.minOrNull() ?: return@Canvas
+        val maxV = pts.maxOrNull() ?: return@Canvas
+        val span = (maxV - minV).coerceAtLeast(1.0)
+        val padY = size.height * 0.14f
+        val usableH = (size.height - padY * 2f).coerceAtLeast(1f)
+        val stepX = size.width / (pts.size - 1).coerceAtLeast(1)
 
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .clickable { expandedGuide = !expandedGuide },
-        shape = RoundedCornerShape(14.dp),
-        color = PtPalette.SurfaceLow,
-        border = BorderStroke(
-            1.dp,
-            when (offer.verificationStatus) {
-                OfferVerificationStatus.VERIFIED -> PtPalette.DropGreen.copy(alpha = 0.35f)
-                OfferVerificationStatus.UNVERIFIED -> PtPalette.WarnAmber.copy(alpha = 0.3f)
-                OfferVerificationStatus.EXPIRED -> PtPalette.ErrorCoral.copy(alpha = 0.3f)
+        val linePath = Path()
+        val fillPath = Path()
+        pts.forEachIndexed { idx, v ->
+            val x = idx * stepX
+            val norm = ((v - minV) / span).toFloat().coerceIn(0f, 1f)
+            val y = if (maxV - minV < 0.5) size.height * 0.5f else padY + (1f - norm) * usableH
+            if (idx == 0) {
+                linePath.moveTo(x, y)
+                fillPath.moveTo(x, size.height)
+                fillPath.lineTo(x, y)
+            } else {
+                linePath.lineTo(x, y)
+                fillPath.lineTo(x, y)
             }
-        )
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
-            ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.LocalOffer,
-                        contentDescription = null,
-                        tint = if (offer.verificationStatus == OfferVerificationStatus.EXPIRED) {
-                            PtPalette.ErrorCoral
-                        } else {
-                            PtPalette.Blue
-                        },
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = offer.title,
-                        style = DsType.body.copy(fontWeight = FontWeight.SemiBold),
-                        color = PtPalette.TextPrimary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
-                PtVerificationBadge(offer.verificationStatus)
-            }
-
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                PtPillBadge(
-                    text = offer.category.displayName,
-                    containerColor = PtPalette.BlueContainer,
-                    contentColor = PtPalette.OnBlueContainer
-                )
-                if (offer.code.isNotBlank()) {
-                    PtPillBadge(
-                        text = "CODE: ${offer.code}",
-                        containerColor = PtPalette.TealContainer,
-                        contentColor = PtPalette.OnTealContainer
-                    )
-                }
-                if (savings > 0.0 && offer.verificationStatus != OfferVerificationStatus.EXPIRED) {
-                    PtPillBadge(
-                        text = "Save ${formatInr(savings, currencySymbol)}",
-                        containerColor = PtPalette.DropGreen.copy(alpha = 0.16f),
-                        contentColor = PtPalette.DropGreen
-                    )
-                }
-                if (offer.expiresAtText.isNotBlank()) {
-                    PtPillBadge(
-                        text = "Until ${offer.expiresAtText}",
-                        containerColor = PtPalette.SurfaceHigh,
-                        contentColor = PtPalette.TextSecondary
-                    )
-                }
-            }
-
-            if (offer.verificationReason.isNotBlank()) {
-                Text(
-                    text = offer.verificationReason,
-                    style = DsType.labelSmall,
-                    color = PtPalette.TextSecondary
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = if (expandedGuide) "Hide how to apply" else "How to apply",
-                    style = DsType.label.copy(fontWeight = FontWeight.SemiBold),
-                    color = PtPalette.TealBright
-                )
-                Icon(
-                    imageVector = if (expandedGuide) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
-                    contentDescription = if (expandedGuide) "Collapse guide" else "Expand guide",
-                    tint = PtPalette.TealBright,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-
-            if (expandedGuide && offer.howToApply.isNotBlank()) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = PtPalette.SurfaceHigh,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = offer.howToApply,
-                        style = DsType.bodySecondary,
-                        color = PtPalette.TextPrimary,
-                        modifier = Modifier.padding(10.dp)
-                    )
-                }
+            if (idx == pts.lastIndex) {
+                fillPath.lineTo(x, size.height)
+                fillPath.close()
             }
         }
-    }
-}
 
-@Composable
-internal fun ProductThumbnail(
-    imageUrl: String?,
-    title: String,
-    modifier: Modifier = Modifier
-) {
-    val shape = RoundedCornerShape(14.dp)
-    if (imageUrl.isNullOrBlank()) {
-        Box(
-            modifier = modifier
-                .clip(shape)
-                .background(PtPalette.SurfaceHigh),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.ShoppingBag,
-                contentDescription = title,
-                tint = PtPalette.TealBright,
-                modifier = Modifier.size(28.dp)
+        drawPath(
+            path = fillPath,
+            brush = Brush.verticalGradient(
+                colors = listOf(lineColor.copy(alpha = 0.28f), Color.Transparent)
             )
-        }
-    } else {
-        SubcomposeAsyncImage(
-            model = imageUrl,
-            contentDescription = title,
-            contentScale = ContentScale.Crop,
-            modifier = modifier.clip(shape),
-            error = {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(PtPalette.SurfaceHigh),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ShoppingBag,
-                        contentDescription = null,
-                        tint = PtPalette.TealBright
-                    )
-                }
-            }
         )
+        drawPath(
+            path = linePath,
+            color = lineColor,
+            style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        val lastNorm = ((pts.last() - minV) / span).toFloat().coerceIn(0f, 1f)
+        val lastY = if (maxV - minV < 0.5) size.height * 0.5f else padY + (1f - lastNorm) * usableH
+        drawCircle(color = lineColor, radius = 2.6.dp.toPx(), center = Offset(size.width, lastY))
     }
 }
 
-internal fun formatInr(amount: Double?, symbol: String = "₹"): String {
-    if (amount == null) return "—"
-    val nf = NumberFormat.getNumberInstance(Locale.Builder().setLanguage("en").setRegion("IN").build()).apply {
-        maximumFractionDigits = 0
+/**
+ * Formats numbers using Indian numbering style (e.g. ₹1,24,999 or ₹14,499).
+ */
+fun formatInr(value: Double, symbol: String = "₹"): String {
+    val cleanSym = symbol.ifBlank { "₹" }
+    val negative = value < 0
+    val absVal = abs(value)
+    val whole = absVal.toLong()
+    val hasFraction = abs(absVal - whole) >= 0.01
+    val formattedWhole = formatIndianInteger(whole)
+    val suffix = if (hasFraction) {
+        val frac = ((absVal - whole) * 100.0).toInt().coerceIn(0, 99)
+        String.format(Locale.US, ".%02d", frac)
+    } else ""
+    return "${if (negative) "-" else ""}$cleanSym$formattedWhole$suffix"
+}
+
+private fun formatIndianInteger(number: Long): String {
+    val str = number.toString()
+    if (str.length <= 3) return str
+    val lastThree = str.takeLast(3)
+    val rest = str.dropLast(3)
+    val grouped = StringBuilder()
+    var count = 0
+    for (i in rest.length - 1 downTo 0) {
+        grouped.append(rest[i])
+        count++
+        if (count == 2 && i > 0) {
+            grouped.append(',')
+            count = 0
+        }
     }
-    return "$symbol${nf.format(round(amount))}"
+    return "${grouped.reverse()},$lastThree"
+}
+
+fun formatRelativeTime(timestampMs: Long, nowMs: Long = System.currentTimeMillis()): String {
+    if (timestampMs <= 0L) return "Not checked yet"
+    val diffSec = ((nowMs - timestampMs).coerceAtLeast(0L)) / 1000L
+    return when {
+        diffSec < 45 -> "Checked just now"
+        diffSec < 3600 -> "Checked ${diffSec / 60}m ago"
+        diffSec < 86_400 -> "Checked ${diffSec / 3600}h ago"
+        else -> "Checked ${diffSec / 86_400}d ago"
+    }
 }

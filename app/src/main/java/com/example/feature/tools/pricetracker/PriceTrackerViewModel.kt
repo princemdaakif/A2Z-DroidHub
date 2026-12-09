@@ -1,280 +1,505 @@
 package com.example.feature.tools.pricetracker
 
 import android.content.Context
-import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.os.PowerManager
-import android.provider.Settings
-import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.work.WorkManager
 import com.example.data.local.PreferencesRepository
 import com.example.data.local.PriceHistoryEventRow
 import com.example.data.local.PricePointEntity
 import com.example.data.local.PriceTrackerDao
 import com.example.data.local.TrackedProductEntity
+import com.example.data.local.UserSettings
 import com.example.feature.home.widget.WidgetRefreshWorker
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.Locale
 import java.util.UUID
 import javax.inject.Inject
+import kotlin.math.abs
 
-enum class PriceTrackerNavTab(val label: String) {
+enum class PriceTrackerTab(val label: String) {
     DASHBOARD("Dashboard"),
-    EXPLORE_DEALS("Explore Deals"),
+    DEALS("Deals"),
     WATCHLIST("Watchlist"),
-    HISTORY("Price History"),
+    HISTORY("History"),
     SETTINGS("Settings")
 }
 
-enum class PriceTrackerSubScreen {
-    NONE,
-    ADD_PRODUCT,
-    COMPARE_PRICES,
-    PRODUCT_DETAIL
+enum class WatchlistSortOption(val label: String) {
+    BIGGEST_DROP("Biggest Drop"),
+    CLOSEST_TARGET("Closest to Target"),
+    LOWEST_PRICE("Lowest Price"),
+    RECENTLY_UPDATED("Recently Updated")
 }
 
-enum class PriceCollectionFilter(val label: String) {
+enum class HistoryFilterOption(val label: String) {
     ALL("All"),
-    WATCHLIST("Watchlist"),
-    DROPPED("Price Drops"),
-    ALERTS("Active Alerts"),
-    RECENT("Recent")
+    DROPS_ONLY("Drops Only"),
+    TARGET_HIT("Target Hit"),
+    BACK_IN_STOCK("Back in Stock")
 }
 
-@Immutable
 data class PriceTrackerUiState(
-    val activeTab: PriceTrackerNavTab = PriceTrackerNavTab.DASHBOARD,
-    val subScreen: PriceTrackerSubScreen = PriceTrackerSubScreen.NONE,
-    val isTrackingNew: Boolean = false,
-    val isRefreshingAll: Boolean = false,
-    val isCheckingOffers: Boolean = false,
-    val isSearching: Boolean = false,
-    val searchQuery: String = "",
-    val searchPlatform: ShoppingPlatform = ShoppingPlatform.AMAZON,
-    val searchResults: List<ProductSearchResult> = emptyList(),
-    val searchError: String? = null,
+    val selectedTab: PriceTrackerTab = PriceTrackerTab.DASHBOARD,
     val selectedProductId: String? = null,
-    val activeFilter: PriceCollectionFilter = PriceCollectionFilter.ALL,
-    val selectedHistoryRange: PriceHistoryRange = PriceHistoryRange.ALL_TIME,
-    val includeUnverifiedOffersInPayable: Boolean = false,
-    val customOfferInput: String = "",
-    val standaloneCheckedOffer: ProductOffer? = null,
-    val compareSelectedIds: Set<String> = emptySet(),
-    val showNotificationsSheet: Boolean = false,
-    val isIgnoringBatteryOptimizations: Boolean = false,
-    val bannerMessage: String? = null
+    val showAddProductScreen: Boolean = false,
+    val selectedRange: PriceHistoryRange = PriceHistoryRange.MONTHLY,
+    val selectedPlatformFilter: ShoppingPlatform? = null,
+    val searchQuery: String = "",
+    val watchlistSort: WatchlistSortOption = WatchlistSortOption.BIGGEST_DROP,
+    val historyFilter: HistoryFilterOption = HistoryFilterOption.ALL,
+    val historyAlertsOnly: Boolean = false,
+    val addInputUrl: String = "",
+    val isPreviewLoading: Boolean = false,
+    val previewMeta: ExtractedProductMetadata? = null,
+    val previewError: String? = null,
+    val isRefreshingAll: Boolean = false,
+    val bulkRefreshDone: Int = 0,
+    val bulkRefreshTotal: Int = 0,
+    val refreshingProductId: String? = null,
+    val bannerMessage: String? = null,
+    val isIgnoringBatteryOptimizations: Boolean = true,
+    val dealsSearchQuery: String = "",
+    val dealsSelectedStore: ShoppingPlatform? = null,
+    val isSearchingDeals: Boolean = false,
+    val liveDeals: List<StoreDealResult> = emptyList(),
+    val dealsError: String? = null,
+    val compareQuery: String = "",
+    val isComparing: Boolean = false,
+    val compareItems: List<CrossStoreCompareItem> = emptyList()
 )
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class PriceTrackerViewModel @Inject constructor(
-    @ApplicationContext private val context: Context,
+    @ApplicationContext private val appContext: Context,
     private val dao: PriceTrackerDao,
-    private val preferencesRepository: PreferencesRepository,
-    private val router: PriceFetcherRouter,
-    private val alertManager: PriceAlertNotificationManager,
-    private val workManager: WorkManager
+    private val prefs: PreferencesRepository
 ) : ViewModel() {
 
-    val settings = preferencesRepository.settingsFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), com.example.data.local.UserSettings())
+    private val router = PriceProviderRouter(appContext)
+    private val notifier = PriceAlertNotificationManager(appContext)
+
+    private val _ui = MutableStateFlow(PriceTrackerUiState())
+    val ui: StateFlow<PriceTrackerUiState> = _ui.asStateFlow()
+
+    val settings: StateFlow<UserSettings> = prefs.settingsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UserSettings())
 
     val products: StateFlow<List<TrackedProductEntity>> = dao.observeProducts()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    val recentHistoryEvents: StateFlow<List<PriceHistoryEventRow>> = dao.observeRecentPriceEvents(200)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val allPricePointsByProduct: StateFlow<Map<String, List<PricePointEntity>>> = dao.observeAllPricePoints()
+        .map { all -> all.groupBy { it.productId } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
-    private val _uiState = MutableStateFlow(PriceTrackerUiState())
-    val uiState: StateFlow<PriceTrackerUiState> = _uiState.asStateFlow()
+    val productExtras: StateFlow<Map<String, ProductExtraConfig>> = PriceProductExtrasStore.configs
 
-    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    val selectedProduct: StateFlow<TrackedProductEntity?> = _uiState
-        .flatMapLatest { st ->
-            val id = st.selectedProductId ?: return@flatMapLatest flowOf(null)
-            dao.observeProduct(id)
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+    val recentHistoryEvents: StateFlow<List<PriceHistoryEventRow>> = dao.observeRecentPriceEvents(250)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    val selectedHistory: StateFlow<List<PricePointEntity>> = _uiState
-        .flatMapLatest { st ->
-            val id = st.selectedProductId ?: return@flatMapLatest flowOf(emptyList())
-            dao.observePricePoints(id)
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    private val selectedIdFlow = MutableStateFlow<String?>(null)
+
+    val selectedProduct: StateFlow<TrackedProductEntity?> = selectedIdFlow
+        .flatMapLatest { id -> if (id == null) flowOf(null) else dao.observeProduct(id) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    val selectedProductPoints: StateFlow<List<PricePointEntity>> = selectedIdFlow
+        .flatMapLatest { id -> if (id == null) flowOf(emptyList()) else dao.observePricePoints(id) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     init {
-        alertManager.ensureChannel()
+        PriceProductExtrasStore.ensureLoaded(appContext)
+        notifier.ensureChannels()
         refreshBatteryOptStatus()
         viewModelScope.launch {
-            val s = preferencesRepository.getSnapshot()
-            PriceTrackerWorker.schedule(workManager, s.priceCheckIntervalMinutes, s.priceWifiOnly)
+            val s = prefs.settingsFlow.valueOrFirst()
+            PriceTrackerWorker.schedulePeriodic(appContext, s.priceCheckIntervalMinutes, s.priceWifiOnly)
         }
     }
 
-    fun selectBottomTab(tab: PriceTrackerNavTab) {
-        _uiState.update {
+    private suspend fun kotlinx.coroutines.flow.Flow<UserSettings>.valueOrFirst(): UserSettings {
+        var firstVal = UserSettings()
+        runCatching {
+            this.collect {
+                firstVal = it
+                throw CancellationMarker()
+            }
+        }
+        return firstVal
+    }
+
+    private class CancellationMarker : RuntimeException()
+
+    fun refreshBatteryOptStatus() {
+        val pm = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val ignoring = pm?.isIgnoringBatteryOptimizations(appContext.packageName) ?: true
+        _ui.update { it.copy(isIgnoringBatteryOptimizations = ignoring) }
+    }
+
+    fun selectTab(tab: PriceTrackerTab) {
+        _ui.update {
             it.copy(
-                activeTab = tab,
-                subScreen = PriceTrackerSubScreen.NONE,
-                selectedProductId = null
+                selectedTab = tab,
+                selectedProductId = null,
+                showAddProductScreen = false
             )
         }
     }
 
-    fun openAddProductScreen() {
-        _uiState.update { it.copy(subScreen = PriceTrackerSubScreen.ADD_PRODUCT, selectedProductId = null) }
-    }
-
-    fun openComparePricesScreen() {
-        _uiState.update { it.copy(subScreen = PriceTrackerSubScreen.COMPARE_PRICES, selectedProductId = null) }
-    }
-
-    fun closeSubScreen() {
-        _uiState.update {
+    fun openAddProduct(prefillUrl: String = "", autoExtract: Boolean = false) {
+        _ui.update {
             it.copy(
-                subScreen = PriceTrackerSubScreen.NONE,
-                selectedProductId = null
+                showAddProductScreen = true,
+                selectedProductId = null,
+                addInputUrl = prefillUrl.ifBlank { it.addInputUrl },
+                previewMeta = null,
+                previewError = null
+            )
+        }
+        if (autoExtract && prefillUrl.isNotBlank()) {
+            previewProductUrl(prefillUrl)
+        }
+    }
+
+    fun closeAddProduct() {
+        _ui.update {
+            it.copy(
+                showAddProductScreen = false,
+                previewMeta = null,
+                previewError = null
             )
         }
     }
 
-    fun setNotificationsSheetVisible(visible: Boolean) {
-        _uiState.update { it.copy(showNotificationsSheet = visible) }
+    fun updateAddInputUrl(value: String) {
+        _ui.update { it.copy(addInputUrl = value, previewError = null) }
     }
 
-    fun selectProduct(productId: String?) {
-        _uiState.update {
+    fun openProduct(productId: String?) {
+        selectedIdFlow.value = productId
+        _ui.update {
             it.copy(
                 selectedProductId = productId,
-                subScreen = if (productId != null) PriceTrackerSubScreen.PRODUCT_DETAIL else PriceTrackerSubScreen.NONE,
-                selectedHistoryRange = PriceHistoryRange.ALL_TIME,
-                customOfferInput = "",
-                standaloneCheckedOffer = null
+                showAddProductScreen = false
             )
         }
-    }
-
-    fun setCollectionFilter(filter: PriceCollectionFilter) {
-        _uiState.update { it.copy(activeFilter = filter) }
     }
 
     fun setHistoryRange(range: PriceHistoryRange) {
-        _uiState.update { it.copy(selectedHistoryRange = range) }
+        _ui.update { it.copy(selectedRange = range) }
     }
 
-    fun setIncludeUnverifiedInPayable(include: Boolean) {
-        _uiState.update { it.copy(includeUnverifiedOffersInPayable = include) }
+    fun setPlatformFilter(platform: ShoppingPlatform?) {
+        _ui.update { it.copy(selectedPlatformFilter = platform) }
     }
 
-    fun toggleCompareSelection(productId: String) {
-        _uiState.update { st ->
-            val current = st.compareSelectedIds.toMutableSet()
-            if (!current.add(productId)) {
-                current.remove(productId)
-            } else if (current.size > 4) {
-                current.remove(current.first())
-            }
-            st.copy(compareSelectedIds = current)
+    fun updateSearchQuery(query: String) {
+        _ui.update { it.copy(searchQuery = query) }
+    }
+
+    fun setWatchlistSort(sort: WatchlistSortOption) {
+        _ui.update { it.copy(watchlistSort = sort) }
+    }
+
+    fun setHistoryFilter(filter: HistoryFilterOption) {
+        _ui.update {
+            it.copy(
+                historyFilter = filter,
+                historyAlertsOnly = filter != HistoryFilterOption.ALL
+            )
         }
     }
 
-    fun refreshBatteryOptStatus() {
-        val ignoring = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
-            pm.isIgnoringBatteryOptimizations(context.packageName)
-        } else true
-        _uiState.update { it.copy(isIgnoringBatteryOptimizations = ignoring) }
-    }
-
-    fun openBatteryOptimizationSettings() {
-        runCatching {
-            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-            } else {
-                Intent(Settings.ACTION_SETTINGS)
-            }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(intent)
+    fun toggleHistoryAlertsOnly() {
+        _ui.update {
+            val next = !it.historyAlertsOnly
+            it.copy(
+                historyAlertsOnly = next,
+                historyFilter = if (next) HistoryFilterOption.DROPS_ONLY else HistoryFilterOption.ALL
+            )
         }
     }
 
-    fun trackProductUrl(
-        rawInput: String,
-        targetPrice: Double? = null,
-        alertMode: String = "ANY_DROP",
-        significantDropPct: Int = 10,
-        addToWatchlist: Boolean = false
-    ) {
-        val url = PriceParsingAndAlertRules.extractFirstUrl(rawInput) ?: rawInput.trim()
-        if (url.isBlank()) {
-            _uiState.update { it.copy(bannerMessage = "Paste a shopping link first.") }
+    fun clearBanner() {
+        _ui.update { it.copy(bannerMessage = null) }
+    }
+
+    fun postBanner(msg: String) {
+        _ui.update { it.copy(bannerMessage = msg) }
+    }
+
+    fun updateDealsSearchQuery(query: String) {
+        _ui.update { it.copy(dealsSearchQuery = query, dealsError = null) }
+    }
+
+    fun setDealsStoreFilter(store: ShoppingPlatform?) {
+        _ui.update { it.copy(dealsSelectedStore = store) }
+    }
+
+    fun searchLiveDeals(explicitQuery: String? = null) {
+        val query = (explicitQuery ?: _ui.value.dealsSearchQuery).trim()
+        if (query.isBlank()) {
+            _ui.update { it.copy(dealsError = "Enter a product name to search live store deals.") }
             return
         }
+        val stores = _ui.value.dealsSelectedStore?.let { listOf(it) }
+            ?: listOf(ShoppingPlatform.AMAZON, ShoppingPlatform.FLIPKART, ShoppingPlatform.CROMA)
         viewModelScope.launch {
-            val s = preferencesRepository.getSnapshot()
-            if (s.offlineModeEnabled) {
-                _uiState.update { it.copy(bannerMessage = "Offline Mode is enabled in Settings. Disable it to fetch prices.") }
-                return@launch
+            _ui.update { it.copy(dealsSearchQuery = query, isSearchingDeals = true, dealsError = null) }
+            val results = router.searchLiveDeals(query, stores)
+            _ui.update {
+                it.copy(
+                    isSearchingDeals = false,
+                    liveDeals = results,
+                    dealsError = if (results.isEmpty()) "No direct HTML listings returned. Tap Compare Across Stores or open the store browser." else null
+                )
             }
-            _uiState.update { it.copy(isTrackingNew = true) }
-            val existing = dao.getProducts().firstOrNull { it.url == url || it.resolvedUrl == url }
-            if (existing != null) {
-                _uiState.update {
-                    it.copy(
-                        isTrackingNew = false,
-                        selectedProductId = existing.id,
-                        subScreen = PriceTrackerSubScreen.PRODUCT_DETAIL,
-                        bannerMessage = "Already tracking ${existing.title}"
-                    )
-                }
-                checkSingleProduct(existing)
-                return@launch
-            }
+        }
+    }
 
-            val res = router.resolveAndFetch(url)
-            val meta = res.getOrNull()
-            val detectedPlatform = meta?.platform
-                ?: PriceParsingAndAlertRules.detectPlatform(url, allowGenericHttp = true)
-            if (detectedPlatform == null) {
-                _uiState.update {
-                    it.copy(
-                        isTrackingNew = false,
-                        bannerMessage = res.exceptionOrNull()?.localizedMessage ?: "Enter a valid http/https shopping link."
-                    )
-                }
+    /**
+     * Side-by-side Cross-Store Compare across Amazon, Flipkart, Croma, Reliance Digital, Tata CLiQ, and Myntra.
+     */
+    fun compareAcrossStores(query: String, switchToDealsTab: Boolean = false) {
+        val clean = query.trim()
+        if (clean.isBlank()) return
+        viewModelScope.launch {
+            _ui.update {
+                it.copy(
+                    compareQuery = clean,
+                    dealsSearchQuery = clean,
+                    isComparing = true,
+                    selectedTab = if (switchToDealsTab) PriceTrackerTab.DEALS else it.selectedTab,
+                    selectedProductId = if (switchToDealsTab) null else it.selectedProductId,
+                    showAddProductScreen = false
+                )
+            }
+            val items = router.compareAcrossStores(clean, ShoppingPlatform.compareStores)
+            _ui.update {
+                it.copy(
+                    isComparing = false,
+                    compareItems = items
+                )
+            }
+        }
+    }
+
+    fun quickTrackDeal(deal: StoreDealResult) {
+        viewModelScope.launch {
+            val existingList = dao.getProducts()
+            val canonicalUrl = PriceParsingAndAlertRules.normalizeCanonicalUrl(deal.url, deal.platform)
+            val canonicalKey = PriceParsingAndAlertRules.extractCanonicalProductKey(canonicalUrl, deal.platform)
+            val duplicate = findDuplicateProduct(existingList, canonicalUrl, canonicalKey)
+            if (duplicate != null) {
+                openProduct(duplicate.id)
+                _ui.update { it.copy(bannerMessage = "Already tracked — opened existing item") }
                 return@launch
             }
-
             val now = System.currentTimeMillis()
             val id = UUID.randomUUID().toString()
             val entity = TrackedProductEntity(
                 id = id,
-                url = url,
-                resolvedUrl = meta?.resolvedUrl ?: url,
-                platform = detectedPlatform.name,
-                title = meta?.title ?: "${detectedPlatform.displayName} Product",
+                url = canonicalUrl,
+                resolvedUrl = canonicalUrl,
+                platform = deal.platform.name,
+                title = deal.title,
+                imageUrl = deal.imageUrl,
+                currencySymbol = deal.currencySymbol,
+                currentPrice = deal.currentPrice,
+                originalPrice = deal.originalPrice,
+                lowestPrice = deal.currentPrice,
+                highestPrice = deal.currentPrice,
+                alertMode = PriceAlertMode.ANY_DROP.name,
+                lastCheckedMs = now,
+                statusMessage = if (deal.currentPrice != null) "Tracked from Deals" else "Queued for live check",
+                inStock = true,
+                createdAtMs = now,
+                isWatchlisted = true
+            )
+            dao.upsertProduct(entity)
+            PriceProductExtrasStore.save(
+                appContext,
+                id,
+                ProductExtraConfig(
+                    backInStockAlert = true,
+                    priceIncreaseAlert = false,
+                    confidenceLabel = if (deal.currentPrice != null) "Verified" else "Estimated",
+                    canonicalKey = canonicalKey
+                )
+            )
+            if (deal.currentPrice != null) {
+                dao.insertPricePoint(
+                    PricePointEntity(
+                        productId = id,
+                        price = deal.currentPrice,
+                        timestampMs = now,
+                        source = "deals_search",
+                        note = "Tracked from store deals"
+                    )
+                )
+            }
+            _ui.update { it.copy(bannerMessage = "Added '${deal.title.take(36)}' to Watchlist") }
+            refreshProduct(entity)
+        }
+    }
+
+    fun previewProductUrl(rawInput: String) {
+        val url = PriceParsingAndAlertRules.extractFirstUrl(rawInput)
+        if (url == null) {
+            _ui.update { it.copy(previewError = "Paste a valid Indian shopping link (Amazon, Flipkart, Myntra, Croma, Reliance, Tata CLiQ, Ajio, Meesho, JioMart).") }
+            return
+        }
+        viewModelScope.launch {
+            _ui.update { it.copy(addInputUrl = url, isPreviewLoading = true, previewError = null) }
+            val meta = router.resolveAndFetch(
+                rawInput = url,
+                allowWebViewFallback = settings.value.priceAutoWebViewFallback
+            )
+            _ui.update {
+                it.copy(
+                    isPreviewLoading = false,
+                    previewMeta = meta,
+                    previewError = if (meta == null) "Could not inspect this link. Check connection or verify in browser." else null
+                )
+            }
+        }
+    }
+
+    fun buildStoreSearchUrl(query: String, platform: ShoppingPlatform): String =
+        router.buildStoreSearchUrl(query, platform)
+
+    fun saveProductFromAddFlow(
+        rawUrl: String,
+        titleOverride: String,
+        manualPriceText: String,
+        targetPriceText: String,
+        alertMode: PriceAlertMode,
+        significantDropPct: Int,
+        addToWatchlist: Boolean,
+        backInStockAlert: Boolean = true,
+        priceIncreaseAlert: Boolean = false,
+        notes: String
+    ) {
+        val url = PriceParsingAndAlertRules.extractFirstUrl(rawUrl)
+        if (url == null) {
+            _ui.update { it.copy(previewError = "Paste a valid product URL first.") }
+            return
+        }
+        viewModelScope.launch {
+            _ui.update { it.copy(isPreviewLoading = true, previewError = null) }
+            val meta = _ui.value.previewMeta?.takeIf {
+                it.resolvedUrl == url || it.canonicalUrl == url || _ui.value.addInputUrl.trim() == rawUrl.trim()
+            } ?: router.resolveAndFetch(
+                rawInput = url,
+                allowWebViewFallback = settings.value.priceAutoWebViewFallback
+            )
+
+            val platform = meta?.platform ?: PriceParsingAndAlertRules.detectPlatform(url)
+            val canonicalUrl = meta?.canonicalUrl?.ifBlank { null }
+                ?: PriceParsingAndAlertRules.normalizeCanonicalUrl(meta?.resolvedUrl ?: url, platform)
+            val canonicalKey = meta?.canonicalKey?.ifBlank { null }
+                ?: PriceParsingAndAlertRules.extractCanonicalProductKey(canonicalUrl, platform)
+
+            val manualPrice = PriceParsingAndAlertRules.parsePriceText(manualPriceText)
+            val currentPrice = manualPrice ?: meta?.price
+            val targetPrice = PriceParsingAndAlertRules.parsePriceText(targetPriceText)
+            val resolvedTitle = titleOverride.trim()
+                .ifBlank { meta?.title.orEmpty() }
+                .ifBlank { GenericHtmlPriceProvider.fallbackTitleFromUrl(canonicalUrl, platform) }
+
+            val now = System.currentTimeMillis()
+            val existingList = dao.getProducts()
+            val duplicate = findDuplicateProduct(existingList, canonicalUrl, canonicalKey)
+
+            if (duplicate != null) {
+                val updated = duplicate.copy(
+                    resolvedUrl = canonicalUrl,
+                    title = resolvedTitle,
+                    imageUrl = meta?.imageUrl ?: duplicate.imageUrl,
+                    currentPrice = currentPrice ?: duplicate.currentPrice,
+                    originalPrice = meta?.originalPrice ?: duplicate.originalPrice,
+                    lowestPrice = listOfNotNull(duplicate.lowestPrice, currentPrice).minOrNull(),
+                    highestPrice = listOfNotNull(duplicate.highestPrice, currentPrice).maxOrNull(),
+                    targetPrice = targetPrice ?: duplicate.targetPrice,
+                    alertMode = alertMode.name,
+                    significantDropPct = significantDropPct.coerceIn(3, 50),
+                    isWatchlisted = duplicate.isWatchlisted || addToWatchlist,
+                    notes = notes.trim().ifBlank { duplicate.notes },
+                    lastCheckedMs = now,
+                    statusMessage = "Already tracked — updated with latest details"
+                )
+                dao.upsertProduct(updated)
+                PriceProductExtrasStore.save(
+                    appContext,
+                    duplicate.id,
+                    ProductExtraConfig(
+                        backInStockAlert = backInStockAlert,
+                        priceIncreaseAlert = priceIncreaseAlert,
+                        confidenceLabel = if (manualPrice != null) "Verified" else (meta?.confidenceLabel ?: "Verified"),
+                        canonicalKey = canonicalKey
+                    )
+                )
+                if (currentPrice != null) {
+                    dao.insertPricePoint(
+                        PricePointEntity(
+                            productId = duplicate.id,
+                            price = currentPrice,
+                            timestampMs = now,
+                            source = if (manualPrice != null) "manual" else (meta?.source ?: "http"),
+                            note = "Updated existing item"
+                        )
+                    )
+                }
+                WidgetRefreshWorker.triggerImmediate(appContext)
+                _ui.update {
+                    it.copy(
+                        isPreviewLoading = false,
+                        showAddProductScreen = false,
+                        addInputUrl = "",
+                        previewMeta = null,
+                        previewError = null,
+                        bannerMessage = "Already tracked — updated '${resolvedTitle.take(36)}'"
+                    )
+                }
+                openProduct(duplicate.id)
+                return@launch
+            }
+
+            val id = UUID.randomUUID().toString()
+            val entity = TrackedProductEntity(
+                id = id,
+                url = canonicalUrl,
+                resolvedUrl = canonicalUrl,
+                platform = platform.name,
+                title = resolvedTitle,
                 imageUrl = meta?.imageUrl,
                 currencySymbol = meta?.currencySymbol ?: "₹",
-                currentPrice = meta?.price,
+                currentPrice = currentPrice,
                 originalPrice = meta?.originalPrice,
-                lowestPrice = meta?.price,
-                highestPrice = listOfNotNull(meta?.price, meta?.originalPrice).maxOrNull(),
+                lowestPrice = currentPrice,
+                highestPrice = currentPrice,
                 targetPrice = targetPrice,
-                alertMode = alertMode,
+                alertMode = alertMode.name,
                 lastCheckedMs = now,
-                statusMessage = if (meta?.price == null) "Price unavailable right now" else "",
+                statusMessage = if (currentPrice != null) (meta?.statusMessage ?: "Tracking active") else "Added · tap Verify in Browser",
                 inStock = meta?.inStock ?: true,
                 createdAtMs = now,
                 isWatchlisted = addToWatchlist,
@@ -282,284 +507,163 @@ class PriceTrackerViewModel @Inject constructor(
                 alertEnabled = true,
                 significantDropPct = significantDropPct.coerceIn(3, 50),
                 detailsText = meta?.detailsText.orEmpty(),
-                offersJson = meta?.offers?.let { PriceDiscountEngine.serializeOffers(it) }.orEmpty()
+                notes = notes.trim(),
+                offersJson = PriceDiscountEngine.toJson(meta?.offers.orEmpty())
             )
             dao.upsertProduct(entity)
-            if (meta?.price != null) {
+            PriceProductExtrasStore.save(
+                appContext,
+                id,
+                ProductExtraConfig(
+                    backInStockAlert = backInStockAlert,
+                    priceIncreaseAlert = priceIncreaseAlert,
+                    confidenceLabel = if (manualPrice != null) "Verified" else (meta?.confidenceLabel ?: "Estimated"),
+                    canonicalKey = canonicalKey
+                )
+            )
+            if (currentPrice != null) {
                 dao.insertPricePoint(
                     PricePointEntity(
                         productId = id,
-                        price = meta.price,
+                        price = currentPrice,
                         timestampMs = now,
-                        source = meta.sourceMethod,
+                        source = if (manualPrice != null) "manual" else (meta?.source ?: "http"),
                         note = "Started tracking"
                     )
                 )
             }
-            WidgetRefreshWorker.updateAllWidgets(context)
-            _uiState.update {
+            WidgetRefreshWorker.triggerImmediate(appContext)
+            _ui.update {
                 it.copy(
-                    isTrackingNew = false,
-                    selectedProductId = id,
-                    subScreen = PriceTrackerSubScreen.PRODUCT_DETAIL,
-                    bannerMessage = if (meta?.price != null) {
-                        val offerInfo = if (meta.offers.isNotEmpty()) " · ${meta.offers.size} offer(s)" else ""
-                        "Tracking ${entity.title} at ${entity.currencySymbol}${meta.price.toInt()}$offerInfo"
-                    } else {
-                        "Saved item (${res.exceptionOrNull()?.localizedMessage ?: "Price unavailable right now"})"
-                    }
+                    isPreviewLoading = false,
+                    showAddProductScreen = false,
+                    addInputUrl = "",
+                    previewMeta = null,
+                    previewError = null,
+                    bannerMessage = "Tracking '${resolvedTitle.take(38)}'"
                 )
             }
+            openProduct(id)
         }
     }
 
-    fun updateSearchQuery(q: String) {
-        _uiState.update { it.copy(searchQuery = q, searchError = null) }
-    }
-
-    fun selectSearchPlatform(platform: ShoppingPlatform) {
-        _uiState.update { it.copy(searchPlatform = platform, searchError = null) }
-    }
-
-    fun executeProductSearch() {
-        val st = _uiState.value
-        val q = st.searchQuery.trim()
-        if (q.length < 2) {
-            _uiState.update { it.copy(searchError = "Enter at least 2 characters to search.") }
-            return
+    private fun findDuplicateProduct(
+        existing: List<TrackedProductEntity>,
+        canonicalUrl: String,
+        canonicalKey: String
+    ): TrackedProductEntity? {
+        return existing.firstOrNull { item ->
+            val itemPlatform = ShoppingPlatform.fromStored(item.platform)
+            val itemCanonicalUrl = PriceParsingAndAlertRules.normalizeCanonicalUrl(item.resolvedUrl.ifBlank { item.url }, itemPlatform)
+            val itemKey = PriceProductExtrasStore.get(appContext, item.id).canonicalKey.ifBlank {
+                PriceParsingAndAlertRules.extractCanonicalProductKey(itemCanonicalUrl, itemPlatform)
+            }
+            itemKey.equals(canonicalKey, ignoreCase = true) ||
+                itemCanonicalUrl.equals(canonicalUrl, ignoreCase = true)
         }
+    }
+
+    /**
+     * Applies a verified live price captured from the interactive "Verify in In-App Browser" WebView modal.
+     */
+    fun applyManualBrowserCapture(
+        productId: String,
+        capturedTitle: String?,
+        capturedPrice: Double,
+        capturedMrp: Double?,
+        capturedInStock: Boolean
+    ) {
         viewModelScope.launch {
-            val s = preferencesRepository.getSnapshot()
-            if (s.offlineModeEnabled) {
-                _uiState.update { it.copy(searchError = "Offline Mode is enabled in Settings.") }
-                return@launch
-            }
-            _uiState.update { it.copy(isSearching = true, searchError = null, searchResults = emptyList()) }
-            val res = router.searchProducts(q, st.searchPlatform)
-            res.onSuccess { items ->
-                _uiState.update { it.copy(isSearching = false, searchResults = items, searchError = null) }
-            }.onFailure { err ->
-                _uiState.update {
-                    it.copy(
-                        isSearching = false,
-                        searchResults = emptyList(),
-                        searchError = err.localizedMessage ?: "Search failed on ${st.searchPlatform.displayName}."
-                    )
-                }
-            }
-        }
-    }
-
-    fun openBrowserSearch(query: String, platform: ShoppingPlatform) {
-        if (query.isBlank()) return
-        openProductInAppOrBrowser(router.buildBrowserSearchUrl(query, platform))
-    }
-
-    fun trackSearchResult(result: ProductSearchResult) {
-        trackProductUrl(result.url)
-    }
-
-    fun updateCustomOfferInput(input: String) {
-        _uiState.update { it.copy(customOfferInput = input) }
-    }
-
-    fun checkCustomOfferOnSelectedProduct(product: TrackedProductEntity) {
-        val raw = _uiState.value.customOfferInput.trim()
-        if (raw.isBlank()) {
-            _uiState.update { it.copy(bannerMessage = "Enter a coupon code or bank offer text to test.") }
-            return
-        }
-        val platform = ShoppingPlatform.fromStored(product.platform)
-        val evaluated = PriceDiscountEngine.parseCustomOfferOrCode(raw, platform, product.currentPrice)
-        if (evaluated == null) {
-            _uiState.update { it.copy(bannerMessage = "Could not parse offer text. Try e.g. SAVE10 or HDFC 10% up to 1500.") }
-            return
-        }
-        viewModelScope.launch {
-            val existing = PriceDiscountEngine.deserializeOffers(product.offersJson)
-                .filterNot { it.id == evaluated.id }
-            val updated = listOf(evaluated) + existing
-            dao.upsertProduct(product.copy(offersJson = PriceDiscountEngine.serializeOffers(updated)))
-            _uiState.update {
-                it.copy(
-                    customOfferInput = "",
-                    standaloneCheckedOffer = evaluated,
-                    bannerMessage = "Checked ${evaluated.title} (${evaluated.verificationStatus.label})"
-                )
-            }
-        }
-    }
-
-    fun evaluateStandaloneOffer(rawInput: String, samplePrice: Double?, platform: ShoppingPlatform) {
-        val parsed = PriceDiscountEngine.parseCustomOfferOrCode(rawInput, platform, samplePrice)
-        if (parsed == null) {
-            _uiState.update { it.copy(bannerMessage = "Enter a coupon code or offer snippet (e.g. SAVE10, SBI 10% up to 1500).") }
-            return
-        }
-        _uiState.update {
-            it.copy(
-                standaloneCheckedOffer = parsed,
-                bannerMessage = "${parsed.verificationStatus.label}: ${parsed.title}"
-            )
-        }
-    }
-
-    fun checkOffersNow(product: TrackedProductEntity) {
-        viewModelScope.launch {
-            val s = preferencesRepository.getSnapshot()
-            if (s.offlineModeEnabled) {
-                _uiState.update { it.copy(bannerMessage = "Offline Mode is enabled in Settings.") }
-                return@launch
-            }
-            _uiState.update { it.copy(isCheckingOffers = true) }
-            val ok = checkSingleProductInternal(product, s)
-            val refreshed = dao.getProduct(product.id)
-            val offerCount = refreshed?.offersJson?.let { PriceDiscountEngine.deserializeOffers(it).size } ?: 0
-            WidgetRefreshWorker.updateAllWidgets(context)
-            _uiState.update {
-                it.copy(
-                    isCheckingOffers = false,
-                    bannerMessage = when {
-                        ok && offerCount > 0 -> "Checked live page: found $offerCount offer(s) & updated price"
-                        ok -> "Checked live page: no extra promo/bank blocks exposed by store"
-                        else -> "Could not reach store right now — try opening store page"
-                    }
-                )
-            }
-        }
-    }
-
-    fun checkAllNow() {
-        viewModelScope.launch {
-            val s = preferencesRepository.getSnapshot()
-            if (s.offlineModeEnabled) {
-                _uiState.update { it.copy(bannerMessage = "Offline Mode is enabled in Settings.") }
-                return@launch
-            }
-            _uiState.update { it.copy(isRefreshingAll = true) }
-            val active = dao.getProducts().filterNot { it.isPaused }
-            var successCount = 0
-            active.forEach { product ->
-                if (checkSingleProductInternal(product, s)) successCount++
-            }
-            WidgetRefreshWorker.updateAllWidgets(context)
-            _uiState.update {
-                it.copy(
-                    isRefreshingAll = false,
-                    bannerMessage = if (active.isEmpty()) "All products are paused."
-                    else "Updated $successCount of ${active.size} active product(s)"
-                )
-            }
-        }
-    }
-
-    fun checkSingleProduct(product: TrackedProductEntity) {
-        viewModelScope.launch {
-            val s = preferencesRepository.getSnapshot()
-            if (s.offlineModeEnabled) {
-                _uiState.update { it.copy(bannerMessage = "Offline Mode is enabled in Settings.") }
-                return@launch
-            }
-            _uiState.update { it.copy(isRefreshingAll = true) }
-            val ok = checkSingleProductInternal(product, s)
-            WidgetRefreshWorker.updateAllWidgets(context)
-            _uiState.update {
-                it.copy(
-                    isRefreshingAll = false,
-                    bannerMessage = if (ok) "Price & offers updated" else "Price unavailable — will retry with backoff"
-                )
-            }
-        }
-    }
-
-    private suspend fun checkSingleProductInternal(
-        product: TrackedProductEntity,
-        settings: com.example.data.local.UserSettings
-    ): Boolean {
-        val now = System.currentTimeMillis()
-        val meta = router.resolveAndFetch(product.resolvedUrl.ifBlank { product.url }).getOrNull()
-        val newPrice = meta?.price
-        if (newPrice == null) {
-            val failures = product.consecutiveFailures + 1
-            dao.upsertProduct(
-                product.copy(
-                    lastCheckedMs = now,
-                    consecutiveFailures = failures,
-                    nextRetryAfterMs = now + PriceParsingAndAlertRules.computeBackoffDelayMs(failures),
-                    statusMessage = "Price unavailable"
-                )
-            )
-            return false
-        }
-        val oldPrice = product.currentPrice
-        val decision = PriceParsingAndAlertRules.evaluateAlert(
-            product = product,
-            newPrice = newPrice,
-            alertsEnabled = settings.priceAlertsEnabled,
-            notifyOnTargetReached = settings.priceNotifyOnTargetReached,
-            notifyOnSignificantDrop = settings.priceNotifyOnSignificantDrop,
-            globalSignificantPct = settings.priceSignificantDropPct
-        )
-        if (decision.shouldNotify && oldPrice != null) {
-            alertManager.notifyPriceDrop(product, oldPrice, newPrice, decision.reason)
-        }
-        val noteText = when {
-            decision.shouldNotify -> decision.reason
-            oldPrice != null && newPrice < oldPrice ->
-                "Dropped -${PriceParsingAndAlertRules.computeDropPercent(oldPrice, newPrice)}%"
-            oldPrice != null && newPrice > oldPrice -> "Increased"
-            else -> "Checked"
-        }
-        // Preserve any user-checked manual custom offers alongside fresh live store offers
-        val existingCustomOffers = PriceDiscountEngine.deserializeOffers(product.offersJson)
-            .filter { it.id.startsWith("custom_") }
-        val mergedOffers = if (meta.offers.isNotEmpty()) {
-            meta.offers + existingCustomOffers
-        } else {
-            PriceDiscountEngine.deserializeOffers(product.offersJson)
-        }
-
-        dao.upsertProduct(
-            product.copy(
-                title = meta.title.ifBlank { product.title },
-                imageUrl = meta.imageUrl ?: product.imageUrl,
-                currencySymbol = meta.currencySymbol,
-                detailsText = meta.detailsText.ifBlank { product.detailsText },
-                previousPrice = if (oldPrice != null && oldPrice != newPrice) oldPrice else product.previousPrice,
-                currentPrice = newPrice,
-                originalPrice = meta.originalPrice ?: product.originalPrice,
-                lowestPrice = listOfNotNull(product.lowestPrice, newPrice).minOrNull(),
-                highestPrice = listOfNotNull(product.highestPrice, newPrice, meta.originalPrice).maxOrNull(),
-                offersJson = PriceDiscountEngine.serializeOffers(mergedOffers),
-                lastNotifiedPrice = if (decision.shouldNotify) newPrice else product.lastNotifiedPrice,
-                lastAlertAtMs = if (decision.shouldNotify) now else product.lastAlertAtMs,
-                lastAlertReason = if (decision.shouldNotify) decision.reason else product.lastAlertReason,
+            val product = dao.getProduct(productId) ?: return@launch
+            val now = System.currentTimeMillis()
+            val oldPrice = product.currentPrice
+            val priceChanged = oldPrice == null || abs(oldPrice - capturedPrice) >= 0.5
+            val updated = product.copy(
+                title = capturedTitle?.takeIf { it.length >= 4 } ?: product.title,
+                previousPrice = if (priceChanged) oldPrice else product.previousPrice,
+                currentPrice = capturedPrice,
+                originalPrice = capturedMrp?.takeIf { it > capturedPrice } ?: product.originalPrice,
+                lowestPrice = listOfNotNull(product.lowestPrice, capturedPrice).minOrNull(),
+                highestPrice = listOfNotNull(product.highestPrice, capturedPrice).maxOrNull(),
+                inStock = capturedInStock,
                 lastCheckedMs = now,
                 consecutiveFailures = 0,
                 nextRetryAfterMs = 0L,
-                statusMessage = "",
-                inStock = meta.inStock
+                statusMessage = "Verified in In-App Browser"
             )
-        )
-        dao.insertPricePoint(
-            PricePointEntity(
-                productId = product.id,
-                price = newPrice,
-                timestampMs = now,
-                source = meta.sourceMethod,
-                note = noteText,
-                isAlertTriggered = decision.shouldNotify
+            dao.upsertProduct(updated)
+            PriceProductExtrasStore.update(appContext, productId) { it.copy(confidenceLabel = "Verified") }
+            dao.insertPricePoint(
+                PricePointEntity(
+                    productId = productId,
+                    price = capturedPrice,
+                    timestampMs = now,
+                    source = "browser_verified",
+                    note = "Verified via In-App Browser"
+                )
             )
-        )
-        return true
+            WidgetRefreshWorker.triggerImmediate(appContext)
+            _ui.update { it.copy(bannerMessage = "Verified live price: ₹${capturedPrice.toInt()}") }
+        }
+    }
+
+    fun updateProduct(
+        product: TrackedProductEntity,
+        title: String,
+        targetPriceText: String,
+        alertMode: PriceAlertMode,
+        significantDropPct: Int,
+        alertEnabled: Boolean,
+        isWatchlisted: Boolean,
+        isPaused: Boolean,
+        notes: String,
+        backInStockAlert: Boolean? = null,
+        priceIncreaseAlert: Boolean? = null
+    ) {
+        viewModelScope.launch {
+            val target = PriceParsingAndAlertRules.parsePriceText(targetPriceText)
+            dao.upsertProduct(
+                product.copy(
+                    title = title.trim().ifBlank { product.title },
+                    targetPrice = target,
+                    alertMode = alertMode.name,
+                    significantDropPct = significantDropPct.coerceIn(3, 50),
+                    alertEnabled = alertEnabled,
+                    isWatchlisted = isWatchlisted,
+                    isPaused = isPaused,
+                    notes = notes.trim()
+                )
+            )
+            if (backInStockAlert != null || priceIncreaseAlert != null) {
+                PriceProductExtrasStore.update(appContext, product.id) { cur ->
+                    cur.copy(
+                        backInStockAlert = backInStockAlert ?: cur.backInStockAlert,
+                        priceIncreaseAlert = priceIncreaseAlert ?: cur.priceIncreaseAlert
+                    )
+                }
+            }
+            WidgetRefreshWorker.triggerImmediate(appContext)
+            _ui.update { it.copy(bannerMessage = "Updated '${title.trim().ifBlank { product.title }.take(34)}'") }
+        }
+    }
+
+    fun updateProductExtraAlerts(productId: String, backInStock: Boolean? = null, priceIncrease: Boolean? = null) {
+        PriceProductExtrasStore.update(appContext, productId) { cur ->
+            cur.copy(
+                backInStockAlert = backInStock ?: cur.backInStockAlert,
+                priceIncreaseAlert = priceIncrease ?: cur.priceIncreaseAlert
+            )
+        }
     }
 
     fun toggleWatchlist(product: TrackedProductEntity) {
         viewModelScope.launch {
             val next = !product.isWatchlisted
             dao.setWatchlisted(product.id, next)
-            _uiState.update {
-                it.copy(bannerMessage = if (next) "Added to Watchlist" else "Removed from Watchlist")
+            _ui.update {
+                it.copy(
+                    bannerMessage = if (next) "Pinned to Watchlist" else "Removed from Watchlist"
+                )
             }
         }
     }
@@ -568,137 +672,377 @@ class PriceTrackerViewModel @Inject constructor(
         viewModelScope.launch {
             val next = !product.isPaused
             dao.setPaused(product.id, next)
-            _uiState.update {
-                it.copy(bannerMessage = if (next) "Paused tracking for ${product.title}" else "Resumed tracking")
+            _ui.update {
+                it.copy(bannerMessage = if (next) "Tracking paused" else "Tracking resumed")
             }
         }
     }
 
-    fun toggleAlertEnabled(product: TrackedProductEntity) {
+    fun toggleProductAlertEnabled(product: TrackedProductEntity) {
         viewModelScope.launch {
-            val next = !product.alertEnabled
-            dao.setAlertEnabled(product.id, next)
-            _uiState.update {
-                it.copy(bannerMessage = if (next) "Price drop alerts enabled" else "Price drop alerts paused for item")
+            dao.setAlertEnabled(product.id, !product.alertEnabled)
+        }
+    }
+
+    fun deleteProduct(product: TrackedProductEntity) {
+        viewModelScope.launch {
+            dao.deleteProduct(product.id)
+            PriceProductExtrasStore.remove(appContext, product.id)
+            if (selectedIdFlow.value == product.id) {
+                selectedIdFlow.value = null
+                _ui.update { it.copy(selectedProductId = null) }
             }
+            WidgetRefreshWorker.triggerImmediate(appContext)
+            _ui.update { it.copy(bannerMessage = "Removed '${product.title.take(36)}'") }
         }
     }
 
-    fun updateTargetAndAlertMode(
-        product: TrackedProductEntity,
-        targetPrice: Double?,
-        alertMode: String,
-        significantDropPct: Int = product.significantDropPct,
-        alertEnabled: Boolean = product.alertEnabled
-    ) {
+    fun refreshProduct(product: TrackedProductEntity) {
+        if (settings.value.offlineModeEnabled) {
+            _ui.update { it.copy(bannerMessage = "Offline Mode is enabled. Disable it to check live prices.") }
+            return
+        }
         viewModelScope.launch {
-            dao.upsertProduct(
-                product.copy(
-                    targetPrice = targetPrice,
-                    alertMode = alertMode,
-                    significantDropPct = significantDropPct.coerceIn(3, 50),
-                    alertEnabled = alertEnabled
-                )
+            _ui.update { it.copy(refreshingProductId = product.id) }
+            val s = settings.value
+            val updated = PriceTrackerWorker.refreshSingleProduct(
+                context = appContext,
+                dao = dao,
+                router = router,
+                notifier = notifier,
+                product = product,
+                alertsEnabled = s.priceAlertsEnabled,
+                notifyOnTarget = s.priceNotifyOnTargetReached,
+                notifyOnSignificant = s.priceNotifyOnSignificantDrop,
+                globalSignificantPct = s.priceSignificantDropPct,
+                backInStockAlertsEnabled = s.priceBackInStockAlertsEnabled,
+                quietHoursEnabled = s.priceQuietHoursEnabled,
+                quietStartHour = s.priceQuietStartHour,
+                quietEndHour = s.priceQuietEndHour,
+                allowWebViewFallback = s.priceAutoWebViewFallback
             )
-            _uiState.update { it.copy(bannerMessage = "Updated target price & alert rules") }
-        }
-    }
-
-    fun editProductDetails(
-        product: TrackedProductEntity,
-        title: String,
-        notes: String,
-        targetPrice: Double?,
-        alertMode: String,
-        significantDropPct: Int,
-        alertEnabled: Boolean,
-        isWatchlisted: Boolean
-    ) {
-        viewModelScope.launch {
-            dao.upsertProduct(
-                product.copy(
-                    title = title.trim().ifBlank { product.title },
-                    notes = notes.trim(),
-                    targetPrice = targetPrice,
-                    alertMode = alertMode,
-                    significantDropPct = significantDropPct.coerceIn(3, 50),
-                    alertEnabled = alertEnabled,
-                    isWatchlisted = isWatchlisted
-                )
-            )
-            WidgetRefreshWorker.updateAllWidgets(context)
-            _uiState.update { it.copy(bannerMessage = "Saved product changes") }
-        }
-    }
-
-    fun deleteProduct(productId: String) {
-        viewModelScope.launch {
-            dao.deleteProduct(productId)
-            WidgetRefreshWorker.updateAllWidgets(context)
-            _uiState.update {
+            WidgetRefreshWorker.triggerImmediate(appContext)
+            _ui.update {
                 it.copy(
-                    selectedProductId = null,
-                    subScreen = PriceTrackerSubScreen.NONE,
-                    compareSelectedIds = it.compareSelectedIds - productId,
-                    bannerMessage = "Removed product"
+                    refreshingProductId = null,
+                    bannerMessage = updated.currentPrice?.let { p ->
+                        "${updated.title.take(28)}: ${updated.currencySymbol}${p.toInt()} (${updated.statusMessage})"
+                    } ?: updated.statusMessage
                 )
             }
         }
     }
 
-    fun openProductInAppOrBrowser(url: String) {
-        runCatching {
-            context.startActivity(
-                Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    fun refreshAllProducts(onlyWatchlist: Boolean = false) {
+        if (settings.value.offlineModeEnabled) {
+            _ui.update { it.copy(bannerMessage = "Offline Mode is enabled. Disable it to check live prices.") }
+            return
+        }
+        if (_ui.value.isRefreshingAll) return
+        viewModelScope.launch {
+            val all = dao.getProducts().filterNot { it.isPaused }
+            val list = if (onlyWatchlist) all.filter { it.isWatchlisted } else all
+            if (list.isEmpty()) {
+                _ui.update { it.copy(bannerMessage = "No active products to check.") }
+                return@launch
+            }
+            _ui.update {
+                it.copy(
+                    isRefreshingAll = true,
+                    bulkRefreshDone = 0,
+                    bulkRefreshTotal = list.size
+                )
+            }
+            val s = settings.value
+            var updatedCount = 0
+            list.forEachIndexed { idx, p ->
+                val res = PriceTrackerWorker.refreshSingleProduct(
+                    context = appContext,
+                    dao = dao,
+                    router = router,
+                    notifier = notifier,
+                    product = p,
+                    alertsEnabled = s.priceAlertsEnabled,
+                    notifyOnTarget = s.priceNotifyOnTargetReached,
+                    notifyOnSignificant = s.priceNotifyOnSignificantDrop,
+                    globalSignificantPct = s.priceSignificantDropPct,
+                    backInStockAlertsEnabled = s.priceBackInStockAlertsEnabled,
+                    quietHoursEnabled = s.priceQuietHoursEnabled,
+                    quietStartHour = s.priceQuietStartHour,
+                    quietEndHour = s.priceQuietEndHour,
+                    allowWebViewFallback = s.priceAutoWebViewFallback
+                )
+                if (res.consecutiveFailures == 0) updatedCount++
+                _ui.update { it.copy(bulkRefreshDone = idx + 1) }
+            }
+            WidgetRefreshWorker.triggerImmediate(appContext)
+            _ui.update {
+                it.copy(
+                    isRefreshingAll = false,
+                    bulkRefreshDone = 0,
+                    bulkRefreshTotal = 0,
+                    bannerMessage = "Checked ${list.size} item(s) · $updatedCount updated"
+                )
+            }
+        }
+    }
+
+    // ---- Backup & Export via Storage Access Framework ----
+
+    fun exportWatchlistJson(uri: Uri) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val items = dao.getProducts()
+                    val arr = JSONArray()
+                    items.forEach { p ->
+                        val extra = PriceProductExtrasStore.get(appContext, p.id)
+                        arr.put(
+                            JSONObject().apply {
+                                put("id", p.id)
+                                put("url", p.url)
+                                put("resolvedUrl", p.resolvedUrl)
+                                put("platform", p.platform)
+                                put("title", p.title)
+                                p.imageUrl?.let { put("imageUrl", it) }
+                                put("currencySymbol", p.currencySymbol)
+                                p.currentPrice?.let { put("currentPrice", it) }
+                                p.originalPrice?.let { put("originalPrice", it) }
+                                p.lowestPrice?.let { put("lowestPrice", it) }
+                                p.highestPrice?.let { put("highestPrice", it) }
+                                p.targetPrice?.let { put("targetPrice", it) }
+                                put("alertMode", p.alertMode)
+                                put("isWatchlisted", p.isWatchlisted)
+                                put("isPaused", p.isPaused)
+                                put("alertEnabled", p.alertEnabled)
+                                put("significantDropPct", p.significantDropPct)
+                                put("notes", p.notes)
+                                put("inStock", p.inStock)
+                                put("backInStockAlert", extra.backInStockAlert)
+                                put("priceIncreaseAlert", extra.priceIncreaseAlert)
+                            }
+                        )
+                    }
+                    val root = JSONObject().apply {
+                        put("app", "A2Z DroidHub Price Tracker")
+                        put("version", 1)
+                        put("exportedAtMs", System.currentTimeMillis())
+                        put("count", items.size)
+                        put("products", arr)
+                    }
+                    appContext.contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(root.toString(2).toByteArray(Charsets.UTF_8))
+                    } ?: error("Cannot open destination file")
+                    items.size
+                }
+            }
+            result.onSuccess { count ->
+                _ui.update { it.copy(bannerMessage = "Exported $count tracked item(s) as JSON") }
+            }.onFailure { err ->
+                _ui.update { it.copy(bannerMessage = "Export failed: ${err.localizedMessage ?: "unknown error"}") }
+            }
+        }
+    }
+
+    fun exportWatchlistCsv(uri: Uri) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val items = dao.getProducts()
+                    val sb = StringBuilder()
+                    sb.appendLine("Title,Store,CurrentPrice,MRP,LowestPrice,TargetPrice,InStock,Watchlisted,URL,Notes")
+                    items.forEach { p ->
+                        fun esc(v: String) = "\"${v.replace("\"", "\"\"")}\""
+                        sb.appendLine(
+                            listOf(
+                                esc(p.title),
+                                esc(ShoppingPlatform.fromStored(p.platform).displayName),
+                                p.currentPrice?.toString().orEmpty(),
+                                p.originalPrice?.toString().orEmpty(),
+                                p.lowestPrice?.toString().orEmpty(),
+                                p.targetPrice?.toString().orEmpty(),
+                                if (p.inStock) "In Stock" else "Out of Stock",
+                                if (p.isWatchlisted) "Yes" else "No",
+                                esc(p.resolvedUrl.ifBlank { p.url }),
+                                esc(p.notes)
+                            ).joinToString(",")
+                        )
+                    }
+                    appContext.contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(sb.toString().toByteArray(Charsets.UTF_8))
+                    } ?: error("Cannot open destination file")
+                    items.size
+                }
+            }
+            result.onSuccess { count ->
+                _ui.update { it.copy(bannerMessage = "Exported $count tracked item(s) as CSV") }
+            }.onFailure { err ->
+                _ui.update { it.copy(bannerMessage = "CSV export failed: ${err.localizedMessage ?: "unknown error"}") }
+            }
+        }
+    }
+
+    fun importWatchlistJson(uri: Uri) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val raw = appContext.contentResolver.openInputStream(uri)?.use {
+                        it.bufferedReader(Charsets.UTF_8).readText()
+                    } ?: error("Cannot read backup file")
+                    val root = JSONObject(raw)
+                    val arr = root.optJSONArray("products") ?: error("Invalid backup format")
+                    val existing = dao.getProducts().toMutableList()
+                    var imported = 0
+                    val now = System.currentTimeMillis()
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val url = obj.optString("resolvedUrl").ifBlank { obj.optString("url") }
+                        if (url.isBlank()) continue
+                        val platform = ShoppingPlatform.fromStored(obj.optString("platform")).let {
+                            if (it == ShoppingPlatform.OTHER) PriceParsingAndAlertRules.detectPlatform(url) else it
+                        }
+                        val canonicalUrl = PriceParsingAndAlertRules.normalizeCanonicalUrl(url, platform)
+                        val canonicalKey = PriceParsingAndAlertRules.extractCanonicalProductKey(canonicalUrl, platform)
+                        if (findDuplicateProduct(existing, canonicalUrl, canonicalKey) != null) continue
+
+                        val id = obj.optString("id").ifBlank { UUID.randomUUID().toString() }
+                        val curPrice = if (obj.has("currentPrice")) obj.optDouble("currentPrice").takeIf { it > 0 } else null
+                        val entity = TrackedProductEntity(
+                            id = id,
+                            url = canonicalUrl,
+                            resolvedUrl = canonicalUrl,
+                            platform = platform.name,
+                            title = obj.optString("title").ifBlank { GenericHtmlPriceProvider.fallbackTitleFromUrl(canonicalUrl, platform) },
+                            imageUrl = obj.optString("imageUrl").takeIf { it.startsWith("http") },
+                            currencySymbol = obj.optString("currencySymbol", "₹").ifBlank { "₹" },
+                            currentPrice = curPrice,
+                            originalPrice = if (obj.has("originalPrice")) obj.optDouble("originalPrice").takeIf { it > 0 } else null,
+                            lowestPrice = if (obj.has("lowestPrice")) obj.optDouble("lowestPrice").takeIf { it > 0 } else curPrice,
+                            highestPrice = if (obj.has("highestPrice")) obj.optDouble("highestPrice").takeIf { it > 0 } else curPrice,
+                            targetPrice = if (obj.has("targetPrice")) obj.optDouble("targetPrice").takeIf { it > 0 } else null,
+                            alertMode = obj.optString("alertMode", PriceAlertMode.ANY_DROP.name),
+                            isWatchlisted = obj.optBoolean("isWatchlisted", true),
+                            isPaused = obj.optBoolean("isPaused", false),
+                            alertEnabled = obj.optBoolean("alertEnabled", true),
+                            significantDropPct = obj.optInt("significantDropPct", 10).coerceIn(3, 50),
+                            notes = obj.optString("notes", ""),
+                            inStock = obj.optBoolean("inStock", true),
+                            lastCheckedMs = now,
+                            statusMessage = "Restored from backup",
+                            createdAtMs = now
+                        )
+                        dao.upsertProduct(entity)
+                        PriceProductExtrasStore.save(
+                            appContext,
+                            id,
+                            ProductExtraConfig(
+                                backInStockAlert = obj.optBoolean("backInStockAlert", true),
+                                priceIncreaseAlert = obj.optBoolean("priceIncreaseAlert", false),
+                                confidenceLabel = "Verified",
+                                canonicalKey = canonicalKey
+                            )
+                        )
+                        if (curPrice != null) {
+                            dao.insertPricePoint(
+                                PricePointEntity(
+                                    productId = id,
+                                    price = curPrice,
+                                    timestampMs = now,
+                                    source = "backup_import",
+                                    note = "Imported from backup"
+                                )
+                            )
+                        }
+                        existing += entity
+                        imported++
+                    }
+                    imported
+                }
+            }
+            result.onSuccess { count ->
+                WidgetRefreshWorker.triggerImmediate(appContext)
+                _ui.update {
+                    it.copy(
+                        bannerMessage = if (count > 0) "Imported $count product(s) from backup"
+                        else "All items in backup are already tracked"
+                    )
+                }
+            }.onFailure { err ->
+                _ui.update { it.copy(bannerMessage = "Import failed: ${err.localizedMessage ?: "invalid JSON"}") }
+            }
+        }
+    }
+
+    fun sendTestNotification() {
+        val ok = notifier.sendTestNotification()
+        _ui.update {
+            it.copy(
+                bannerMessage = if (ok) "Test notification sent!" else "Allow notification permission first."
             )
         }
     }
 
-    fun setCheckIntervalMinutes(minutes: Int) {
+    // ---- Settings Setters ----
+
+    fun setCheckInterval(minutes: Int) {
         viewModelScope.launch {
-            val s = preferencesRepository.getSnapshot()
-            preferencesRepository.setPriceTrackerSettings(intervalMinutes = minutes)
-            PriceTrackerWorker.schedule(workManager, minutes, s.priceWifiOnly)
+            prefs.setPriceTrackerSettings(intervalMinutes = minutes)
+            PriceTrackerWorker.schedulePeriodic(appContext, minutes, settings.value.priceWifiOnly)
+            _ui.update { it.copy(bannerMessage = "Background check interval set to every $minutes min") }
         }
     }
 
     fun setWifiOnly(wifiOnly: Boolean) {
         viewModelScope.launch {
-            val s = preferencesRepository.getSnapshot()
-            preferencesRepository.setPriceTrackerSettings(wifiOnly = wifiOnly)
-            PriceTrackerWorker.schedule(workManager, s.priceCheckIntervalMinutes, wifiOnly)
+            prefs.setPriceTrackerSettings(wifiOnly = wifiOnly)
+            PriceTrackerWorker.schedulePeriodic(appContext, settings.value.priceCheckIntervalMinutes, wifiOnly)
         }
     }
 
     fun setAlertsEnabled(enabled: Boolean) {
-        viewModelScope.launch { preferencesRepository.setPriceTrackerSettings(alertsEnabled = enabled) }
+        viewModelScope.launch { prefs.setPriceTrackerSettings(alertsEnabled = enabled) }
     }
 
-    fun setNotifyOnTargetReached(enabled: Boolean) {
-        viewModelScope.launch { preferencesRepository.setPriceTrackerSettings(notifyOnTargetReached = enabled) }
+    fun setNotifyTargetReached(enabled: Boolean) {
+        viewModelScope.launch { prefs.setPriceTrackerSettings(notifyOnTargetReached = enabled) }
     }
 
-    fun setNotifyOnSignificantDrop(enabled: Boolean) {
-        viewModelScope.launch { preferencesRepository.setPriceTrackerSettings(notifyOnSignificantDrop = enabled) }
+    fun setNotifySignificantDrop(enabled: Boolean) {
+        viewModelScope.launch { prefs.setPriceTrackerSettings(notifyOnSignificantDrop = enabled) }
     }
 
     fun setSignificantDropPct(pct: Int) {
-        viewModelScope.launch { preferencesRepository.setPriceTrackerSettings(significantDropPct = pct) }
+        viewModelScope.launch { prefs.setPriceTrackerSettings(significantDropPct = pct) }
     }
 
-    fun setLiveModeEnabled(enabled: Boolean) {
+    fun setBackInStockAlertsEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefs.setPriceTrackerSettings(backInStockAlertsEnabled = enabled) }
+    }
+
+    fun setQuietHoursEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefs.setPriceTrackerSettings(quietHoursEnabled = enabled) }
+    }
+
+    fun setQuietHoursRange(startHour: Int, endHour: Int) {
         viewModelScope.launch {
-            val s = preferencesRepository.getSnapshot()
-            if (enabled && s.offlineModeEnabled) {
-                _uiState.update { it.copy(bannerMessage = "Disable Offline Mode before starting Live Mode.") }
-                return@launch
-            }
-            preferencesRepository.setPriceTrackerSettings(liveModeEnabled = enabled)
-            if (enabled) PriceTrackerLiveService.start(context) else PriceTrackerLiveService.stop(context)
+            prefs.setPriceTrackerSettings(quietStartHour = startHour, quietEndHour = endHour)
         }
     }
 
-    fun clearBanner() {
-        _uiState.update { it.copy(bannerMessage = null) }
+    fun setAutoWebViewFallback(enabled: Boolean) {
+        viewModelScope.launch { prefs.setPriceTrackerSettings(autoWebViewFallback = enabled) }
+    }
+
+    fun setLiveMode(enabled: Boolean) {
+        viewModelScope.launch {
+            prefs.setPriceTrackerSettings(liveModeEnabled = enabled)
+            if (enabled) {
+                LivePriceMonitorService.start(appContext)
+                _ui.update { it.copy(bannerMessage = "Live Mode started (checks top 5 items every 1 min)") }
+            } else {
+                LivePriceMonitorService.stop(appContext)
+                _ui.update { it.copy(bannerMessage = "Live Mode stopped") }
+            }
+        }
     }
 }

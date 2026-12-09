@@ -1,9 +1,16 @@
 package com.example.feature.tools.pricetracker
 
+import android.annotation.SuppressLint
+import android.webkit.CookieManager
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,40 +22,50 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.Calculate
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CompareArrows
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LocalOffer
 import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.NotificationsOff
+import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.PauseCircleOutline
 import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.TrackChanges
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.rounded.ShowChart
+import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -56,7 +73,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -65,240 +82,221 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.SubcomposeAsyncImage
-import com.example.core.ui.DsType
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import coil.compose.AsyncImage
 import com.example.data.local.PricePointEntity
 import com.example.data.local.TrackedProductEntity
-import com.patrykandpatrick.vico.compose.cartesian.CartesianChartHost
-import com.patrykandpatrick.vico.compose.cartesian.axis.rememberBottom
-import com.patrykandpatrick.vico.compose.cartesian.axis.rememberStart
-import com.patrykandpatrick.vico.compose.cartesian.layer.rememberLineCartesianLayer
-import com.patrykandpatrick.vico.compose.cartesian.rememberCartesianChart
-import com.patrykandpatrick.vico.core.cartesian.axis.HorizontalAxis
-import com.patrykandpatrick.vico.core.cartesian.axis.VerticalAxis
-import com.patrykandpatrick.vico.core.cartesian.data.CartesianChartModelProducer
-import com.patrykandpatrick.vico.core.cartesian.data.lineSeries
+import com.example.core.ui.DsType
+import org.json.JSONObject
 import java.text.DateFormat
+import java.text.SimpleDateFormat
 import java.util.Date
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun ProductDetailView(
+fun ProductDetailScreen(
     product: TrackedProductEntity,
+    extraConfig: ProductExtraConfig,
     points: List<PricePointEntity>,
-    historyRange: PriceHistoryRange,
-    customOfferInput: String,
-    includeUnverifiedOffers: Boolean,
+    selectedRange: PriceHistoryRange,
     isRefreshing: Boolean,
-    isCheckingOffers: Boolean,
-    onSelectHistoryRange: (PriceHistoryRange) -> Unit,
     onBack: () -> Unit,
-    onCheckNow: () -> Unit,
-    onCheckOffersNow: () -> Unit,
-    onCustomOfferInputChange: (String) -> Unit,
-    onEvaluateCustomOffer: () -> Unit,
-    onToggleIncludeUnverified: (Boolean) -> Unit,
+    onSelectRange: (PriceHistoryRange) -> Unit,
+    onRefreshNow: () -> Unit,
+    onOpenBuyLink: () -> Unit,
+    onCompareAcrossStores: (String) -> Unit,
+    onOpenCalculatorWithProduct: (TrackedProductEntity) -> Unit,
+    onApplyBrowserCapture: (title: String?, price: Double, mrp: Double?, inStock: Boolean) -> Unit,
     onToggleWatchlist: () -> Unit,
     onTogglePaused: () -> Unit,
-    onToggleAlertEnabled: () -> Unit,
-    onSaveAlert: (Double?, String, Int, Boolean) -> Unit,
-    onEditProduct: (title: String, notes: String, target: Double?, mode: String, sigPct: Int, alertOn: Boolean, watchlisted: Boolean) -> Unit,
-    onOpenStore: () -> Unit,
+    onToggleAlert: () -> Unit,
+    onToggleBackInStockAlert: (Boolean) -> Unit,
+    onTogglePriceIncreaseAlert: (Boolean) -> Unit,
+    onEdit: () -> Unit,
     onDelete: () -> Unit,
-    modifier: Modifier = Modifier
+    onNotify: (String) -> Unit
 ) {
-    var showTargetDialog by remember { mutableStateOf(false) }
-    var showEditDialog by remember { mutableStateOf(false) }
-    var showDeleteConfirm by remember { mutableStateOf(false) }
-    var inspectedIndex by remember(historyRange, points.size) { mutableIntStateOf(-1) }
-
-    val filteredPoints = remember(points, historyRange) {
-        PriceParsingAndAlertRules.filterHistoryByRange(points, historyRange)
+    val clipboard = LocalClipboardManager.current
+    val platform = ShoppingPlatform.fromStored(product.platform)
+    val storeAccent = PtPalette.storeAccent(platform)
+    val filteredPoints = remember(points, selectedRange) {
+        PriceParsingAndAlertRules.filterHistoryByRange(points, selectedRange)
     }
+    val offers = remember(product.offersJson) { PriceDiscountEngine.fromJson(product.offersJson) }
+    var showVerifyBrowser by remember { mutableStateOf(false) }
 
-    val offers = remember(product.offersJson) {
-        PriceDiscountEngine.deserializeOffers(product.offersJson)
-    }
-    val discountEval = remember(product.originalPrice, product.highestPrice, product.currentPrice, offers, includeUnverifiedOffers) {
-        PriceDiscountEngine.evaluateDiscounts(
-            originalPrice = product.originalPrice ?: product.highestPrice,
-            sellingPrice = product.currentPrice,
-            offers = offers,
-            includeUnverified = includeUnverifiedOffers
+    val low = filteredPoints.minOfOrNull { it.price } ?: product.lowestPrice
+    val high = filteredPoints.maxOfOrNull { it.price } ?: product.highestPrice
+    val avg = if (filteredPoints.isNotEmpty()) filteredPoints.map { it.price }.average() else product.currentPrice
+    val buyScore = remember(product.currentPrice, low, avg, high, product.originalPrice) {
+        PriceDiscountEngine.computeBuyScore(
+            currentPrice = product.currentPrice,
+            lowestPrice = low,
+            averagePrice = avg,
+            highestPrice = high,
+            originalPrice = product.originalPrice
         )
     }
 
-    val modelProducer = remember { CartesianChartModelProducer() }
-    val chartPrices = remember(filteredPoints, product.currentPrice) {
-        val raw = filteredPoints.map { it.price.toFloat() }
-        when {
-            raw.size >= 2 -> raw
-            raw.size == 1 -> listOf(raw.first(), raw.first())
-            product.currentPrice != null -> listOf(product.currentPrice.toFloat(), product.currentPrice.toFloat())
-            else -> emptyList()
-        }
-    }
+    val currentPrice = product.currentPrice
+    val prevPrice = product.previousPrice
+    val delta = if (currentPrice != null && prevPrice != null) currentPrice - prevPrice else 0.0
+    val mrp = product.originalPrice
+    val discountPct = if (currentPrice != null && mrp != null && mrp > currentPrice) {
+        (((mrp - currentPrice) / mrp) * 100.0).roundToInt()
+    } else 0
 
-    LaunchedEffect(chartPrices) {
-        if (chartPrices.isNotEmpty()) {
-            modelProducer.runTransaction {
-                lineSeries { series(chartPrices) }
+    if (showVerifyBrowser) {
+        InAppBrowserVerifyDialog(
+            url = product.resolvedUrl.ifBlank { product.url },
+            productTitle = product.title,
+            currencySymbol = product.currencySymbol,
+            onDismiss = { showVerifyBrowser = false },
+            onCaptured = { title, capturedPrice, capturedMrp, inStock ->
+                showVerifyBrowser = false
+                onApplyBrowserCapture(title, capturedPrice, capturedMrp, inStock)
             }
-        }
+        )
     }
-
-    val cur = product.currentPrice
-    val prev = product.previousPrice
-    val original = discountEval.originalPrice
-    val dropVsPrevPct = if (cur != null && prev != null && prev > cur) {
-        PriceParsingAndAlertRules.computeDropPercent(prev, cur)
-    } else 0
-    val discountVsOrigPct = if (cur != null && original != null && original > cur) {
-        PriceParsingAndAlertRules.computeDropPercent(original, cur)
-    } else 0
-    val platform = ShoppingPlatform.fromStored(product.platform)
 
     LazyColumn(
-        modifier = modifier.fillMaxSize().testTag("price_detail_view"),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        modifier = Modifier
+            .fillMaxSize()
+            .background(PtPalette.Background)
+            .testTag("pt_product_detail_screen"),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 36.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Detail Bar
-        item(key = "detail_hdr") {
+        // Detail Top Action Row
+        item(key = "detail_top") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                IconButton(onClick = onBack, modifier = Modifier.testTag("price_detail_back_btn")) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                IconButton(onClick = onBack, modifier = Modifier.testTag("pt_detail_back_btn")) {
+                    Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = PtPalette.TextPrimary)
                 }
                 Column(Modifier.weight(1f)) {
-                    Text("Product Details", style = DsType.screenTitle, color = PtPalette.TextPrimary)
-                    Text(platform.displayName, style = DsType.labelSmall, color = PtPalette.TealBright)
-                }
-                IconButton(onClick = onToggleWatchlist, modifier = Modifier.testTag("price_detail_watchlist_btn")) {
-                    Icon(
-                        imageVector = if (product.isWatchlisted) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
-                        contentDescription = if (product.isWatchlisted) "Remove from Watchlist" else "Add to Watchlist",
-                        tint = if (product.isWatchlisted) PtPalette.TealBright else PtPalette.TextSecondary
-                    )
-                }
-                IconButton(onClick = onTogglePaused, modifier = Modifier.testTag("price_detail_pause_btn")) {
-                    Icon(
-                        imageVector = if (product.isPaused) Icons.Rounded.PlayCircleOutline else Icons.Rounded.PauseCircleOutline,
-                        contentDescription = if (product.isPaused) "Resume tracking" else "Pause tracking"
-                    )
-                }
-                IconButton(onClick = { showEditDialog = true }, modifier = Modifier.testTag("price_detail_edit_btn")) {
-                    Icon(Icons.Rounded.Edit, contentDescription = "Edit product")
-                }
-                IconButton(onClick = { showDeleteConfirm = true }) {
-                    Icon(Icons.Rounded.Delete, contentDescription = "Delete product", tint = PtPalette.ErrorCoral)
-                }
-            }
-            if (isRefreshing || isCheckingOffers) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            }
-        }
-
-        // 1) Large Product Image & Header Card
-        item(key = "detail_hero_image") {
-            PtGlassCard(contentPadding = PaddingValues(14.dp)) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(196.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(PtPalette.HeroGradient),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (!product.imageUrl.isNullOrBlank()) {
-                        SubcomposeAsyncImage(
-                            model = product.imageUrl,
-                            contentDescription = product.title,
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier.fillMaxSize().padding(12.dp)
-                        )
-                    } else {
-                        ProductThumbnail(
-                            imageUrl = null,
-                            title = product.title,
-                            modifier = Modifier.size(96.dp)
-                        )
-                    }
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        PtPillBadge(platform.displayName, PtPalette.BlueContainer, PtPalette.OnBlueContainer)
-                        PtPillBadge(
-                            if (product.inStock) "In Stock" else "Out of Stock",
-                            if (product.inStock) PtPalette.DropGreen.copy(alpha = 0.2f) else PtPalette.ErrorCoral.copy(alpha = 0.2f),
-                            if (product.inStock) PtPalette.DropGreen else PtPalette.ErrorCoral
-                        )
-                    }
-                    if (discountVsOrigPct > 0) {
-                        PtPillBadge(
-                            text = "-$discountVsOrigPct% OFF",
-                            containerColor = PtPalette.DropGreen,
-                            contentColor = Color(0xFF032318),
-                            modifier = Modifier.align(Alignment.TopEnd).padding(10.dp)
-                        )
-                    }
-                }
-
-                Text(product.title, style = DsType.sectionTitle, color = PtPalette.TextPrimary)
-                if (product.detailsText.isNotBlank()) {
                     Text(
-                        text = product.detailsText,
-                        style = DsType.bodySecondary,
-                        color = PtPalette.TextSecondary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                        text = platform.displayName,
+                        style = DsType.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = storeAccent
+                    )
+                    Text(
+                        text = formatRelativeTime(product.lastCheckedMs),
+                        style = DsType.labelSmall,
+                        color = PtPalette.TextSecondary
                     )
                 }
-                if (product.notes.isNotBlank()) {
-                    Text("Note: ${product.notes}", style = DsType.labelSmall, color = PtPalette.TealBright)
+                IconButton(onClick = onToggleWatchlist, modifier = Modifier.testTag("pt_detail_watchlist_btn")) {
+                    Icon(
+                        if (product.isWatchlisted) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                        contentDescription = "Toggle Watchlist",
+                        tint = if (product.isWatchlisted) PtPalette.Amber else PtPalette.TextSecondary
+                    )
+                }
+                IconButton(onClick = onEdit, modifier = Modifier.testTag("pt_detail_edit_btn")) {
+                    Icon(Icons.Rounded.Edit, contentDescription = "Edit Rules", tint = PtPalette.TextPrimary)
+                }
+                IconButton(onClick = onDelete, modifier = Modifier.testTag("pt_detail_delete_btn")) {
+                    Icon(Icons.Rounded.Delete, contentDescription = "Remove Product", tint = PtPalette.Rose)
                 }
             }
         }
 
-        // 2) Original vs Current Price + Discount % + Set Target Price + Alert Toggle
-        item(key = "detail_price_card") {
-            PtGlassCard(
-                containerColor = PtPalette.SurfaceHigh,
-                borderColor = PtPalette.Teal.copy(alpha = 0.45f)
-            ) {
+        // Hero Product Card
+        item(key = "detail_hero") {
+            PtGlassCard(borderColor = storeAccent.copy(alpha = 0.28f)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                     verticalAlignment = Alignment.Top
                 ) {
-                    Column {
-                        Text("CURRENT PRICE", style = DsType.monoLabel, color = PtPalette.TextSecondary)
+                    DetailProductThumb(
+                        imageUrl = product.imageUrl,
+                        title = product.title,
+                        modifier = Modifier.size(84.dp)
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = product.title,
+                            style = DsType.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = PtPalette.TextPrimary,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            PtPillBadge(platform.displayName, storeAccent.copy(alpha = 0.16f), storeAccent)
+                            PtPillBadge(
+                                text = if (product.inStock) "In Stock" else "Out of Stock",
+                                containerColor = if (product.inStock) PtPalette.EmeraldContainer else PtPalette.RoseContainer,
+                                contentColor = if (product.inStock) PtPalette.Emerald else PtPalette.Rose
+                            )
+                            val isVerified = extraConfig.confidenceLabel.equals("Verified", ignoreCase = true)
+                            PtPillBadge(
+                                text = if (isVerified) "Verified" else "Estimated",
+                                containerColor = if (isVerified) PtPalette.CyanContainer else PtPalette.AmberContainer,
+                                contentColor = if (isVerified) PtPalette.Cyan else PtPalette.Amber
+                            )
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = PtPalette.Divider, thickness = 0.5.dp)
+
+                // Price + MRP + Delta Row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Row(
                             verticalAlignment = Alignment.Bottom,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                text = cur?.let { formatInr(it, product.currencySymbol) } ?: "Unavailable",
-                                style = DsType.display.copy(fontFamily = DsType.mono.fontFamily),
-                                color = PtPalette.TealBright
+                                text = currentPrice?.let { formatInr(it, product.currencySymbol) } ?: "Price Unavailable",
+                                style = DsType.titleLarge.copy(
+                                    fontFamily = DsType.mono.fontFamily,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = PtPalette.TextPrimary
                             )
-                            if (original != null && cur != null && original > cur) {
+                            if (mrp != null && currentPrice != null && mrp > currentPrice) {
                                 Text(
-                                    text = formatInr(original, product.currencySymbol),
-                                    style = DsType.body.copy(
+                                    text = formatInr(mrp, product.currencySymbol),
+                                    style = DsType.bodySecondary.copy(
                                         fontFamily = DsType.mono.fontFamily,
                                         textDecoration = TextDecoration.LineThrough
                                     ),
@@ -306,138 +304,147 @@ internal fun ProductDetailView(
                                 )
                             }
                         }
-                    }
-
-                    if (dropVsPrevPct > 0) {
-                        PtPillBadge(
-                            text = "▼ -$dropVsPrevPct% DROP",
-                            containerColor = PtPalette.DropGreen.copy(alpha = 0.18f),
-                            contentColor = PtPalette.DropGreen
-                        )
-                    } else if (discountVsOrigPct > 0) {
-                        PtPillBadge(
-                            text = "-$discountVsOrigPct% OFF MRP",
-                            containerColor = PtPalette.TealContainer,
-                            contentColor = PtPalette.OnTealContainer
-                        )
-                    }
-                }
-
-                if (discountEval.extraOfferSavings > 0.0 && discountEval.finalPayablePrice != null) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = PtPalette.DropGreen.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, PtPalette.DropGreen.copy(alpha = 0.35f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column {
-                                Text("FINAL PAYABLE PRICE AFTER OFFERS", style = DsType.monoLabel, color = PtPalette.DropGreen)
-                                Text(
-                                    text = "Saves extra ${formatInr(discountEval.extraOfferSavings, product.currencySymbol)} (${discountEval.totalEffectiveDiscountPct}% total off)",
-                                    style = DsType.labelSmall,
-                                    color = PtPalette.TextPrimary
-                                )
-                            }
+                        if (product.statusMessage.isNotBlank()) {
                             Text(
-                                text = formatInr(discountEval.finalPayablePrice, product.currencySymbol),
-                                style = DsType.titleLarge.copy(fontFamily = DsType.mono.fontFamily),
-                                color = PtPalette.DropGreen
+                                text = product.statusMessage,
+                                style = DsType.labelSmall,
+                                color = PtPalette.TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Column(
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (discountPct > 0) {
+                            PtPillBadge(
+                                text = "-$discountPct% OFF",
+                                containerColor = PtPalette.EmeraldContainer,
+                                contentColor = PtPalette.Emerald
+                            )
+                        }
+                        if (abs(delta) >= 1.0) {
+                            val dropped = delta < 0
+                            PtPillBadge(
+                                text = "${if (dropped) "▼" else "▲"} ${formatInr(abs(delta), product.currencySymbol)}",
+                                containerColor = if (dropped) PtPalette.EmeraldContainer else PtPalette.RoseContainer,
+                                contentColor = if (dropped) PtPalette.Emerald else PtPalette.Rose
                             )
                         }
                     }
                 }
 
-                HorizontalDivider(color = PtPalette.Border.copy(alpha = 0.55f))
-
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    RetroStatCell(
-                        label = "ORIGINAL MRP",
-                        value = original?.let { formatInr(it, product.currencySymbol) } ?: "—",
-                        modifier = Modifier.weight(1f)
-                    )
-                    RetroStatCell(
-                        label = "PREVIOUS",
-                        value = prev?.let { formatInr(it, product.currencySymbol) } ?: "—",
-                        modifier = Modifier.weight(1f)
-                    )
-                    RetroStatCell(
-                        label = "LOWEST",
-                        value = product.lowestPrice?.let { formatInr(it, product.currencySymbol) } ?: "—",
-                        modifier = Modifier.weight(1f),
-                        highlightColor = PtPalette.DropGreen
-                    )
-                }
-
-                // Price Drop Alert Toggle + Set Target Price Button
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = PtPalette.SurfaceLow,
-                    modifier = Modifier.fillMaxWidth()
+                // Primary Action Buttons Row 1
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(
-                                imageVector = if (product.alertEnabled) Icons.Rounded.NotificationsActive else Icons.Rounded.NotificationsOff,
-                                contentDescription = null,
-                                tint = if (product.alertEnabled) PtPalette.TealBright else PtPalette.TextSecondary
-                            )
-                            Column {
-                                Text("Price Drop Alert", style = DsType.titleSmall, color = PtPalette.TextPrimary)
-                                Text(
-                                    text = product.targetPrice?.let {
-                                        "Target: ${formatInr(it, product.currencySymbol)} · ${product.alertMode.replace("_", " ").lowercase()}"
-                                    } ?: "Notify when price drops",
-                                    style = DsType.labelSmall,
-                                    color = PtPalette.TextSecondary
-                                )
-                            }
-                        }
-                        Switch(
-                            checked = product.alertEnabled,
-                            onCheckedChange = { onToggleAlertEnabled() },
-                            modifier = Modifier.testTag("pt_detail_alert_switch")
-                        )
-                    }
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
-                        onClick = { showTargetDialog = true },
-                        modifier = Modifier.weight(1f).testTag("pt_set_target_btn")
+                        onClick = onOpenBuyLink,
+                        modifier = Modifier.weight(1f).testTag("pt_detail_open_store_btn"),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = PtPalette.EmeraldDeep,
+                            contentColor = Color(0xFF04140E)
+                        )
                     ) {
-                        Icon(Icons.Rounded.TrackChanges, contentDescription = null, modifier = Modifier.size(17.dp))
+                        Icon(Icons.Rounded.OpenInBrowser, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(product.targetPrice?.let { "Target: ${formatInr(it, product.currencySymbol)}" } ?: "Set Target Price")
+                        Text("Open Store", maxLines = 1, softWrap = false, fontWeight = FontWeight.SemiBold)
                     }
                     FilledTonalButton(
-                        onClick = onCheckNow,
-                        enabled = !isRefreshing && !product.isPaused
+                        onClick = onRefreshNow,
+                        enabled = !isRefreshing,
+                        modifier = Modifier.weight(1f).testTag("pt_detail_refresh_btn")
                     ) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(17.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Refresh")
+                        if (isRefreshing) {
+                            CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (isRefreshing) "Checking…" else "Check Now", maxLines = 1, softWrap = false)
                     }
-                    OutlinedButton(onClick = onOpenStore) {
-                        Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = "Open store page", modifier = Modifier.size(17.dp))
+                }
+
+                // Secondary Pro Actions Row 2: Verify in Browser + Compare Across Stores
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { showVerifyBrowser = true },
+                        modifier = Modifier.weight(1f).testTag("pt_detail_verify_browser_btn"),
+                        border = BorderStroke(1.dp, PtPalette.Cyan.copy(alpha = 0.45f))
+                    ) {
+                        Icon(Icons.Rounded.Language, contentDescription = null, tint = PtPalette.Cyan, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Verify Browser", color = PtPalette.Cyan, maxLines = 1, softWrap = false)
+                    }
+                    OutlinedButton(
+                        onClick = { onCompareAcrossStores(product.title) },
+                        modifier = Modifier.weight(1f).testTag("pt_detail_compare_btn"),
+                        border = BorderStroke(1.dp, PtPalette.Indigo.copy(alpha = 0.45f))
+                    ) {
+                        Icon(Icons.Rounded.CompareArrows, contentDescription = null, tint = PtPalette.Indigo, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Compare", color = PtPalette.Indigo, maxLines = 1, softWrap = false)
                     }
                 }
             }
         }
 
-        // 3) Price History Graph
+        // Smart Buy Meter Card
+        item(key = "detail_buy_meter") {
+            val (meterColor, meterBg) = when (buyScore.rating) {
+                BuyScoreRating.GREAT_BUY -> PtPalette.Emerald to PtPalette.EmeraldContainer
+                BuyScoreRating.FAIR_PRICE -> PtPalette.Cyan to PtPalette.CyanContainer
+                BuyScoreRating.OVERPRICED_WAIT -> PtPalette.Amber to PtPalette.AmberContainer
+            }
+            PtGlassCard(borderColor = meterColor.copy(alpha = 0.32f)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Rounded.Verified, contentDescription = null, tint = meterColor, modifier = Modifier.size(18.dp))
+                        Text("Smart Buy Meter", style = DsType.titleSmall, color = PtPalette.TextPrimary)
+                    }
+                    PtPillBadge(buyScore.rating.badgeText, meterBg, meterColor)
+                }
+                LinearProgressIndicator(
+                    progress = { (buyScore.score / 100f).coerceIn(0.06f, 1f) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(7.dp)
+                        .clip(RoundedCornerShape(999.dp)),
+                    color = meterColor,
+                    trackColor = PtPalette.SurfaceHigh
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = buyScore.reason,
+                        style = DsType.bodySecondary,
+                        color = PtPalette.TextSecondary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "${buyScore.score}/100",
+                        style = DsType.monoLabel.copy(fontWeight = FontWeight.Bold),
+                        color = meterColor
+                    )
+                }
+            }
+        }
+
+        // Interactive Price History Line Chart Card
         item(key = "detail_chart") {
             PtGlassCard {
                 Row(
@@ -445,84 +452,65 @@ internal fun ProductDetailView(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Price History (${filteredPoints.size})", style = DsType.sectionTitle, color = PtPalette.TextPrimary)
-                    PtPillBadge(historyRange.label, PtPalette.BlueContainer, PtPalette.OnBlueContainer)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Rounded.ShowChart, contentDescription = null, tint = PtPalette.Cyan, modifier = Modifier.size(18.dp))
+                        Text("Price History", style = DsType.sectionTitle, color = PtPalette.TextPrimary)
+                    }
+                    Text(
+                        text = "${filteredPoints.size} pts",
+                        style = DsType.monoLabel,
+                        color = PtPalette.TextSecondary
+                    )
                 }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    PriceHistoryRange.entries.forEach { range ->
+
+                // Timeframe chips: 7D, 30D, 90D, All
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    PriceHistoryRange.chartRanges.forEach { range ->
                         FilterChip(
-                            selected = historyRange == range,
-                            onClick = { onSelectHistoryRange(range) },
-                            label = { Text(range.label, style = DsType.label) }
+                            selected = selectedRange == range,
+                            onClick = { onSelectRange(range) },
+                            label = { Text(range.label, maxLines = 1, softWrap = false) },
+                            modifier = Modifier.weight(1f)
                         )
                     }
                 }
-                if (chartPrices.isNotEmpty()) {
-                    CartesianChartHost(
-                        chart = rememberCartesianChart(
-                            rememberLineCartesianLayer(),
-                            startAxis = VerticalAxis.rememberStart(),
-                            bottomAxis = HorizontalAxis.rememberBottom()
-                        ),
-                        modelProducer = modelProducer,
-                        modifier = Modifier.fillMaxWidth().height(210.dp)
-                    )
-                    if (filteredPoints.isNotEmpty()) {
-                        val displayPoints = filteredPoints.reversed()
-                        val selectedIdx = inspectedIndex.takeIf { it in displayPoints.indices } ?: 0
-                        val chosen = displayPoints[selectedIdx]
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = PtPalette.SurfaceHigh,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(10.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        text = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
-                                            .format(Date(chosen.timestampMs)),
-                                        style = DsType.monoLabel,
-                                        color = PtPalette.TextSecondary
-                                    )
-                                    Text(
-                                        text = chosen.note.ifBlank { chosen.source.ifBlank { "Recorded check" } },
-                                        style = DsType.bodySecondary,
-                                        color = PtPalette.TextPrimary
-                                    )
-                                }
-                                Text(
-                                    text = formatInr(chosen.price, product.currencySymbol),
-                                    style = DsType.mono,
-                                    color = PtPalette.TealBright
-                                )
-                            }
-                        }
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            itemsIndexed(displayPoints) { idx, pt ->
-                                FilterChip(
-                                    selected = idx == selectedIdx,
-                                    onClick = { inspectedIndex = idx },
-                                    label = { Text(formatInr(pt.price, product.currencySymbol), style = DsType.monoLabel) }
-                                )
-                            }
-                        }
+
+                InteractivePriceHistoryChart(
+                    points = filteredPoints,
+                    targetPrice = product.targetPrice,
+                    currencySymbol = product.currencySymbol,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(210.dp)
+                )
+
+                // Lowest / Average / Highest / Current 4-Column Stat Strip
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = PtPalette.SurfaceAlt,
+                    border = BorderStroke(1.dp, PtPalette.Border)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 10.dp, horizontal = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        ChartStatCell("Lowest", low, product.currencySymbol, PtPalette.Emerald, Modifier.weight(1f))
+                        ChartStatCell("Average", avg, product.currencySymbol, PtPalette.Cyan, Modifier.weight(1f))
+                        ChartStatCell("Highest", high, product.currencySymbol, PtPalette.Amber, Modifier.weight(1f))
+                        ChartStatCell("Current", currentPrice, product.currencySymbol, PtPalette.TextPrimary, Modifier.weight(1f))
                     }
-                } else {
-                    Text(
-                        "No price points recorded yet. Tap Refresh above to check now.",
-                        style = DsType.bodySecondary,
-                        color = PtPalette.TextSecondary
-                    )
                 }
             }
         }
 
-        // 4) Discount Checker — Available Coupons, Bank Offers, Cashback & Payable Breakdown
-        item(key = "detail_offers_checker") {
+        // Per-Product Alert Rules & Notes Card
+        item(key = "detail_alerts") {
+            val mode = PriceAlertMode.fromStored(product.alertMode)
             PtGlassCard {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -530,350 +518,768 @@ internal fun ProductDetailView(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Rounded.LocalOffer, contentDescription = null, tint = PtPalette.Blue)
-                        Column {
-                            Text("Coupons & Bank Offers", style = DsType.sectionTitle, color = PtPalette.TextPrimary)
-                            Text(
-                                "Verified, unverified & expired offers with How-To-Apply",
-                                style = DsType.labelSmall,
-                                color = PtPalette.TextSecondary
-                            )
+                        Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = PtPalette.Emerald, modifier = Modifier.size(18.dp))
+                        Text("Alert Rules", style = DsType.sectionTitle, color = PtPalette.TextPrimary)
+                    }
+                    TextButton(onClick = onEdit) {
+                        Text("Customize", maxLines = 1, softWrap = false)
+                    }
+                }
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    PtPillBadge(mode.label, PtPalette.CyanContainer, PtPalette.Cyan)
+                    product.targetPrice?.let {
+                        PtPillBadge("Target ${formatInr(it, product.currencySymbol)}", PtPalette.EmeraldContainer, PtPalette.Emerald)
+                    }
+                    PtPillBadge("Drop ≥ ${product.significantDropPct}%", PtPalette.IndigoContainer, PtPalette.Indigo)
+                }
+
+                DetailToggleRow(
+                    title = "Price Drop Alerts",
+                    subtitle = "Notify when price drops or hits target",
+                    checked = product.alertEnabled,
+                    onCheckedChange = { onToggleAlert() }
+                )
+                HorizontalDivider(color = PtPalette.Divider, thickness = 0.5.dp)
+                DetailToggleRow(
+                    title = "Back-in-Stock Alert",
+                    subtitle = "Notify immediately when out-of-stock item returns",
+                    checked = extraConfig.backInStockAlert,
+                    onCheckedChange = onToggleBackInStockAlert
+                )
+                HorizontalDivider(color = PtPalette.Divider, thickness = 0.5.dp)
+                DetailToggleRow(
+                    title = "Price Increase Alert",
+                    subtitle = "Alert if price rises above current level",
+                    checked = extraConfig.priceIncreaseAlert,
+                    onCheckedChange = onTogglePriceIncreaseAlert
+                )
+                HorizontalDivider(color = PtPalette.Divider, thickness = 0.5.dp)
+                DetailToggleRow(
+                    title = "Pause Tracking",
+                    subtitle = if (product.isPaused) "Background checks paused for this item" else "Included in automatic background checks",
+                    checked = product.isPaused,
+                    onCheckedChange = { onTogglePaused() }
+                )
+
+                if (product.notes.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = PtPalette.SurfaceAlt,
+                        border = BorderStroke(1.dp, PtPalette.Border),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("Personal Note", style = DsType.labelSmall, color = PtPalette.TextSecondary)
+                            Text(product.notes, style = DsType.bodySecondary, color = PtPalette.TextPrimary)
                         }
                     }
-                    FilledTonalButton(
-                        onClick = onCheckOffersNow,
-                        enabled = !isCheckingOffers && !product.isPaused,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        modifier = Modifier.testTag("pt_check_offers_btn")
-                    ) {
-                        Text(if (isCheckingOffers) "Checking…" else "Check Offers")
-                    }
                 }
+            }
+        }
 
-                // Custom promo/bank offer test input
+        // Detected Store Offers + Jump to Effective Price Calculator
+        item(key = "detail_offers") {
+            PtGlassCard {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    OutlinedTextField(
-                        value = customOfferInput,
-                        onValueChange = onCustomOfferInputChange,
-                        label = { Text("Test promo or bank offer") },
-                        placeholder = { Text("SAVE10 or SBI 10% up to 1500") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f).testTag("pt_detail_custom_offer_input")
-                    )
-                    Button(
-                        onClick = onEvaluateCustomOffer,
-                        enabled = customOfferInput.isNotBlank(),
-                        modifier = Modifier.testTag("pt_detail_custom_offer_btn")
-                    ) {
-                        Text("Check")
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Rounded.LocalOffer, contentDescription = null, tint = PtPalette.Amber, modifier = Modifier.size(18.dp))
+                        Text("Offers & Payable Price", style = DsType.sectionTitle, color = PtPalette.TextPrimary)
                     }
-                }
-
-                if (discountEval.unverifiedOffers.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            "Include unverified offers in payable estimate",
-                            style = DsType.labelSmall,
-                            color = PtPalette.TextSecondary,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Switch(checked = includeUnverifiedOffers, onCheckedChange = onToggleIncludeUnverified)
-                    }
+                    PtPillBadge("${offers.size} found", PtPalette.AmberContainer, PtPalette.Amber)
                 }
 
                 if (offers.isEmpty()) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = PtPalette.SurfaceLow,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = "No coupons or bank offers extracted yet for this listing. Tap 'Check Offers' to scan the live store page, or test a coupon/card offer above.",
-                            style = DsType.bodySecondary,
-                            color = PtPalette.TextSecondary,
-                            modifier = Modifier.padding(12.dp)
-                        )
-                    }
-                } else {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        PtPillBadge("${discountEval.verifiedOffers.size} Verified", PtPalette.DropGreen.copy(alpha = 0.16f), PtPalette.DropGreen)
-                        if (discountEval.unverifiedOffers.isNotEmpty()) {
-                            PtPillBadge("${discountEval.unverifiedOffers.size} Unverified", PtPalette.WarnAmber.copy(alpha = 0.16f), PtPalette.WarnAmber)
-                        }
-                        if (discountEval.expiredOffers.isNotEmpty()) {
-                            PtPillBadge("${discountEval.expiredOffers.size} Expired", PtPalette.ErrorCoral.copy(alpha = 0.16f), PtPalette.ErrorCoral)
-                        }
-                    }
-
-                    offers.forEach { offer ->
-                        PtOfferCard(
-                            offer = offer,
-                            sellingPrice = cur,
-                            currencySymbol = product.currencySymbol
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    if (showTargetDialog) {
-        SetTargetPriceDialog(
-            product = product,
-            onDismiss = { showTargetDialog = false },
-            onSave = { target, mode, sigPct, enabled ->
-                showTargetDialog = false
-                onSaveAlert(target, mode, sigPct, enabled)
-            }
-        )
-    }
-
-    if (showEditDialog) {
-        EditTrackedProductDialog(
-            product = product,
-            onDismiss = { showEditDialog = false },
-            onSave = { title, notes, target, mode, sPct, alertOn, watch ->
-                showEditDialog = false
-                onEditProduct(title, notes, target, mode, sPct, alertOn, watch)
-            }
-        )
-    }
-
-    if (showDeleteConfirm) {
-        AlertDialog(
-            onDismissRequest = { showDeleteConfirm = false },
-            title = { Text("Remove tracked product?") },
-            text = { Text("This removes \"${product.title}\" and its saved price history.") },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showDeleteConfirm = false
-                        onDelete()
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                ) { Text("Remove") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancel") }
-            }
-        )
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-internal fun SetTargetPriceDialog(
-    product: TrackedProductEntity,
-    onDismiss: () -> Unit,
-    onSave: (targetPrice: Double?, alertMode: String, sigPct: Int, alertEnabled: Boolean) -> Unit
-) {
-    var targetInput by remember(product.id, product.targetPrice) {
-        mutableStateOf(product.targetPrice?.toInt()?.toString().orEmpty())
-    }
-    var alertMode by remember(product.id, product.alertMode) { mutableStateOf(product.alertMode) }
-    var sigPct by remember(product.id, product.significantDropPct) { mutableIntStateOf(product.significantDropPct) }
-    var alertEnabled by remember(product.id, product.alertEnabled) { mutableStateOf(product.alertEnabled) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Set Target Price & Alert") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = targetInput,
-                    onValueChange = { targetInput = it.filter { ch -> ch.isDigit() || ch == '.' } },
-                    label = { Text("Desired target price (${product.currencySymbol})") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Text("Notify me when:", style = DsType.labelSmall, color = PtPalette.TextSecondary)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(selected = alertMode == "ANY_DROP", onClick = { alertMode = "ANY_DROP" }, label = { Text("Any drop") })
-                    FilterChip(selected = alertMode == "TARGET_ONLY", onClick = { alertMode = "TARGET_ONLY" }, label = { Text("Target reached") })
-                    FilterChip(selected = alertMode == "SIGNIFICANT_CHANGE", onClick = { alertMode = "SIGNIFICANT_CHANGE" }, label = { Text("Big drop") })
-                }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(5, 10, 15, 20).forEach { pct ->
-                        FilterChip(selected = sigPct == pct, onClick = { sigPct = pct }, label = { Text("$pct%+") })
-                    }
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Price Drop Alert", style = DsType.body)
-                    Switch(checked = alertEnabled, onCheckedChange = { alertEnabled = it })
-                }
-            }
-        },
-        confirmButton = {
-            Button(onClick = { onSave(targetInput.toDoubleOrNull(), alertMode, sigPct, alertEnabled) }) {
-                Text("Save Target")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        }
-    )
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-internal fun EditTrackedProductDialog(
-    product: TrackedProductEntity,
-    onDismiss: () -> Unit,
-    onSave: (title: String, notes: String, target: Double?, mode: String, sigPct: Int, alertOn: Boolean, watchlisted: Boolean) -> Unit
-) {
-    var title by remember(product.id) { mutableStateOf(product.title) }
-    var notes by remember(product.id) { mutableStateOf(product.notes) }
-    var target by remember(product.id) { mutableStateOf(product.targetPrice?.toInt()?.toString().orEmpty()) }
-    var mode by remember(product.id) { mutableStateOf(product.alertMode) }
-    var sigPct by remember(product.id) { mutableIntStateOf(product.significantDropPct) }
-    var alertOn by remember(product.id) { mutableStateOf(product.alertEnabled) }
-    var watch by remember(product.id) { mutableStateOf(product.isWatchlisted) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Edit Tracked Product") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    label = { Text("Product name") },
-                    maxLines = 2,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = notes,
-                    onValueChange = { notes = it },
-                    label = { Text("Note (color, storage, size)") },
-                    maxLines = 2,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = target,
-                    onValueChange = { target = it.filter { ch -> ch.isDigit() || ch == '.' } },
-                    label = { Text("Target price (${product.currencySymbol})") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(selected = mode == "ANY_DROP", onClick = { mode = "ANY_DROP" }, label = { Text("Any drop") })
-                    FilterChip(selected = mode == "TARGET_ONLY", onClick = { mode = "TARGET_ONLY" }, label = { Text("Target") })
-                    FilterChip(selected = mode == "SIGNIFICANT_CHANGE", onClick = { mode = "SIGNIFICANT_CHANGE" }, label = { Text("Big drop") })
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Watchlist", style = DsType.bodySecondary)
-                    Switch(checked = watch, onCheckedChange = { watch = it })
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Price Drop Alerts", style = DsType.bodySecondary)
-                    Switch(checked = alertOn, onCheckedChange = { alertOn = it })
-                }
-            }
-        },
-        confirmButton = {
-            Button(onClick = { onSave(title, notes, target.toDoubleOrNull(), mode, sigPct, alertOn, watch) }) {
-                Text("Save")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        }
-    )
-}
-
-@Composable
-internal fun NotificationsOverviewDialog(
-    products: List<TrackedProductEntity>,
-    alertsEnabledGlobal: Boolean,
-    onToggleGlobalAlerts: (Boolean) -> Unit,
-    onOpenProduct: (String) -> Unit,
-    onOpenSettings: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    val activeAlertItems = remember(products) {
-        products.filter { it.alertEnabled || it.targetPrice != null || it.lastAlertAtMs > 0L }
-    }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Price Drop Notifications") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Master Price Alerts", style = DsType.body)
-                    Switch(checked = alertsEnabledGlobal, onCheckedChange = onToggleGlobalAlerts)
-                }
-                HorizontalDivider(color = PtPalette.Border.copy(alpha = 0.45f))
-                if (activeAlertItems.isEmpty()) {
                     Text(
-                        "No active product alerts yet. Open any product and set a target price or turn on Price Drop Alert.",
+                        text = "No coupon or bank offer text was embedded in the HTML. Use the Effective Price Calculator to estimate card discounts, exchange & cashback.",
                         style = DsType.bodySecondary,
                         color = PtPalette.TextSecondary
                     )
                 } else {
-                    activeAlertItems.take(5).forEach { p ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable {
-                                    onDismiss()
-                                    onOpenProduct(p.id)
-                                }
-                                .padding(vertical = 6.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                    offers.take(4).forEach { offer ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = PtPalette.SurfaceAlt,
+                            border = BorderStroke(1.dp, PtPalette.Border),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(p.title, style = DsType.label, color = PtPalette.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(
-                                    p.lastAlertReason.ifBlank { p.targetPrice?.let { "Target ${formatInr(it, p.currencySymbol)}" } ?: "Watching drops" },
-                                    style = DsType.labelSmall,
-                                    color = PtPalette.TealBright
-                                )
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(offer.title, style = DsType.titleSmall, color = PtPalette.TextPrimary)
+                                    if (offer.description.isNotBlank()) {
+                                        Text(
+                                            offer.description,
+                                            style = DsType.labelSmall,
+                                            color = PtPalette.TextSecondary,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                offer.couponCode?.let { code ->
+                                    IconButton(onClick = {
+                                        clipboard.setText(AnnotatedString(code))
+                                        onNotify("Copied code $code")
+                                    }) {
+                                        Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy Code", tint = PtPalette.Cyan, modifier = Modifier.size(18.dp))
+                                    }
+                                }
                             }
-                            Text(formatInr(p.currentPrice, p.currencySymbol), style = DsType.mono, color = PtPalette.TextPrimary)
+                        }
+                    }
+                }
+
+                FilledTonalButton(
+                    onClick = { onOpenCalculatorWithProduct(product) },
+                    modifier = Modifier.fillMaxWidth().testTag("pt_detail_calc_btn")
+                ) {
+                    Icon(Icons.Rounded.Calculate, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Calculate Final Payable Price (Card + Coupon + Exchange)", maxLines = 1, softWrap = false)
+                }
+            }
+        }
+
+        // Recent Price Check Log for this product
+        if (points.isNotEmpty()) {
+            item(key = "detail_log_hdr") {
+                Text(
+                    text = "Recent Checkpoints (${points.size})",
+                    style = DsType.sectionTitle,
+                    color = PtPalette.TextPrimary,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+            }
+            val recent = points.asReversed().take(12)
+            items(recent, key = { "pt_dp_${it.id}" }) { pt ->
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = PtPalette.Surface,
+                    border = BorderStroke(1.dp, PtPalette.Border),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = pt.note.ifBlank { pt.source.ifBlank { "Checked" } },
+                                style = DsType.body.copy(fontWeight = FontWeight.Medium),
+                                color = if (pt.isAlertTriggered) PtPalette.Emerald else PtPalette.TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(pt.timestampMs)),
+                                style = DsType.monoLabel,
+                                color = PtPalette.TextSecondary
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = formatInr(pt.price, product.currencySymbol),
+                            style = DsType.mono.copy(fontWeight = FontWeight.Bold),
+                            color = if (pt.isAlertTriggered) PtPalette.Emerald else PtPalette.Cyan
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Interactive Canvas Price History Line Chart with touch/drag scrub tooltip.
+ */
+@Composable
+fun InteractivePriceHistoryChart(
+    points: List<PricePointEntity>,
+    targetPrice: Double?,
+    currencySymbol: String,
+    modifier: Modifier = Modifier
+) {
+    var selectedIdx by remember(points) { mutableStateOf<Int?>(null) }
+    val dateFmt = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale.US) }
+
+    if (points.isEmpty()) {
+        Box(
+            modifier = modifier
+                .clip(RoundedCornerShape(14.dp))
+                .background(PtPalette.SurfaceAlt)
+                .border(1.dp, PtPalette.Border, RoundedCornerShape(14.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "Check prices over time to build the history graph",
+                style = DsType.bodySecondary,
+                color = PtPalette.TextSecondary
+            )
+        }
+        return
+    }
+
+    val chartPoints = remember(points) {
+        if (points.size == 1) listOf(points.first(), points.first()) else points
+    }
+    val allPrices = remember(chartPoints, targetPrice) {
+        chartPoints.map { it.price } + listOfNotNull(targetPrice)
+    }
+    val minPrice = allPrices.minOrNull() ?: 0.0
+    val maxPrice = allPrices.maxOrNull() ?: 1.0
+    val pad = ((maxPrice - minPrice) * 0.12).coerceAtLeast(10.0)
+    val yMin = (minPrice - pad).coerceAtLeast(0.0)
+    val yMax = maxPrice + pad
+    val ySpan = (yMax - yMin).coerceAtLeast(1.0)
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // Active scrub tooltip bar
+        val activePt = selectedIdx?.let { chartPoints.getOrNull(it) } ?: points.last()
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(PtPalette.SurfaceAlt)
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = if (selectedIdx != null) dateFmt.format(Date(activePt.timestampMs)) else "Drag chart to inspect date & price",
+                style = DsType.labelSmall,
+                color = PtPalette.TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = formatInr(activePt.price, currencySymbol),
+                style = DsType.mono.copy(fontWeight = FontWeight.Bold),
+                color = PtPalette.Emerald
+            )
+        }
+
+        Box(
+            modifier = modifier
+                .clip(RoundedCornerShape(14.dp))
+                .background(PtPalette.SurfaceAlt)
+                .border(1.dp, PtPalette.Border, RoundedCornerShape(14.dp))
+                .pointerInput(chartPoints) {
+                    detectTapGestures { offset ->
+                        val ratio = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                        selectedIdx = (ratio * (chartPoints.size - 1)).roundToInt().coerceIn(0, chartPoints.lastIndex)
+                    }
+                }
+                .pointerInput(chartPoints) {
+                    detectHorizontalDragGestures(
+                        onDragEnd = { },
+                        onHorizontalDrag = { change, _ ->
+                            change.consume()
+                            val ratio = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                            selectedIdx = (ratio * (chartPoints.size - 1)).roundToInt().coerceIn(0, chartPoints.lastIndex)
+                        }
+                    )
+                }
+                .padding(horizontal = 12.dp, vertical = 14.dp)
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                val stepX = w / (chartPoints.size - 1).coerceAtLeast(1)
+
+                // Horizontal subtle grid lines
+                for (i in 0..3) {
+                    val gy = h * (i / 3f)
+                    drawLine(
+                        color = PtPalette.Border.copy(alpha = 0.7f),
+                        start = Offset(0f, gy),
+                        end = Offset(w, gy),
+                        strokeWidth = 1.dp.toPx()
+                    )
+                }
+
+                // Dashed target price line
+                if (targetPrice != null && targetPrice in yMin..yMax) {
+                    val ty = h - (((targetPrice - yMin) / ySpan).toFloat() * h)
+                    drawLine(
+                        color = PtPalette.Amber.copy(alpha = 0.85f),
+                        start = Offset(0f, ty),
+                        end = Offset(w, ty),
+                        strokeWidth = 1.5.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f)
+                    )
+                }
+
+                val linePath = Path()
+                val fillPath = Path()
+                val coords = ArrayList<Offset>(chartPoints.size)
+
+                chartPoints.forEachIndexed { idx, pt ->
+                    val x = idx * stepX
+                    val y = h - (((pt.price - yMin) / ySpan).toFloat().coerceIn(0f, 1f) * h)
+                    coords += Offset(x, y)
+                    if (idx == 0) {
+                        linePath.moveTo(x, y)
+                        fillPath.moveTo(x, h)
+                        fillPath.lineTo(x, y)
+                    } else {
+                        linePath.lineTo(x, y)
+                        fillPath.lineTo(x, y)
+                    }
+                    if (idx == chartPoints.lastIndex) {
+                        fillPath.lineTo(x, h)
+                        fillPath.close()
+                    }
+                }
+
+                drawPath(
+                    path = fillPath,
+                    brush = Brush.verticalGradient(
+                        colors = listOf(PtPalette.Emerald.copy(alpha = 0.28f), Color.Transparent)
+                    )
+                )
+                drawPath(
+                    path = linePath,
+                    color = PtPalette.Emerald,
+                    style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+
+                // Scrub vertical crosshair + active glowing node
+                val highlightIndex = selectedIdx ?: coords.lastIndex
+                val activeCoord = coords.getOrNull(highlightIndex)
+                if (activeCoord != null) {
+                    drawLine(
+                        color = PtPalette.Cyan.copy(alpha = 0.55f),
+                        start = Offset(activeCoord.x, 0f),
+                        end = Offset(activeCoord.x, h),
+                        strokeWidth = 1.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
+                    )
+                    drawCircle(
+                        color = PtPalette.Emerald.copy(alpha = 0.28f),
+                        radius = 10.dp.toPx(),
+                        center = activeCoord
+                    )
+                    drawCircle(
+                        color = PtPalette.Emerald,
+                        radius = 4.5.dp.toPx(),
+                        center = activeCoord
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChartStatCell(
+    label: String,
+    value: Double?,
+    symbol: String,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(label, style = DsType.labelSmall, color = PtPalette.TextSecondary, maxLines = 1, softWrap = false)
+        Text(
+            text = value?.let { formatInr(it, symbol) } ?: "--",
+            style = DsType.monoLabel.copy(fontWeight = FontWeight.Bold),
+            color = color,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun DetailToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(title, style = DsType.body.copy(fontWeight = FontWeight.Medium), color = PtPalette.TextPrimary)
+            Text(subtitle, style = DsType.labelSmall, color = PtPalette.TextSecondary)
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+private fun DetailProductThumb(imageUrl: String?, title: String, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(PtPalette.SurfaceHigh)
+            .border(1.dp, PtPalette.Border, RoundedCornerShape(14.dp)),
+        contentAlignment = Alignment.Center
+    ) {
+        if (!imageUrl.isNullOrBlank()) {
+            AsyncImage(
+                model = imageUrl,
+                contentDescription = title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Text(
+                text = title.take(2).uppercase(),
+                style = DsType.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = PtPalette.Cyan
+            )
+        }
+    }
+}
+
+/**
+ * 1-tap "Verify in In-App Browser" interactive modal WebView dialog.
+ * Loads the live store page, lets the user sign in / dismiss captchas if needed,
+ * and captures the verified buy-box price via JS DOM extraction or manual confirmation.
+ */
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun InAppBrowserVerifyDialog(
+    url: String,
+    productTitle: String,
+    currencySymbol: String,
+    onDismiss: () -> Unit,
+    onCaptured: (title: String?, price: Double, mrp: Double?, inStock: Boolean) -> Unit
+) {
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var isLoading by remember { mutableStateOf(true) }
+    var detectedPriceText by remember { mutableStateOf("") }
+    var detectedMrp by remember { mutableStateOf<Double?>(null) }
+    var detectedTitle by remember { mutableStateOf<String?>(null) }
+    var detectedInStock by remember { mutableStateOf(true) }
+    var statusNote by remember { mutableStateOf("Wait for the price to appear, then tap Capture Live Price.") }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching {
+                webViewRef?.stopLoading()
+                webViewRef?.destroy()
+                webViewRef = null
+            }
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(PtPalette.Background)
+                .navigationBarsPadding(),
+            color = PtPalette.Background
+        ) {
+            Column(Modifier.fillMaxSize()) {
+                // Header
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(PtPalette.NavBarBg)
+                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close", tint = PtPalette.TextPrimary)
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = "Verify in In-App Browser",
+                            style = DsType.titleSmall,
+                            color = PtPalette.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = productTitle,
+                            style = DsType.labelSmall,
+                            color = PtPalette.TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(onClick = { webViewRef?.reload() }) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "Reload", tint = PtPalette.Cyan)
+                    }
+                }
+                if (isLoading) {
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth().height(2.dp),
+                        color = PtPalette.Cyan,
+                        trackColor = PtPalette.SurfaceHigh
+                    )
+                }
+
+                // Live WebView
+                AndroidView(
+                    factory = { ctx ->
+                        WebView(ctx).apply {
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                            settings.userAgentString = GenericHtmlPriceProvider.MOBILE_UA
+                            runCatching {
+                                CookieManager.getInstance().setAcceptCookie(true)
+                                CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                            }
+                            webViewClient = object : WebViewClient() {
+                                override fun onPageFinished(view: WebView?, loadedUrl: String?) {
+                                    isLoading = false
+                                    view?.evaluateJavascript(HiddenWebViewPriceExtractor.EXTRACTION_JS) { raw ->
+                                        val unquoted = runCatching { JSONObject("{\"v\":$raw}").optString("v") }.getOrDefault(raw.orEmpty())
+                                        runCatching { JSONObject(unquoted) }.getOrNull()?.let { obj ->
+                                            val p = PriceParsingAndAlertRules.parsePriceText(obj.optString("price"))
+                                            if (p != null) {
+                                                detectedPriceText = p.toInt().toString()
+                                                statusNote = "Detected live price ${formatInr(p, currencySymbol)} — confirm below!"
+                                            }
+                                            detectedMrp = PriceParsingAndAlertRules.parsePriceText(obj.optString("mrp"))
+                                            detectedTitle = obj.optString("title").takeIf { it.length >= 4 }
+                                            detectedInStock = obj.optBoolean("inStock", true)
+                                        }
+                                    }
+                                }
+                            }
+                            loadUrl(url)
+                            webViewRef = this
+                        }
+                    },
+                    modifier = Modifier.weight(1f).fillMaxWidth()
+                )
+
+                // Capture Control Footer
+                Surface(
+                    color = PtPalette.Surface,
+                    border = BorderStroke(1.dp, PtPalette.Border),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(statusNote, style = DsType.labelSmall, color = PtPalette.Cyan)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = detectedPriceText,
+                                onValueChange = { detectedPriceText = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                                label = { Text("Verified Price ($currencySymbol)") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    webViewRef?.evaluateJavascript(HiddenWebViewPriceExtractor.EXTRACTION_JS) { raw ->
+                                        val unquoted = runCatching { JSONObject("{\"v\":$raw}").optString("v") }.getOrDefault(raw.orEmpty())
+                                        runCatching { JSONObject(unquoted) }.getOrNull()?.let { obj ->
+                                            val p = PriceParsingAndAlertRules.parsePriceText(obj.optString("price"))
+                                            if (p != null) {
+                                                detectedPriceText = p.toInt().toString()
+                                                statusNote = "Captured ${formatInr(p, currencySymbol)} from page"
+                                            } else {
+                                                statusNote = "No auto-price found — type the visible ₹ price on the left."
+                                            }
+                                            detectedMrp = PriceParsingAndAlertRules.parsePriceText(obj.optString("mrp"))
+                                            detectedTitle = obj.optString("title").takeIf { it.length >= 4 }
+                                            detectedInStock = obj.optBoolean("inStock", true)
+                                        }
+                                    }
+                                }
+                            ) {
+                                Text("Scan Page", maxLines = 1, softWrap = false)
+                            }
+                        }
+                        Button(
+                            onClick = {
+                                val parsed = detectedPriceText.toDoubleOrNull()
+                                if (parsed != null && parsed > 0.0) {
+                                    onCaptured(detectedTitle, parsed, detectedMrp, detectedInStock)
+                                } else {
+                                    statusNote = "Tap Scan Page or enter the price shown above."
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = PtPalette.EmeraldDeep,
+                                contentColor = Color(0xFF04140E)
+                            )
+                        ) {
+                            Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Save Verified Price", fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
             }
-        },
-        confirmButton = {
-            Button(onClick = {
-                onDismiss()
-                onOpenSettings()
-            }) { Text("Alert Settings") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
         }
-    )
+    }
 }
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-internal fun RetroStatCell(
-    label: String,
-    value: String,
-    modifier: Modifier = Modifier,
-    highlightColor: Color = PtPalette.TextPrimary
+fun EditProductSheet(
+    product: TrackedProductEntity,
+    extraConfig: ProductExtraConfig,
+    onDismiss: () -> Unit,
+    onSave: (
+        title: String,
+        targetPriceText: String,
+        alertMode: PriceAlertMode,
+        significantDropPct: Int,
+        alertEnabled: Boolean,
+        isWatchlisted: Boolean,
+        isPaused: Boolean,
+        notes: String,
+        backInStockAlert: Boolean,
+        priceIncreaseAlert: Boolean
+    ) -> Unit
 ) {
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(label, style = DsType.monoLabel, color = PtPalette.TextSecondary)
-        Text(
-            text = value,
-            style = DsType.mono,
-            color = highlightColor,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+    var title by remember(product.id) { mutableStateOf(product.title) }
+    var targetPrice by remember(product.id) { mutableStateOf(product.targetPrice?.toInt()?.toString().orEmpty()) }
+    var alertMode by remember(product.id) { mutableStateOf(PriceAlertMode.fromStored(product.alertMode)) }
+    var significantPct by remember(product.id) { mutableIntStateOf(product.significantDropPct.coerceIn(5, 30)) }
+    var alertEnabled by remember(product.id) { mutableStateOf(product.alertEnabled) }
+    var isWatchlisted by remember(product.id) { mutableStateOf(product.isWatchlisted) }
+    var isPaused by remember(product.id) { mutableStateOf(product.isPaused) }
+    var notes by remember(product.id) { mutableStateOf(product.notes) }
+    var backInStockAlert by remember(product.id) { mutableStateOf(extraConfig.backInStockAlert) }
+    var priceIncreaseAlert by remember(product.id) { mutableStateOf(extraConfig.priceIncreaseAlert) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = PtPalette.Surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text("Edit Product & Alert Rules", style = DsType.titleLarge, color = PtPalette.TextPrimary)
+
+            OutlinedTextField(
+                value = title,
+                onValueChange = { title = it },
+                label = { Text("Product Name") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            OutlinedTextField(
+                value = targetPrice,
+                onValueChange = { targetPrice = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                label = { Text("Target Price (${product.currencySymbol})") },
+                placeholder = { Text("e.g. 14999") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Text("Alert Mode", style = DsType.labelSmall, color = PtPalette.TextSecondary)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                PriceAlertMode.entries.forEach { mode ->
+                    FilterChip(
+                        selected = alertMode == mode,
+                        onClick = { alertMode = mode },
+                        label = { Text(mode.label, maxLines = 1, softWrap = false) }
+                    )
+                }
+            }
+
+            Text("Significant Drop Threshold", style = DsType.labelSmall, color = PtPalette.TextSecondary)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(5, 10, 15, 20).forEach { pct ->
+                    FilterChip(
+                        selected = significantPct == pct,
+                        onClick = { significantPct = pct },
+                        label = { Text("$pct%", style = DsType.monoLabel) }
+                    )
+                }
+            }
+
+            DetailToggleRow("Price Drop Alerts", "Send alerts when price drops", alertEnabled) { alertEnabled = it }
+            DetailToggleRow("Back-in-Stock Alert", "Notify immediately when restocked", backInStockAlert) { backInStockAlert = it }
+            DetailToggleRow("Price Increase Alert", "Notify if price goes up", priceIncreaseAlert) { priceIncreaseAlert = it }
+            DetailToggleRow("Pin to Watchlist", "Keep in priority Watchlist tab", isWatchlisted) { isWatchlisted = it }
+            DetailToggleRow("Pause Tracking", "Skip during background checks", isPaused) { isPaused = it }
+
+            OutlinedTextField(
+                value = notes,
+                onValueChange = { notes = it },
+                label = { Text("Personal Notes (e.g. color, card offer)") },
+                minLines = 2,
+                maxLines = 4,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) {
+                    Text("Cancel")
+                }
+                Button(
+                    onClick = {
+                        onSave(
+                            title,
+                            targetPrice,
+                            alertMode,
+                            significantPct,
+                            alertEnabled,
+                            isWatchlisted,
+                            isPaused,
+                            notes,
+                            backInStockAlert,
+                            priceIncreaseAlert
+                        )
+                    },
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = PtPalette.EmeraldDeep,
+                        contentColor = Color(0xFF04140E)
+                    )
+                ) {
+                    Text("Save Changes", fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
     }
 }

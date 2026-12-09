@@ -2,6 +2,7 @@ package com.example.feature.tools.pricetracker
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,743 +22,1118 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.AddLink
-import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.BookmarkBorder
-import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Calculate
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.LocalOffer
-import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Storefront
-import androidx.compose.material.icons.rounded.TrackChanges
 import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.core.ui.CleanEmptyState
-import com.example.core.ui.DsType
+import coil.compose.AsyncImage
 import com.example.data.local.TrackedProductEntity
-
-internal val PRIMARY_SUPPORTED_STORES = listOf(
-    ShoppingPlatform.AMAZON,
-    ShoppingPlatform.FLIPKART,
-    ShoppingPlatform.MYNTRA,
-    ShoppingPlatform.CROMA,
-    ShoppingPlatform.RELIANCE_DIGITAL,
-    ShoppingPlatform.TATA_CLIQ
-)
+import com.example.core.ui.DsType
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun AddProductScreenView(
+fun AddProductScreen(
     ui: PriceTrackerUiState,
-    initialUrlValue: String = "",
     onBack: () -> Unit,
-    onTrackUrl: (url: String, targetPrice: Double?, addToWatchlist: Boolean) -> Unit,
-    onSearchQueryChange: (String) -> Unit,
-    onSelectSearchPlatform: (ShoppingPlatform) -> Unit,
-    onSearchStore: () -> Unit,
-    onOpenBrowserSearch: (String, ShoppingPlatform) -> Unit,
-    onTrackSearchResult: (ProductSearchResult) -> Unit,
-    onNotify: (String) -> Unit,
-    modifier: Modifier = Modifier
+    onUrlChange: (String) -> Unit,
+    onFetchPreview: (String) -> Unit,
+    onOpenStoreSearch: (String, ShoppingPlatform) -> Unit,
+    onSaveProduct: (
+        url: String,
+        title: String,
+        manualPrice: String,
+        targetPrice: String,
+        alertMode: PriceAlertMode,
+        significantPct: Int,
+        addToWatchlist: Boolean,
+        backInStockAlert: Boolean,
+        priceIncreaseAlert: Boolean,
+        notes: String
+    ) -> Unit
 ) {
-    @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
-    var urlInput by remember(initialUrlValue) { mutableStateOf(initialUrlValue) }
-    var targetPriceInput by remember { mutableStateOf("") }
-    var addToWatchlist by remember { mutableStateOf(false) }
+    var titleOverride by remember(ui.previewMeta?.resolvedUrl) { mutableStateOf(ui.previewMeta?.title.orEmpty()) }
+    var manualPrice by remember(ui.previewMeta?.resolvedUrl) {
+        mutableStateOf(ui.previewMeta?.price?.toInt()?.toString().orEmpty())
+    }
+    var targetPrice by remember { mutableStateOf("") }
+    var alertMode by remember { mutableStateOf(PriceAlertMode.ANY_DROP) }
+    var significantPct by remember { mutableIntStateOf(10) }
+    var addToWatchlist by remember { mutableStateOf(true) }
+    var backInStockAlert by remember { mutableStateOf(true) }
+    var priceIncreaseAlert by remember { mutableStateOf(false) }
+    var notes by remember { mutableStateOf("") }
+    var storeSearchQuery by remember { mutableStateOf("") }
+    var showVerifyBrowser by remember { mutableStateOf(false) }
+
+    LaunchedEffect(ui.previewMeta) {
+        ui.previewMeta?.let { meta ->
+            if (titleOverride.isBlank() || meta.title.isNotBlank()) titleOverride = meta.title
+            if (meta.price != null) manualPrice = meta.price.toInt().toString()
+        }
+    }
+
+    if (showVerifyBrowser && ui.addInputUrl.isNotBlank()) {
+        val targetUrl = PriceParsingAndAlertRules.extractFirstUrl(ui.addInputUrl) ?: ui.addInputUrl
+        InAppBrowserVerifyDialog(
+            url = targetUrl,
+            productTitle = titleOverride.ifBlank { "Product Page" },
+            currencySymbol = "₹",
+            onDismiss = { showVerifyBrowser = false },
+            onCaptured = { title, price, _, _ ->
+                showVerifyBrowser = false
+                if (!title.isNullOrBlank()) titleOverride = title
+                manualPrice = price.toInt().toString()
+            }
+        )
+    }
 
     LazyColumn(
-        modifier = modifier.fillMaxSize().testTag("pt_add_product_screen"),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        modifier = Modifier
+            .fillMaxSize()
+            .background(PtPalette.Background)
+            .testTag("pt_add_product_screen"),
+        contentPadding = PaddingValues(top = 10.dp, bottom = 36.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item(key = "add_header") {
+        item(key = "add_hdr") {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 IconButton(onClick = onBack, modifier = Modifier.testTag("pt_add_back_btn")) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back to dashboard")
+                    Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = PtPalette.TextPrimary)
                 }
                 Column(Modifier.weight(1f)) {
-                    Text("Add Product", style = DsType.screenTitle, color = PtPalette.TextPrimary)
+                    Text("Track New Product", style = DsType.titleLarge, color = PtPalette.TextPrimary)
                     Text(
-                        "Search, paste a link, or share from shopping apps",
-                        style = DsType.bodySecondary,
+                        "Paste any Indian store link or share directly from Amazon, Flipkart & more",
+                        style = DsType.labelSmall,
                         color = PtPalette.TextSecondary
                     )
                 }
             }
         }
 
-        item(key = "supported_stores") {
-            PtGlassCard(contentPadding = PaddingValues(14.dp)) {
-                Text("Supported Indian Shopping Apps & Stores", style = DsType.label, color = PtPalette.TealBright)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    PRIMARY_SUPPORTED_STORES.forEach { store ->
-                        PtPillBadge(
-                            text = store.displayName,
-                            containerColor = PtPalette.BlueContainer,
-                            contentColor = PtPalette.OnBlueContainer
-                        )
-                    }
-                    PtPillBadge(
-                        text = "Meesho · Ajio · Web Stores",
-                        containerColor = PtPalette.SurfaceHigh,
-                        contentColor = PtPalette.TextSecondary
-                    )
-                }
-            }
-        }
-
-        // 1) Paste Product URL
-        item(key = "paste_url_card") {
-            PtGlassCard {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Rounded.AddLink, contentDescription = null, tint = PtPalette.Teal)
-                    Text("Paste Product URL", style = DsType.sectionTitle, color = PtPalette.TextPrimary)
-                }
+        // URL Paste & Fetch Card
+        item(key = "add_link_card") {
+            PtGlassCard(modifier = Modifier.padding(horizontal = 16.dp)) {
+                Text("Product Link", style = DsType.sectionTitle, color = PtPalette.TextPrimary)
                 OutlinedTextField(
-                    value = urlInput,
-                    onValueChange = { urlInput = it },
-                    label = { Text("Product link") },
-                    placeholder = { Text("https://www.amazon.in/dp/...") },
-                    singleLine = true,
+                    value = ui.addInputUrl,
+                    onValueChange = onUrlChange,
+                    label = { Text("Paste Amazon, Flipkart, Myntra, Croma, Reliance… link") },
+                    leadingIcon = { Icon(Icons.Rounded.Link, contentDescription = null, tint = PtPalette.Cyan) },
                     trailingIcon = {
                         Row {
-                            if (urlInput.isNotEmpty()) {
-                                IconButton(onClick = { urlInput = "" }) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "Clear URL")
+                            if (ui.addInputUrl.isNotBlank()) {
+                                IconButton(onClick = { onUrlChange("") }) {
+                                    Icon(Icons.Rounded.Clear, contentDescription = "Clear", tint = PtPalette.TextSecondary)
                                 }
                             }
                             IconButton(
                                 onClick = {
                                     val clip = clipboard.getText()?.text.orEmpty()
-                                    if (clip.isNotBlank()) {
-                                        urlInput = PriceParsingAndAlertRules.extractFirstUrl(clip) ?: clip.trim()
-                                    } else {
-                                        onNotify("Clipboard is empty")
+                                    val extracted = PriceParsingAndAlertRules.extractFirstUrl(clip) ?: clip.trim()
+                                    if (extracted.isNotBlank()) {
+                                        onUrlChange(extracted)
+                                        onFetchPreview(extracted)
                                     }
                                 },
-                                modifier = Modifier.testTag("price_tracker_paste_btn")
+                                modifier = Modifier.testTag("pt_add_paste_btn")
                             ) {
-                                Icon(Icons.Rounded.ContentPaste, contentDescription = "Paste link", tint = PtPalette.TealBright)
+                                Icon(Icons.Rounded.ContentPaste, contentDescription = "Paste", tint = PtPalette.Emerald)
                             }
                         }
                     },
-                    modifier = Modifier.fillMaxWidth().testTag("price_tracker_url_input")
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                    keyboardActions = KeyboardActions(onGo = { onFetchPreview(ui.addInputUrl) }),
+                    modifier = Modifier.fillMaxWidth().testTag("pt_add_url_input")
                 )
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    OutlinedTextField(
-                        value = targetPriceInput,
-                        onValueChange = { targetPriceInput = it.filter { ch -> ch.isDigit() || ch == '.' } },
-                        label = { Text("Target ₹ (optional)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    FilterChip(
-                        selected = addToWatchlist,
-                        onClick = { addToWatchlist = !addToWatchlist },
-                        label = { Text("Watchlist") },
-                        leadingIcon = {
-                            Icon(
-                                if (addToWatchlist) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    )
-                }
-                Button(
-                    onClick = {
-                        onTrackUrl(urlInput, targetPriceInput.toDoubleOrNull(), addToWatchlist)
-                        urlInput = ""
-                        targetPriceInput = ""
-                    },
-                    enabled = urlInput.isNotBlank() && !ui.isTrackingNew,
-                    modifier = Modifier.fillMaxWidth().testTag("price_tracker_track_btn")
-                ) {
-                    Icon(Icons.Rounded.TrackChanges, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (ui.isTrackingNew) "Fetching price & offers…" else "Track Product")
-                }
-                if (ui.isTrackingNew) {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                }
-            }
-        }
-
-        // 2) Search Products by Name
-        item(key = "search_by_name_card") {
-            PtGlassCard {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Rounded.Search, contentDescription = null, tint = PtPalette.Blue)
-                    Text("Search Products by Name", style = DsType.sectionTitle, color = PtPalette.TextPrimary)
-                }
-                Text(
-                    "Pick a store and search live listings, or open the store search page directly.",
-                    style = DsType.bodySecondary,
-                    color = PtPalette.TextSecondary
-                )
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(PRIMARY_SUPPORTED_STORES, key = { it.name }) { store ->
-                        FilterChip(
-                            selected = ui.searchPlatform == store,
-                            onClick = { onSelectSearchPlatform(store) },
-                            label = { Text(store.displayName) }
-                        )
-                    }
-                }
-                OutlinedTextField(
-                    value = ui.searchQuery,
-                    onValueChange = onSearchQueryChange,
-                    label = { Text("Product name (e.g., Sony WH-1000XM5)") },
-                    singleLine = true,
-                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                    modifier = Modifier.fillMaxWidth().testTag("price_tracker_search_input")
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
-                        onClick = onSearchStore,
-                        enabled = ui.searchQuery.isNotBlank() && !ui.isSearching,
-                        modifier = Modifier.weight(1f).testTag("price_tracker_search_btn")
+                        onClick = { onFetchPreview(ui.addInputUrl) },
+                        enabled = ui.addInputUrl.isNotBlank() && !ui.isPreviewLoading,
+                        modifier = Modifier.weight(1f).testTag("pt_add_fetch_btn"),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = PtPalette.Cyan,
+                            contentColor = Color(0xFF041421)
+                        )
                     ) {
-                        Text(if (ui.isSearching) "Searching…" else "Search Store")
+                        if (ui.isPreviewLoading) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color(0xFF041421))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Fetching…", maxLines = 1, softWrap = false, fontWeight = FontWeight.SemiBold)
+                        } else {
+                            Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Fetch Live Price", maxLines = 1, softWrap = false, fontWeight = FontWeight.SemiBold)
+                        }
                     }
-                    OutlinedButton(
-                        onClick = { onOpenBrowserSearch(ui.searchQuery, ui.searchPlatform) },
-                        enabled = ui.searchQuery.isNotBlank()
-                    ) {
-                        Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Open App/Web")
+                    if (ui.addInputUrl.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = { showVerifyBrowser = true },
+                            border = BorderStroke(1.dp, PtPalette.Emerald.copy(alpha = 0.5f))
+                        ) {
+                            Icon(Icons.Rounded.Language, contentDescription = null, tint = PtPalette.Emerald, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Browser", color = PtPalette.Emerald, maxLines = 1, softWrap = false)
+                        }
                     }
                 }
-                if (ui.isSearching) {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+
+                ui.previewError?.let { err ->
+                    Text(err, style = DsType.bodySecondary, color = PtPalette.Rose)
                 }
-                ui.searchError?.let { err ->
+
+                ui.previewMeta?.let { meta ->
+                    val accent = PtPalette.storeAccent(meta.platform)
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = PtPalette.ErrorCoral.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(14.dp),
+                        color = PtPalette.SurfaceAlt,
+                        border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(
-                            text = err,
-                            style = DsType.bodySecondary,
-                            color = PtPalette.ErrorCoral,
-                            modifier = Modifier.padding(10.dp)
-                        )
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(62.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(PtPalette.SurfaceHigh),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (!meta.imageUrl.isNullOrBlank()) {
+                                    AsyncImage(
+                                        model = meta.imageUrl,
+                                        contentDescription = meta.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    Icon(Icons.Rounded.Storefront, contentDescription = null, tint = accent)
+                                }
+                            }
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = meta.title,
+                                    style = DsType.titleSmall,
+                                    color = PtPalette.TextPrimary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    PtPillBadge(meta.platform.displayName, accent.copy(alpha = 0.16f), accent)
+                                    PtPillBadge(
+                                        text = meta.confidenceLabel,
+                                        containerColor = if (meta.confidenceLabel == "Verified") PtPalette.EmeraldContainer else PtPalette.AmberContainer,
+                                        contentColor = if (meta.confidenceLabel == "Verified") PtPalette.Emerald else PtPalette.Amber
+                                    )
+                                    PtPillBadge(
+                                        text = if (meta.inStock) "In Stock" else "Out of Stock",
+                                        containerColor = if (meta.inStock) PtPalette.CyanContainer else PtPalette.RoseContainer,
+                                        contentColor = if (meta.inStock) PtPalette.Cyan else PtPalette.Rose
+                                    )
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = meta.price?.let { formatInr(it, meta.currencySymbol) } ?: "Tap Browser to verify",
+                                        style = DsType.titleSmall.copy(fontFamily = DsType.mono.fontFamily, fontWeight = FontWeight.Bold),
+                                        color = if (meta.price != null) PtPalette.Emerald else PtPalette.Amber
+                                    )
+                                    if (meta.originalPrice != null && meta.price != null && meta.originalPrice > meta.price) {
+                                        Text(
+                                            text = formatInr(meta.originalPrice, meta.currencySymbol),
+                                            style = DsType.labelSmall.copy(textDecoration = TextDecoration.LineThrough),
+                                            color = PtPalette.TextSecondary
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
 
-        if (ui.searchResults.isNotEmpty()) {
-            items(ui.searchResults, key = { it.url }) { res ->
-                SearchResultCard(
-                    result = res,
-                    isBusy = ui.isTrackingNew,
-                    onTrack = { onTrackSearchResult(res) }
-                )
-            }
-        }
-
-        // 3) Share Option Guide
-        item(key = "share_import_guide") {
-            PtGlassCard {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Rounded.Share, contentDescription = null, tint = PtPalette.TealBright)
-                    Text("Import Using Share from Shopping Apps", style = DsType.sectionTitle, color = PtPalette.TextPrimary)
+        // Quick Store Search Bar (edge-to-edge LazyRow chips — never clipped!)
+        item(key = "add_browse_stores") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                PtGlassCard(modifier = Modifier.padding(horizontal = 16.dp)) {
+                    Text("Or Find on Indian Stores", style = DsType.titleSmall, color = PtPalette.TextPrimary)
+                    OutlinedTextField(
+                        value = storeSearchQuery,
+                        onValueChange = { storeSearchQuery = it },
+                        placeholder = { Text("Type product name (e.g. Sony WH-1000XM5)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        "Tap a store below to open its search page, then copy or Share the product link back to A2Z DroidHub.",
+                        style = DsType.labelSmall,
+                        color = PtPalette.TextSecondary
+                    )
                 }
-                Text(
-                    "1. Open any product on Amazon, Flipkart, Myntra, Croma, Reliance Digital, or Tata CLiQ.\n" +
-                        "2. Tap the Share button and choose A2Z DroidHub.\n" +
-                        "3. The product opens straight inside Price Tracker with live price, MRP, and offers.",
-                    style = DsType.bodySecondary,
-                    color = PtPalette.TextSecondary
-                )
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(ShoppingPlatform.primaryIndianStores, key = { "add_store_${it.name}" }) { store ->
+                        val accent = PtPalette.storeAccent(store)
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = accent.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+                            modifier = Modifier.clickable {
+                                onOpenStoreSearch(storeSearchQuery.ifBlank { "best deals" }, store)
+                            }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(Icons.Rounded.OpenInBrowser, contentDescription = null, tint = accent, modifier = Modifier.size(14.dp))
+                                Text(
+                                    text = store.displayName,
+                                    style = DsType.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = accent,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
-    }
-}
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-internal fun ExploreDealsTabContent(
-    ui: PriceTrackerUiState,
-    products: List<TrackedProductEntity>,
-    onSearchQueryChange: (String) -> Unit,
-    onSelectSearchPlatform: (ShoppingPlatform) -> Unit,
-    onSearchStore: () -> Unit,
-    onOpenBrowserSearch: (String, ShoppingPlatform) -> Unit,
-    onTrackSearchResult: (ProductSearchResult) -> Unit,
-    onCheckOffersProduct: (TrackedProductEntity) -> Unit,
-    onEvaluateStandaloneOffer: (rawOffer: String, samplePrice: Double?, platform: ShoppingPlatform) -> Unit,
-    onOpenProduct: (String) -> Unit,
-    onOpenAddProduct: () -> Unit,
-    onOpenCompare: () -> Unit
-) {
-    var checkerOfferText by remember { mutableStateOf("") }
-    var checkerSamplePrice by remember { mutableStateOf("") }
-    var checkerStore by remember { mutableStateOf(ShoppingPlatform.AMAZON) }
+        // Alert Configuration Card
+        item(key = "add_rules_card") {
+            PtGlassCard(modifier = Modifier.padding(horizontal = 16.dp)) {
+                Text("Tracking & Alert Rules", style = DsType.sectionTitle, color = PtPalette.TextPrimary)
 
-    val dealItems = remember(products) {
-        products.mapNotNull { p ->
-            val cur = p.currentPrice ?: return@mapNotNull null
-            val offers = PriceDiscountEngine.deserializeOffers(p.offersJson)
-            val eval = PriceDiscountEngine.evaluateDiscounts(
-                originalPrice = p.originalPrice ?: p.highestPrice,
-                sellingPrice = cur,
-                offers = offers,
-                includeUnverified = false
-            )
-            val refPrice = eval.originalPrice ?: p.previousPrice ?: p.highestPrice
-            val dropPct = if (refPrice != null && refPrice > cur) {
-                PriceParsingAndAlertRules.computeDropPercent(refPrice, cur)
-            } else 0
-            if (dropPct > 0 || eval.verifiedOffers.isNotEmpty() || eval.extraOfferSavings > 0.0) {
-                Triple(p, eval, dropPct)
-            } else null
-        }.sortedByDescending { (_, eval, dropPct) ->
-            maxOf(dropPct, eval.totalEffectiveDiscountPct)
-        }
-    }
+                OutlinedTextField(
+                    value = titleOverride,
+                    onValueChange = { titleOverride = it },
+                    label = { Text("Product Title (auto-filled)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().testTag("pt_explore_deals_tab"),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        // 1) Discount Checker Workbench
-        item(key = "discount_checker_workbench") {
-            PtGlassCard(
-                containerColor = PtPalette.SurfaceHigh,
-                borderColor = PtPalette.Teal.copy(alpha = 0.4f)
-            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedTextField(
+                        value = manualPrice,
+                        onValueChange = { manualPrice = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                        label = { Text("Current Price (₹)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = targetPrice,
+                        onValueChange = { targetPrice = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                        label = { Text("Target Price (₹)") },
+                        placeholder = { Text("Optional") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Text("Notify Me On", style = DsType.labelSmall, color = PtPalette.TextSecondary)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    PriceAlertMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = alertMode == mode,
+                            onClick = { alertMode = mode },
+                            label = { Text(mode.label, maxLines = 1, softWrap = false) }
+                        )
+                    }
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Rounded.LocalOffer, contentDescription = null, tint = PtPalette.TealBright)
-                        Column {
-                            Text("Discount & Coupon Checker", style = DsType.sectionTitle, color = PtPalette.TextPrimary)
+                    Column(Modifier.weight(1f)) {
+                        Text("Back-in-Stock Alert", style = DsType.body, color = PtPalette.TextPrimary)
+                        Text("Alert immediately when out-of-stock item returns", style = DsType.labelSmall, color = PtPalette.TextSecondary)
+                    }
+                    Switch(checked = backInStockAlert, onCheckedChange = { backInStockAlert = it })
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Pin to Watchlist", style = DsType.body, color = PtPalette.TextPrimary)
+                        Text("Keep in priority Watchlist & Live Mode", style = DsType.labelSmall, color = PtPalette.TextSecondary)
+                    }
+                    Switch(checked = addToWatchlist, onCheckedChange = { addToWatchlist = it })
+                }
+
+                OutlinedTextField(
+                    value = notes,
+                    onValueChange = { notes = it },
+                    label = { Text("Notes (optional)") },
+                    placeholder = { Text("e.g. 256GB Titanium, HDFC 10% offer") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Button(
+                    onClick = {
+                        onSaveProduct(
+                            ui.addInputUrl,
+                            titleOverride,
+                            manualPrice,
+                            targetPrice,
+                            alertMode,
+                            significantPct,
+                            addToWatchlist,
+                            backInStockAlert,
+                            priceIncreaseAlert,
+                            notes
+                        )
+                    },
+                    enabled = ui.addInputUrl.isNotBlank() && !ui.isPreviewLoading,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .testTag("pt_add_save_btn"),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = PtPalette.EmeraldDeep,
+                        contentColor = Color(0xFF04140E)
+                    )
+                ) {
+                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Start Tracking Product", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Upgraded Deals Tab:
+ * 1) Smart Effective Payable Price & Bank Offer Calculator (MRP, Sale, Coupon %/₹, Bank % + Max Cap, Exchange/EMI, Cashback)
+ * 2) Cross-Store Compare across Amazon, Flipkart, Croma, Reliance Digital, Tata CLiQ, Myntra with variant-matching hints
+ * 3) Live Store Deals Search with zero clipped buttons or sliced filter chips!
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun DealsAndOffersTabContent(
+    ui: PriceTrackerUiState,
+    products: List<TrackedProductEntity>,
+    prefillCalcProduct: TrackedProductEntity?,
+    onConsumePrefillCalc: () -> Unit,
+    onQueryChange: (String) -> Unit,
+    onSelectStore: (ShoppingPlatform?) -> Unit,
+    onSearchDeals: () -> Unit,
+    onCompareAcrossStores: (String) -> Unit,
+    onTrackDeal: (StoreDealResult) -> Unit,
+    onOpenUrl: (String) -> Unit,
+    onOpenStoreSearch: (String, ShoppingPlatform) -> Unit,
+    onTrackDirectUrl: (String) -> Unit
+) {
+    // Effective Payable Price Calculator State
+    var mrpText by remember { mutableStateOf("") }
+    var salePriceText by remember { mutableStateOf("") }
+    var couponValueText by remember { mutableStateOf("") }
+    var couponIsPercent by remember { mutableStateOf(true) }
+    var bankPctText by remember { mutableStateOf("10") }
+    var bankMaxCapText by remember { mutableStateOf("1500") }
+    var exchangeText by remember { mutableStateOf("") }
+    var cashbackText by remember { mutableStateOf("") }
+    var selectedCalcLabel by remember { mutableStateOf("") }
+
+    LaunchedEffect(prefillCalcProduct) {
+        if (prefillCalcProduct != null) {
+            salePriceText = prefillCalcProduct.currentPrice?.toInt()?.toString().orEmpty()
+            mrpText = (prefillCalcProduct.originalPrice ?: prefillCalcProduct.currentPrice)?.toInt()?.toString().orEmpty()
+            selectedCalcLabel = prefillCalcProduct.title.take(32)
+            onConsumePrefillCalc()
+        }
+    }
+
+    val breakdown = remember(
+        mrpText, salePriceText, couponValueText, couponIsPercent,
+        bankPctText, bankMaxCapText, exchangeText, cashbackText
+    ) {
+        val sale = salePriceText.toDoubleOrNull() ?: 0.0
+        val mrp = mrpText.toDoubleOrNull() ?: sale
+        PriceDiscountEngine.calculateEffectivePrice(
+            EffectivePriceInput(
+                mrp = mrp,
+                salePrice = sale,
+                couponValue = couponValueText.toDoubleOrNull() ?: 0.0,
+                couponIsPercent = couponIsPercent,
+                bankDiscountPct = bankPctText.toDoubleOrNull() ?: 0.0,
+                bankMaxCap = bankMaxCapText.toDoubleOrNull() ?: 0.0,
+                exchangeOrEmiDeduction = exchangeText.toDoubleOrNull() ?: 0.0,
+                cashbackAmount = cashbackText.toDoubleOrNull() ?: 0.0
+            )
+        )
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(PtPalette.Background)
+            .testTag("pt_deals_tab"),
+        contentPadding = PaddingValues(top = 12.dp, bottom = 36.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // 1. Cross-Store Compare & Live Store Search Card
+        item(key = "deals_search_card") {
+            PtGlassCard(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                borderColor = PtPalette.Cyan.copy(alpha = 0.30f)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = "Compare & Live Store Deals",
+                            style = DsType.sectionTitle,
+                            color = PtPalette.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "Compare Amazon, Flipkart, Croma, Reliance, Tata CLiQ & Myntra",
+                            style = DsType.labelSmall,
+                            color = PtPalette.TextSecondary,
+                            maxLines = 2
+                        )
+                    }
+                    FilledTonalButton(
+                        onClick = {
+                            val q = ui.dealsSearchQuery.ifBlank { products.firstOrNull()?.title.orEmpty() }
+                            if (q.isNotBlank()) onCompareAcrossStores(q)
+                        },
+                        enabled = !ui.isComparing && (ui.dealsSearchQuery.isNotBlank() || products.isNotEmpty()),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier.testTag("pt_deals_compare_btn")
+                    ) {
+                        Icon(Icons.Rounded.CompareArrows, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("Compare", maxLines = 1, softWrap = false)
+                    }
+                }
+
+                OutlinedTextField(
+                    value = ui.dealsSearchQuery,
+                    onValueChange = onQueryChange,
+                    placeholder = { Text("e.g. iPhone 16 128GB, Sony XM5, AirPods") },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = PtPalette.Cyan) },
+                    trailingIcon = {
+                        if (ui.dealsSearchQuery.isNotBlank()) {
+                            IconButton(onClick = { onQueryChange("") }) {
+                                Icon(Icons.Rounded.Clear, contentDescription = "Clear", tint = PtPalette.TextSecondary)
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = {
+                        onCompareAcrossStores(ui.dealsSearchQuery)
+                        onSearchDeals()
+                    }),
+                    modifier = Modifier.fillMaxWidth().testTag("pt_deals_search_input")
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = { onCompareAcrossStores(ui.dealsSearchQuery) },
+                        enabled = ui.dealsSearchQuery.isNotBlank() && !ui.isComparing,
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = PtPalette.Cyan,
+                            contentColor = Color(0xFF041421)
+                        )
+                    ) {
+                        if (ui.isComparing) {
+                            CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp, color = Color(0xFF041421))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Comparing…", maxLines = 1, softWrap = false, fontWeight = FontWeight.SemiBold)
+                        } else {
+                            Icon(Icons.Rounded.CompareArrows, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Compare Stores", maxLines = 1, softWrap = false, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onSearchDeals,
+                        enabled = ui.dealsSearchQuery.isNotBlank() && !ui.isSearchingDeals,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        if (ui.isSearchingDeals) {
+                            CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(6.dp))
+                        }
+                        Text("Live Deals", maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+        }
+
+        // Edge-to-edge Store Filter Chips (proper horizontal contentPadding = 16.dp — ZERO clipping!)
+        item(key = "deals_store_chips") {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                item(key = "store_all") {
+                    FilterChip(
+                        selected = ui.dealsSelectedStore == null,
+                        onClick = { onSelectStore(null) },
+                        label = { Text("All Stores", maxLines = 1, softWrap = false) }
+                    )
+                }
+                items(ShoppingPlatform.primaryIndianStores, key = { "deal_st_${it.name}" }) { store ->
+                    FilterChip(
+                        selected = ui.dealsSelectedStore == store,
+                        onClick = { onSelectStore(if (ui.dealsSelectedStore == store) null else store) },
+                        label = { Text(store.displayName, maxLines = 1, softWrap = false) }
+                    )
+                }
+            }
+        }
+
+        // Side-by-Side Cross-Store Compare Results
+        if (ui.compareItems.isNotEmpty()) {
+            item(key = "compare_hdr") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Cross-Store Comparison", style = DsType.sectionTitle, color = PtPalette.TextPrimary)
+                        Text(
+                            text = "Query: ${ui.compareQuery}",
+                            style = DsType.labelSmall,
+                            color = PtPalette.TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    PtPillBadge("${ui.compareItems.size} stores", PtPalette.IndigoContainer, PtPalette.Indigo)
+                }
+            }
+
+            val lowestFoundPrice = ui.compareItems.mapNotNull { it.price }.minOrNull()
+            items(ui.compareItems, key = { "cmp_${it.platform.name}" }) { item ->
+                val accent = PtPalette.storeAccent(item.platform)
+                val isLowest = item.price != null && lowestFoundPrice != null && item.price <= lowestFoundPrice + 1.0
+                PtGlassCard(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    borderColor = if (isLowest) PtPalette.Emerald.copy(alpha = 0.55f) else PtPalette.Border,
+                    contentPadding = PaddingValues(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                PtPillBadge(item.platform.displayName, accent.copy(alpha = 0.16f), accent)
+                                if (isLowest) {
+                                    PtPillBadge("Lowest Found", PtPalette.EmeraldContainer, PtPalette.Emerald)
+                                }
+                                item.variantHints.take(3).forEach { hint ->
+                                    PtPillBadge(hint, PtPalette.SurfaceHigh, PtPalette.TextSecondary)
+                                }
+                            }
                             Text(
-                                "Check coupons, bank offers & cashback before checkout",
+                                text = item.title,
+                                style = DsType.titleSmall,
+                                color = PtPalette.TextPrimary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = item.statusText,
                                 style = DsType.labelSmall,
                                 color = PtPalette.TextSecondary
                             )
                         }
-                    }
-                    FilledTonalButton(onClick = onOpenCompare, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
-                        Icon(Icons.Rounded.CompareArrows, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Compare")
-                    }
-                }
-
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(PRIMARY_SUPPORTED_STORES, key = { it.name }) { store ->
-                        FilterChip(
-                            selected = checkerStore == store,
-                            onClick = { checkerStore = store },
-                            label = { Text(store.displayName) }
-                        )
-                    }
-                }
-
-                OutlinedTextField(
-                    value = checkerOfferText,
-                    onValueChange = { checkerOfferText = it },
-                    label = { Text("Paste coupon code or bank offer text") },
-                    placeholder = { Text("e.g. HDFC 10% up to 1500 min 5000, or FLAT500") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("pt_checker_offer_input")
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedTextField(
-                        value = checkerSamplePrice,
-                        onValueChange = { checkerSamplePrice = it.filter { ch -> ch.isDigit() || ch == '.' } },
-                        label = { Text("Product price ₹") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Button(
-                        onClick = {
-                            onEvaluateStandaloneOffer(
-                                checkerOfferText,
-                                checkerSamplePrice.toDoubleOrNull(),
-                                checkerStore
+                        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = item.price?.let { formatInr(it) } ?: "Check Store",
+                                style = DsType.titleSmall.copy(fontFamily = DsType.mono.fontFamily, fontWeight = FontWeight.Bold),
+                                color = if (isLowest) PtPalette.Emerald else if (item.price != null) PtPalette.TextPrimary else PtPalette.TextSecondary,
+                                maxLines = 1,
+                                softWrap = false
                             )
-                        },
-                        enabled = checkerOfferText.isNotBlank(),
-                        modifier = Modifier.testTag("pt_checker_evaluate_btn")
-                    ) {
-                        Text("Verify Offer")
-                    }
-                }
-
-                ui.standaloneCheckedOffer?.let { checked ->
-                    val priceVal = checkerSamplePrice.toDoubleOrNull()
-                    val eval = if (priceVal != null) {
-                        PriceDiscountEngine.evaluateDiscounts(
-                            originalPrice = null,
-                            sellingPrice = priceVal,
-                            offers = listOf(checked),
-                            includeUnverified = checked.verificationStatus != OfferVerificationStatus.EXPIRED
-                        )
-                    } else null
-
-                    PtOfferCard(
-                        offer = checked,
-                        sellingPrice = priceVal,
-                        currencySymbol = "₹"
-                    )
-                    if (eval?.finalPayablePrice != null && eval.extraOfferSavings > 0.0) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = PtPalette.DropGreen.copy(alpha = 0.14f),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(10.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("Estimated Payable Price", style = DsType.bodySecondary, color = PtPalette.TextPrimary)
+                            if (item.originalPrice != null && item.price != null && item.originalPrice > item.price) {
                                 Text(
-                                    text = formatInr(eval.finalPayablePrice, "₹"),
-                                    style = DsType.titleLarge.copy(fontFamily = DsType.mono.fontFamily),
-                                    color = PtPalette.DropGreen
+                                    text = formatInr(item.originalPrice),
+                                    style = DsType.labelSmall.copy(textDecoration = TextDecoration.LineThrough),
+                                    color = PtPalette.TextSecondary,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (item.productUrl != null) {
+                            FilledTonalButton(
+                                onClick = {
+                                    onTrackDeal(
+                                        StoreDealResult(
+                                            id = "cmp_${item.platform.name}_${item.title.hashCode()}",
+                                            platform = item.platform,
+                                            title = item.title,
+                                            url = item.productUrl,
+                                            imageUrl = item.imageUrl,
+                                            currentPrice = item.price,
+                                            originalPrice = item.originalPrice,
+                                            variantHints = item.variantHints
+                                        )
+                                    )
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Track", maxLines = 1, softWrap = false)
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = { onOpenUrl(item.productUrl ?: item.searchUrl) },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.OpenInBrowser, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Open Store", maxLines = 1, softWrap = false)
                         }
                     }
                 }
             }
         }
 
-        // 2) Live Search Deals Across Stores
-        item(key = "explore_search_box") {
-            PtGlassCard {
-                Text("Search Live Store Deals", style = DsType.sectionTitle, color = PtPalette.TextPrimary)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(PRIMARY_SUPPORTED_STORES, key = { it.name }) { store ->
-                        FilterChip(
-                            selected = ui.searchPlatform == store,
-                            onClick = { onSelectSearchPlatform(store) },
-                            label = { Text(store.displayName) }
-                        )
-                    }
-                }
-                OutlinedTextField(
-                    value = ui.searchQuery,
-                    onValueChange = onSearchQueryChange,
-                    label = { Text("Search product deals by name") },
-                    singleLine = true,
-                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                    modifier = Modifier.fillMaxWidth()
+        // Live Store Deals Results
+        if (ui.liveDeals.isNotEmpty()) {
+            item(key = "live_deals_hdr") {
+                Text(
+                    text = "Live Store Listings (${ui.liveDeals.size})",
+                    style = DsType.sectionTitle,
+                    color = PtPalette.TextPrimary,
+                    modifier = Modifier.padding(horizontal = 16.dp)
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = onSearchStore,
-                        enabled = ui.searchQuery.isNotBlank() && !ui.isSearching,
-                        modifier = Modifier.weight(1f)
+            }
+            items(ui.liveDeals, key = { it.id }) { deal ->
+                val accent = PtPalette.storeAccent(deal.platform)
+                PtGlassCard(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    contentPadding = PaddingValues(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(if (ui.isSearching) "Searching…" else "Search Deals")
-                    }
-                    OutlinedButton(
-                        onClick = { onOpenBrowserSearch(ui.searchQuery, ui.searchPlatform) },
-                        enabled = ui.searchQuery.isNotBlank()
-                    ) {
-                        Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Store Web")
-                    }
-                }
-                if (ui.isSearching) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                ui.searchError?.let { err ->
-                    Text(err, style = DsType.bodySecondary, color = PtPalette.ErrorCoral)
-                }
-            }
-        }
-
-        if (ui.searchResults.isNotEmpty()) {
-            items(ui.searchResults, key = { "explore_${it.url}" }) { res ->
-                SearchResultCard(
-                    result = res,
-                    isBusy = ui.isTrackingNew,
-                    onTrack = { onTrackSearchResult(res) }
-                )
-            }
-        }
-
-        // 3) Today's Best Discounts & Verified Offers from Tracked Products
-        item(key = "explore_best_deals_hdr") {
-            Text(
-                text = "Best Discounts & Offers (${dealItems.size})",
-                style = DsType.sectionTitle,
-                color = PtPalette.TextPrimary
-            )
-        }
-
-        if (dealItems.isEmpty()) {
-            item(key = "explore_deals_empty") {
-                CleanEmptyState(
-                    icon = Icons.Rounded.Storefront,
-                    title = "No active discounts detected yet",
-                    subtitle = "Track products from Amazon, Flipkart, Myntra, Croma, Reliance Digital, or Tata CLiQ to automatically scan live coupons and bank offers."
-                )
-                Spacer(Modifier.height(8.dp))
-                Button(onClick = onOpenAddProduct, modifier = Modifier.fillMaxWidth()) {
-                    Text("Add Product to Check Discounts")
-                }
-            }
-        } else {
-            items(dealItems, key = { "deal_${it.first.id}" }) { (product, eval, dropPct) ->
-                val platform = ShoppingPlatform.fromStored(product.platform)
-                PtGlassCard(modifier = Modifier.clickable { onOpenProduct(product.id) }) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        ProductThumbnail(
-                            imageUrl = product.imageUrl,
-                            title = product.title,
-                            modifier = Modifier.size(60.dp)
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text(product.title, style = DsType.titleSmall, color = PtPalette.TextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Box(
+                            modifier = Modifier
+                                .size(58.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(PtPalette.SurfaceHigh),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (!deal.imageUrl.isNullOrBlank()) {
+                                AsyncImage(
+                                    model = deal.imageUrl,
+                                    contentDescription = deal.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Icon(Icons.Rounded.LocalOffer, contentDescription = null, tint = accent)
+                            }
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(deal.title, style = DsType.titleSmall, color = PtPalette.TextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                PtPillBadge(platform.displayName, PtPalette.BlueContainer, PtPalette.OnBlueContainer)
-                                if (maxOf(dropPct, eval.totalEffectiveDiscountPct) > 0) {
-                                    PtPillBadge(
-                                        "-${maxOf(dropPct, eval.totalEffectiveDiscountPct)}% OFF",
-                                        PtPalette.DropGreen.copy(alpha = 0.18f),
-                                        PtPalette.DropGreen
-                                    )
+                                PtPillBadge(deal.platform.displayName, accent.copy(alpha = 0.16f), accent)
+                                if (deal.badge.isNotBlank() && deal.badge != deal.platform.displayName) {
+                                    PtPillBadge(deal.badge, PtPalette.EmeraldContainer, PtPalette.Emerald)
                                 }
-                                if (eval.verifiedOffers.isNotEmpty()) {
-                                    PtPillBadge(
-                                        "${eval.verifiedOffers.size} Verified Offer${if (eval.verifiedOffers.size > 1) "s" else ""}",
-                                        PtPalette.TealContainer,
-                                        PtPalette.OnTealContainer
-                                    )
+                                deal.variantHints.take(2).forEach { h ->
+                                    PtPillBadge(h, PtPalette.SurfaceHigh, PtPalette.TextSecondary)
                                 }
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                eval.originalPrice?.let { mrp ->
+                                Text(
+                                    text = deal.currentPrice?.let { formatInr(it, deal.currencySymbol) } ?: "Check Price",
+                                    style = DsType.titleSmall.copy(fontFamily = DsType.mono.fontFamily, fontWeight = FontWeight.Bold),
+                                    color = PtPalette.Emerald
+                                )
+                                if (deal.originalPrice != null && deal.currentPrice != null && deal.originalPrice > deal.currentPrice) {
                                     Text(
-                                        text = formatInr(mrp, product.currencySymbol),
+                                        text = formatInr(deal.originalPrice, deal.currencySymbol),
                                         style = DsType.labelSmall.copy(textDecoration = TextDecoration.LineThrough),
                                         color = PtPalette.TextSecondary
                                     )
                                 }
-                                Text(
-                                    text = formatInr(eval.finalPayablePrice ?: product.currentPrice, product.currencySymbol),
-                                    style = DsType.titleLarge.copy(fontFamily = DsType.mono.fontFamily),
-                                    color = PtPalette.DropGreen
-                                )
                             }
                         }
-                        IconButton(onClick = { onCheckOffersProduct(product) }, enabled = !ui.isCheckingOffers) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = "Refresh offers", tint = PtPalette.TealBright)
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilledTonalButton(onClick = { onTrackDeal(deal) }, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Track", maxLines = 1, softWrap = false)
+                        }
+                        OutlinedButton(onClick = { onOpenUrl(deal.url) }, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Rounded.OpenInBrowser, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Open Store", maxLines = 1, softWrap = false)
                         }
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-internal fun ComparePricesScreenView(
-    products: List<TrackedProductEntity>,
-    selectedIds: Set<String>,
-    onToggleSelect: (String) -> Unit,
-    onOpenProduct: (String) -> Unit,
-    onSearchStoreToCompare: (String) -> Unit,
-    onBack: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val compared = remember(products, selectedIds) {
-        val chosen = products.filter { it.id in selectedIds }
-        if (chosen.size >= 2) chosen else products.take(3)
-    }
-
-    LazyColumn(
-        modifier = modifier.fillMaxSize().testTag("pt_compare_screen"),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        item(key = "cmp_header") {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack, modifier = Modifier.testTag("pt_compare_back_btn")) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
-                }
-                Column(Modifier.weight(1f)) {
-                    Text("Compare Prices", style = DsType.screenTitle, color = PtPalette.TextPrimary)
-                    Text(
-                        "Compare MRP, selling price, verified discounts & lowest recorded price",
-                        style = DsType.bodySecondary,
-                        color = PtPalette.TextSecondary
-                    )
+        } else if (!ui.dealsError.isNullOrBlank()) {
+            item(key = "deals_err") {
+                PtGlassCard(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    borderColor = PtPalette.Amber.copy(alpha = 0.4f)
+                ) {
+                    Text(ui.dealsError, style = DsType.bodySecondary, color = PtPalette.Amber)
                 }
             }
         }
 
-        if (products.isEmpty()) {
-            item(key = "cmp_empty") {
-                CleanEmptyState(
-                    icon = Icons.Rounded.CompareArrows,
-                    title = "No tracked products to compare",
-                    subtitle = "Add the same product from two stores (like Amazon and Flipkart or Croma) to compare final payable prices side-by-side."
-                )
-            }
-        } else {
-            item(key = "cmp_picker") {
-                PtGlassCard {
-                    Text("Select 2 to 4 items to compare", style = DsType.sectionTitle, color = PtPalette.TextPrimary)
-                    products.take(8).forEach { item ->
-                        val checked = item.id in compared.map { it.id }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { onToggleSelect(item.id) }
-                                .padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Checkbox(checked = checked, onCheckedChange = { onToggleSelect(item.id) })
-                            Column(Modifier.weight(1f)) {
-                                Text(item.title, style = DsType.bodySecondary, color = PtPalette.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(
-                                    "${ShoppingPlatform.fromStored(item.platform).displayName} · ${formatInr(item.currentPrice, item.currencySymbol)}",
-                                    style = DsType.labelSmall,
-                                    color = PtPalette.TealBright
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            items(compared, key = { "cmp_${it.id}" }) { p ->
-                val offers = PriceDiscountEngine.deserializeOffers(p.offersJson)
-                val eval = PriceDiscountEngine.evaluateDiscounts(p.originalPrice ?: p.highestPrice, p.currentPrice, offers)
-                val platform = ShoppingPlatform.fromStored(p.platform)
-
-                PtGlassCard(modifier = Modifier.clickable { onOpenProduct(p.id) }) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        ProductThumbnail(p.imageUrl, p.title, Modifier.size(56.dp))
-                        Spacer(Modifier.width(12.dp))
+        // 2. Smart Effective Payable Price & Bank Offer Calculator
+        item(key = "effective_calc_card") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                PtGlassCard(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    borderColor = PtPalette.Emerald.copy(alpha = 0.30f)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Rounded.Calculate, contentDescription = null, tint = PtPalette.Emerald, modifier = Modifier.size(20.dp))
                         Column(Modifier.weight(1f)) {
-                            PtPillBadge(platform.displayName, PtPalette.BlueContainer, PtPalette.OnBlueContainer)
-                            Spacer(Modifier.height(4.dp))
-                            Text(p.title, style = DsType.titleSmall, color = PtPalette.TextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text("Effective Payable Price Calculator", style = DsType.sectionTitle, color = PtPalette.TextPrimary)
+                            Text(
+                                text = if (selectedCalcLabel.isNotBlank()) "Loaded: $selectedCalcLabel"
+                                else "Calculate final checkout price after coupon, bank card cap, exchange & cashback",
+                                style = DsType.labelSmall,
+                                color = PtPalette.TextSecondary,
+                                maxLines = 2
+                            )
                         }
                     }
-                    HorizontalDivider(color = PtPalette.Border.copy(alpha = 0.5f))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        CompareCol("Original", formatInr(eval.originalPrice, p.currencySymbol))
-                        CompareCol("Current", formatInr(p.currentPrice, p.currencySymbol), PtPalette.TealBright)
-                        CompareCol("Payable", formatInr(eval.finalPayablePrice, p.currencySymbol), PtPalette.DropGreen)
-                        CompareCol("All-Time Low", formatInr(p.lowestPrice, p.currencySymbol))
+
+                    // Auto-fill chips from tracked products
+                    if (products.any { it.currentPrice != null }) {
+                        Text("Auto-fill from tracked products:", style = DsType.labelSmall, color = PtPalette.TextSecondary)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(products.filter { it.currentPrice != null }.take(8), key = { "calc_fill_${it.id}" }) { p ->
+                                FilterChip(
+                                    selected = selectedCalcLabel == p.title.take(32),
+                                    onClick = {
+                                        salePriceText = p.currentPrice?.toInt()?.toString().orEmpty()
+                                        mrpText = (p.originalPrice ?: p.currentPrice)?.toInt()?.toString().orEmpty()
+                                        selectedCalcLabel = p.title.take(32)
+                                    },
+                                    label = {
+                                        Text(
+                                            "${p.title.take(18)} · ${p.currentPrice?.let { formatInr(it) }.orEmpty()}",
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                )
+                            }
+                        }
                     }
-                    OutlinedButton(
-                        onClick = { onSearchStoreToCompare(p.title.take(40)) },
+
+                    // MRP + Sale Price
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = mrpText,
+                            onValueChange = { mrpText = it.filter { c -> c.isDigit() || c == '.' } },
+                            label = { Text("MRP (₹)") },
+                            placeholder = { Text("79900") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.weight(1f).testTag("pt_calc_mrp_input")
+                        )
+                        OutlinedTextField(
+                            value = salePriceText,
+                            onValueChange = { salePriceText = it.filter { c -> c.isDigit() || c == '.' } },
+                            label = { Text("Sale Price (₹)") },
+                            placeholder = { Text("64999") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.weight(1f).testTag("pt_calc_sale_input")
+                        )
+                    }
+
+                    // Coupon input + % / ₹ toggle
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = couponValueText,
+                            onValueChange = { couponValueText = it.filter { c -> c.isDigit() || c == '.' } },
+                            label = { Text(if (couponIsPercent) "Coupon (%)" else "Coupon Flat (₹)") },
+                            placeholder = { Text(if (couponIsPercent) "5" else "500") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.weight(1f)
+                        )
+                        FilterChip(
+                            selected = couponIsPercent,
+                            onClick = { couponIsPercent = true },
+                            label = { Text("%", maxLines = 1, softWrap = false) }
+                        )
+                        FilterChip(
+                            selected = !couponIsPercent,
+                            onClick = { couponIsPercent = false },
+                            label = { Text("₹ Flat", maxLines = 1, softWrap = false) }
+                        )
+                    }
+
+                    // Bank Instant Discount % + Max Cap ₹
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = bankPctText,
+                            onValueChange = { bankPctText = it.filter { c -> c.isDigit() || c == '.' } },
+                            label = { Text("Bank Card (%)") },
+                            placeholder = { Text("10") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = bankMaxCapText,
+                            onValueChange = { bankMaxCapText = it.filter { c -> c.isDigit() || c == '.' } },
+                            label = { Text("Max Cap (₹)") },
+                            placeholder = { Text("1500") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    // Exchange / No-Cost EMI + Cashback
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = exchangeText,
+                            onValueChange = { exchangeText = it.filter { c -> c.isDigit() || c == '.' } },
+                            label = { Text("Exchange / EMI (₹)") },
+                            placeholder = { Text("0") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = cashbackText,
+                            onValueChange = { cashbackText = it.filter { c -> c.isDigit() || c == '.' } },
+                            label = { Text("Cashback (₹)") },
+                            placeholder = { Text("0") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    // Payable Breakdown Summary Surface
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = PtPalette.SurfaceAlt,
+                        border = BorderStroke(1.dp, PtPalette.Emerald.copy(alpha = 0.35f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Search this item on other stores")
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            CalcBreakdownRow("Original MRP", formatInr(breakdown.mrp), PtPalette.TextSecondary)
+                            CalcBreakdownRow(
+                                label = "Store Sale Price",
+                                value = formatInr(breakdown.salePrice),
+                                valueColor = PtPalette.TextPrimary
+                            )
+                            if (breakdown.couponSavings > 0.5) {
+                                CalcBreakdownRow("Coupon Discount", "-${formatInr(breakdown.couponSavings)}", PtPalette.Cyan)
+                            }
+                            if (breakdown.bankSavings > 0.5) {
+                                CalcBreakdownRow("Bank Instant Discount", "-${formatInr(breakdown.bankSavings)}", PtPalette.Cyan)
+                            }
+                            if (breakdown.exchangeOrEmiSavings > 0.5) {
+                                CalcBreakdownRow("Exchange / No-Cost EMI", "-${formatInr(breakdown.exchangeOrEmiSavings)}", PtPalette.Indigo)
+                            }
+                            if (breakdown.cashbackSavings > 0.5) {
+                                CalcBreakdownRow("Cashback", "-${formatInr(breakdown.cashbackSavings)}", PtPalette.Amber)
+                            }
+                            HorizontalDivider(color = PtPalette.Border, thickness = 0.75.dp, modifier = Modifier.padding(vertical = 2.dp))
+                            CalcBreakdownRow(
+                                label = "Total Extra Savings",
+                                value = "-${formatInr(breakdown.totalExtraSavings)}",
+                                valueColor = PtPalette.Emerald
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column {
+                                    Text(
+                                        text = "Final Payable Price",
+                                        style = DsType.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = PtPalette.TextPrimary
+                                    )
+                                    if (breakdown.effectiveDiscountPct > 0) {
+                                        Text(
+                                            text = "Effective ${breakdown.effectiveDiscountPct}% off MRP (Save ${formatInr(breakdown.totalCombinedSavings)})",
+                                            style = DsType.labelSmall,
+                                            color = PtPalette.Emerald
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = formatInr(breakdown.finalPayablePrice),
+                                    style = DsType.titleLarge.copy(
+                                        fontFamily = DsType.mono.fontFamily,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = PtPalette.Emerald,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
                     }
                 }
+            }
+        }
+
+        // Quick Store Portals footer (always clearly readable above nav bar)
+        item(key = "deals_supported_stores_footer") {
+            PtGlassCard(modifier = Modifier.padding(horizontal = 16.dp)) {
+                Text("Supported Indian Stores", style = DsType.titleSmall, color = PtPalette.TextPrimary)
+                Text(
+                    text = "Track and compare live listings from Amazon India, Flipkart, Myntra, Croma, Reliance Digital, Tata CLiQ, Ajio, Meesho, and JioMart.",
+                    style = DsType.bodySecondary,
+                    color = PtPalette.TextSecondary
+                )
             }
         }
     }
 }
 
 @Composable
-private fun CompareCol(label: String, value: String, valueColor: androidx.compose.ui.graphics.Color = PtPalette.TextPrimary) {
-    Column {
-        Text(label, style = DsType.labelSmall, color = PtPalette.TextSecondary)
-        Text(value, style = DsType.mono, color = valueColor)
-    }
-}
-
-@Composable
-private fun SearchResultCard(
-    result: ProductSearchResult,
-    isBusy: Boolean,
-    onTrack: () -> Unit
-) {
-    PtGlassCard {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            ProductThumbnail(
-                imageUrl = result.imageUrl,
-                title = result.title,
-                modifier = Modifier.size(58.dp)
-            )
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(result.title, style = DsType.titleSmall, color = PtPalette.TextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    PtPillBadge(result.platform.displayName, PtPalette.BlueContainer, PtPalette.OnBlueContainer)
-                    result.price?.let { p ->
-                        Text(formatInr(p, result.currencySymbol), style = DsType.mono, color = PtPalette.TealBright)
-                    }
-                }
-            }
-            Spacer(Modifier.width(8.dp))
-            FilledTonalButton(onClick = onTrack, enabled = !isBusy) {
-                Text("Track")
-            }
-        }
+private fun CalcBreakdownRow(label: String, value: String, valueColor: Color) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, style = DsType.bodySecondary, color = PtPalette.TextSecondary)
+        Text(
+            text = value,
+            style = DsType.monoLabel.copy(fontWeight = FontWeight.SemiBold),
+            color = valueColor,
+            maxLines = 1,
+            softWrap = false
+        )
     }
 }

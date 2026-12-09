@@ -125,6 +125,11 @@ data class UserSettings(
     val priceNotifyOnSignificantDrop: Boolean = true,
     val priceSignificantDropPct: Int = 10,
     val priceWifiOnly: Boolean = false,
+    val priceBackInStockAlertsEnabled: Boolean = true,
+    val priceQuietHoursEnabled: Boolean = false,
+    val priceQuietStartHour: Int = 23,
+    val priceQuietEndHour: Int = 7,
+    val priceAutoWebViewFallback: Boolean = true,
     // Wallpapers Studio (completely independent — 100% keyless free APIs)
     val wallpaperDailySyncEnabled: Boolean = true,
     val wallpaperDailyNotifEnabled: Boolean = true,
@@ -246,6 +251,11 @@ class PreferencesRepository @Inject constructor(
         val PRICE_NOTIFY_SIGNIFICANT_DROP = booleanPreferencesKey("price_notify_significant_drop")
         val PRICE_SIGNIFICANT_DROP_PCT = intPreferencesKey("price_significant_drop_pct")
         val PRICE_WIFI_ONLY = booleanPreferencesKey("price_wifi_only")
+        val PRICE_BACK_IN_STOCK_ALERTS = booleanPreferencesKey("price_back_in_stock_alerts")
+        val PRICE_QUIET_HOURS_ENABLED = booleanPreferencesKey("price_quiet_hours_enabled")
+        val PRICE_QUIET_START_HOUR = intPreferencesKey("price_quiet_start_hour")
+        val PRICE_QUIET_END_HOUR = intPreferencesKey("price_quiet_end_hour")
+        val PRICE_AUTO_WEBVIEW_FALLBACK = booleanPreferencesKey("price_auto_webview_fallback")
         val WP_DAILY_SYNC_ENABLED = booleanPreferencesKey("wp_daily_sync_enabled")
         val WP_DAILY_NOTIF_ENABLED = booleanPreferencesKey("wp_daily_notif_enabled")
         val WP_WIFI_ONLY = booleanPreferencesKey("wp_wifi_only")
@@ -356,6 +366,11 @@ class PreferencesRepository @Inject constructor(
             priceNotifyOnSignificantDrop = prefs[Keys.PRICE_NOTIFY_SIGNIFICANT_DROP] ?: true,
             priceSignificantDropPct = (prefs[Keys.PRICE_SIGNIFICANT_DROP_PCT] ?: 10).coerceIn(3, 50),
             priceWifiOnly = prefs[Keys.PRICE_WIFI_ONLY] ?: false,
+            priceBackInStockAlertsEnabled = prefs[Keys.PRICE_BACK_IN_STOCK_ALERTS] ?: true,
+            priceQuietHoursEnabled = prefs[Keys.PRICE_QUIET_HOURS_ENABLED] ?: false,
+            priceQuietStartHour = (prefs[Keys.PRICE_QUIET_START_HOUR] ?: 23).coerceIn(0, 23),
+            priceQuietEndHour = (prefs[Keys.PRICE_QUIET_END_HOUR] ?: 7).coerceIn(0, 23),
+            priceAutoWebViewFallback = prefs[Keys.PRICE_AUTO_WEBVIEW_FALLBACK] ?: true,
             wallpaperDailySyncEnabled = prefs[Keys.WP_DAILY_SYNC_ENABLED] ?: true,
             wallpaperDailyNotifEnabled = prefs[Keys.WP_DAILY_NOTIF_ENABLED] ?: true,
             wallpaperWifiOnly = prefs[Keys.WP_WIFI_ONLY] ?: false,
@@ -486,7 +501,12 @@ class PreferencesRepository @Inject constructor(
         notifyOnTargetReached: Boolean? = null,
         notifyOnSignificantDrop: Boolean? = null,
         significantDropPct: Int? = null,
-        wifiOnly: Boolean? = null
+        wifiOnly: Boolean? = null,
+        backInStockAlertsEnabled: Boolean? = null,
+        quietHoursEnabled: Boolean? = null,
+        quietStartHour: Int? = null,
+        quietEndHour: Int? = null,
+        autoWebViewFallback: Boolean? = null
     ) {
         context.settingsDataStore.edit { p ->
             intervalMinutes?.let { m -> p[Keys.PRICE_CHECK_INTERVAL_MINUTES] = if (m in setOf(15, 30, 60, 360)) m else 60 }
@@ -496,6 +516,11 @@ class PreferencesRepository @Inject constructor(
             notifyOnSignificantDrop?.let { p[Keys.PRICE_NOTIFY_SIGNIFICANT_DROP] = it }
             significantDropPct?.let { pct -> p[Keys.PRICE_SIGNIFICANT_DROP_PCT] = pct.coerceIn(3, 50) }
             wifiOnly?.let { p[Keys.PRICE_WIFI_ONLY] = it }
+            backInStockAlertsEnabled?.let { p[Keys.PRICE_BACK_IN_STOCK_ALERTS] = it }
+            quietHoursEnabled?.let { p[Keys.PRICE_QUIET_HOURS_ENABLED] = it }
+            quietStartHour?.let { p[Keys.PRICE_QUIET_START_HOUR] = it.coerceIn(0, 23) }
+            quietEndHour?.let { p[Keys.PRICE_QUIET_END_HOUR] = it.coerceIn(0, 23) }
+            autoWebViewFallback?.let { p[Keys.PRICE_AUTO_WEBVIEW_FALLBACK] = it }
         }
     }
     suspend fun setWallpaperSettings(

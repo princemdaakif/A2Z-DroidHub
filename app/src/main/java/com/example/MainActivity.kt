@@ -153,7 +153,9 @@ class MainActivity : FragmentActivity() {
             }
         }
 
-        runCatching { handleIncomingIntent(intent) }
+        if (savedInstanceState == null) {
+            runCatching { handleIncomingIntent(intent) }
+        }
 
         try {
             setContent {
@@ -276,6 +278,7 @@ class MainActivity : FragmentActivity() {
                 ?: com.example.feature.downloader.SharedLinkBus.extractUrl(extraSubject)
             if (!isPdfToolkitAlias && !extractedUrl.isNullOrBlank()) {
                 if (com.example.feature.tools.pricetracker.PriceParsingAndAlertRules.isShoppingUrl(extractedUrl)) {
+                    com.example.feature.tools.pricetracker.SharedPriceLinkBus.emit(extractedUrl)
                     pendingRouteFlow.value = "tool/price_tracker?url=${Uri.encode(extractedUrl)}"
                 } else {
                     com.example.feature.downloader.SharedLinkBus.emit(extractedUrl)

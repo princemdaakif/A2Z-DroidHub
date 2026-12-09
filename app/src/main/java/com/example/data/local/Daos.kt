@@ -649,6 +649,9 @@ interface PriceTrackerDao {
     @Query("SELECT * FROM price_points WHERE productId = :productId ORDER BY timestampMs ASC")
     fun observePricePoints(productId: String): Flow<List<PricePointEntity>>
 
+    @Query("SELECT * FROM price_points ORDER BY timestampMs ASC")
+    fun observeAllPricePoints(): Flow<List<PricePointEntity>>
+
     @Query("SELECT * FROM price_points WHERE productId = :productId ORDER BY timestampMs ASC")
     suspend fun getPricePoints(productId: String): List<PricePointEntity>
 
