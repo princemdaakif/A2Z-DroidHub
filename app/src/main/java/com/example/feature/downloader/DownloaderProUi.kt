@@ -1,8 +1,12 @@
 package com.example.feature.downloader
 
+import android.app.DownloadManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -10,13 +14,13 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,34 +28,49 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Hd
 import androidx.compose.material.icons.rounded.HighQuality
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.SystemUpdateAlt
 import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -70,28 +89,30 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.data.local.DownloadItemEntity
 import com.example.feature.home.formatBytes
-import com.example.feature.transfer.PendingQuickShareHolder
 import java.io.File
 
 internal object DlProPalette {
-    val Bg = Color(0xFF0D0E11)
-    val BgAlt = Color(0xFF13141B)
-    val Card = Color(0xFF171923)
-    val CardElevated = Color(0xFF1E2130)
-    val PillTrack = Color(0xFF131520)
-    val Border = Color.White.copy(alpha = 0.08f)
-    val BorderIndigo = Color(0xFF6366F1).copy(alpha = 0.38f)
-    val Indigo = Color(0xFF6366F1)
-    val Violet = Color(0xFF8B5CF6)
-    val Cyan = Color(0xFF22D3EE)
+    val Bg = Color(0xFF0B0C10)
+    val BgAlt = Color(0xFF0E1016)
+    val Card = Color(0xFF14161D)
+    val CardElevated = Color(0xFF1B1E28)
+    val PillTrack = Color(0xFF101218)
+    val Border = Color(0xFF222634)
+    val BorderIndigo = Color(0xFF818CF8).copy(alpha = 0.36f)
+    val Indigo = Color(0xFF818CF8)
+    val IndigoSolid = Color(0xFF6366F1)
+    val Violet = Color(0xFFA78BFA)
+    val Cyan = Color(0xFF38BDF8)
     val Emerald = Color(0xFF34D399)
-    val Rose = Color(0xFFF87171)
+    val Amber = Color(0xFFFBBF24)
+    val Rose = Color(0xFFFB7185)
     val TextPrimary = Color(0xFFF3F4F6)
     val TextSecondary = Color(0xFF9CA3AF)
 }
@@ -104,7 +125,8 @@ internal enum class QuickFormatPreset(
 ) {
     BEST_VIDEO("best", "Best Video", Icons.Rounded.HighQuality, DlProPalette.Indigo),
     FULL_HD("1080p", "1080p", Icons.Rounded.Movie, DlProPalette.Cyan),
-    AUDIO_MP3("mp3", "Audio MP3", Icons.Rounded.MusicNote, DlProPalette.Violet),
+    HD_720("720p", "720p", Icons.Rounded.Hd, DlProPalette.Violet),
+    AUDIO_MP3("mp3", "Audio MP3", Icons.Rounded.MusicNote, DlProPalette.Amber),
     NO_WATERMARK("no_watermark", "No Watermark", Icons.Rounded.AutoAwesome, DlProPalette.Emerald)
 }
 
@@ -125,6 +147,55 @@ internal val PRO_PLATFORM_CHIPS = listOf(
     ProPlatformChipData("X", "X", "x.com", Color(0xFFE5E7EB)),
     ProPlatformChipData("More 1000+", "+", "", DlProPalette.Violet, isMore = true)
 )
+
+@Composable
+internal fun ProFormatPresetsLazyRow(
+    selectedPreset: QuickFormatPreset,
+    onSelect: (QuickFormatPreset) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    LazyRow(
+        modifier = modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        items(QuickFormatPreset.entries, key = { it.id }) { preset ->
+            val isSelected = selectedPreset == preset
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = if (isSelected) preset.accent.copy(alpha = 0.20f) else DlProPalette.PillTrack,
+                border = BorderStroke(
+                    1.dp,
+                    if (isSelected) preset.accent.copy(alpha = 0.72f) else DlProPalette.Border
+                ),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { onSelect(preset) }
+                    .testTag("downloader_preset_${preset.id}")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = preset.icon,
+                        contentDescription = null,
+                        tint = if (isSelected) preset.accent else DlProPalette.TextSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = preset.label,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (isSelected) DlProPalette.TextPrimary else DlProPalette.TextSecondary,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
 
 @Composable
 internal fun ProSegmentedSwitcher(
@@ -179,7 +250,7 @@ private fun SegmentedTabPill(
 ) {
     val bgBrush = if (selected) {
         Brush.horizontalGradient(
-            listOf(DlProPalette.Indigo.copy(alpha = 0.9f), DlProPalette.Violet.copy(alpha = 0.85f))
+            listOf(DlProPalette.IndigoSolid, DlProPalette.Cyan.copy(alpha = 0.88f))
         )
     } else {
         Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
@@ -205,7 +276,7 @@ private fun SegmentedTabPill(
             if (badgeCount > 0) {
                 Surface(
                     shape = CircleShape,
-                    color = if (selected) Color.White.copy(alpha = 0.22f) else DlProPalette.Cyan.copy(alpha = 0.22f)
+                    color = if (selected) Color.White.copy(alpha = 0.24f) else DlProPalette.Cyan.copy(alpha = 0.20f)
                 ) {
                     Text(
                         text = badgeCount.toString(),
@@ -221,6 +292,617 @@ private fun SegmentedTabPill(
 }
 
 @Composable
+internal fun ProErrorCard(
+    error: ClassifiedDownloadError,
+    isUpdatingEngine: Boolean,
+    onUpdateAndRetry: () -> Unit,
+    onTryAlternateMode: () -> Unit,
+    onOpenCookies: () -> Unit,
+    onRetry: () -> Unit
+) {
+    val context = LocalContext.current
+    var showDetails by remember(error.rawLog) { mutableStateOf(false) }
+
+    val accentColor = when (error.kind) {
+        DownloaderErrorKind.ENGINE_UPDATE_NEEDED -> DlProPalette.Amber
+        DownloaderErrorKind.SIGN_IN_REQUIRED -> DlProPalette.Indigo
+        else -> DlProPalette.Rose
+    }
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = DlProPalette.Card,
+        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.45f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("downloader_error_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(accentColor.copy(alpha = 0.07f))
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(accentColor.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ErrorOutline,
+                        contentDescription = null,
+                        tint = accentColor,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = error.headline,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = DlProPalette.TextPrimary
+                    )
+                    Text(
+                        text = error.explanation,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DlProPalette.TextSecondary
+                    )
+                }
+            }
+
+            // Contextual action buttons
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                when (error.kind) {
+                    DownloaderErrorKind.ENGINE_UPDATE_NEEDED -> {
+                        Button(
+                            onClick = onUpdateAndRetry,
+                            enabled = !isUpdatingEngine,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = DlProPalette.IndigoSolid,
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("downloader_error_update_retry_btn")
+                        ) {
+                            if (isUpdatingEngine) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(15.dp),
+                                    strokeWidth = 2.dp,
+                                    color = Color.White
+                                )
+                            } else {
+                                Icon(Icons.Rounded.SystemUpdateAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                            }
+                            Spacer(Modifier.width(6.dp))
+                            Text("Update & Retry", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        OutlinedButton(
+                            onClick = onTryAlternateMode,
+                            border = BorderStroke(1.dp, DlProPalette.Border),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.testTag("downloader_error_alt_btn")
+                        ) {
+                            Icon(Icons.Rounded.SwapHoriz, contentDescription = null, tint = DlProPalette.Cyan, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Alt Mode", color = DlProPalette.Cyan)
+                        }
+                    }
+
+                    DownloaderErrorKind.SIGN_IN_REQUIRED -> {
+                        Button(
+                            onClick = onTryAlternateMode,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = DlProPalette.IndigoSolid,
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("downloader_error_alt_btn")
+                        ) {
+                            Icon(Icons.Rounded.SwapHoriz, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Try Alternate Mode", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        OutlinedButton(
+                            onClick = onOpenCookies,
+                            border = BorderStroke(1.dp, DlProPalette.Border),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.testTag("downloader_error_cookies_btn")
+                        ) {
+                            Icon(Icons.Rounded.Key, contentDescription = null, tint = DlProPalette.Cyan, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Add Cookies", color = DlProPalette.Cyan)
+                        }
+                    }
+
+                    DownloaderErrorKind.PRIVATE_OR_INVALID -> {
+                        Button(
+                            onClick = onRetry,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = DlProPalette.IndigoSolid,
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("downloader_error_retry_btn")
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Retry")
+                        }
+                        OutlinedButton(
+                            onClick = onOpenCookies,
+                            border = BorderStroke(1.dp, DlProPalette.Border),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.Rounded.Key, contentDescription = null, tint = DlProPalette.Cyan, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Add Cookies", color = DlProPalette.Cyan)
+                        }
+                    }
+
+                    else -> {
+                        Button(
+                            onClick = onRetry,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = DlProPalette.IndigoSolid,
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("downloader_error_retry_btn")
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Retry")
+                        }
+                        OutlinedButton(
+                            onClick = onUpdateAndRetry,
+                            enabled = !isUpdatingEngine,
+                            border = BorderStroke(1.dp, DlProPalette.Border),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("Update Engine", color = DlProPalette.Cyan)
+                        }
+                    }
+                }
+            }
+
+            // Collapsible technical details toggle
+            HorizontalDivider(color = DlProPalette.Border)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { showDetails = !showDetails }
+                    .padding(vertical = 2.dp)
+                    .testTag("downloader_error_details_toggle"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Technical details",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = DlProPalette.TextSecondary
+                )
+                Icon(
+                    imageVector = if (showDetails) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = "Toggle technical details",
+                    tint = DlProPalette.TextSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+
+            AnimatedVisibility(visible = showDetails) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = DlProPalette.Bg,
+                        border = BorderStroke(1.dp, DlProPalette.Border),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = error.rawLog,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                            color = DlProPalette.TextSecondary,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(
+                            onClick = {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                cm?.setPrimaryClip(ClipData.newPlainText("Video Downloader Log", error.rawLog))
+                                Toast.makeText(context, "Technical log copied", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier.testTag("downloader_error_copy_log_btn")
+                        ) {
+                            Icon(Icons.Rounded.ContentCopy, contentDescription = null, tint = DlProPalette.Cyan, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("Copy Log", color = DlProPalette.Cyan)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ProMediaPreviewCard(
+    preview: MediaPreviewResult,
+    activeTab: DownloaderMediaTab,
+    selectedQualityId: String,
+    includeSubtitles: Boolean,
+    saveFolderLabel: String,
+    onSelectTab: (DownloaderMediaTab) -> Unit,
+    onSelectQuality: (String) -> Unit,
+    onToggleSubtitles: (Boolean) -> Unit,
+    onDownloadNow: () -> Unit,
+    playlistSlot: (@Composable () -> Unit)? = null
+) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = DlProPalette.Card,
+        border = BorderStroke(1.dp, DlProPalette.BorderIndigo),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("downloader_preview_card")
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(0.dp)
+        ) {
+            // 16:9 High-Res Thumbnail Header with duration & platform pills
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 9f)
+                    .background(DlProPalette.CardElevated)
+            ) {
+                if (preview.thumbnailUrl.isNotBlank()) {
+                    AsyncImage(
+                        model = preview.thumbnailUrl,
+                        contentDescription = preview.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.Movie,
+                        contentDescription = null,
+                        tint = DlProPalette.Indigo.copy(alpha = 0.6f),
+                        modifier = Modifier
+                            .size(52.dp)
+                            .align(Alignment.Center)
+                    )
+                }
+
+                // Bottom gradient scrim for readability
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(64.dp)
+                        .align(Alignment.BottomCenter)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))
+                            )
+                        )
+                )
+
+                // Top-left platform pill (+ Alternate Mode pill if used)
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (preview.platformBadge.isNotBlank()) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.72f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
+                        ) {
+                            Text(
+                                text = preview.platformBadge,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = DlProPalette.Cyan,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    if (preview.usedAlternateClient) {
+                        Surface(
+                            shape = CircleShape,
+                            color = DlProPalette.IndigoSolid.copy(alpha = 0.85f)
+                        ) {
+                            Text(
+                                text = "Alt Mode",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Bottom-right duration pill
+                if (preview.durationSec > 0L) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = Color.Black.copy(alpha = 0.82f),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(10.dp)
+                    ) {
+                        Text(
+                            text = formatPreviewDuration(preview.durationSec),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // Title + channel + views/date metadata
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = preview.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = DlProPalette.TextPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val metaParts = listOfNotNull(
+                        preview.uploader.takeIf { it.isNotBlank() },
+                        preview.viewCountText.takeIf { it.isNotBlank() },
+                        preview.uploadDateText.takeIf { it.isNotBlank() }
+                    )
+                    if (metaParts.isNotEmpty()) {
+                        Text(
+                            text = metaParts.joinToString(" · "),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DlProPalette.TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = DlProPalette.Border)
+
+                // Media Type Switcher (Video / Audio / Photos)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DownloaderMediaTab.entries.forEach { tab ->
+                        val selected = activeTab == tab
+                        Surface(
+                            shape = CircleShape,
+                            color = if (selected) DlProPalette.Indigo.copy(alpha = 0.22f) else DlProPalette.PillTrack,
+                            border = BorderStroke(
+                                1.dp,
+                                if (selected) DlProPalette.Indigo.copy(alpha = 0.7f) else DlProPalette.Border
+                            ),
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable { onSelectTab(tab) }
+                                .testTag("downloader_media_tab_${tab.name.lowercase()}")
+                        ) {
+                            Text(
+                                text = tab.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (selected) DlProPalette.TextPrimary else DlProPalette.TextSecondary,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Interactive Quality & Format Selector Chips (LazyRow so nothing clips)
+                val currentOptions = when (activeTab) {
+                    DownloaderMediaTab.VIDEO -> preview.videoOptions
+                    DownloaderMediaTab.AUDIO -> preview.audioOptions
+                    DownloaderMediaTab.PHOTOS -> preview.photoUrls.mapIndexed { idx, url ->
+                        MediaFormatOption("photo_$idx", "Thumbnail #${idx + 1}", url, "jpg", 0L)
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Select Quality & Format",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = DlProPalette.TextSecondary
+                    )
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(currentOptions, key = { it.id }) { opt ->
+                            val isSelected = selectedQualityId == opt.id
+                            val sizeLabel = if (opt.estimatedBytes > 0L) formatBytes(opt.estimatedBytes) else ""
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isSelected) DlProPalette.Cyan.copy(alpha = 0.16f) else DlProPalette.PillTrack,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isSelected) DlProPalette.Cyan.copy(alpha = 0.75f) else DlProPalette.Border
+                                ),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { onSelectQuality(opt.id) }
+                                    .testTag("downloader_quality_${opt.id}")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = opt.label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isSelected) DlProPalette.TextPrimary else DlProPalette.TextSecondary
+                                    )
+                                    Text(
+                                        text = if (sizeLabel.isNotBlank()) {
+                                            "${opt.extension.uppercase()} · ~$sizeLabel"
+                                        } else {
+                                            opt.extension.uppercase()
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isSelected) DlProPalette.Cyan else DlProPalette.TextSecondary.copy(alpha = 0.78f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Optional Subtitle Toggle for Video
+                if (activeTab == DownloaderMediaTab.VIDEO) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Subtitles,
+                                contentDescription = null,
+                                tint = DlProPalette.TextSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Include English / auto subtitles",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DlProPalette.TextSecondary
+                            )
+                        }
+                        Switch(
+                            checked = includeSubtitles,
+                            onCheckedChange = onToggleSubtitles,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = DlProPalette.IndigoSolid
+                            )
+                        )
+                    }
+                }
+
+                if (playlistSlot != null) {
+                    HorizontalDivider(color = DlProPalette.Border)
+                    playlistSlot()
+                }
+
+                // Save Destination Label
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.FolderOpen,
+                        contentDescription = null,
+                        tint = DlProPalette.TextSecondary,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = "Saves to $saveFolderLabel",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = DlProPalette.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                // Prominent 1-Tap Download Now CTA
+                val selectedCount = preview.playlistItems.count { it.selected }
+                val downloadLabel = if (preview.playlistItems.size > 1) {
+                    "Download $selectedCount Selected"
+                } else {
+                    "Download Now"
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(DlProPalette.IndigoSolid, DlProPalette.Cyan)
+                            )
+                        )
+                        .clickable(onClick = onDownloadNow)
+                        .testTag("downloader_big_download_btn"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Download,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = downloadLabel,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatPreviewDuration(sec: Long): String {
+    val mins = sec / 60
+    val s = sec % 60
+    return if (mins >= 60) {
+        val h = mins / 60
+        val m = mins % 60
+        String.format(java.util.Locale.US, "%d:%02d:%02d", h, m, s)
+    } else {
+        String.format(java.util.Locale.US, "%d:%02d", mins, s)
+    }
+}
+
+@Composable
 internal fun SmartClipboardBanner(
     clipboardUrl: String,
     onPasteAndFetch: () -> Unit,
@@ -229,7 +911,7 @@ internal fun SmartClipboardBanner(
     val detected = remember(clipboardUrl) { MediaPlatformDetector.detectLinkType(clipboardUrl) }
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = DlProPalette.Indigo.copy(alpha = 0.14f),
+        color = DlProPalette.Indigo.copy(alpha = 0.12f),
         border = BorderStroke(1.dp, DlProPalette.Cyan.copy(alpha = 0.34f)),
         modifier = Modifier
             .fillMaxWidth()
@@ -246,7 +928,7 @@ internal fun SmartClipboardBanner(
                 modifier = Modifier
                     .size(34.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(DlProPalette.Cyan.copy(alpha = 0.18f)),
+                    .background(DlProPalette.Cyan.copy(alpha = 0.16f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -275,7 +957,7 @@ internal fun SmartClipboardBanner(
             }
             Surface(
                 shape = RoundedCornerShape(10.dp),
-                color = DlProPalette.Indigo,
+                color = DlProPalette.IndigoSolid,
                 modifier = Modifier
                     .clip(RoundedCornerShape(10.dp))
                     .clickable(onClick = onPasteAndFetch)
@@ -305,17 +987,15 @@ internal fun ProPlatformChipsRow(
             fontWeight = FontWeight.SemiBold,
             color = DlProPalette.TextSecondary
         )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            PRO_PLATFORM_CHIPS.forEach { chip ->
+            items(PRO_PLATFORM_CHIPS, key = { it.name }) { chip ->
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = DlProPalette.Card,
-                    border = BorderStroke(1.dp, chip.accent.copy(alpha = 0.28f)),
+                    border = BorderStroke(1.dp, DlProPalette.Border),
                     modifier = Modifier
                         .clip(RoundedCornerShape(14.dp))
                         .clickable {
@@ -333,7 +1013,7 @@ internal fun ProPlatformChipsRow(
                             modifier = Modifier
                                 .size(24.dp)
                                 .clip(CircleShape)
-                                .background(chip.accent.copy(alpha = 0.2f)),
+                                .background(chip.accent.copy(alpha = 0.16f)),
                             contentAlignment = Alignment.Center
                         ) {
                             if (chip.isMore) {
@@ -378,17 +1058,15 @@ internal fun QuickStatsAndRecentStrip(
     val recentThree = remember(completed) { completed.sortedByDescending { it.updatedAtMs }.take(3) }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        // Quick Stats Strip
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             StatMiniPill("Saved", "${completed.size} files", DlProPalette.Emerald, Modifier.weight(1f))
             StatMiniPill("Active", "$active queued", DlProPalette.Cyan, Modifier.weight(1f))
-            StatMiniPill("Library", formatBytes(totalSavedBytes), DlProPalette.Violet, Modifier.weight(1f))
+            StatMiniPill("Library", formatBytes(totalSavedBytes), DlProPalette.Indigo, Modifier.weight(1f))
         }
 
-        // Recent Downloads Strip (last 3 items)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -433,7 +1111,7 @@ internal fun QuickStatsAndRecentStrip(
                             color = DlProPalette.TextPrimary
                         )
                         Text(
-                            "Paste any video, reel, or audio link above for instant 1-tap open & share.",
+                            "Share directly from YouTube, Instagram, or TikTok to auto-fill and analyze instantly.",
                             style = MaterialTheme.typography.bodySmall,
                             color = DlProPalette.TextSecondary
                         )
@@ -521,7 +1199,7 @@ private fun RecentDownloadCompactCard(
                 ) {
                     Surface(
                         shape = RoundedCornerShape(6.dp),
-                        color = DlProPalette.Indigo.copy(alpha = 0.22f)
+                        color = DlProPalette.Indigo.copy(alpha = 0.20f)
                     ) {
                         Text(
                             text = item.qualityLabel.ifBlank { item.mediaType },
@@ -541,7 +1219,7 @@ private fun RecentDownloadCompactCard(
                 }
             }
             IconButton(onClick = onOpen) {
-                Icon(Icons.Rounded.OpenInNew, contentDescription = "Open media", tint = DlProPalette.Cyan, modifier = Modifier.size(19.dp))
+                Icon(Icons.Rounded.PlayArrow, contentDescription = "Play media", tint = DlProPalette.Cyan, modifier = Modifier.size(20.dp))
             }
             IconButton(onClick = onShare) {
                 Icon(Icons.Rounded.Share, contentDescription = "Share media", tint = DlProPalette.TextSecondary, modifier = Modifier.size(19.dp))
@@ -565,6 +1243,7 @@ internal fun ProQueueAndHistoryTab(
     onOpenItem: (DownloadItemEntity) -> Unit,
     onShareItem: (DownloadItemEntity) -> Unit
 ) {
+    val context = LocalContext.current
     var selectedFilter by remember { mutableStateOf(QueueFilter.ALL) }
 
     val filteredItems = remember(items, selectedFilter) {
@@ -590,20 +1269,18 @@ internal fun ProQueueAndHistoryTab(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item(key = "queue_filter_chips") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
+            LazyRow(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                QueueFilter.entries.forEach { filter ->
+                items(QueueFilter.entries, key = { it.name }) { filter ->
                     val selected = selectedFilter == filter
                     Surface(
                         shape = CircleShape,
-                        color = if (selected) DlProPalette.Indigo.copy(alpha = 0.26f) else DlProPalette.Card,
+                        color = if (selected) DlProPalette.Indigo.copy(alpha = 0.24f) else DlProPalette.Card,
                         border = BorderStroke(
                             1.dp,
-                            if (selected) DlProPalette.Cyan.copy(alpha = 0.6f) else DlProPalette.Border
+                            if (selected) DlProPalette.Cyan.copy(alpha = 0.65f) else DlProPalette.Border
                         ),
                         modifier = Modifier
                             .clip(CircleShape)
@@ -649,7 +1326,7 @@ internal fun ProQueueAndHistoryTab(
                             color = DlProPalette.TextPrimary
                         )
                         Text(
-                            text = "Active transfers and completed media appear here with speed, ETA, and 1-tap actions.",
+                            text = "Active downloads show live MB/s, ETA, and progress; finished files have 1-tap Play, Share & Open Folder.",
                             style = MaterialTheme.typography.bodySmall,
                             color = DlProPalette.TextSecondary
                         )
@@ -665,16 +1342,9 @@ internal fun ProQueueAndHistoryTab(
                     "COMPLETED" -> {
                         ProCompletedDownloadCard(
                             item = item,
-                            onOpen = { onOpenItem(item) },
+                            onPlay = { onOpenItem(item) },
                             onShare = { onShareItem(item) },
-                            onSendTransfer = {
-                                val file = item.savedPath?.let(::File)
-                                if (file != null && file.exists()) {
-                                    val uri = item.savedUri?.let(Uri::parse) ?: Uri.fromFile(file)
-                                    PendingQuickShareHolder.offer(listOf(uri))
-                                    onSendToTransfer()
-                                }
-                            },
+                            onOpenFolder = { openDownloadsFolder(context) },
                             onDelete = { viewModel.deleteItem(item) }
                         )
                     }
@@ -728,15 +1398,34 @@ private fun ProActiveDownloadCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Text(
-                        text = "${item.qualityLabel} • ${formatBytes(item.downloadedBytes)} / ${if (item.totalBytes > 0L) formatBytes(item.totalBytes) else "Calculating…"}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = DlProPalette.TextSecondary
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = DlProPalette.Indigo.copy(alpha = 0.20f)
+                        ) {
+                            Text(
+                                text = item.qualityLabel.ifBlank { item.mediaType },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = DlProPalette.Indigo,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                            )
+                        }
+                        Text(
+                            text = "${formatBytes(item.downloadedBytes)} / ${if (item.totalBytes > 0L) formatBytes(item.totalBytes) else "Calculating…"}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = DlProPalette.TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                     val telemetry = listOfNotNull(
                         speed.takeIf { it.isNotBlank() },
                         eta.takeIf { it.isNotBlank() }?.let { "ETA $it" },
-                        if (item.status == "PAUSED") "Paused" else null
+                        if (item.status == "PAUSED") "Paused" else if (item.status == "QUEUED") "Queued" else null
                     ).joinToString(" • ")
                     if (telemetry.isNotBlank()) {
                         Text(
@@ -775,7 +1464,7 @@ private fun ProActiveDownloadCard(
                         .height(7.dp)
                         .clip(CircleShape),
                     color = DlProPalette.Cyan,
-                    trackColor = Color.White.copy(alpha = 0.08f),
+                    trackColor = DlProPalette.Border,
                     strokeCap = StrokeCap.Round
                 )
                 Text(
@@ -792,9 +1481,9 @@ private fun ProActiveDownloadCard(
 @Composable
 private fun ProCompletedDownloadCard(
     item: DownloadItemEntity,
-    onOpen: () -> Unit,
+    onPlay: () -> Unit,
     onShare: () -> Unit,
-    onSendTransfer: () -> Unit,
+    onOpenFolder: () -> Unit,
     onDelete: () -> Unit
 ) {
     Surface(
@@ -805,7 +1494,7 @@ private fun ProCompletedDownloadCard(
     ) {
         Column(
             modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -848,25 +1537,27 @@ private fun ProCompletedDownloadCard(
                 }
             }
 
+            HorizontalDivider(color = DlProPalette.Border)
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                TextButton(onClick = onOpen) {
-                    Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp), tint = DlProPalette.Cyan)
+                TextButton(onClick = onPlay) {
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp), tint = DlProPalette.Cyan)
                     Spacer(Modifier.width(4.dp))
-                    Text("Open", color = DlProPalette.Cyan)
+                    Text("Play", color = DlProPalette.Cyan)
                 }
                 TextButton(onClick = onShare) {
                     Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp), tint = DlProPalette.TextPrimary)
                     Spacer(Modifier.width(4.dp))
                     Text("Share", color = DlProPalette.TextPrimary)
                 }
-                TextButton(onClick = onSendTransfer) {
-                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(16.dp), tint = DlProPalette.Violet)
+                TextButton(onClick = onOpenFolder) {
+                    Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp), tint = DlProPalette.Indigo)
                     Spacer(Modifier.width(4.dp))
-                    Text("Transfer", color = DlProPalette.Violet)
+                    Text("Folder", color = DlProPalette.Indigo)
                 }
                 IconButton(onClick = onDelete) {
                     Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete", tint = DlProPalette.Rose)
@@ -927,7 +1618,7 @@ private fun MediaThumbnailBox(
             .clip(RoundedCornerShape(12.dp))
             .background(
                 Brush.linearGradient(
-                    listOf(DlProPalette.Indigo.copy(alpha = 0.25f), DlProPalette.Violet.copy(alpha = 0.2f))
+                    listOf(DlProPalette.Indigo.copy(alpha = 0.22f), DlProPalette.Cyan.copy(alpha = 0.16f))
                 )
             ),
         contentAlignment = Alignment.Center
@@ -951,15 +1642,36 @@ private fun MediaThumbnailBox(
 }
 
 internal fun openDownloadedMedia(context: Context, item: DownloadItemEntity) {
+    val mime = when {
+        item.mediaType.equals("AUDIO", ignoreCase = true) -> "audio/*"
+        item.mediaType.equals("PHOTOS", ignoreCase = true) -> "image/*"
+        else -> "video/*"
+    }
     item.savedUri?.let { uriStr ->
         runCatching {
             val uri = Uri.parse(uriStr)
             context.startActivity(
                 Intent(Intent.ACTION_VIEW)
-                    .setDataAndType(uri, "*/*")
+                    .setDataAndType(uri, mime)
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             )
+        }.onFailure {
+            runCatching {
+                context.startActivity(
+                    Intent(Intent.ACTION_VIEW)
+                        .setDataAndType(Uri.parse(uriStr), "*/*")
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                )
+            }
         }
+    }
+}
+
+internal fun openDownloadsFolder(context: Context) {
+    runCatching {
+        context.startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))
+    }.onFailure {
+        Toast.makeText(context, "Saved in Downloads/A2Z-DroidHub", Toast.LENGTH_SHORT).show()
     }
 }
 

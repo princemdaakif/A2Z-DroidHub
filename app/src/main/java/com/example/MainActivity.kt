@@ -253,31 +253,32 @@ class MainActivity : FragmentActivity() {
             return
         }
         val isPdfToolkitAlias = intent.component?.className?.endsWith("PdfToolkitShareAlias") == true
-        if (action == Intent.ACTION_SEND && intent.type?.startsWith("text/") == true) {
-            val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty().trim()
+        if (action == Intent.ACTION_SEND) {
+            val extraText = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty().trim()
+            val extraSubject = intent.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty().trim()
+            val combinedText = listOf(extraText, extraSubject).filter { it.isNotBlank() }.joinToString(" ")
             val singleStream = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
             } else {
                 intent.getParcelableExtra(Intent.EXTRA_STREAM)
             }
-            if (isPdfToolkitAlias && singleStream == null && sharedText.isNotBlank()) {
+            if (isPdfToolkitAlias && singleStream == null && combinedText.isNotBlank() && intent.type?.startsWith("text/") == true) {
                 com.example.feature.tools.scanner.PendingPdfToolkitHolder.offer(
                     uris = emptyList(),
                     mimeType = intent.type,
                     suggestedToolId = "text_to_pdf",
-                    rawText = sharedText
+                    rawText = extraText.ifBlank { extraSubject }
                 )
                 pendingRouteFlow.value = "tool/document_scanner?pdfTool=text_to_pdf"
                 return
             }
-            if (!isPdfToolkitAlias && (sharedText.contains("http://") || sharedText.contains("https://"))) {
-                val extractedUrl = com.example.feature.tools.pricetracker.PriceParsingAndAlertRules.extractFirstUrl(sharedText)
-                    ?: Regex("https?://\\S+").find(sharedText)?.value
-                    ?: sharedText
-                if (com.example.feature.tools.pricetracker.PriceParsingAndAlertRules.isShoppingUrl(sharedText)) {
+            val extractedUrl = com.example.feature.downloader.SharedLinkBus.extractUrl(extraText)
+                ?: com.example.feature.downloader.SharedLinkBus.extractUrl(extraSubject)
+            if (!isPdfToolkitAlias && !extractedUrl.isNullOrBlank()) {
+                if (com.example.feature.tools.pricetracker.PriceParsingAndAlertRules.isShoppingUrl(extractedUrl)) {
                     pendingRouteFlow.value = "tool/price_tracker?url=${Uri.encode(extractedUrl)}"
                 } else {
-                    com.example.feature.downloader.PendingDownloadUrlHolder.offer(extractedUrl)
+                    com.example.feature.downloader.SharedLinkBus.emit(extractedUrl)
                     pendingRouteFlow.value = "downloader"
                 }
                 return
@@ -469,7 +470,8 @@ private fun DroidHubDashboardNavHost(
         val snap = withContext(Dispatchers.IO) {
             runCatching { preferencesRepository.getSnapshot() }.getOrNull()
         }
-        if (snap != null) {
+        val hasSharedLink = com.example.feature.downloader.SharedLinkBus.events.value != null
+        if (snap != null && !hasSharedLink) {
             if (!snap.firstRunPermissionsCompleted && pendingRoute.isNullOrBlank()) {
                 runCatching {
                     navController.navigate("first_run_permissions") {
@@ -516,6 +518,17 @@ private fun DroidHubDashboardNavHost(
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val sharedLinkEvent by com.example.feature.downloader.SharedLinkBus.events.collectAsStateWithLifecycle()
+    LaunchedEffect(sharedLinkEvent?.id) {
+        if (sharedLinkEvent != null) {
+            runCatching {
+                navController.navigate("downloader") {
+                    launchSingleTop = true
+                }
+            }
+        }
     }
 
     LaunchedEffect(pendingRoute) {
