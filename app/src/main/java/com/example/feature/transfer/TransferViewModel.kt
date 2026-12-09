@@ -104,11 +104,18 @@ data class TransferUiState(
     val connectedPeerName: String = "",
 
     // Send 5-tab picker
-    val activeSendTab: SendPickerTab = SendPickerTab.PHOTOS,
+    val activeSendTab: SendPickerTab = SendPickerTab.APPS,
+    val sendSearchQuery: String = "",
+    val activeFilesStorage: StorageDestination = StorageDestination.INTERNAL,
     val isLoadingPicker: Boolean = false,
     val pickerItems: Map<SendPickerTab, List<PickableDeviceItem>> = emptyMap(),
     val selectedItemIds: Set<String> = emptySet(),
     val customPickedFiles: List<TransferItemDescriptor> = emptyList(),
+
+    // Save destination (Internal Storage / SD Card)
+    val storageDestination: StorageDestination = StorageDestination.INTERNAL,
+    val availableStorageDestinations: List<StorageRootInfo> = emptyList(),
+    val lastSaveDirDisplay: String = "Internal Storage/Download/A2Z-DroidHub",
 
     // Phone Clone (Old phone)
     val cloneCategories: List<CloneCategoryCount> = emptyList(),
@@ -132,6 +139,7 @@ data class TransferUiState(
     // Done & Restore
     val receivedFiles: List<File> = emptyList(),
     val receivedApkFiles: List<File> = emptyList(),
+    val receivedContactsVcf: File? = null,
     val isRestoring: Boolean = false,
     val restoreResults: List<CategoryRestoreResult> = emptyList(),
     val receivedAppBundles: List<ReceivedAppBundle> = emptyList(),
@@ -213,11 +221,16 @@ class TransferViewModel @Inject constructor(
             val savedName = runCatching { preferencesRepository.settingsFlow.first().deviceFriendlyName }.getOrNull()
             val cleanModel = Build.MODEL.orEmpty().ifBlank { "My phone" }
             val defaultName = savedName?.takeIf { it.isNotBlank() } ?: cleanModel
-            val wifiIp = withContext(Dispatchers.IO) { connectionManager.resolveLocalIpv4().orEmpty() }
+            val (wifiIp, storageRoots) = withContext(Dispatchers.IO) {
+                connectionManager.resolveLocalIpv4().orEmpty() to phoneCloneEngine.getAvailableStorageDestinations()
+            }
+            val defaultDisplay = storageRoots.firstOrNull()?.displayPath ?: "Internal Storage/Download/A2Z-DroidHub"
             _uiState.update {
                 it.copy(
                     friendlyName = defaultName,
                     localWifiIp = wifiIp,
+                    availableStorageDestinations = storageRoots,
+                    lastSaveDirDisplay = defaultDisplay,
                     isDefaultSmsApp = phoneCloneEngine.isDefaultSmsApp()
                 )
             }
@@ -227,6 +240,59 @@ class TransferViewModel @Inject constructor(
             cloneCheckpointDao.observeLatestResumable().collect { cp ->
                 _uiState.update { it.copy(resumableCheckpoint = cp) }
             }
+        }
+    }
+
+    fun setStorageDestination(dest: StorageDestination) {
+        val info = _uiState.value.availableStorageDestinations.firstOrNull { it.destination == dest }
+        _uiState.update {
+            it.copy(
+                storageDestination = dest,
+                lastSaveDirDisplay = info?.displayPath ?: if (dest == StorageDestination.SD_CARD) {
+                    "SD Card/A2Z-DroidHub"
+                } else {
+                    "Internal Storage/Download/A2Z-DroidHub"
+                }
+            )
+        }
+    }
+
+    fun updateSendSearchQuery(query: String) {
+        _uiState.update { it.copy(sendSearchQuery = query) }
+    }
+
+    fun setActiveFilesStorage(dest: StorageDestination) {
+        if (_uiState.value.activeFilesStorage == dest) return
+        _uiState.update { it.copy(activeFilesStorage = dest, isLoadingPicker = true) }
+        viewModelScope.launch {
+            val files = phoneCloneEngine.loadFilesOnlyForStorage(dest)
+            _uiState.update { s ->
+                s.copy(
+                    pickerItems = s.pickerItems + (SendPickerTab.FILES to files),
+                    isLoadingPicker = false
+                )
+            }
+        }
+    }
+
+    fun refreshStorageDestinations() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val roots = phoneCloneEngine.getAvailableStorageDestinations()
+            _uiState.update { it.copy(availableStorageDestinations = roots) }
+        }
+    }
+
+    fun importReceivedContactsVcf() {
+        val vcf = _uiState.value.receivedContactsVcf
+        if (vcf != null && vcf.exists()) {
+            val opened = SystemShareLaunchers.openFileWithSystem(context, vcf)
+            if (!opened) {
+                runCloneRestore()
+                _uiState.update { it.copy(statusSnackbar = "Importing contacts directly into Contacts…") }
+            }
+        } else {
+            runCloneRestore()
+            _uiState.update { it.copy(statusSnackbar = "Restoring contacts into your address book…") }
         }
     }
 
@@ -462,7 +528,7 @@ class TransferViewModel @Inject constructor(
             }
 
             val key = TransferCrypto.generateAes256Key().also { activeSessionKey = it }
-            val pin = TransferCrypto.generateSixDigitCode()
+            val pin = TransferCrypto.generateFourDigitCode()
             val server = runCatching { withContext(Dispatchers.IO) { connectionManager.openReusableServerSocket() } }.getOrNull()
             if (server == null) {
                 _uiState.update { it.copy(isQuickReceiveEnabled = false, statusSnackbar = "Couldn't open receive listener.") }
@@ -720,7 +786,7 @@ class TransferViewModel @Inject constructor(
     fun loadSendPickerItems() {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingPicker = true) }
-            val loaded = phoneCloneEngine.loadDeviceItemsForSendPicker()
+            val loaded = phoneCloneEngine.loadDeviceItemsForSendPicker(_uiState.value.activeFilesStorage)
             _uiState.update { it.copy(pickerItems = loaded, isLoadingPicker = false) }
         }
     }
@@ -874,7 +940,7 @@ class TransferViewModel @Inject constructor(
             pendingSendIsClone = isClone
 
             val key = TransferCrypto.generateAes256Key().also { activeSessionKey = it }
-            val pin = TransferCrypto.generateSixDigitCode()
+            val pin = TransferCrypto.generateFourDigitCode()
             val mode = if (isClone) "PHONE_CLONE" else "FILE_TRANSFER"
 
             val server = runCatching { withContext(Dispatchers.IO) { connectionManager.openReusableServerSocket() } }.getOrNull()
@@ -1160,7 +1226,7 @@ class TransferViewModel @Inject constructor(
 
         val mode = if (isClone) "PHONE_CLONE" else "FILE_TRANSFER"
         val key = TransferCrypto.generateAes256Key().also { activeSessionKey = it }
-        val pin = TransferCrypto.generateSixDigitCode()
+        val pin = TransferCrypto.generateFourDigitCode()
 
         _uiState.update {
             it.copy(
@@ -1342,11 +1408,13 @@ class TransferViewModel @Inject constructor(
 
     fun connectBySixDigitCode(code: String) {
         val clean = code.filter { it.isDigit() }
-        if (clean.length != 6) {
-            _uiState.update { it.copy(statusSnackbar = "Please enter the 6-digit code shown on the other phone.") }
+        if (clean.length != 4 && clean.length != 6) {
+            _uiState.update { it.copy(statusSnackbar = "Please enter the 4-digit pairing code shown on the other phone.") }
             return
         }
-        val matched = _uiState.value.nearbyPeers.firstOrNull { it.pinCode6 == clean && it.base64Key.isNotBlank() }
+        val matched = _uiState.value.nearbyPeers.firstOrNull {
+            (it.pinCode6 == clean || it.pinCode6.endsWith(clean)) && it.base64Key.isNotBlank()
+        }
         if (matched != null) {
             _uiState.update { it.copy(showEnterCodeDialog = false) }
             tapNearbyPeer(matched)
@@ -1359,10 +1427,11 @@ class TransferViewModel @Inject constructor(
 
     private fun resolveSaveDirForMode(offerMode: String): File {
         val isClone = offerMode == "PHONE_CLONE" || _uiState.value.flow == TransferFlowType.CLONE_NEW
+        val baseDir = phoneCloneEngine.getDefaultReceiveDir(_uiState.value.storageDestination)
         val dir = if (isClone) {
-            File(phoneCloneEngine.getDefaultReceiveDir(), "Clone_${System.currentTimeMillis()}").apply { mkdirs() }
+            File(baseDir, "Clone_${System.currentTimeMillis()}").apply { mkdirs() }
         } else {
-            phoneCloneEngine.getDefaultReceiveDir()
+            baseDir
         }
         lastReceiveSaveDir = dir
         return dir
@@ -1440,6 +1509,8 @@ class TransferViewModel @Inject constructor(
             phoneCloneEngine.scanReceivedFilesToMediaStore(files)
             val isClone = offerMode == "PHONE_CLONE" || _uiState.value.flow == TransferFlowType.CLONE_NEW
             val apkFiles = files.filter { it.extension.equals("apk", true) }
+            val vcfFile = files.firstOrNull { it.extension.equals("vcf", true) }
+                ?: lastReceiveSaveDir?.let { File(it, "clone_meta/contacts.vcf").takeIf { f -> f.exists() } }
             recordHistory(
                 direction = "RECEIVE",
                 mode = if (isClone) "PHONE_CLONE" else "FILE_TRANSFER",
@@ -1454,7 +1525,8 @@ class TransferViewModel @Inject constructor(
                     stage = TransferStage.Done,
                     progress = summary,
                     receivedFiles = files,
-                    receivedApkFiles = apkFiles
+                    receivedApkFiles = apkFiles,
+                    receivedContactsVcf = vcfFile
                 )
             }
             if (isClone && lastReceiveSaveDir != null) {

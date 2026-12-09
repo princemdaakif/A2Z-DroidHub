@@ -334,6 +334,32 @@ class DashboardViewModel @Inject constructor(
         }
     }
 
+    fun togglePinToHomeFavorites(toolId: String) {
+        viewModelScope.launch {
+            val normalizedId = when (toolId) {
+                "transfer_hub" -> "transfer"
+                "apps_store" -> "apps"
+                else -> toolId
+            }
+            val current = userSettings.value.quickAccessIds
+                .ifEmpty { UserSettings.DEFAULT_QUICK_ACCESS_IDS }
+                .toMutableList()
+            val existingIdx = current.indexOfFirst { it == toolId || it == normalizedId }
+            if (existingIdx >= 0) {
+                if (current.size > 1) {
+                    current.removeAt(existingIdx)
+                    preferencesRepository.setQuickAccessIds(current)
+                }
+            } else {
+                val updated = (listOf(normalizedId) + current).distinct().take(6)
+                preferencesRepository.setQuickAccessIds(updated)
+                if (toolId !in userSettings.value.favoriteToolIds) {
+                    preferencesRepository.toggleFavoriteTool(toolId)
+                }
+            }
+        }
+    }
+
     private suspend fun persistSummaryCache(snap: DeviceDashboardSnapshot) {
         runCatching {
             val refresh = liveRefreshFlow.value

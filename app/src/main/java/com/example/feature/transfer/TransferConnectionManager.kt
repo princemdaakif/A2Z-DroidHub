@@ -82,7 +82,11 @@ data class LiveTransferProgress(
     val currentFileName: String = "",
     val currentCategory: String = "",
     val verifiedOk: Int = 0,
-    val verificationFailed: Int = 0
+    val verificationFailed: Int = 0,
+    val isVerifying: Boolean = false,
+    val completedFileNames: List<String> = emptyList(),
+    val queuedFileNames: List<String> = emptyList(),
+    val completedCategories: Set<String> = emptySet()
 )
 
 data class NearbyTransferPeer(
@@ -130,7 +134,7 @@ class TransferConnectionManager @Inject constructor(
     private val parallelStreams = 3
     private val preferredPort = 49158
     private val discoveryPort = 49159
-    private val nsdServiceType = "_droidhub._tcp."
+    private val nsdServiceType = "_a2zdrop._tcp."
 
     private var serverSocket: ServerSocket? = null
     private var p2pManager: WifiP2pManager? = null
@@ -821,8 +825,12 @@ class TransferConnectionManager @Inject constructor(
 
             var adaptiveChunkSize = defaultChunkSize
             var buf = ByteArray(adaptiveChunkSize)
+            val allFileNames = pending.map { it.file.name }
+            val doneFileNames = mutableListOf<String>()
+            val doneCategories = mutableSetOf<String>()
+            val remainingByCategory = pending.groupingBy { it.category }.eachCount().toMutableMap()
 
-            for (item in pending) {
+            for ((itemIndex, item) in pending.withIndex()) {
                 if (isCancelled.get()) break
                 while (isPaused.get() && !isCancelled.get()) delay(200L)
                 if (isCancelled.get()) break
@@ -867,7 +875,11 @@ class TransferConnectionManager @Inject constructor(
                                 etaSeconds = eta,
                                 currentFileName = item.file.name,
                                 currentCategory = item.category,
-                                verifiedOk = completedCount.toInt()
+                                verifiedOk = completedCount.toInt(),
+                                isVerifying = false,
+                                completedFileNames = doneFileNames.takeLast(16),
+                                queuedFileNames = allFileNames.drop(itemIndex + 1).take(12),
+                                completedCategories = doneCategories.toSet()
                             )
                         )
                     }
@@ -876,6 +888,28 @@ class TransferConnectionManager @Inject constructor(
                 out.flush()
                 completedLedger["${item.relativePath}:${item.sizeBytes}"] = sha
                 completedCount.incrementAndGet()
+                doneFileNames += item.file.name
+                val remCat = (remainingByCategory[item.category] ?: 1) - 1
+                remainingByCategory[item.category] = remCat
+                if (remCat <= 0) doneCategories += item.category
+                val elapsedNow = ((System.nanoTime() - startNs) / 1_000_000_000.0).coerceAtLeast(0.1)
+                onProgress(
+                    LiveTransferProgress(
+                        transferredBytes = sentBytes.get(),
+                        totalBytes = totalBytes,
+                        completedFiles = completedCount.toInt(),
+                        totalFiles = pending.size,
+                        speedMbps = (sentBytes.get() / (1024.0 * 1024.0)) / elapsedNow,
+                        etaSeconds = 0L,
+                        currentFileName = item.file.name,
+                        currentCategory = item.category,
+                        verifiedOk = completedCount.toInt(),
+                        isVerifying = completedCount.toInt() >= pending.size,
+                        completedFileNames = doneFileNames.takeLast(16),
+                        queuedFileNames = allFileNames.drop(itemIndex + 1).take(12),
+                        completedCategories = doneCategories.toSet()
+                    )
+                )
                 onFileVerified(item.relativePath, item.sizeBytes, sha)
             }
 
@@ -888,7 +922,11 @@ class TransferConnectionManager @Inject constructor(
                 completedFiles = completedCount.toInt(),
                 totalFiles = pending.size,
                 speedMbps = (sentBytes.get() / (1024.0 * 1024.0)) / elapsedSec,
-                verifiedOk = completedCount.toInt()
+                verifiedOk = completedCount.toInt(),
+                isVerifying = false,
+                completedFileNames = doneFileNames.takeLast(16),
+                queuedFileNames = emptyList(),
+                completedCategories = doneCategories.toSet()
             )
         }
     }
@@ -950,6 +988,9 @@ class TransferConnectionManager @Inject constructor(
             // 3. Receive encrypted files into ".part" temporary files and rename atomically ONLY after SHA-256 matches
             val fileCount = input.readInt()
             val totalBytes = input.readLong().coerceAtLeast(1L)
+            val doneFileNames = mutableListOf<String>()
+            val seenCategories = mutableSetOf<String>()
+            var lastCategory = ""
 
             for (idx in 0 until fileCount) {
                 if (isCancelled.get()) break
@@ -960,6 +1001,10 @@ class TransferConnectionManager @Inject constructor(
                 val relPath = headerLines.getOrNull(0)?.trimStart('/') ?: "file_$idx"
                 val category = headerLines.getOrNull(1) ?: "Files"
                 val expectedSha = headerLines.getOrNull(3).orEmpty()
+                if (lastCategory.isNotBlank() && lastCategory != category) {
+                    seenCategories += lastCategory
+                }
+                lastCategory = category
 
                 val outFile = resolveCategorizedSaveFile(saveDir, relPath, category, offerMode)
                 outFile.parentFile?.mkdirs()
@@ -986,12 +1031,35 @@ class TransferConnectionManager @Inject constructor(
                                 currentFileName = outFile.name,
                                 currentCategory = category,
                                 verifiedOk = verifiedOk,
-                                verificationFailed = verifiedFail
+                                verificationFailed = verifiedFail,
+                                isVerifying = false,
+                                completedFileNames = doneFileNames.takeLast(16),
+                                completedCategories = seenCategories.toSet()
                             )
                         )
                     }
                     fos.flush()
                 }
+
+                // Notify verifying step while hashing SHA-256
+                val elapsedPreVerify = ((System.nanoTime() - startNs) / 1_000_000_000.0).coerceAtLeast(0.1)
+                onProgress(
+                    LiveTransferProgress(
+                        transferredBytes = recvBytes.get(),
+                        totalBytes = totalBytes,
+                        completedFiles = idx,
+                        totalFiles = fileCount,
+                        speedMbps = (recvBytes.get() / (1024.0 * 1024.0)) / elapsedPreVerify,
+                        etaSeconds = 0L,
+                        currentFileName = outFile.name,
+                        currentCategory = category,
+                        verifiedOk = verifiedOk,
+                        verificationFailed = verifiedFail,
+                        isVerifying = true,
+                        completedFileNames = doneFileNames.takeLast(16),
+                        completedCategories = seenCategories.toSet()
+                    )
+                )
 
                 val actualSha = TransferCrypto.sha256File(partFile)
                 if (expectedSha.isBlank() || actualSha.equals(expectedSha, ignoreCase = true)) {
@@ -1002,6 +1070,7 @@ class TransferConnectionManager @Inject constructor(
                     }
                     verifiedOk++
                     receivedFiles += outFile
+                    doneFileNames += outFile.name
                     completedLedger["$relPath:${outFile.length()}"] = actualSha
                     onFileVerified(relPath, outFile.length(), actualSha)
                 } else {
@@ -1009,6 +1078,7 @@ class TransferConnectionManager @Inject constructor(
                     partFile.delete()
                 }
             }
+            if (lastCategory.isNotBlank()) seenCategories += lastCategory
 
             val elapsedSec = ((System.nanoTime() - startNs) / 1_000_000_000.0).coerceAtLeast(0.1)
             val summary = LiveTransferProgress(
@@ -1018,7 +1088,10 @@ class TransferConnectionManager @Inject constructor(
                 totalFiles = fileCount,
                 speedMbps = (recvBytes.get() / (1024.0 * 1024.0)) / elapsedSec,
                 verifiedOk = verifiedOk,
-                verificationFailed = verifiedFail
+                verificationFailed = verifiedFail,
+                isVerifying = false,
+                completedFileNames = doneFileNames.takeLast(16),
+                completedCategories = seenCategories.toSet()
             )
             return Triple(receivedFiles, summary, offerMode)
         }

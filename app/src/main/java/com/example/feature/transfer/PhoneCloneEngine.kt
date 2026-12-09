@@ -49,12 +49,27 @@ enum class CloneCategory(val label: String, val order: Int) {
 }
 
 enum class SendPickerTab(val title: String) {
+    APPS("Apps"),
     PHOTOS("Photos"),
     VIDEOS("Videos"),
-    MUSIC("Music"),
-    APPS("Apps"),
+    MUSIC("Audio"),
     FILES("Files")
 }
+
+enum class StorageDestination(val shortLabel: String) {
+    INTERNAL("Internal Storage"),
+    SD_CARD("SD Card")
+}
+
+@Immutable
+data class StorageRootInfo(
+    val destination: StorageDestination,
+    val label: String,
+    val displayPath: String,
+    val rootDir: File,
+    val saveDir: File,
+    val availableBytes: Long
+)
 
 @Immutable
 data class PickableDeviceItem(
@@ -109,10 +124,75 @@ class PhoneCloneEngine @Inject constructor(
     fun createRequestDefaultSmsIntent(): Intent? = PlatformBridge.createRequestDefaultSmsIntent(context)
 
     /**
-     * Loads Photos, Videos, Music, Installed Apps, and Downloads/Documents for the 5-tab Send picker.
+     * Detects Internal Storage and (when mounted) removable SD Card storage roots.
      */
-    suspend fun loadDeviceItemsForSendPicker(): Map<SendPickerTab, List<PickableDeviceItem>> =
+    fun getAvailableStorageDestinations(): List<StorageRootInfo> {
+        val list = mutableListOf<StorageRootInfo>()
+        val internalSave = getDefaultReceiveDir(StorageDestination.INTERNAL)
+        val internalRoot = Environment.getExternalStorageDirectory()?.takeIf { it.exists() } ?: internalSave
+        val internalAvail = runCatching { android.os.StatFs(internalSave.absolutePath).availableBytes }.getOrDefault(0L)
+        list += StorageRootInfo(
+            destination = StorageDestination.INTERNAL,
+            label = "Internal Storage",
+            displayPath = "Internal Storage/Download/A2Z-DroidHub",
+            rootDir = internalRoot,
+            saveDir = internalSave,
+            availableBytes = internalAvail
+        )
+
+        val sdRoot = detectMountedSdCardRoot()
+        if (sdRoot != null) {
+            val sdSave = resolveSdCardSaveDir(sdRoot)
+            val sdAvail = runCatching { android.os.StatFs(sdSave.absolutePath).availableBytes }.getOrDefault(0L)
+            list += StorageRootInfo(
+                destination = StorageDestination.SD_CARD,
+                label = "SD Card",
+                displayPath = "SD Card/A2Z-DroidHub",
+                rootDir = sdRoot,
+                saveDir = sdSave,
+                availableBytes = sdAvail
+            )
+        }
+        return list
+    }
+
+    private fun detectMountedSdCardRoot(): File? {
+        val extDirs = context.getExternalFilesDirs(null).filterNotNull()
+        for (dir in extDirs.drop(1)) {
+            val removable = runCatching { Environment.isExternalStorageRemovable(dir) }.getOrDefault(false)
+            val mounted = runCatching { Environment.getExternalStorageState(dir) == Environment.MEDIA_MOUNTED }.getOrDefault(false)
+            if (removable && mounted) {
+                val path = dir.absolutePath
+                val androidIdx = path.indexOf("/Android/")
+                if (androidIdx > 0) {
+                    val volumeRoot = File(path.substring(0, androidIdx))
+                    if (volumeRoot.exists() && volumeRoot.canRead()) return volumeRoot
+                }
+                return dir
+            }
+        }
+        return null
+    }
+
+    private fun resolveSdCardSaveDir(sdRoot: File): File {
+        val publicCandidate = File(sdRoot, "A2Z-DroidHub")
+        if (runCatching { publicCandidate.mkdirs(); publicCandidate.canWrite() }.getOrDefault(false)) {
+            return publicCandidate
+        }
+        val appExt = context.getExternalFilesDirs(Environment.DIRECTORY_DOWNLOADS)
+            .drop(1)
+            .firstOrNull { it != null && runCatching { Environment.isExternalStorageRemovable(it) }.getOrDefault(false) }
+        return File(appExt ?: sdRoot, "A2Z-DroidHub").apply { mkdirs() }
+    }
+
+    /**
+     * Loads Apps, Photos, Videos, Audio, and Files (Internal or SD Card) for the 5-tab Send picker.
+     */
+    suspend fun loadDeviceItemsForSendPicker(
+        filesStorage: StorageDestination = StorageDestination.INTERNAL
+    ): Map<SendPickerTab, List<PickableDeviceItem>> =
         withContext(Dispatchers.IO) {
+            val apps = loadPickableUserApps()
             val photos = queryPickableMedia(
                 uri = MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
                 tab = SendPickerTab.PHOTOS,
@@ -128,16 +208,18 @@ class PhoneCloneEngine @Inject constructor(
                 tab = SendPickerTab.MUSIC,
                 limit = 160
             )
-            val apps = loadPickableUserApps()
-            val files = loadPickableDownloadFiles()
+            val files = loadPickableDownloadFiles(filesStorage)
             mapOf(
+                SendPickerTab.APPS to apps,
                 SendPickerTab.PHOTOS to photos,
                 SendPickerTab.VIDEOS to videos,
                 SendPickerTab.MUSIC to music,
-                SendPickerTab.APPS to apps,
                 SendPickerTab.FILES to files
             )
         }
+
+    suspend fun loadFilesOnlyForStorage(filesStorage: StorageDestination): List<PickableDeviceItem> =
+        withContext(Dispatchers.IO) { loadPickableDownloadFiles(filesStorage) }
 
     @Suppress("DEPRECATION")
     private fun queryPickableMedia(
@@ -202,24 +284,37 @@ class PhoneCloneEngine @Inject constructor(
         }.sortedBy { it.name.lowercase(Locale.US) }
     }
 
-    private fun loadPickableDownloadFiles(): List<PickableDeviceItem> {
+    private fun loadPickableDownloadFiles(
+        storage: StorageDestination = StorageDestination.INTERNAL
+    ): List<PickableDeviceItem> {
         val list = mutableListOf<PickableDeviceItem>()
-        val roots = listOfNotNull(
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
-        )
+        val roots = if (storage == StorageDestination.SD_CARD) {
+            val sd = detectMountedSdCardRoot()
+            if (sd != null) {
+                listOfNotNull(
+                    File(sd, "Download").takeIf { it.exists() },
+                    File(sd, "Documents").takeIf { it.exists() },
+                    sd
+                )
+            } else emptyList()
+        } else {
+            listOfNotNull(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
+            )
+        }
         roots.forEach { dir ->
             runCatching {
                 dir.listFiles()
                     ?.filter { it.isFile && it.canRead() && it.length() > 0L }
                     ?.sortedByDescending { it.lastModified() }
-                    ?.take(60)
+                    ?.take(80)
                     ?.forEach { f ->
                         list += PickableDeviceItem(
                             id = "FILES:${f.absolutePath}",
                             tab = SendPickerTab.FILES,
                             name = f.name,
-                            subtitle = dir.name,
+                            subtitle = if (storage == StorageDestination.SD_CARD) "SD · ${dir.name}" else dir.name,
                             sizeBytes = f.length(),
                             file = f
                         )
@@ -290,9 +385,14 @@ class PhoneCloneEngine @Inject constructor(
         val items = mutableListOf<TransferItemDescriptor>()
 
         if (CloneCategory.CONTACTS in selectedCategories && hasPermission(Manifest.permission.READ_CONTACTS)) {
+            val contactsArr = exportContactsJson()
             val f = File(stageDir, "contacts.json")
-            f.writeText(exportContactsJson().toString())
+            f.writeText(contactsArr.toString())
             items += TransferItemDescriptor("clone_meta/contacts.json", CloneCategory.CONTACTS.label, f)
+
+            val vcfFile = File(stageDir, "contacts.vcf")
+            vcfFile.writeText(buildContactsVcf(contactsArr))
+            items += TransferItemDescriptor("clone_meta/contacts.vcf", CloneCategory.CONTACTS.label, vcfFile)
         }
         if (CloneCategory.CALL_LOGS in selectedCategories && hasPermission(Manifest.permission.READ_CALL_LOG)) {
             val f = File(stageDir, "call_logs.json")
@@ -524,6 +624,28 @@ class PhoneCloneEngine @Inject constructor(
             }
         }
         return arr
+    }
+
+    private fun buildContactsVcf(contactsArr: JSONArray): String = buildString {
+        for (i in 0 until contactsArr.length()) {
+            val obj = contactsArr.optJSONObject(i) ?: continue
+            val name = obj.optString("name").trim()
+            val phones = obj.optJSONArray("phones") ?: JSONArray()
+            val emails = obj.optJSONArray("emails") ?: JSONArray()
+            if (name.isBlank() && phones.length() == 0 && emails.length() == 0) continue
+            appendLine("BEGIN:VCARD")
+            appendLine("VERSION:3.0")
+            appendLine("FN:${name.ifBlank { "Contact ${i + 1}" }}")
+            for (p in 0 until phones.length()) {
+                val num = phones.optString(p).trim()
+                if (num.isNotBlank()) appendLine("TEL;TYPE=CELL:$num")
+            }
+            for (e in 0 until emails.length()) {
+                val addr = emails.optString(e).trim()
+                if (addr.isNotBlank()) appendLine("EMAIL:$addr")
+            }
+            appendLine("END:VCARD")
+        }
     }
 
     private fun restoreContacts(file: File): CategoryRestoreResult {
@@ -831,13 +953,17 @@ class PhoneCloneEngine @Inject constructor(
         }
     }
 
-    fun getDefaultReceiveDir(): File {
+    fun getDefaultReceiveDir(destination: StorageDestination = StorageDestination.INTERNAL): File {
+        if (destination == StorageDestination.SD_CARD) {
+            val sdRoot = detectMountedSdCardRoot()
+            if (sdRoot != null) return resolveSdCardSaveDir(sdRoot)
+        }
         val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-        val candidate = File(downloads, "DroidHub")
+        val candidate = File(downloads, "A2Z-DroidHub")
         return if (runCatching { candidate.mkdirs(); candidate.canWrite() }.getOrDefault(false)) {
             candidate
         } else {
-            File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir, "DroidHub").apply {
+            File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir, "A2Z-DroidHub").apply {
                 mkdirs()
             }
         }

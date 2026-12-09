@@ -21,7 +21,9 @@ import android.provider.Settings
 import android.webkit.MimeTypeMap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -30,9 +32,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -47,8 +51,10 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -115,6 +121,7 @@ data class PcLinkState(
     val httpPort: Int = 0,
     val ftpEnabled: Boolean = false,
     val ftpUrl: String = "",
+    val pinLockEnabled: Boolean = true,
     val pin4: String = "",
     val hostIp: String = "",
     val rootPath: String = "",
@@ -128,31 +135,34 @@ class PcLinkHttpServer(
     port: Int,
     private val rootDir: File,
     private val pin4: String,
+    private val requirePin: Boolean = true,
     private val onActivity: (String) -> Unit
 ) : NanoHTTPD(port) {
 
     override fun serve(session: IHTTPSession): Response {
         val uri = session.uri.orEmpty()
-        val cookiePin = session.cookies.read("droidhub_pin")
-        val queryPin = session.parameters["pin"]?.firstOrNull()?.trim()
+        if (requirePin) {
+            val cookiePin = session.cookies.read("droidhub_pin")
+            val queryPin = session.parameters["pin"]?.firstOrNull()?.trim()
 
-        if (uri == "/login" && session.method == Method.POST) {
-            val files = HashMap<String, String>()
-            runCatching { session.parseBody(files) }
-            val submittedPin = session.parameters["pin"]?.firstOrNull()?.trim().orEmpty()
-            return if (submittedPin == pin4) {
-                session.cookies.set("droidhub_pin", pin4, 1)
-                redirect("/")
-            } else {
-                serveLoginPage("Incorrect 4-digit PIN.")
+            if (uri == "/login" && session.method == Method.POST) {
+                val files = HashMap<String, String>()
+                runCatching { session.parseBody(files) }
+                val submittedPin = session.parameters["pin"]?.firstOrNull()?.trim().orEmpty()
+                return if (submittedPin == pin4) {
+                    session.cookies.set("droidhub_pin", pin4, 1)
+                    redirect("/")
+                } else {
+                    serveLoginPage("Incorrect 4-digit PIN.")
+                }
             }
+
+            if (cookiePin != pin4 && queryPin != pin4) return serveLoginPage("")
+            if (queryPin == pin4) session.cookies.set("droidhub_pin", pin4, 1)
         }
 
-        if (cookiePin != pin4 && queryPin != pin4) return serveLoginPage("")
-        if (queryPin == pin4) session.cookies.set("droidhub_pin", pin4, 1)
-
         return when {
-            uri == "/logout" -> {
+            uri == "/logout" && requirePin -> {
                 session.cookies.delete("droidhub_pin")
                 serveLoginPage("Signed out.")
             }
@@ -219,29 +229,57 @@ class PcLinkHttpServer(
         }
 
         val noticeHtml = if (notice.isNotBlank()) """<div class="banner">${escapeHtml(notice)}</div>""" else ""
+        val lockBtn = if (requirePin) """<a class="btn-sm ghost" href="/logout">Lock Session</a>""" else """<span class="pill">Open LAN</span>"""
         val html = """
             <!DOCTYPE html><html lang="en"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
             <title>A2Z DroidHub — PC Link</title>
             <style>
-              body{font-family:system-ui,-apple-system,sans-serif;background:#f3f5f8;color:#111827;margin:0;padding:18px;}
-              .wrap{max-width:960px;margin:0 auto;} .card{background:#fff;border-radius:16px;padding:16px;box-shadow:0 4px 16px rgba(0,0,0,0.06);margin-bottom:14px;}
-              .top{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;}
-              .banner{padding:10px 14px;border-radius:10px;background:#e6f4ea;color:#137333;margin-bottom:12px;}
-              form.inline{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;}
-              input{padding:8px 10px;border:1px solid #d1d5db;border-radius:10px;}
-              button,.btn-sm{padding:8px 12px;border:none;border-radius:10px;background:#1a73e8;color:#fff;font-size:13px;font-weight:600;cursor:pointer;text-decoration:none;}
-              .btn-sm{padding:4px 9px;font-size:12px;} .danger{background:#c5221f;}
-              table{width:100%;border-collapse:collapse;font-size:14px;} th,td{padding:9px 8px;border-bottom:1px solid #eef0f3;text-align:left;}
-              a.dir{color:#1a73e8;font-weight:600;text-decoration:none;} a.file{color:#111827;text-decoration:none;} .actions{display:flex;gap:6px;}
+              :root{color-scheme:dark}
+              body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#0B0C10;color:#F3F4F6;margin:0;padding:18px;}
+              .wrap{max-width:980px;margin:0 auto;}
+              .card{background:#14161D;border:1px solid #222634;border-radius:16px;padding:16px;margin-bottom:14px;}
+              .top{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px;flex-wrap:wrap;}
+              .brand{font-size:18px;font-weight:700;letter-spacing:-0.01em;}
+              .path{font-size:12px;color:#9CA3AF;margin-top:2px;font-family:ui-monospace,SFMono-Regular,monospace;}
+              .pill{padding:5px 10px;border-radius:999px;background:rgba(52,211,153,0.14);color:#34D399;border:1px solid rgba(52,211,153,0.3);font-size:12px;font-weight:600;}
+              .banner{padding:10px 14px;border-radius:12px;background:rgba(52,211,153,0.12);border:1px solid rgba(52,211,153,0.3);color:#34D399;margin-bottom:12px;font-size:13px;}
+              form.inline{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;align-items:center;}
+              input[type=text],input[type=search],input[type=file]{padding:9px 12px;background:#101218;color:#F3F4F6;border:1px solid #222634;border-radius:10px;font-size:13px;}
+              input[type=search]{flex:1;min-width:180px;}
+              button,.btn-sm{padding:9px 14px;border:none;border-radius:10px;background:#38BDF8;color:#0B0C10;font-size:13px;font-weight:700;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;}
+              .btn-sm{padding:5px 10px;font-size:12px;}
+              .ghost{background:#1A1D26;color:#F3F4F6;border:1px solid #222634;}
+              .danger{background:rgba(251,113,133,0.16);color:#FB7185;border:1px solid rgba(251,113,133,0.35);}
+              table{width:100%;border-collapse:collapse;font-size:14px;}
+              th{color:#9CA3AF;font-size:12px;text-transform:uppercase;letter-spacing:0.04em;}
+              th,td{padding:10px 8px;border-bottom:1px solid #222634;text-align:left;}
+              tr:hover td{background:rgba(255,255,255,0.02);}
+              a.dir{color:#38BDF8;font-weight:600;text-decoration:none;}
+              a.file{color:#F3F4F6;text-decoration:none;}
+              .actions{display:flex;gap:6px;align-items:center;}
+              .empty{color:#9CA3AF;text-align:center;padding:24px;}
             </style></head><body><div class="wrap">
-            <div class="top"><div><strong>A2Z DroidHub — PC Link</strong><div style="font-size:12px;color:#555;">/${escapeHtml(currentRel)}</div></div><a class="btn-sm" href="/logout">Lock</a></div>
+            <div class="top">
+              <div><div class="brand">A2Z DroidHub · PC Link</div><div class="path">/${escapeHtml(currentRel)}</div></div>
+              $lockBtn
+            </div>
             $noticeHtml
             <div class="card">
-              <form class="inline" method="POST" action="/upload?path=$encodedRel" enctype="multipart/form-data"><input type="file" name="file" required /><button type="submit">Upload</button></form>
-              <form class="inline" method="POST" action="/mkdir"><input type="hidden" name="parent" value="${escapeHtml(currentRel)}" /><input type="text" name="name" placeholder="New folder" required /><button type="submit">Create Folder</button></form>
+              <form class="inline" method="POST" action="/upload?path=$encodedRel" enctype="multipart/form-data">
+                <input type="file" name="file" required />
+                <button type="submit">Upload to Phone</button>
+              </form>
+              <form class="inline" method="POST" action="/mkdir" style="margin-bottom:0;">
+                <input type="hidden" name="parent" value="${escapeHtml(currentRel)}" />
+                <input type="text" name="name" placeholder="New folder name" required />
+                <button class="ghost" type="submit">Create Folder</button>
+                <input type="search" id="q" placeholder="Filter files in folder…" oninput="filterRows(this.value)" />
+              </form>
             </div>
-            <div class="card" style="overflow-x:auto;"><table><thead><tr><th>Name</th><th>Size</th><th>Modified</th><th>Actions</th></tr></thead><tbody>$rows</tbody></table></div>
-            </div></body></html>
+            <div class="card" style="overflow-x:auto;"><table><thead><tr><th>Name</th><th>Size</th><th>Modified</th><th>Actions</th></tr></thead><tbody id="rows">$rows</tbody></table></div>
+            </div>
+            <script>function filterRows(v){v=v.toLowerCase();document.querySelectorAll('#rows tr').forEach(r=>{r.style.display=r.innerText.toLowerCase().includes(v)?'':'none';});}</script>
+            </body></html>
         """.trimIndent()
         return newFixedLengthResponse(Response.Status.OK, "text/html; charset=utf-8", html)
     }
@@ -304,16 +342,18 @@ class PcLinkHttpServer(
         newFixedLengthResponse(Response.Status.REDIRECT, MIME_PLAINTEXT, "").apply { addHeader("Location", location) }
 
     private fun serveLoginPage(error: String): Response {
-        val errHtml = if (error.isNotBlank()) """<div style="color:#b3261e;margin-bottom:10px;">${escapeHtml(error)}</div>""" else ""
+        val errHtml = if (error.isNotBlank()) """<div style="color:#FB7185;margin-bottom:10px;font-size:13px;">${escapeHtml(error)}</div>""" else ""
         val html = """
             <!DOCTYPE html><html><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
             <title>PC Link Sign In</title>
-            <style>body{font-family:system-ui,sans-serif;background:#f3f5f8;display:flex;justify-content:center;align-items:center;min-height:90vh;margin:0;}
-            .card{background:#fff;padding:24px;border-radius:16px;max-width:360px;width:90%;box-shadow:0 4px 18px rgba(0,0,0,0.08);}
-            input,button{width:100%;box-sizing:border-box;padding:12px;border-radius:10px;margin-top:10px;font-size:15px;}
-            input{border:1px solid #d1d5db;text-align:center;} button{border:none;background:#1a73e8;color:#fff;font-weight:600;}</style>
-            </head><body><div class="card"><h3>A2Z DroidHub PC Link</h3><p>Enter the 4-digit PIN shown on your phone.</p>$errHtml
-            <form method="POST" action="/login"><input name="pin" inputmode="numeric" maxlength="4" placeholder="PIN" required /><button type="submit">Unlock</button></form></div></body></html>
+            <style>:root{color-scheme:dark}body{font-family:system-ui,sans-serif;background:#0B0C10;color:#F3F4F6;display:flex;justify-content:center;align-items:center;min-height:92vh;margin:0;}
+            .card{background:#14161D;border:1px solid #222634;padding:24px;border-radius:18px;max-width:360px;width:90%;}
+            p{color:#9CA3AF;font-size:14px;}
+            input,button{width:100%;box-sizing:border-box;padding:12px;border-radius:12px;margin-top:10px;font-size:15px;}
+            input{background:#101218;color:#F3F4F6;border:1px solid #222634;text-align:center;letter-spacing:0.25em;font-weight:700;}
+            button{border:none;background:#38BDF8;color:#0B0C10;font-weight:700;cursor:pointer;}</style>
+            </head><body><div class="card"><h3 style="margin-top:0;">A2Z DroidHub PC Link</h3><p>Enter the 4-digit PIN shown on your phone.</p>$errHtml
+            <form method="POST" action="/login"><input name="pin" inputmode="numeric" maxlength="4" placeholder="PIN" required /><button type="submit">Unlock Phone Storage</button></form></div></body></html>
         """.trimIndent()
         return newFixedLengthResponse(Response.Status.OK, "text/html; charset=utf-8", html)
     }
@@ -543,8 +583,9 @@ class PcLinkForegroundService : Service() {
 
         if (intent?.action == ACTION_START) {
             val enableFtp = intent.getBooleanExtra(EXTRA_ENABLE_FTP, false)
+            val enablePin = intent.getBooleanExtra(EXTRA_ENABLE_PIN, true)
             serviceScope.launch {
-                val res = PcLinkController.startServerInternal(applicationContext, enableFtp)
+                val res = PcLinkController.startServerInternal(applicationContext, enableFtp, enablePin)
                 res.onSuccess { activeState ->
                     val activeSummary = if (activeState.ftpEnabled && activeState.ftpUrl.isNotBlank()) {
                         "${activeState.httpUrl} · ${activeState.ftpUrl}"
@@ -635,11 +676,13 @@ class PcLinkForegroundService : Service() {
         private const val ACTION_STOP = "com.example.pclink.STOP"
         private const val EXTRA_SUMMARY = "summary"
         private const val EXTRA_ENABLE_FTP = "enable_ftp"
+        private const val EXTRA_ENABLE_PIN = "enable_pin"
 
-        fun startWithServer(context: Context, enableFtp: Boolean): Result<Unit> = runCatching {
+        fun startWithServer(context: Context, enableFtp: Boolean, enablePin: Boolean = true): Result<Unit> = runCatching {
             val i = Intent(context, PcLinkForegroundService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_ENABLE_FTP, enableFtp)
+                putExtra(EXTRA_ENABLE_PIN, enablePin)
                 putExtra(EXTRA_SUMMARY, "Starting PC Link on port 8080–8090...")
             }
             ContextCompat.startForegroundService(context, i)
@@ -689,18 +732,19 @@ object PcLinkController {
         }
     }
 
-    fun start(context: Context, enableFtp: Boolean) {
+    fun start(context: Context, enableFtp: Boolean, enablePin: Boolean = true) {
         try {
             _state.value = _state.value.copy(
                 isStarting = true,
                 ftpEnabled = enableFtp,
+                pinLockEnabled = enablePin,
                 errorMessage = null
             )
-            val svcResult = PcLinkForegroundService.startWithServer(context.applicationContext, enableFtp)
+            val svcResult = PcLinkForegroundService.startWithServer(context.applicationContext, enableFtp, enablePin)
             svcResult.onFailure { svcErr ->
                 // If FGS start is blocked on restricted OEMs, try starting safely on background thread anyway
                 ioScope.launch {
-                    val fallback = startServerInternal(context.applicationContext, enableFtp)
+                    val fallback = startServerInternal(context.applicationContext, enableFtp, enablePin)
                     fallback.onFailure { err ->
                         _state.value = _state.value.copy(
                             isRunning = false,
@@ -719,7 +763,11 @@ object PcLinkController {
         }
     }
 
-    internal fun startServerInternal(context: Context, enableFtp: Boolean): Result<PcLinkState> = runCatching {
+    internal fun startServerInternal(
+        context: Context,
+        enableFtp: Boolean,
+        enablePin: Boolean = true
+    ): Result<PcLinkState> = runCatching {
         stopServersOnly()
         val hostIp = resolveLocalWifiIp() ?: throw IllegalStateException("Connect to Wi-Fi or turn on Hotspot first.")
         val rootDir = resolveStorageRoot(context)
@@ -730,7 +778,7 @@ object PcLinkController {
         var lastBindError: Throwable? = null
         for (candidatePort in 8080..8090) {
             if (!isPortAvailable(candidatePort)) continue
-            val server = PcLinkHttpServer(context.applicationContext, candidatePort, rootDir, pin) { msg ->
+            val server = PcLinkHttpServer(context.applicationContext, candidatePort, rootDir, pin, requirePin = enablePin) { msg ->
                 _state.value = _state.value.copy(
                     transferEventsCount = _state.value.transferEventsCount + 1,
                     lastActivity = msg
@@ -777,6 +825,7 @@ object PcLinkController {
             httpPort = boundHttpPort,
             ftpEnabled = enableFtp,
             ftpUrl = ftpUrl,
+            pinLockEnabled = enablePin,
             pin4 = pin,
             hostIp = hostIp,
             rootPath = rootDir.absolutePath
@@ -883,6 +932,7 @@ fun PcLinkScreen(modifier: Modifier = Modifier) {
     val lifecycleOwner = LocalLifecycleOwner.current
     val state by PcLinkController.state.collectAsStateWithLifecycle()
     var wantFtp by remember(state.ftpEnabled) { mutableStateOf(state.ftpEnabled) }
+    var wantPinLock by remember(state.pinLockEnabled) { mutableStateOf(state.pinLockEnabled) }
     var copiedLabel by remember { mutableStateOf<String?>(null) }
     var storagePermRevision by remember { mutableIntStateOf(0) }
 
@@ -905,14 +955,17 @@ fun PcLinkScreen(modifier: Modifier = Modifier) {
     val hasStorageAccess = remember(storagePermRevision) {
         PcLinkController.hasStorageAccess(context)
     }
-    val qrBitmap = remember(state.httpUrl, state.pin4) {
-        if (state.httpUrl.isNotBlank()) TransferCrypto.generateQrBitmap("${state.httpUrl}/?pin=${state.pin4}", 480) else null
+    val qrBitmap = remember(state.httpUrl, state.pin4, state.pinLockEnabled) {
+        if (state.httpUrl.isNotBlank()) {
+            val qrUrl = if (state.pinLockEnabled) "${state.httpUrl}/?pin=${state.pin4}" else state.httpUrl
+            TransferCrypto.generateQrBitmap(qrUrl, 480)
+        } else null
     }
 
     fun copyText(label: String, value: String) {
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         cm.setPrimaryClip(ClipData.newPlainText(label, value))
-        copiedLabel = "$label copied"
+        copiedLabel = "$label copied to clipboard"
     }
 
     fun requestRequiredStoragePermission() {
@@ -936,21 +989,48 @@ fun PcLinkScreen(modifier: Modifier = Modifier) {
         }
     }
 
+    val obsidianBg = com.example.feature.dashboard.ObsidianPalette.Background
+    val obsidianCard = com.example.feature.dashboard.ObsidianPalette.Surface
+    val obsidianBorder = com.example.feature.dashboard.ObsidianPalette.Border
+    val cyan = com.example.feature.dashboard.ObsidianPalette.CatTransfer
+    val emerald = com.example.feature.dashboard.ObsidianPalette.CatBattery
+
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .background(obsidianBg),
         contentPadding = PaddingValues(DsSpace.lg),
         verticalArrangement = Arrangement.spacedBy(DsSpace.md)
     ) {
         item {
-            DsSurfaceCard(modifier = Modifier.fillMaxWidth()) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(DsSpace.sm)) {
-                    Icon(Icons.Rounded.Computer, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+                color = obsidianCard,
+                border = BorderStroke(1.dp, obsidianBorder)
+            ) {
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    com.example.feature.dashboard.ProCategoryIconBadge(
+                        icon = Icons.Rounded.Computer,
+                        accent = cyan,
+                        containerSize = 48.dp,
+                        iconSize = 24.dp
+                    )
                     Column(Modifier.weight(1f)) {
-                        Text("PC Link (Wi-Fi File Server)", style = DsType.titleLarge)
                         Text(
-                            "Browse, upload, and download phone files from any PC/Mac/iPhone browser, or drag-and-drop via FTP File Explorer.",
+                            "PC Link · Wi-Fi File Server",
+                            style = DsType.titleLarge,
+                            color = com.example.feature.dashboard.ObsidianPalette.TextPrimary,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            "Open your phone folders in any PC, Mac, or phone browser to download and upload files wirelessly.",
                             style = DsType.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = com.example.feature.dashboard.ObsidianPalette.TextSecondary
                         )
                     }
                 }
@@ -959,22 +1039,36 @@ fun PcLinkScreen(modifier: Modifier = Modifier) {
 
         if (!hasStorageAccess) {
             item {
-                DsSurfaceCard(modifier = Modifier.fillMaxWidth()) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(DsSpace.sm)) {
-                        Icon(Icons.Rounded.Security, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary)
+                androidx.compose.material3.Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+                    color = obsidianCard,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, com.example.feature.dashboard.ObsidianPalette.CatStorage.copy(alpha = 0.35f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(DsSpace.sm)
+                    ) {
+                        Icon(
+                            Icons.Rounded.Security,
+                            contentDescription = null,
+                            tint = com.example.feature.dashboard.ObsidianPalette.CatStorage
+                        )
                         Column(Modifier.weight(1f)) {
                             Text(
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) "All Files Access required for full storage"
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) "All Files Access recommended"
                                 else "Storage permission required",
-                                style = DsType.titleSmall
+                                style = DsType.titleSmall,
+                                color = com.example.feature.dashboard.ObsidianPalette.TextPrimary
                             )
                             Text(
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
-                                    "Allow All files access so your PC can browse internal storage."
+                                    "Allow All Files Access so your PC can browse full internal storage."
                                 else
                                     "Allow Read & Write storage permission for Android 9–10.",
                                 style = DsType.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = com.example.feature.dashboard.ObsidianPalette.TextSecondary
                             )
                         }
                         FilledTonalButton(
@@ -987,96 +1081,201 @@ fun PcLinkScreen(modifier: Modifier = Modifier) {
         }
 
         item {
-            DsSurfaceCard(modifier = Modifier.fillMaxWidth()) {
-                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                    Column(Modifier.weight(1f)) {
-                        Text("FTP Server Mode (Port 2121)", style = DsType.titleSmall)
-                        Text("Drag-and-drop in Windows Explorer, Finder, or FileZilla.", style = DsType.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Switch(
-                        checked = wantFtp,
-                        onCheckedChange = { wantFtp = it; PcLinkController.toggleFtp(context, it) },
-                        modifier = Modifier.testTag("pclink_ftp_toggle")
-                    )
-                }
-                Spacer(Modifier.height(DsSpace.md))
-                if (!state.isRunning) {
-                    Button(
-                        enabled = !state.isStarting,
-                        onClick = {
-                            try {
-                                if (!hasStorageAccess && Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-                                    requestRequiredStoragePermission()
-                                }
-                                PcLinkController.start(context, wantFtp)
-                            } catch (t: Throwable) {
-                                PcLinkController.reportError(t.message ?: t.javaClass.simpleName)
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth().testTag("pclink_start_button")
+            androidx.compose.material3.Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp),
+                color = obsidianCard,
+                border = androidx.compose.foundation.BorderStroke(1.dp, obsidianBorder)
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        if (state.isStarting) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "4-Digit PIN Protection",
+                                style = DsType.titleSmall,
+                                color = com.example.feature.dashboard.ObsidianPalette.TextPrimary
+                            )
+                            Text(
+                                if (wantPinLock) "Browser asks for a 4-digit PIN before showing files"
+                                else "Instant access for anyone on your local Wi-Fi",
+                                style = DsType.bodySmall,
+                                color = com.example.feature.dashboard.ObsidianPalette.TextSecondary
+                            )
+                        }
+                        Switch(
+                            checked = wantPinLock,
+                            enabled = !state.isRunning,
+                            onCheckedChange = { wantPinLock = it },
+                            modifier = Modifier.testTag("pclink_pin_toggle")
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "FTP Server Mode (Port 2121)",
+                                style = DsType.titleSmall,
+                                color = com.example.feature.dashboard.ObsidianPalette.TextPrimary
+                            )
+                            Text(
+                                "Drag-and-drop in Windows Explorer, Finder, or FileZilla.",
+                                style = DsType.bodySmall,
+                                color = com.example.feature.dashboard.ObsidianPalette.TextSecondary
+                            )
+                        }
+                        Switch(
+                            checked = wantFtp,
+                            onCheckedChange = { wantFtp = it; PcLinkController.toggleFtp(context, it) },
+                            modifier = Modifier.testTag("pclink_ftp_toggle")
+                        )
+                    }
+                    if (!state.isRunning) {
+                        Button(
+                            enabled = !state.isStarting,
+                            onClick = {
+                                try {
+                                    if (!hasStorageAccess && Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+                                        requestRequiredStoragePermission()
+                                    }
+                                    PcLinkController.start(context, wantFtp, wantPinLock)
+                                } catch (t: Throwable) {
+                                    PcLinkController.reportError(t.message ?: t.javaClass.simpleName)
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = cyan,
+                                contentColor = obsidianBg
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                                .testTag("pclink_start_button")
+                        ) {
+                            if (state.isStarting) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = obsidianBg)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Starting PC Link...", fontWeight = FontWeight.Bold)
+                            } else {
+                                Icon(Icons.Rounded.PlayArrow, contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Start PC Link Server", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    } else {
+                        Button(
+                            onClick = { PcLinkController.stop(context) },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = com.example.feature.dashboard.ObsidianPalette.CatMedia,
+                                contentColor = obsidianBg
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                                .testTag("pclink_stop_button")
+                        ) {
+                            Icon(Icons.Rounded.Stop, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
-                            Text("Starting PC Link...")
-                        } else {
-                            Icon(Icons.Rounded.PlayArrow, contentDescription = null)
-                            Spacer(Modifier.width(8.dp))
-                            Text("Start PC Link Server")
+                            Text("Stop Server", fontWeight = FontWeight.Bold)
                         }
                     }
-                } else {
-                    Button(
-                        onClick = { PcLinkController.stop(context) },
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                        modifier = Modifier.fillMaxWidth().testTag("pclink_stop_button")
-                    ) {
-                        Icon(Icons.Rounded.Stop, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Stop Server")
+                    state.errorMessage?.let {
+                        Text(it, style = DsType.bodySmall, color = com.example.feature.dashboard.ObsidianPalette.CatMedia)
                     }
-                }
-                state.errorMessage?.let {
-                    Spacer(Modifier.height(DsSpace.sm))
-                    Text(it, style = DsType.bodySmall, color = MaterialTheme.colorScheme.error)
                 }
             }
         }
 
         if (state.isRunning) {
             item {
-                DsSectionHeader("Connection Details")
-                Spacer(Modifier.height(DsSpace.xs))
-                DsSurfaceCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                androidx.compose.material3.Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp),
+                    color = obsidianCard,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, emerald.copy(alpha = 0.4f))
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            "LIVE ON LOCAL WI-FI",
+                            style = DsType.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = emerald
+                        )
                         qrBitmap?.let { bmp ->
-                            Image(bitmap = bmp.asImageBitmap(), contentDescription = "PC Link QR", modifier = Modifier.size(196.dp))
-                            Spacer(Modifier.height(DsSpace.sm))
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = Color.White
+                            ) {
+                                Image(
+                                    bitmap = bmp.asImageBitmap(),
+                                    contentDescription = "PC Link QR",
+                                    modifier = Modifier
+                                        .size(196.dp)
+                                        .padding(10.dp)
+                                )
+                            }
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(state.httpUrl, style = DsType.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                            IconButton(onClick = { copyText("Web URL", state.httpUrl) }) {
-                                Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy Web URL")
+                            Text(
+                                state.httpUrl,
+                                style = DsType.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = cyan
+                            )
+                            IconButton(
+                                onClick = { copyText("Web URL", state.httpUrl) },
+                                modifier = Modifier.testTag("pclink_copy_url_btn")
+                            ) {
+                                Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy Web URL", tint = cyan)
                             }
                         }
-                        Text("4-Digit PIN: ${state.pin4} · Port ${state.httpPort}", style = DsType.titleSmall)
+                        Text(
+                            if (state.pinLockEnabled) "4-Digit PIN: ${state.pin4} · Port ${state.httpPort}"
+                            else "PIN Lock Off · Port ${state.httpPort}",
+                            style = DsType.titleSmall,
+                            color = com.example.feature.dashboard.ObsidianPalette.TextPrimary
+                        )
                         if (state.ftpEnabled && state.ftpUrl.isNotBlank()) {
-                            Spacer(Modifier.height(DsSpace.sm))
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.FolderShared, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Rounded.FolderShared, contentDescription = null, modifier = Modifier.size(18.dp), tint = emerald)
                                 Spacer(Modifier.width(6.dp))
-                                Text(state.ftpUrl, style = DsType.bodyMedium)
+                                Text(
+                                    state.ftpUrl,
+                                    style = DsType.bodyMedium,
+                                    color = com.example.feature.dashboard.ObsidianPalette.TextPrimary
+                                )
                                 IconButton(onClick = { copyText("FTP URL", state.ftpUrl) }) {
-                                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy FTP URL")
+                                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy FTP URL", tint = emerald)
                                 }
                             }
-                            Text("FTP User: droidhub · Pass: ${state.pin4}", style = DsType.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                "FTP User: droidhub · Pass: ${state.pin4}",
+                                style = DsType.bodySmall,
+                                color = com.example.feature.dashboard.ObsidianPalette.TextSecondary
+                            )
                         }
                         if (state.lastActivity.isNotBlank()) {
-                            Spacer(Modifier.height(DsSpace.xs))
-                            Text("Last: ${state.lastActivity} (${state.transferEventsCount})", style = DsType.bodySmall, color = MaterialTheme.colorScheme.primary)
+                            Text(
+                                "Last: ${state.lastActivity} (${state.transferEventsCount})",
+                                style = DsType.bodySmall,
+                                color = emerald
+                            )
                         }
-                        copiedLabel?.let { Text(it, style = DsType.labelSmall, color = MaterialTheme.colorScheme.secondary) }
+                        copiedLabel?.let {
+                            Text(it, style = DsType.labelSmall, color = cyan)
+                        }
                     }
                 }
             }

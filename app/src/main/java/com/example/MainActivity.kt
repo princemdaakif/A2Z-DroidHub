@@ -586,7 +586,13 @@ private fun DroidHubDashboardNavHost(
                     onOpenAutomation = { navController.navigate("automation") },
                     onOpenWidgets = { navController.navigate("widgets") },
                     onOpenSettings = { navController.navigate("settings") },
-                    onOpenCategory = { cat -> navController.navigate("category/${cat.name}") },
+                    onOpenCategory = { cat ->
+                        if (cat == ToolCategory.TRANSFER_SHARE) {
+                            navController.navigate("transfer_hub")
+                        } else {
+                            navController.navigate("category/${cat.name}")
+                        }
+                    },
                     onOpenTool = { entry -> navController.navigate(entry.route) },
                     onOpenRoute = { route -> navController.navigate(route) { launchSingleTop = true } },
                     showFirstRunRestore = !selfUpdatePrefs.firstRunRestoreDismissed,
@@ -767,11 +773,18 @@ private fun DroidHubDashboardNavHost(
         }
 
         composable("transfer_hub") {
+            val transferViewModel: TransferViewModel = hiltViewModel()
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                 com.example.feature.transfer.TransferHubScreen(
+                    viewModel = transferViewModel,
                     onBack = { navController.popBackStack() },
-                    onOpenQuickShare = { navController.navigate("transfer?mode=share") },
+                    onOpenSend = { navController.navigate("transfer?mode=send") },
+                    onOpenReceive = { navController.navigate("transfer?mode=receive") },
                     onOpenPhoneClone = { navController.navigate("transfer?mode=clone") },
+                    onOpenPcLink = { navController.navigate("tool/pc_link") },
+                    onOpenApkShare = { navController.navigate("tool/apk_lan_share") },
+                    onOpenReceivedFiles = { navController.navigate("transfer?mode=received") },
+                    onOpenDiagnostics = { navController.navigate("tool/transfer_diagnostics") },
                     modifier = Modifier.widthIn(max = 760.dp).fillMaxSize()
                 )
             }
@@ -779,11 +792,14 @@ private fun DroidHubDashboardNavHost(
 
         composable("transfer") {
             val transferViewModel: TransferViewModel = hiltViewModel()
-            FeatureScreenScaffold(
-                title = stringResource(R.string.title_transfer),
-                onBack = { navController.popBackStack() }
-            ) { mod ->
-                TransferScreen(viewModel = transferViewModel, initialCloneMode = false, modifier = mod)
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                TransferScreen(
+                    viewModel = transferViewModel,
+                    initialCloneMode = false,
+                    initialMode = "share",
+                    onExitFlow = { navController.popBackStack() },
+                    modifier = Modifier.widthIn(max = 760.dp).fillMaxSize()
+                )
             }
         }
 
@@ -791,7 +807,7 @@ private fun DroidHubDashboardNavHost(
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                 com.example.feature.downloader.DownloaderScreen(
                     onBack = { navController.popBackStack() },
-                    onSendToTransfer = { navController.navigate("transfer") },
+                    onSendToTransfer = { navController.navigate("transfer?mode=send") },
                     onOpenDiagnostics = { navController.navigate("downloader_diagnostics") },
                     modifier = Modifier.widthIn(max = 760.dp).fillMaxSize()
                 )
@@ -812,12 +828,15 @@ private fun DroidHubDashboardNavHost(
             arguments = listOf(navArgument("mode") { type = NavType.StringType; defaultValue = "share" })
         ) { backStackEntry ->
             val transferViewModel: TransferViewModel = hiltViewModel()
-            val isClone = backStackEntry.arguments?.getString("mode") == "clone"
-            FeatureScreenScaffold(
-                title = stringResource(R.string.title_transfer),
-                onBack = { navController.popBackStack() }
-            ) { mod ->
-                TransferScreen(viewModel = transferViewModel, initialCloneMode = isClone, modifier = mod)
+            val mode = backStackEntry.arguments?.getString("mode").orEmpty().ifBlank { "share" }
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                TransferScreen(
+                    viewModel = transferViewModel,
+                    initialCloneMode = mode == "clone",
+                    initialMode = mode,
+                    onExitFlow = { navController.popBackStack() },
+                    modifier = Modifier.widthIn(max = 760.dp).fillMaxSize()
+                )
             }
         }
 

@@ -149,6 +149,7 @@ fun DashboardScreen(
     val simpleMode = settings.simpleModeEnabled
     val reduceAnimations = settings.reduceAnimations
     var showEditQuickAccess by remember { mutableStateOf(false) }
+    var infoSheetToolId by remember { mutableStateOf<String?>(null) }
 
     val ramPct = if (state.isLoaded) (snap.ram.usedFraction * 100).toInt().coerceIn(0, 100) else (cached?.ramUsedPct ?: 0)
     val storagePct = if (state.isLoaded) (snap.storage.internalUsedFraction * 100).toInt().coerceIn(0, 100) else (cached?.storageUsedPct ?: 0)
@@ -415,25 +416,26 @@ fun DashboardScreen(
                     }
                 } else {
                     if (state.matchedTools.isNotEmpty()) {
-                        item(key = "home_search_tools_hdr") {
-                            Text(
-                                text = "Tools (${state.matchedTools.size})",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                color = ObsidianPalette.TextSecondary
-                            )
-                        }
-                        items(state.matchedTools, key = { "search_tool_${it.id}" }) { tool ->
-                            ProToolListRow(
-                                tool = tool,
-                                isFavorite = tool.id in state.favoriteToolIds,
-                                reduceAnimations = reduceAnimations,
-                                onClick = {
-                                    viewModel.recordToolOpened(tool.id)
-                                    onOpenTool(tool)
-                                },
-                                onToggleFavorite = { viewModel.toggleFavoriteTool(tool.id) },
-                                modifier = Modifier.testTag("search_tool_${tool.id}")
-                            )
+                        item(key = "home_search_tools_group") {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = "Tools (${state.matchedTools.size})",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    color = ObsidianPalette.TextSecondary,
+                                    modifier = Modifier.padding(horizontal = 4.dp)
+                                )
+                                GroupedToolListCard(
+                                    tools = state.matchedTools,
+                                    favoriteIds = state.favoriteToolIds,
+                                    onOpenTool = { tool ->
+                                        viewModel.recordToolOpened(tool.id)
+                                        onOpenTool(tool)
+                                    },
+                                    onToggleFavorite = viewModel::toggleFavoriteTool,
+                                    onLongPressTool = { tool -> infoSheetToolId = tool.id },
+                                    rowTagPrefix = "search_tool"
+                                )
+                            }
                         }
                     }
 
@@ -719,7 +721,7 @@ fun DashboardScreen(
                     }
                 }
 
-                // 5) Browse by Category — Full-Width Pro List Rows (Zero Orphan Cards)
+                // 5) Browse by Category — Single Calm Grouped Container with Full 2-Line Wrap
                 item(key = "home_categories_header") {
                     Row(
                         modifier = Modifier
@@ -738,8 +740,8 @@ fun DashboardScreen(
                                 color = ObsidianPalette.TextPrimary
                             )
                             Text(
-                                text = "Every tool explained in plain English",
-                                style = MaterialTheme.typography.labelSmall,
+                                text = "${visibleCategories.size} categories • ${ToolRegistry.allTools.size} tools",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
                                 color = ObsidianPalette.TextSecondary
                             )
                         }
@@ -763,22 +765,28 @@ fun DashboardScreen(
                     }
                 }
 
-                items(visibleCategories, key = { "cat_row_${it.name}" }) { cat ->
-                    val count = remember(cat) { ToolRegistry.toolsForCategory(cat).size }
-                    val sharedMod = sharedBoundsModifier(
-                        key = "category_box_${cat.name}",
-                        reduceAnimations = reduceAnimations,
-                        sharedTransitionScope = sharedTransitionScope,
-                        animatedVisibilityScope = animatedVisibilityScope
-                    )
-                    ProCategoryListRow(
-                        category = cat,
-                        toolCount = count,
-                        badgeCount = if (cat == ToolCategory.APPS_PACKAGES) state.updatesCount else 0,
-                        reduceAnimations = reduceAnimations,
-                        onClick = { onOpenCategory(cat) },
-                        modifier = sharedMod.testTag("category_tile_${cat.name.lowercase()}")
-                    )
+                item(key = "home_categories_grouped_card") {
+                    ObsidianGroupedSectionCard(modifier = Modifier.testTag("home_categories_group")) {
+                        visibleCategories.forEachIndexed { index, cat ->
+                            val count = remember(cat) { ToolRegistry.toolsForCategory(cat).size }
+                            val sharedMod = sharedBoundsModifier(
+                                key = "category_box_${cat.name}",
+                                reduceAnimations = reduceAnimations,
+                                sharedTransitionScope = sharedTransitionScope,
+                                animatedVisibilityScope = animatedVisibilityScope
+                            )
+                            GroupedCategoryRow(
+                                category = cat,
+                                toolCount = count,
+                                badgeCount = if (cat == ToolCategory.APPS_PACKAGES) state.updatesCount else 0,
+                                onClick = { onOpenCategory(cat) },
+                                modifier = sharedMod.testTag("category_tile_${cat.name.lowercase()}")
+                            )
+                            if (index < visibleCategories.lastIndex) {
+                                ObsidianInsetDivider(startInset = 66.dp, endInset = 14.dp)
+                            }
+                        }
+                    }
                 }
 
                 // 6) Clean Developer Footer
@@ -810,6 +818,28 @@ fun DashboardScreen(
                 }
             }
         }
+    }
+
+    val infoSheetTool = remember(infoSheetToolId) { infoSheetToolId?.let { ToolRegistry.findById(it) } }
+    if (infoSheetTool != null) {
+        val normalizedPinId = when (infoSheetTool.id) {
+            "transfer_hub" -> "transfer"
+            "apps_store" -> "apps"
+            else -> infoSheetTool.id
+        }
+        val isPinned = infoSheetTool.id in settings.quickAccessIds || normalizedPinId in settings.quickAccessIds
+        ToolQuickInfoSheet(
+            tool = infoSheetTool,
+            isFavorite = infoSheetTool.id in state.favoriteToolIds,
+            isPinnedToHome = isPinned,
+            onDismiss = { infoSheetToolId = null },
+            onOpenTool = {
+                viewModel.recordToolOpened(infoSheetTool.id)
+                onOpenTool(infoSheetTool)
+            },
+            onTogglePinToHome = { viewModel.togglePinToHomeFavorites(infoSheetTool.id) },
+            onToggleFavorite = { viewModel.toggleFavoriteTool(infoSheetTool.id) }
+        )
     }
 
     if (showEditQuickAccess) {

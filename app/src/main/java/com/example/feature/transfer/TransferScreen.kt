@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
@@ -48,7 +49,9 @@ import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -62,6 +65,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -85,6 +89,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -100,6 +105,7 @@ import com.example.core.ui.DsSurfaceCard
 import com.example.core.ui.DsType
 import com.example.core.ui.MlKitQrScannerView
 import com.example.data.local.TransferHistoryEntity
+import com.example.feature.dashboard.ObsidianPalette
 import com.example.feature.home.formatBytes
 import com.google.android.gms.common.api.ResolvableApiException
 import com.google.android.gms.location.LocationRequest
@@ -120,6 +126,8 @@ import java.util.Locale
 fun TransferScreen(
     viewModel: TransferViewModel,
     initialCloneMode: Boolean = false,
+    initialMode: String = "share",
+    onExitFlow: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -132,11 +140,20 @@ fun TransferScreen(
     var showHomeRenameDialog by remember { mutableStateOf(false) }
     var homeRenameInput by remember(state.friendlyName) { mutableStateOf(state.friendlyName) }
 
-    LaunchedEffect(initialCloneMode) {
-        if (initialCloneMode && state.flow == TransferFlowType.HOME) {
-            viewModel.openCloneRoleSelection()
-        } else {
-            viewModel.consumeSystemSharedUrisIfAny()
+    val effectiveMode = if (initialCloneMode && initialMode == "share") "clone" else initialMode
+
+    LaunchedEffect(effectiveMode) {
+        viewModel.refreshStorageDestinations()
+        if (state.flow == TransferFlowType.HOME) {
+            when (effectiveMode) {
+                "send" -> viewModel.startFlowWithReadinessCheck(TransferFlowType.SEND)
+                "receive" -> viewModel.startFlowWithReadinessCheck(TransferFlowType.RECEIVE)
+                "clone" -> viewModel.openCloneRoleSelection()
+                "received" -> viewModel.openReceivedFromApps()
+                "diagnostics" -> viewModel.openDiagnostics()
+                "web" -> viewModel.openWebReceive()
+                else -> viewModel.consumeSystemSharedUrisIfAny()
+            }
         }
     }
 
@@ -145,6 +162,7 @@ fun TransferScreen(
             if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.recheckReadinessAndAdvanceIfReady()
                 viewModel.refreshLocalNetworkStatus()
+                viewModel.refreshStorageDestinations()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -199,50 +217,81 @@ fun TransferScreen(
         viewModel.dismissSnackbar()
     }
 
-    if (state.flow != TransferFlowType.HOME) {
-        BackHandler {
-            if (state.stage == TransferStage.Transferring || state.stage == TransferStage.Paused) {
+    val isDirectHubLaunch = onExitFlow != null && effectiveMode != "share"
+    val handleBackNavigation: () -> Unit = {
+        when {
+            state.stage == TransferStage.Transferring || state.stage == TransferStage.Paused -> {
                 viewModel.cancelActiveTransfer()
-            } else {
+            }
+            (state.flow == TransferFlowType.CLONE_OLD || state.flow == TransferFlowType.CLONE_NEW) &&
+                (state.stage == TransferStage.Selecting || state.stage == TransferStage.Discovering || state.stage == TransferStage.GettingReady) -> {
+                viewModel.returnHome()
+                viewModel.openCloneRoleSelection()
+            }
+            state.flow == TransferFlowType.SEND && state.stage == TransferStage.Discovering -> {
+                viewModel.startFlowWithReadinessCheck(TransferFlowType.SEND)
+            }
+            isDirectHubLaunch -> {
+                viewModel.returnHome()
+                onExitFlow?.invoke()
+            }
+            state.flow != TransferFlowType.HOME -> {
                 viewModel.returnHome()
             }
+            else -> {
+                onExitFlow?.invoke()
+            }
         }
+    }
+
+    if (state.flow != TransferFlowType.HOME || isDirectHubLaunch) {
+        BackHandler(onBack = handleBackNavigation)
     }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
         snackbarHost = { SnackbarHost(snackbarHostState) },
-        containerColor = MaterialTheme.colorScheme.background
+        containerColor = ObsidianPalette.Background
     ) { innerPadding ->
         Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
             if (state.flow != TransferFlowType.HOME) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = DsSpace.sm, vertical = DsSpace.xs),
+                        .background(ObsidianPalette.Background)
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = { viewModel.returnHome() }, modifier = Modifier.testTag("transfer_sub_back_btn")) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.cd_back))
+                    IconButton(
+                        onClick = handleBackNavigation,
+                        modifier = Modifier.testTag("transfer_sub_back_btn")
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = stringResource(R.string.cd_back),
+                            tint = ObsidianPalette.TextPrimary
+                        )
                     }
                     Text(
                         text = when (state.flow) {
-                            TransferFlowType.SEND -> "Quick Share · Send"
-                            TransferFlowType.RECEIVE -> "Quick Share · Receive"
+                            TransferFlowType.SEND -> "Send Files"
+                            TransferFlowType.RECEIVE -> "Receive Files"
                             TransferFlowType.CLONE_ROLE,
                             TransferFlowType.CLONE_OLD,
                             TransferFlowType.CLONE_NEW -> "Phone Clone"
                             TransferFlowType.HELP -> stringResource(R.string.transfer_help_title)
-                            TransferFlowType.WEB_RECEIVE -> "Receive from any device"
-                            TransferFlowType.RECEIVED_FROM_APPS -> "Received from other apps"
+                            TransferFlowType.WEB_RECEIVE -> "Receive from Browser"
+                            TransferFlowType.RECEIVED_FROM_APPS -> "Received Files"
                             TransferFlowType.DIAGNOSTICS -> "Transfer Diagnostics"
                             TransferFlowType.SAVE_INCOMING_SHARED -> "Save Received Files"
                             TransferFlowType.HOME -> stringResource(R.string.title_transfer)
                         },
-                        style = DsType.screenTitle
+                        color = ObsidianPalette.TextPrimary,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold
                     )
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                HorizontalDivider(color = ObsidianPalette.Border)
             }
 
             when {
@@ -282,7 +331,10 @@ fun TransferScreen(
                     onSaveToDownloads = viewModel::saveIncomingSharedToDownloads,
                     onSendToNearby = viewModel::forwardSharedFilesViaDroidHub,
                     onShareViaOtherApp = viewModel::shareSelectedViaSystemSheet,
-                    onDone = viewModel::returnHome
+                    onDone = {
+                        viewModel.returnHome()
+                        if (isDirectHubLaunch) onExitFlow?.invoke()
+                    }
                 )
 
                 state.flow == TransferFlowType.CLONE_ROLE -> CloneRoleSelectionScreen(
@@ -307,7 +359,7 @@ fun TransferScreen(
                     onRequestPermissions = {
                         permLauncher.launch(viewModel.getRequiredPermissionsForCurrentFlow())
                     },
-                    onCancel = { viewModel.returnHome() }
+                    onCancel = handleBackNavigation
                 )
 
                 state.stage == TransferStage.Selecting && state.flow == TransferFlowType.SEND -> {
@@ -317,6 +369,8 @@ fun TransferScreen(
                         selectedCount = selCount,
                         selectedBytes = selBytes,
                         onSelectTab = viewModel::selectSendTab,
+                        onSearchQueryChange = viewModel::updateSendSearchQuery,
+                        onSelectFilesStorage = viewModel::setActiveFilesStorage,
                         onToggleItem = viewModel::togglePickerItem,
                         onToggleSelectAll = viewModel::toggleSelectAllInActiveTab,
                         onPickFromPhone = { openFilesLauncher.launch(arrayOf("*/*")) },
@@ -330,6 +384,7 @@ fun TransferScreen(
                         state = state,
                         onToggleCategory = viewModel::toggleCloneCategory,
                         onSelectEverything = viewModel::setSelectAllCloneCategories,
+                        onSelectStorageDestination = viewModel::setStorageDestination,
                         onRequestPersonalPermissions = {
                             cloneOptionalPermLauncher.launch(viewModel.getClonePersonalDataPermissions())
                         },
@@ -341,14 +396,15 @@ fun TransferScreen(
                     val isReceiver = state.flow == TransferFlowType.RECEIVE || state.flow == TransferFlowType.CLONE_NEW
                     val title = when {
                         state.stage == TransferStage.Connecting -> "Connecting to ${state.connectedPeerName.ifBlank { "phone" }}…"
-                        state.flow == TransferFlowType.CLONE_NEW -> stringResource(R.string.transfer_waiting_for_old_phone)
-                        isReceiver -> stringResource(R.string.transfer_ready_to_receive)
-                        else -> "Looking for nearby phones…"
+                        state.flow == TransferFlowType.CLONE_NEW -> "Waiting for Old Phone"
+                        isReceiver -> "Ready to Receive"
+                        state.flow == TransferFlowType.CLONE_OLD -> "Select Your New Phone"
+                        else -> "Find Nearby Receiver"
                     }
                     val subtitle = if (isReceiver) {
-                        "Your phone is visible. The sender can tap your name, or you can scan their QR code."
+                        "Show the QR code or 4-digit code below to the sender, or let them tap your phone name."
                     } else {
-                        "Tap a nearby phone below to send immediately, or share your QR code."
+                        "Tap a nearby device below, scan the receiver's QR code, or enter their 4-digit code."
                     }
                     RadarDiscoveryScreen(
                         title = title,
@@ -360,6 +416,12 @@ fun TransferScreen(
                         nearbyPeers = state.nearbyPeers,
                         showTapConnectHint = state.showTapConnectHint,
                         hasQrReady = state.qrBitmap != null,
+                        qrBitmap = state.qrBitmap,
+                        pairingCode = state.pairingCode6,
+                        storageDestination = state.storageDestination,
+                        availableStorageDestinations = state.availableStorageDestinations,
+                        lastSaveDirDisplay = state.lastSaveDirDisplay,
+                        onSelectStorageDestination = viewModel::setStorageDestination,
                         onEditName = viewModel::updateFriendlyName,
                         onTapPeer = viewModel::tapNearbyPeer,
                         onShowCode = { viewModel.toggleQrDialog(true) },
@@ -386,27 +448,43 @@ fun TransferScreen(
                             onDecline = { viewModel.respondToIncomingOffer(false) }
                         )
                     } else {
-                        Box(Modifier.fillMaxSize().padding(DsSpace.xl), contentAlignment = Alignment.Center) {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .background(ObsidianPalette.Background)
+                                .padding(DsSpace.xl),
+                            contentAlignment = Alignment.Center
+                        ) {
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(DsSpace.md)
+                                verticalArrangement = Arrangement.spacedBy(16.dp)
                             ) {
-                                CircularProgressIndicator()
+                                TransferPipelineStepper(
+                                    activeStepIndex = 1,
+                                    accent = ObsidianPalette.CatTransfer
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                CircularProgressIndicator(color = ObsidianPalette.CatTransfer)
                                 Text(
                                     text = "Waiting for ${state.connectedPeerName.ifBlank { "the other phone" }} to tap Accept…",
-                                    style = DsType.sectionTitle,
+                                    color = ObsidianPalette.TextPrimary,
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.Bold,
                                     textAlign = TextAlign.Center
                                 )
                                 if (state.pairingCode6.isNotBlank()) {
                                     Surface(
-                                        shape = DsRadius.shapeSm,
-                                        color = MaterialTheme.colorScheme.secondaryContainer
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = ObsidianPalette.CatTransfer.copy(alpha = 0.14f),
+                                        border = BorderStroke(1.dp, ObsidianPalette.CatTransfer.copy(alpha = 0.35f))
                                     ) {
                                         Text(
-                                            text = "PIN ${state.pairingCode6.chunked(3).joinToString(" ")}",
-                                            style = DsType.body.copy(fontWeight = FontWeight.SemiBold),
-                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                            modifier = Modifier.padding(horizontal = DsSpace.lg, vertical = DsSpace.sm)
+                                            text = "CODE ${state.pairingCode6.chunked(2).joinToString(" ")}",
+                                            color = ObsidianPalette.CatTransfer,
+                                            fontSize = 16.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            letterSpacing = 1.5.sp,
+                                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
                                         )
                                     }
                                 }
@@ -417,9 +495,11 @@ fun TransferScreen(
 
                 state.stage == TransferStage.Transferring || state.stage == TransferStage.Paused -> {
                     val isSending = state.flow == TransferFlowType.SEND || state.flow == TransferFlowType.CLONE_OLD
+                    val isClone = state.flow == TransferFlowType.CLONE_OLD || state.flow == TransferFlowType.CLONE_NEW
                     TransferProgressRingScreen(
                         isSending = isSending,
                         isPaused = state.stage == TransferStage.Paused,
+                        isClone = isClone,
                         progress = state.progress,
                         onTogglePause = viewModel::togglePause,
                         onCancel = viewModel::cancelActiveTransfer
@@ -429,9 +509,13 @@ fun TransferScreen(
                 state.stage == TransferStage.Done -> TransferDoneScreen(
                     state = state,
                     onSendMore = viewModel::sendMore,
-                    onDone = viewModel::returnHome,
+                    onDone = {
+                        viewModel.returnHome()
+                        if (isDirectHubLaunch) onExitFlow?.invoke()
+                    },
                     onOpenFiles = { openDownloadsFolder(context) },
                     onInstallApk = viewModel::installReceivedApk,
+                    onImportContacts = viewModel::importReceivedContactsVcf,
                     onRequestDefaultSms = {
                         viewModel.createDefaultSmsRoleIntent()?.let { smsRoleLauncher.launch(it) }
                             ?: runCatching {
@@ -448,7 +532,7 @@ fun TransferScreen(
                     title = state.errorTitle ?: "Transfer stopped",
                     message = state.errorMessage ?: "Please try again.",
                     fixLabel = state.errorFixLabel,
-                    onFix = { viewModel.returnHome() }
+                    onFix = handleBackNavigation
                 )
             }
         }
@@ -457,7 +541,10 @@ fun TransferScreen(
     if (showHomeRenameDialog) {
         AlertDialog(
             onDismissRequest = { showHomeRenameDialog = false },
-            title = { Text(stringResource(R.string.transfer_your_phone_name)) },
+            containerColor = ObsidianPalette.Surface,
+            titleContentColor = ObsidianPalette.TextPrimary,
+            textContentColor = ObsidianPalette.TextSecondary,
+            title = { Text(stringResource(R.string.transfer_your_phone_name), fontWeight = FontWeight.Bold) },
             text = {
                 OutlinedTextField(
                     value = homeRenameInput,
@@ -468,39 +555,51 @@ fun TransferScreen(
                 )
             },
             confirmButton = {
-                Button(onClick = {
-                    viewModel.updateFriendlyName(homeRenameInput)
-                    showHomeRenameDialog = false
-                }) { Text("Save") }
+                Button(
+                    onClick = {
+                        viewModel.updateFriendlyName(homeRenameInput)
+                        showHomeRenameDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ObsidianPalette.CatTransfer,
+                        contentColor = ObsidianPalette.Background
+                    )
+                ) { Text("Save", fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
-                TextButton(onClick = { showHomeRenameDialog = false }) { Text("Cancel") }
+                TextButton(onClick = { showHomeRenameDialog = false }) {
+                    Text("Cancel", color = ObsidianPalette.TextSecondary)
+                }
             }
         )
     }
 
-    // Show Code (QR + 6-digit PIN) Dialog
+    // Show Code (QR + 4-digit Pairing Code) Dialog
     if (state.showQrDialog) {
         AlertDialog(
             onDismissRequest = { viewModel.toggleQrDialog(false) },
-            title = { Text("Quick Share Code") },
+            containerColor = ObsidianPalette.Surface,
+            titleContentColor = ObsidianPalette.TextPrimary,
+            textContentColor = ObsidianPalette.TextSecondary,
+            title = { Text("Transfer Pairing Code", fontWeight = FontWeight.Bold) },
             text = {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
                     Text(
                         text = if (state.directLinkSsid.isNotBlank()) {
                             "Scan this QR on the other phone to join ${state.directLinkSsid} directly — no Wi-Fi router needed."
                         } else {
-                            "Scan this QR on the other phone or enter the 6-digit PIN below."
+                            "Scan this QR on the other phone or type the 4-digit pairing code below."
                         },
-                        style = DsType.bodySecondary,
+                        color = ObsidianPalette.TextSecondary,
+                        fontSize = 13.sp,
                         textAlign = TextAlign.Center
                     )
                     Spacer(Modifier.height(DsSpace.md))
                     state.qrBitmap?.let { bmp ->
                         Surface(
-                            shape = DsRadius.shapeLg,
+                            shape = RoundedCornerShape(18.dp),
                             color = Color.White,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            border = BorderStroke(1.dp, ObsidianPalette.Border)
                         ) {
                             Image(
                                 bitmap = bmp.asImageBitmap(),
@@ -513,42 +612,66 @@ fun TransferScreen(
                     }
                     Spacer(Modifier.height(DsSpace.md))
                     Text(
-                        text = state.pairingCode6.chunked(3).joinToString(" "),
-                        style = DsType.display,
-                        color = MaterialTheme.colorScheme.primary
+                        text = state.pairingCode6.chunked(2).joinToString(" "),
+                        color = ObsidianPalette.CatTransfer,
+                        fontSize = 30.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 4.sp
                     )
                 }
             },
             confirmButton = {
-                Button(onClick = { viewModel.toggleQrDialog(false) }) { Text("Done") }
+                Button(
+                    onClick = { viewModel.toggleQrDialog(false) },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ObsidianPalette.CatTransfer,
+                        contentColor = ObsidianPalette.Background
+                    )
+                ) { Text("Done", fontWeight = FontWeight.Bold) }
             }
         )
     }
 
-    // Enter 6-digit PIN Dialog
+    // Enter 4-digit Pairing Code Dialog
     if (state.showEnterCodeDialog) {
         AlertDialog(
             onDismissRequest = { viewModel.toggleEnterCodeDialog(false) },
-            title = { Text(stringResource(R.string.transfer_enter_code)) },
+            containerColor = ObsidianPalette.Surface,
+            titleContentColor = ObsidianPalette.TextPrimary,
+            textContentColor = ObsidianPalette.TextSecondary,
+            title = { Text("Enter Pairing Code", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(DsSpace.sm)) {
-                    Text("Type the 6-digit PIN shown on the nearby phone.", style = DsType.bodySecondary)
+                    Text(
+                        "Type the 4-digit code shown on the nearby receiver phone.",
+                        color = ObsidianPalette.TextSecondary,
+                        fontSize = 13.sp
+                    )
                     OutlinedTextField(
                         value = enterCodeInput,
                         onValueChange = { enterCodeInput = it.filter { ch -> ch.isDigit() }.take(6) },
                         singleLine = true,
-                        label = { Text("6-digit PIN") },
+                        label = { Text("4-digit code") },
                         modifier = Modifier.fillMaxWidth().testTag("enter_6digit_input")
                     )
                 }
             },
             confirmButton = {
-                Button(onClick = { viewModel.connectBySixDigitCode(enterCodeInput) }) {
-                    Text("Connect")
+                Button(
+                    onClick = { viewModel.connectBySixDigitCode(enterCodeInput) },
+                    enabled = enterCodeInput.length >= 4,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ObsidianPalette.CatTransfer,
+                        contentColor = ObsidianPalette.Background
+                    )
+                ) {
+                    Text("Connect", fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { viewModel.toggleEnterCodeDialog(false) }) { Text("Cancel") }
+                TextButton(onClick = { viewModel.toggleEnterCodeDialog(false) }) {
+                    Text("Cancel", color = ObsidianPalette.TextSecondary)
+                }
             }
         )
     }
@@ -557,9 +680,11 @@ fun TransferScreen(
     if (state.showQrScanner) {
         AlertDialog(
             onDismissRequest = { viewModel.toggleQrScanner(false) },
-            title = { Text(stringResource(R.string.transfer_scan_code)) },
+            containerColor = ObsidianPalette.Surface,
+            titleContentColor = ObsidianPalette.TextPrimary,
+            title = { Text(stringResource(R.string.transfer_scan_code), fontWeight = FontWeight.Bold) },
             text = {
-                Box(modifier = Modifier.fillMaxWidth().height(260.dp).clip(DsRadius.shapeLg)) {
+                Box(modifier = Modifier.fillMaxWidth().height(260.dp).clip(RoundedCornerShape(16.dp))) {
                     MlKitQrScannerView(
                         onBarcodeDetected = { raw -> viewModel.connectByQrText(raw) },
                         modifier = Modifier.fillMaxSize()
@@ -567,7 +692,9 @@ fun TransferScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { viewModel.toggleQrScanner(false) }) { Text("Close") }
+                TextButton(onClick = { viewModel.toggleQrScanner(false) }) {
+                    Text("Close", color = ObsidianPalette.CatTransfer, fontWeight = FontWeight.SemiBold)
+                }
             }
         )
     }
@@ -1046,122 +1173,215 @@ private fun CloneRoleSelectionScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .padding(DsSpace.lg),
-        verticalArrangement = Arrangement.spacedBy(DsSpace.md)
+            .background(ObsidianPalette.Background)
+            .padding(horizontal = 16.dp),
+        contentPadding = PaddingValues(top = 14.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            Text("Which phone is this?", style = DsType.display)
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = "Transfer directly between two DroidHub phones, or export/import a universal cross-platform Clone ZIP (.vcf, .ics, .xml, .apk).",
-                style = DsType.bodySecondary,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Surface(
+                    shape = CircleShape,
+                    color = ObsidianPalette.CatApps.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, ObsidianPalette.CatApps.copy(alpha = 0.35f))
+                ) {
+                    Text(
+                        text = "STEP 1 OF 4 · SELECT DEVICE ROLE",
+                        color = ObsidianPalette.CatApps,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.7.sp,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+                Text(
+                    text = "Which phone is this?",
+                    color = ObsidianPalette.TextPrimary,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.ExtraBold
+                )
+                Text(
+                    text = "Move apps, photos, videos, audio, documents & contacts (.vcf) directly over encrypted local Wi-Fi.",
+                    color = ObsidianPalette.TextSecondary,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp
+                )
+            }
         }
 
         item {
+            val oldGradient = Brush.linearGradient(
+                listOf(
+                    ObsidianPalette.CatApps.copy(alpha = 0.24f),
+                    ObsidianPalette.Surface
+                )
+            )
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(DsRadius.shapeLg)
+                    .clip(RoundedCornerShape(20.dp))
                     .clickable(onClick = onOldPhone)
                     .testTag("clone_role_old_btn"),
-                shape = DsRadius.shapeLg,
-                color = MaterialTheme.colorScheme.primaryContainer
+                shape = RoundedCornerShape(20.dp),
+                color = Color.Transparent,
+                border = BorderStroke(1.dp, ObsidianPalette.CatApps.copy(alpha = 0.42f))
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(DsSpace.lg),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(oldGradient)
+                        .padding(18.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(DsSpace.md)
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PhoneAndroid,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(36.dp)
-                    )
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.transfer_old_phone),
-                            style = DsType.screenTitle,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                        Text(
-                            text = stringResource(R.string.transfer_old_phone_sub),
-                            style = DsType.bodySecondary,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                    Box(
+                        modifier = Modifier
+                            .size(54.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(ObsidianPalette.CatApps.copy(alpha = 0.2f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PhoneAndroid,
+                            contentDescription = null,
+                            tint = ObsidianPalette.CatApps,
+                            modifier = Modifier.size(30.dp)
                         )
                     }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(
+                            text = "Old Phone (Send Data)",
+                            color = ObsidianPalette.TextPrimary,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Choose apps, media, documents & contacts to send to your new phone",
+                            color = ObsidianPalette.TextSecondary,
+                            fontSize = 12.5.sp,
+                            lineHeight = 17.sp
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = ObsidianPalette.CatApps
+                    )
+                }
+            }
+        }
+
+        item {
+            val newGradient = Brush.linearGradient(
+                listOf(
+                    ObsidianPalette.CatBattery.copy(alpha = 0.24f),
+                    ObsidianPalette.Surface
+                )
+            )
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .clickable(onClick = onNewPhone)
+                    .testTag("clone_role_new_btn"),
+                shape = RoundedCornerShape(20.dp),
+                color = Color.Transparent,
+                border = BorderStroke(1.dp, ObsidianPalette.CatBattery.copy(alpha = 0.42f))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(newGradient)
+                        .padding(18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(54.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(ObsidianPalette.CatBattery.copy(alpha = 0.2f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Smartphone,
+                            contentDescription = null,
+                            tint = ObsidianPalette.CatBattery,
+                            modifier = Modifier.size(30.dp)
+                        )
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(
+                            text = "New Phone (Receive Data)",
+                            color = ObsidianPalette.TextPrimary,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Show a 1-scan QR code and receive everything from your old phone",
+                            color = ObsidianPalette.TextSecondary,
+                            fontSize = 12.5.sp,
+                            lineHeight = 17.sp
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = ObsidianPalette.CatBattery
+                    )
                 }
             }
         }
 
         item {
             Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(DsRadius.shapeLg)
-                    .clickable(onClick = onNewPhone)
-                    .testTag("clone_role_new_btn"),
-                shape = DsRadius.shapeLg,
-                color = MaterialTheme.colorScheme.secondaryContainer
+                shape = RoundedCornerShape(18.dp),
+                color = ObsidianPalette.Surface,
+                border = BorderStroke(1.dp, ObsidianPalette.Border),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(DsSpace.lg),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(DsSpace.md)
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Smartphone,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.size(36.dp)
+                    Text(
+                        "Universal Clone Archive (.zip)",
+                        color = ObsidianPalette.TextPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold
                     )
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.transfer_new_phone),
-                            style = DsType.screenTitle,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer
-                        )
-                        Text(
-                            text = stringResource(R.string.transfer_new_phone_sub),
-                            style = DsType.bodySecondary,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
-                        )
+                    Text(
+                        "Export Contacts (.vcf), Calendar (.ics), ${if (FlavorFeatures.isFullVersion) "SMS/Call Logs" else "Call Logs"} (.xml), and User Apps (.apk) into a standard ZIP for iPhone, PC, or backup.",
+                        color = ObsidianPalette.TextSecondary,
+                        fontSize = 12.5.sp,
+                        lineHeight = 17.sp
+                    )
+                    if (universalStatus.isNotBlank()) {
+                        Text(universalStatus, color = ObsidianPalette.CatTransfer, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                     }
-                }
-            }
-        }
-
-        item {
-            DsSurfaceCard(modifier = Modifier.fillMaxWidth()) {
-                Text("Universal Clone (Cross-Platform ZIP)", style = DsType.titleMedium)
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "Export Contacts (.vcf), Calendar (.ics), ${if (FlavorFeatures.isFullVersion) "SMS/Call Logs" else "Call Logs"} (.xml), and User Apps (.apk) into a standard ZIP that works with Quick Share, iPhone, PC, or any app.",
-                    style = DsType.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                if (universalStatus.isNotBlank()) {
-                    Spacer(Modifier.height(DsSpace.xs))
-                    Text(universalStatus, style = DsType.bodySmall, color = MaterialTheme.colorScheme.primary)
-                }
-                Spacer(Modifier.height(DsSpace.sm))
-                if (universalBusy) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CircularProgressIndicator(modifier = Modifier.size(20.dp))
-                        Text("Working...", style = DsType.bodySmall)
-                    }
-                } else {
-                    Row(horizontalArrangement = Arrangement.spacedBy(DsSpace.sm), modifier = Modifier.fillMaxWidth()) {
-                        Button(
-                            onClick = onExportUniversalZip,
-                            modifier = Modifier.weight(1f).testTag("universal_clone_export_btn")
-                        ) { Text("Export & Share") }
-                        FilledTonalButton(
-                            onClick = onImportUniversalClone,
-                            modifier = Modifier.weight(1f).testTag("universal_clone_import_btn")
-                        ) { Text("Import Clone") }
+                    if (universalBusy) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = ObsidianPalette.CatTransfer)
+                            Text("Building archive…", color = ObsidianPalette.TextSecondary, fontSize = 12.5.sp)
+                        }
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                            Button(
+                                onClick = onExportUniversalZip,
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = ObsidianPalette.CatTransfer,
+                                    contentColor = ObsidianPalette.Background
+                                ),
+                                modifier = Modifier.weight(1f).testTag("universal_clone_export_btn")
+                            ) { Text("Export ZIP", fontWeight = FontWeight.Bold) }
+                            OutlinedButton(
+                                onClick = onImportUniversalClone,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, ObsidianPalette.BorderStrong),
+                                modifier = Modifier.weight(1f).testTag("universal_clone_import_btn")
+                            ) { Text("Import ZIP", color = ObsidianPalette.TextPrimary) }
+                        }
                     }
                 }
             }
@@ -1174,6 +1394,7 @@ private fun CloneOldPhoneChecklistScreen(
     state: TransferUiState,
     onToggleCategory: (CloneCategory) -> Unit,
     onSelectEverything: (Boolean) -> Unit,
+    onSelectStorageDestination: (StorageDestination) -> Unit,
     onRequestPersonalPermissions: () -> Unit,
     onStart: () -> Unit
 ) {
@@ -1184,53 +1405,86 @@ private fun CloneOldPhoneChecklistScreen(
     val selectedBytes = state.cloneCategories.filter { it.selected }.sumOf { it.estimatedBytes }
     val selectedCats = state.cloneCategories.count { it.selected }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ObsidianPalette.Background)
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = DsSpace.lg, vertical = DsSpace.sm),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(stringResource(R.string.transfer_select_everything), style = DsType.sectionTitle)
-            Switch(
-                checked = allSelected,
-                onCheckedChange = onSelectEverything,
-                modifier = Modifier.testTag("clone_select_everything_switch")
-            )
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = "STEP 2 OF 4 · CHOOSE DATA",
+                    color = ObsidianPalette.CatApps,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.7.sp
+                )
+                Text(
+                    text = "Select what to migrate",
+                    color = ObsidianPalette.TextPrimary,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("All", color = ObsidianPalette.TextSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                Switch(
+                    checked = allSelected,
+                    onCheckedChange = onSelectEverything,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = ObsidianPalette.Background,
+                        checkedTrackColor = ObsidianPalette.CatApps
+                    ),
+                    modifier = Modifier.testTag("clone_select_everything_switch")
+                )
+            }
         }
 
         if (state.cloneMissingOptionalPerms) {
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = DsSpace.lg, vertical = DsSpace.xs),
-                shape = DsRadius.shapeLg,
-                color = MaterialTheme.colorScheme.secondaryContainer
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                shape = RoundedCornerShape(14.dp),
+                color = ObsidianPalette.CatApps.copy(alpha = 0.14f),
+                border = BorderStroke(1.dp, ObsidianPalette.CatApps.copy(alpha = 0.35f))
             ) {
                 Row(
-                    modifier = Modifier.padding(DsSpace.md),
+                    modifier = Modifier.padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Security,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSecondaryContainer
+                        tint = ObsidianPalette.CatApps
                     )
-                    Spacer(Modifier.width(DsSpace.sm))
+                    Spacer(Modifier.width(10.dp))
                     Text(
                         text = if (FlavorFeatures.isFullVersion) {
-                            "Allow Contacts, SMS & Call Logs to include them in the clone."
+                            "Allow Contacts (.vcf), SMS & Call Logs to include them in the clone."
                         } else {
-                            "Allow Contacts & Call Logs to include them in the clone."
+                            "Allow Contacts (.vcf) & Call Logs to include them in the clone."
                         },
-                        style = DsType.label,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        color = ObsidianPalette.TextPrimary,
+                        fontSize = 12.sp,
                         modifier = Modifier.weight(1f)
                     )
-                    Spacer(Modifier.width(DsSpace.sm))
-                    FilledTonalButton(onClick = onRequestPersonalPermissions) {
-                        Text("Allow")
+                    Spacer(Modifier.width(8.dp))
+                    Button(
+                        onClick = onRequestPersonalPermissions,
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ObsidianPalette.CatApps,
+                            contentColor = ObsidianPalette.Background
+                        )
+                    ) {
+                        Text("Allow", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     }
                 }
             }
@@ -1238,59 +1492,101 @@ private fun CloneOldPhoneChecklistScreen(
 
         if (state.isScanningClone) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CircularProgressIndicator(color = ObsidianPalette.CatApps)
+                    Text(
+                        "Scanning apps, photos, videos & contacts…",
+                        color = ObsidianPalette.TextSecondary,
+                        fontSize = 13.sp
+                    )
+                }
             }
         } else {
             LazyColumn(
                 modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(horizontal = DsSpace.lg, vertical = DsSpace.xs),
-                verticalArrangement = Arrangement.spacedBy(DsSpace.sm)
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                item(key = "clone_storage_dest") {
+                    StorageDestinationPill(
+                        selected = state.storageDestination,
+                        available = state.availableStorageDestinations,
+                        displayPath = state.lastSaveDirDisplay,
+                        onSelect = onSelectStorageDestination
+                    )
+                }
+
                 items(state.cloneCategories, key = { it.category.name }) { item ->
                     val isLockedLite = item.category == CloneCategory.SMS_MMS && !FlavorFeatures.isFullVersion
+                    val selected = item.selected && !isLockedLite
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(DsRadius.shapeLg)
+                            .clip(RoundedCornerShape(14.dp))
                             .clickable(enabled = !isLockedLite) { onToggleCategory(item.category) },
-                        shape = DsRadius.shapeLg,
-                        color = if (item.selected && !isLockedLite) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
-                        else MaterialTheme.colorScheme.surfaceContainerLow
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (selected) ObsidianPalette.CatApps.copy(alpha = 0.14f) else ObsidianPalette.Surface,
+                        border = BorderStroke(
+                            1.dp,
+                            if (selected) ObsidianPalette.CatApps.copy(alpha = 0.45f) else ObsidianPalette.Border
+                        )
                     ) {
                         Row(
-                            modifier = Modifier.padding(DsSpace.md),
+                            modifier = Modifier.padding(12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(DsRadius.shapeSm)
-                                    .background(MaterialTheme.colorScheme.secondaryContainer),
+                                    .size(42.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        if (selected) ObsidianPalette.CatApps.copy(alpha = 0.22f)
+                                        else ObsidianPalette.SubCard
+                                    ),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = cloneCategoryIcon(item.category),
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSecondaryContainer
+                                    tint = if (selected) ObsidianPalette.CatApps else ObsidianPalette.TextSecondary,
+                                    modifier = Modifier.size(22.dp)
                                 )
                             }
-                            Spacer(Modifier.width(DsSpace.md))
+                            Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
-                                Text(item.category.label, style = DsType.body.copy(fontWeight = FontWeight.Medium))
+                                val title = if (item.category == CloneCategory.CONTACTS) {
+                                    "Contacts (.vcf)"
+                                } else {
+                                    item.category.label
+                                }
+                                Text(
+                                    text = title,
+                                    color = ObsidianPalette.TextPrimary,
+                                    fontSize = 14.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
                                 Text(
                                     text = if (isLockedLite) {
-                                        "Available in the Full version — requires SMS permission."
+                                        "Available in Full version — requires SMS permission"
                                     } else {
                                         "${item.count} items · ${formatBytes(item.estimatedBytes)}"
                                     },
-                                    style = DsType.label,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = ObsidianPalette.TextSecondary,
+                                    fontSize = 12.sp
                                 )
                             }
                             Checkbox(
-                                checked = item.selected && !isLockedLite,
+                                checked = selected,
                                 enabled = !isLockedLite,
-                                onCheckedChange = { if (!isLockedLite) onToggleCategory(item.category) }
+                                onCheckedChange = { if (!isLockedLite) onToggleCategory(item.category) },
+                                colors = CheckboxDefaults.colors(
+                                    checkedColor = ObsidianPalette.CatApps,
+                                    checkmarkColor = ObsidianPalette.Background,
+                                    uncheckedColor = ObsidianPalette.TextMuted
+                                )
                             )
                         }
                     }
@@ -1300,25 +1596,44 @@ private fun CloneOldPhoneChecklistScreen(
 
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh
+            color = ObsidianPalette.Surface,
+            border = BorderStroke(1.dp, ObsidianPalette.Border)
         ) {
             Column(
-                modifier = Modifier.padding(DsSpace.lg),
-                verticalArrangement = Arrangement.spacedBy(DsSpace.sm)
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(
-                    text = "About ${formatBytes(selectedBytes)} · ${estimateCloneDurationText(selectedBytes)}",
-                    style = DsType.body.copy(fontWeight = FontWeight.SemiBold)
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "$selectedCats categories · ${formatBytes(selectedBytes)}",
+                        color = ObsidianPalette.TextPrimary,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = estimateCloneDurationText(selectedBytes),
+                        color = ObsidianPalette.CatBattery,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
                 Button(
                     onClick = onStart,
                     enabled = selectedCats > 0,
-                    modifier = Modifier.fillMaxWidth().height(56.dp).testTag("clone_start_btn"),
-                    shape = DsRadius.shapeLg
+                    modifier = Modifier.fillMaxWidth().height(54.dp).testTag("clone_start_btn"),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ObsidianPalette.CatApps,
+                        contentColor = ObsidianPalette.Background
+                    )
                 ) {
                     Icon(Icons.Rounded.PlayArrow, contentDescription = null)
-                    Spacer(Modifier.width(DsSpace.sm))
-                    Text("Find New Phone", style = DsType.sectionTitle)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Connect to New Phone", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                 }
             }
         }
@@ -1333,34 +1648,64 @@ private fun TransferErrorScreen(
     onFix: () -> Unit
 ) {
     Column(
-        modifier = Modifier.fillMaxSize().padding(DsSpace.lg),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ObsidianPalette.Background)
+            .padding(20.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        DsSurfaceCard {
-            Icon(
-                imageVector = Icons.Rounded.ErrorOutline,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.error,
-                modifier = Modifier.size(56.dp).align(Alignment.CenterHorizontally)
-            )
-            Spacer(Modifier.height(DsSpace.md))
-            Text(title, style = DsType.screenTitle, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-            Spacer(Modifier.height(DsSpace.xs))
-            Text(
-                text = message,
-                style = DsType.bodySecondary,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(Modifier.height(DsSpace.lg))
-            Button(
-                onClick = onFix,
-                modifier = Modifier.fillMaxWidth().height(54.dp),
-                shape = DsRadius.shapeLg
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = ObsidianPalette.Surface,
+            border = BorderStroke(1.dp, ObsidianPalette.CatMedia.copy(alpha = 0.4f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(fixLabel, style = DsType.sectionTitle)
+                Box(
+                    modifier = Modifier
+                        .size(64.dp)
+                        .clip(CircleShape)
+                        .background(ObsidianPalette.CatMedia.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ErrorOutline,
+                        contentDescription = null,
+                        tint = ObsidianPalette.CatMedia,
+                        modifier = Modifier.size(36.dp)
+                    )
+                }
+                Text(
+                    title,
+                    color = ObsidianPalette.TextPrimary,
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    text = message,
+                    color = ObsidianPalette.TextSecondary,
+                    fontSize = 13.5.sp,
+                    textAlign = TextAlign.Center,
+                    lineHeight = 19.sp
+                )
+                Spacer(Modifier.height(6.dp))
+                Button(
+                    onClick = onFix,
+                    modifier = Modifier.fillMaxWidth().height(50.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ObsidianPalette.CatTransfer,
+                        contentColor = ObsidianPalette.Background
+                    )
+                ) {
+                    Text(fixLabel, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                }
             }
         }
     }

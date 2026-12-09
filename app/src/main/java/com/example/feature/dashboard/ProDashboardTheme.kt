@@ -68,7 +68,9 @@ object ObsidianPalette {
     val Surface = Color(0xFF14161D)
     val SurfaceElevated = Color(0xFF1A1D26)
     val SubCard = Color(0xFF101218)
+    val GroupBorder = Color(0xFF1F2330)
     val Border = Color(0xFF222634)
+    val InsetDivider = Color(0xFF222634)
     val BorderStrong = Color(0xFF2E3446)
 
     val TextPrimary = Color(0xFFF3F4F6)
@@ -269,10 +271,10 @@ fun ProCategoryListRow(
                     text = dashboardCategorySubtitle(category),
                     style = MaterialTheme.typography.bodySmall.copy(
                         fontSize = 12.5.sp,
-                        lineHeight = 16.sp
+                        lineHeight = 17.sp
                     ),
                     color = ObsidianPalette.TextSecondary,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }

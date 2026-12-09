@@ -128,21 +128,21 @@ object ToolRegistry {
             "quick_share", "Quick Share",
             "Send photos, videos, apps & large files at full Wi-Fi speed",
             Icons.Rounded.NearMe, ToolCategory.TRANSFER_SHARE, "Wireless & Clone",
-            route = "transfer?mode=share", isPopular = true, shortHint = "Fast share",
+            route = "transfer?mode=send", shortHint = "Fast share",
             keywords = "send files share wifi photos videos apps nearby"
         ),
         ToolRegistryEntry(
             "phone_clone", "Phone Clone",
             "Move contacts, messages, photos & apps smoothly to a new phone",
             Icons.Rounded.Smartphone, ToolCategory.TRANSFER_SHARE, "Wireless & Clone",
-            route = "transfer?mode=clone", isPopular = true, shortHint = "Clone phone",
+            route = "transfer?mode=clone", shortHint = "Clone phone",
             keywords = "clone phone switch migrate copy old phone new phone backup"
         ),
         ToolRegistryEntry(
             "pc_link", "PC Link & FTP Server",
             "Open and transfer phone folders from your PC browser with no cable",
             Icons.Rounded.Lan, ToolCategory.TRANSFER_SHARE, "PC & Diagnostics",
-            isPopular = true, shortHint = "Phone to PC",
+            shortHint = "Phone to PC",
             keywords = "connect pc computer laptop wireless ftp browser transfer cableless"
         ),
         ToolRegistryEntry(
@@ -262,7 +262,7 @@ object ToolRegistry {
             "local_vpn_blocker", "Local VPN & Ad Blocker",
             "Block ads and trackers on-device with custom domain rules & exclusions",
             Icons.Rounded.Shield, ToolCategory.NETWORK_PRIVACY, "Firewall & DNS",
-            isPopular = true, shortHint = "Ad blocker",
+            shortHint = "Ad blocker",
             keywords = "block ads adblock tracker blocker local vpn firewall privacy"
         ),
         ToolRegistryEntry(
@@ -304,7 +304,7 @@ object ToolRegistry {
             "network_speed", "Speed Test, Ping & IP",
             "Test internet download speed, ping latency & view your public IP",
             Icons.Rounded.NetworkCheck, ToolCategory.NETWORK_PRIVACY, "Wi-Fi & Diagnostics",
-            isPopular = true, shortHint = "Speed test",
+            shortHint = "Speed test",
             keywords = "internet speed test ping latency bandwidth ip isp"
         ),
         ToolRegistryEntry(
@@ -466,7 +466,7 @@ object ToolRegistry {
             "charger_tester", "Charger Tester",
             "Measure real charging wattage, voltage & current live every second",
             Icons.Rounded.Speed, ToolCategory.BATTERY_POWER, "Battery & Charging",
-            isPopular = true, shortHint = "Watt meter",
+            shortHint = "Watt meter",
             keywords = "charger tester wattage watts ampere fast charge cable test"
         ),
         ToolRegistryEntry(
@@ -491,7 +491,7 @@ object ToolRegistry {
             "file_manager", "File Manager (ZIP / 7z)",
             "Browse all folders, preview media, and create or extract ZIP/7z files",
             Icons.Rounded.Folder, ToolCategory.STORAGE_CLEANER, "Files & Archives",
-            isPopular = true, shortHint = "Browse files",
+            shortHint = "Browse files",
             keywords = "file manager explorer folders zip unzip 7z archive"
         ),
         ToolRegistryEntry(
@@ -523,7 +523,7 @@ object ToolRegistry {
             "bg_remover", "Background Remover",
             "Erase photo backgrounds offline and export crisp transparent PNGs",
             Icons.Rounded.PhotoSizeSelectLarge, ToolCategory.MEDIA_DOWNLOADER, "Download & Edit",
-            isPopular = true, shortHint = "Cutout PNG",
+            shortHint = "Cutout PNG",
             keywords = "remove background cutout transparent png sticker photo edit"
         ),
         ToolRegistryEntry(
@@ -697,7 +697,7 @@ object ToolRegistry {
             "gaming_mode_booster", "Auto Game Mode Booster",
             "Enable DND, lock brightness & clear background load when games open",
             Icons.Rounded.Speed, ToolCategory.AUTOMATION_GAMING, "Gaming Tools",
-            isPopular = true, shortHint = "Game boost",
+            shortHint = "Game boost",
             keywords = "game booster gaming mode dnd lag fix performance"
         ),
         ToolRegistryEntry(
@@ -739,7 +739,7 @@ object ToolRegistry {
             "live_overlay", "Gaming FPS & Stats Overlay",
             "Show a draggable floating meter for live FPS, CPU, RAM & battery",
             Icons.Rounded.Layers, ToolCategory.AUTOMATION_GAMING, "Gaming Tools",
-            isPopular = true, shortHint = "FPS meter",
+            shortHint = "FPS meter",
             keywords = "fps meter counter cpu ram battery floating overlay"
         ),
 
@@ -803,7 +803,7 @@ object ToolRegistry {
             "edge_panel", "Edge Panel",
             "Swipe-in side panel for favorite apps, contacts, calculator & clipboard",
             Icons.Rounded.Layers, ToolCategory.CUSTOMIZE, "Screen & Shortcuts",
-            isPopular = true, shortHint = "Edge drawer",
+            shortHint = "Edge drawer",
             keywords = "edge panel sidebar samsung apps contacts quick drawer"
         ),
         ToolRegistryEntry(
@@ -863,7 +863,7 @@ object ToolRegistry {
             "price_tracker", "Price Tracker",
             "Track price drops on Amazon, Flipkart, Myntra & more with alerts",
             Icons.Rounded.ShoppingBag, ToolCategory.UTILITIES, "Scanners & Price",
-            isPopular = true, shortHint = "Price drops",
+            shortHint = "Price drops",
             keywords = "price tracker amazon flipkart myntra deal alert shopping drop"
         ),
         ToolRegistryEntry(

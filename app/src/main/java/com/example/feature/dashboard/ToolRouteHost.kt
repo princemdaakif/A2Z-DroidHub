@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -289,6 +290,27 @@ fun ToolRouteHost(
 
     val beginnerGuide = remember(baseToolId) { beginnerGuideForTool(baseToolId) }
     var guideDismissed by rememberSaveable(baseToolId) { mutableStateOf(false) }
+    val registryEntry = remember(baseToolId) { ToolRegistry.findById(baseToolId) }
+    var showQuickInfoSheet by rememberSaveable(baseToolId) { mutableStateOf(false) }
+
+    if (showQuickInfoSheet && registryEntry != null) {
+        val normalizedPinId = when (registryEntry.id) {
+            "transfer_hub" -> "transfer"
+            "apps_store" -> "apps"
+            else -> registryEntry.id
+        }
+        val isFav = registryEntry.id in settings.favoriteToolIds
+        val isPinned = registryEntry.id in settings.quickAccessIds || normalizedPinId in settings.quickAccessIds
+        ToolQuickInfoSheet(
+            tool = registryEntry,
+            isFavorite = isFav,
+            isPinnedToHome = isPinned,
+            onDismiss = { showQuickInfoSheet = false },
+            onOpenTool = null,
+            onTogglePinToHome = null,
+            onToggleFavorite = null
+        )
+    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -308,6 +330,17 @@ fun ToolRouteHost(
                     }
                 },
                 actions = {
+                    if (registryEntry != null) {
+                        IconButton(
+                            onClick = { showQuickInfoSheet = true },
+                            modifier = Modifier.testTag("tool_quick_info_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
+                                contentDescription = "About ${registryEntry.name}"
+                            )
+                        }
+                    }
                     if (pinnableWidgetId != null) {
                         IconButton(
                             onClick = {

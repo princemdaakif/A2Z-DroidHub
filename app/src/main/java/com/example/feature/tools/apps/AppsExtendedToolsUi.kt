@@ -24,10 +24,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AppBlocking
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -364,63 +366,173 @@ fun ApkLanShareScreen(
     viewModel: AppsExtendedViewModel,
     modifier: Modifier = Modifier
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     val apps by viewModel.userApps.collectAsStateWithLifecycle()
     val share by viewModel.lanShare.collectAsStateWithLifecycle()
+    var query by remember { mutableStateOf("") }
+    var copiedNotice by remember { mutableStateOf(false) }
+
+    val filteredApps = remember(apps, query) {
+        val q = query.trim()
+        if (q.isBlank()) apps else apps.filter {
+            it.name.contains(q, ignoreCase = true) || it.packageName.contains(q, ignoreCase = true)
+        }
+    }
 
     LaunchedEffect(Unit) { viewModel.loadUserApps() }
     DisposableEffect(Unit) { onDispose { viewModel.stopApkLanShare() } }
 
+    val obsidianBg = com.example.feature.dashboard.ObsidianPalette.Background
+    val obsidianCard = com.example.feature.dashboard.ObsidianPalette.Surface
+    val obsidianBorder = com.example.feature.dashboard.ObsidianPalette.Border
+    val cyan = com.example.feature.dashboard.ObsidianPalette.CatTransfer
+    val emerald = com.example.feature.dashboard.ObsidianPalette.CatBattery
+
     LazyColumn(
-        modifier = modifier.fillMaxSize().testTag("tool_apk_lan_share"),
+        modifier = modifier
+            .fillMaxSize()
+            .background(obsidianBg)
+            .testTag("tool_apk_lan_share"),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (share.isRunning) {
             item(key = "lan_active") {
                 val qr = remember(share.url) { buildQrBitmap(share.url) }
-                CleanCard {
-                    Text("Sharing ${share.appName}", style = MaterialTheme.typography.titleMedium)
-                    Text("Open this URL or scan the QR code from another phone on the same Wi-Fi:", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.height(8.dp))
-                    Text(share.url, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-                    if (qr != null) {
-                        Spacer(Modifier.height(10.dp))
-                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                androidx.compose.material3.Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = obsidianCard,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, emerald.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            "SHARING APK OVER WI-FI",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = emerald
+                        )
+                        Text(
+                            share.appName,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = com.example.feature.dashboard.ObsidianPalette.TextPrimary
+                        )
+                        Text(
+                            "Scan this QR code with any phone camera or open the link in a browser — no app needed on the receiving phone.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = com.example.feature.dashboard.ObsidianPalette.TextSecondary
+                        )
+                        if (qr != null) {
+                            Spacer(Modifier.height(4.dp))
                             Image(
                                 bitmap = qr.asImageBitmap(),
                                 contentDescription = "APK LAN Share QR Code",
-                                modifier = Modifier.size(180.dp).clip(RoundedCornerShape(12.dp)).background(Color.White).padding(8.dp)
+                                modifier = Modifier
+                                    .size(196.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(Color.White)
+                                    .padding(10.dp)
                             )
                         }
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        SubtleStatusChip("${share.downloadsServed} download(s)")
-                        OutlinedButton(onClick = viewModel::stopApkLanShare) { Text("Stop server") }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(share.url, style = MaterialTheme.typography.titleMedium, color = cyan)
+                            androidx.compose.material3.IconButton(
+                                onClick = {
+                                    val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                    cm.setPrimaryClip(android.content.ClipData.newPlainText("APK URL", share.url))
+                                    copiedNotice = true
+                                }
+                            ) {
+                                Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy APK URL", tint = cyan)
+                            }
+                        }
+                        if (copiedNotice) {
+                            Text("Link copied to clipboard", style = MaterialTheme.typography.labelSmall, color = emerald)
+                        }
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            SubtleStatusChip("${share.downloadsServed} download(s)")
+                            OutlinedButton(onClick = {
+                                copiedNotice = false
+                                viewModel.stopApkLanShare()
+                            }) { Text("Stop server") }
+                        }
                     }
                 }
             }
         } else if (share.error != null) {
             item(key = "lan_err") {
-                CleanCard {
-                    Text(share.error!!, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                androidx.compose.material3.Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = obsidianCard,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, com.example.feature.dashboard.ObsidianPalette.CatMedia.copy(alpha = 0.4f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        share.error!!,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = com.example.feature.dashboard.ObsidianPalette.CatMedia,
+                        modifier = Modifier.padding(14.dp)
+                    )
                 }
             }
         }
 
-        item(key = "lan_hdr") { SectionHeader("Pick an app to share over Wi-Fi") }
+        item(key = "lan_search") {
+            androidx.compose.material3.OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                singleLine = true,
+                placeholder = { Text("Search installed apps (${apps.size})…") },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth().testTag("apk_share_search_input")
+            )
+        }
 
-        items(apps, key = { it.packageName }) { app ->
-            CleanCard {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        items(filteredApps, key = { it.packageName }) { app ->
+            androidx.compose.material3.Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = obsidianCard,
+                border = androidx.compose.foundation.BorderStroke(1.dp, obsidianBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Column(Modifier.weight(1f)) {
-                        Text(app.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("${formatBytes(app.apkSizeBytes)} · v${app.versionName}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            app.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = com.example.feature.dashboard.ObsidianPalette.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            "${formatBytes(app.apkSizeBytes)} · v${app.versionName}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = com.example.feature.dashboard.ObsidianPalette.TextSecondary
+                        )
                     }
-                    FilledTonalButton(onClick = { viewModel.startApkLanShare(app) }) {
+                    FilledTonalButton(
+                        onClick = {
+                            copiedNotice = false
+                            viewModel.startApkLanShare(app)
+                        },
+                        modifier = Modifier.testTag("apk_share_btn_${app.packageName}")
+                    ) {
                         Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Share")
+                        Text("QR Share")
                     }
                 }
             }
