@@ -268,8 +268,44 @@ object SelfUpdateVerifier {
         allowSameVersion: Boolean = false,
         expectedSizeBytes: Long = 0L
     ): SelfUpdateVerificationReport {
-        val actualSize = apkFile.length()
-        val sizeMatches = expectedSizeBytes <= 0L || actualSize == expectedSizeBytes
+        val fileExistsAndReadable = apkFile.exists() && apkFile.isFile && apkFile.canRead()
+        val actualSize = if (fileExistsAndReadable) apkFile.length() else 0L
+        val sizeMatches = actualSize > 0L && (expectedSizeBytes <= 0L || actualSize == expectedSizeBytes)
+
+        fun buildCorruptedReport(
+            shaStatus: Sha256CheckStatus,
+            computedSha: String,
+            reason: String
+        ) = SelfUpdateVerificationReport(
+            sha256Status = shaStatus,
+            computedSha256 = computedSha,
+            expectedSha256 = expectedSha256,
+            sizeMatches = sizeMatches,
+            packageNameMatches = false,
+            parsedPackageName = null,
+            versionNewer = false,
+            installedVersionCode = 0L,
+            archiveVersionCode = 0L,
+            archiveVersionName = null,
+            fitsPhone = false,
+            minSdkRequired = 0,
+            abiCompatible = false,
+            supportedAbisInApk = emptyList(),
+            sameSigningKey = false,
+            installedKeyShort = "",
+            apkKeyShort = "",
+            failureType = SelfUpdateFailureType.CORRUPTED_FILE,
+            errorReason = reason,
+            plainFix = SelfUpdateFailureType.CORRUPTED_FILE.plainFix
+        )
+
+        if (!fileExistsAndReadable || actualSize <= 0L) {
+            return buildCorruptedReport(
+                shaStatus = if (expectedSha256.isNullOrBlank()) Sha256CheckStatus.MISSING_CHECKSUMS else Sha256CheckStatus.MISMATCH,
+                computedSha = "",
+                reason = "Downloaded APK file is missing or empty."
+            )
+        }
 
         val computedSha256 = runCatching { computeFileSha256(apkFile) }.getOrDefault("")
         val shaStatus = when {
@@ -278,37 +314,52 @@ object SelfUpdateVerifier {
             else -> Sha256CheckStatus.MISMATCH
         }
 
+        if (!sizeMatches) {
+            return buildCorruptedReport(
+                shaStatus = shaStatus,
+                computedSha = computedSha256,
+                reason = "Downloaded APK size ($actualSize bytes) does not match GitHub release asset ($expectedSizeBytes bytes)."
+            )
+        }
+
+        if (shaStatus == Sha256CheckStatus.MISMATCH) {
+            return buildCorruptedReport(
+                shaStatus = shaStatus,
+                computedSha = computedSha256,
+                reason = "SHA-256 mismatch vs SHA256SUMS.txt."
+            )
+        }
+
+        // Verify valid ZIP header & AndroidManifest.xml before passing path to PackageManager/AssetManager
+        if (!isValidApkZipArchive(apkFile)) {
+            return buildCorruptedReport(
+                shaStatus = shaStatus,
+                computedSha = computedSha256,
+                reason = "Downloaded file is not a valid APK archive (corrupted or incomplete download)."
+            )
+        }
+
         val pm = context.packageManager
         val flags = PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_META_DATA
         val archiveInfo = runCatching {
-            pm.getPackageArchiveInfo(apkFile.absolutePath, flags)?.also { info ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageArchiveInfo(
+                    apkFile.absolutePath,
+                    PackageManager.PackageInfoFlags.of(flags.toLong())
+                )
+            } else {
+                pm.getPackageArchiveInfo(apkFile.absolutePath, flags)
+            }?.also { info ->
                 info.applicationInfo?.sourceDir = apkFile.absolutePath
                 info.applicationInfo?.publicSourceDir = apkFile.absolutePath
             }
         }.getOrNull()
 
         if (archiveInfo == null) {
-            return SelfUpdateVerificationReport(
-                sha256Status = shaStatus,
-                computedSha256 = computedSha256,
-                expectedSha256 = expectedSha256,
-                sizeMatches = sizeMatches,
-                packageNameMatches = false,
-                parsedPackageName = null,
-                versionNewer = false,
-                installedVersionCode = 0L,
-                archiveVersionCode = 0L,
-                archiveVersionName = null,
-                fitsPhone = false,
-                minSdkRequired = 0,
-                abiCompatible = false,
-                supportedAbisInApk = emptyList(),
-                sameSigningKey = false,
-                installedKeyShort = "",
-                apkKeyShort = "",
-                failureType = SelfUpdateFailureType.CORRUPTED_FILE,
-                errorReason = "Could not parse APK archive. The file may be corrupted or incomplete.",
-                plainFix = SelfUpdateFailureType.CORRUPTED_FILE.plainFix
+            return buildCorruptedReport(
+                shaStatus = shaStatus,
+                computedSha = computedSha256,
+                reason = "Could not parse APK archive. The file may be corrupted or incomplete."
             )
         }
 
@@ -422,6 +473,24 @@ object SelfUpdateVerifier {
             }
         }
         return digest.digest().joinToString("") { "%02x".format(it) }.lowercase()
+    }
+
+    private fun isValidApkZipArchive(apkFile: File): Boolean {
+        return runCatching {
+            if (!apkFile.isFile || !apkFile.canRead() || apkFile.length() < 64L) return false
+            val magic = ByteArray(4)
+            FileInputStream(apkFile).use { fis ->
+                if (fis.read(magic) != 4) return false
+            }
+            if (magic[0] != 0x50.toByte() || magic[1] != 0x4B.toByte() ||
+                magic[2] != 0x03.toByte() || magic[3] != 0x04.toByte()
+            ) {
+                return false
+            }
+            ZipFile(apkFile).use { zip ->
+                zip.getEntry("AndroidManifest.xml") != null
+            }
+        }.getOrDefault(false)
     }
 
     private fun inspectApkAbis(apkFile: File): List<String> {

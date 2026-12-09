@@ -43,6 +43,7 @@ jobs:
 
       - name: Ensure persistent release keystore exists
         run: |
+          set -euo pipefail
           mkdir -p keystore
           if [ ! -f keystore/a2z-release.jks ]; then
             echo "Generating persistent 2048-bit RSA release keystore..."
@@ -56,7 +57,14 @@ jobs:
           else
             echo "Restored cached persistent release keystore."
           fi
+
+          if [ ! -s keystore/a2z-release.jks ]; then
+            echo "::error::keystore/a2z-release.jks is missing or empty. Refusing to build."
+            exit 1
+          fi
+          keytool -list -keystore keystore/a2z-release.jks -storepass a2zdroidhub -alias upload >/dev/null
           cp keystore/a2z-release.jks my-upload-key.jks
+
           if [ ! -f debug.keystore ]; then
             if [ -f debug.keystore.base64 ]; then
               tr -d '\n\r ' < debug.keystore.base64 | base64 -d > debug.keystore
@@ -77,7 +85,12 @@ jobs:
           STORE_PASSWORD: a2zdroidhub
           KEY_PASSWORD: a2zdroidhub
         run: |
-          VERSION_CODE=$((100 + GITHUB_RUN_NUMBER))
+          set -euo pipefail
+          if [ ! -s "$KEYSTORE_PATH" ]; then
+            echo "::error::Release keystore not found at $KEYSTORE_PATH"
+            exit 1
+          fi
+          VERSION_CODE=$((1000 + GITHUB_RUN_NUMBER))
           VERSION_NAME="1.0.${GITHUB_RUN_NUMBER}"
           echo "Building A2Z DroidHub v${VERSION_NAME} (versionCode=${VERSION_CODE})"
           if [ -f ./gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
@@ -93,26 +106,64 @@ jobs:
               --no-daemon --stacktrace
           fi
 
-      - name: Verify APK Signature, Log Size & Generate SHA256SUMS.txt
+      - name: Align, v1/v2/v3 Sign & Verify Release APK Gate
         run: |
-          APK_PATH=$(find app/build/outputs/apk/release -maxdepth 2 -type f -name "*.apk" ! -name "*-unsigned.apk" | head -n 1)
-          if [ -z "$APK_PATH" ]; then
-            echo "::error::No signed release APK found under app/build/outputs/apk/release/"
+          set -euo pipefail
+          APK_PATH=$(find app/build/outputs/apk/release -maxdepth 2 -type f -name "*.apk" ! -iname "*unsigned*" | head -n 1)
+          if [ -z "$APK_PATH" ] || [ ! -s "$APK_PATH" ]; then
+            echo "::error::No signed release APK found under app/build/outputs/apk/release/ (unsigned APKs are rejected)"
+            ls -la app/build/outputs/apk/release/ || true
             exit 1
           fi
-          RELEASE_APK="A2Z-DroidHub-v1.0.${{ github.run_number }}.apk"
-          cp "$APK_PATH" "$RELEASE_APK"
+          echo "Located Gradle release APK: $APK_PATH"
 
-          APKSIGNER=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name "apksigner" 2>/dev/null | sort -V | tail -n 1)
-          if [ -z "$APKSIGNER" ]; then
-            echo "::error::apksigner binary not found in Android SDK build-tools"
+          BUILD_TOOLS=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort -V | tail -n 1)
+          if [ -z "$BUILD_TOOLS" ] || [ ! -x "$BUILD_TOOLS/zipalign" ] || [ ! -x "$BUILD_TOOLS/apksigner" ] || [ ! -x "$BUILD_TOOLS/aapt2" ]; then
+            echo "::error::Android SDK build-tools (zipalign/apksigner/aapt2) not found under ${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools"
             exit 1
           fi
-          "$APKSIGNER" verify --verbose --print-certs "$RELEASE_APK"
+          echo "Using build-tools: $BUILD_TOOLS"
+
+          ALIGNED_APK="A2Z-DroidHub-aligned.apk"
+          RELEASE_APK="A2Z-DroidHub-v1.0.${{ github.run_number }}.apk"
+
+          echo "Running zipalign (-p -f 4)..."
+          "$BUILD_TOOLS/zipalign" -p -f 4 "$APK_PATH" "$ALIGNED_APK"
+
+          echo "Signing APK with v1, v2, and v3 signature schemes..."
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks keystore/a2z-release.jks \
+            --ks-key-alias upload \
+            --ks-pass pass:a2zdroidhub \
+            --key-pass pass:a2zdroidhub \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --out "$RELEASE_APK" \
+            "$ALIGNED_APK"
+          rm -f "$ALIGNED_APK" "${RELEASE_APK}.idsig"
+
+          echo "=== Gate 1: zipalign verification ==="
+          "$BUILD_TOOLS/zipalign" -c -v 4 "$RELEASE_APK" | tail -n 20
+
+          echo "=== Gate 2: apksigner v1/v2/v3 verification ==="
+          VERIFY_OUT=$("$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$RELEASE_APK")
+          echo "$VERIFY_OUT"
+          echo "$VERIFY_OUT" | grep -q "Verified using v1 scheme (JAR signing): true"
+          echo "$VERIFY_OUT" | grep -q "Verified using v2 scheme (APK Signature Scheme v2): true"
+          echo "$VERIFY_OUT" | grep -q "Verified using v3 scheme (APK Signature Scheme v3): true"
+
+          echo "=== Gate 3: aapt2 manifest & badging validation ==="
+          BADGING_FULL=$("$BUILD_TOOLS/aapt2" dump badging "$RELEASE_APK")
+          echo "$BADGING_FULL" | head -n 10
+          if echo "$BADGING_FULL" | grep -qi "testOnly"; then
+            echo "::error::APK has testOnly flag set! Refusing to publish."
+            exit 1
+          fi
 
           APK_BYTES=$(stat -c%s "$RELEASE_APK")
           APK_MB=$(awk "BEGIN {printf \"%.2f\", $APK_BYTES / 1048576}")
-          echo "Signed Release APK Size: ${APK_MB} MB (${APK_BYTES} bytes)"
+          echo "Verified Release APK Size: ${APK_MB} MB (${APK_BYTES} bytes)"
 
           sha256sum "$RELEASE_APK" | tee SHA256SUMS.txt
           ls -lh "$RELEASE_APK" SHA256SUMS.txt

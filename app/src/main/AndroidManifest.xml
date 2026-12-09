@@ -117,7 +117,6 @@
     <application
         android:name=".DroidHubApplication"
         android:allowBackup="true"
-        android:extractNativeLibs="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"
@@ -855,6 +854,12 @@
             android:name=".feature.store.AppStoreDownloadService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+
+        <!-- Ensure merged AndroidX RemoteViewsCompatService explicitly declares android:exported -->
+        <service
+            android:name="androidx.core.widget.RemoteViewsCompatService"
+            android:exported="false"
+            tools:node="merge" />
 
     </application>
 

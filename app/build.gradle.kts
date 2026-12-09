@@ -22,12 +22,12 @@ android {
     applicationId = "com.deviceinfo.yfrxwb"
     minSdk = 28
     targetSdk = 36
-    versionCode = propVersionCode ?: parsedTag?.versionCode ?: 1
+    versionCode = propVersionCode ?: parsedTag?.versionCode ?: 1000
     versionName = propVersionName ?: parsedTag?.versionName ?: "1.0.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     ndk {
-      abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+      abiFilters += listOf("arm64-v8a")
     }
     fun escapeBuildConfig(raw: String?): String =
       "\"" + (raw ?: "").replace("\\", "\\\\").replace("\"", "\\\"") + "\""
@@ -42,6 +42,17 @@ android {
   packaging {
     jniLibs {
       useLegacyPackaging = true
+    }
+    resources {
+      excludes += setOf(
+        "META-INF/DEPENDENCIES",
+        "META-INF/LICENSE",
+        "META-INF/LICENSE.txt",
+        "META-INF/NOTICE",
+        "META-INF/NOTICE.txt",
+        "META-INF/AL2.0",
+        "META-INF/LGPL2.1"
+      )
     }
   }
 

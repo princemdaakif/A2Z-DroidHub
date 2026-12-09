@@ -248,7 +248,7 @@ class SelfUpdateManager @Inject constructor(
         if (snap.readyVersionCode > installedCode &&
             snap.readyVersionName.isNotBlank() &&
             ReleaseVersioning.isRemoteNewer(snap.readyVersionName, installedName) &&
-            readyFile != null && readyFile.exists()
+            readyFile != null && readyFile.isFile && readyFile.canRead() && readyFile.length() > 1024L
         ) {
             val candidate = SelfUpdateCandidate(
                 tagName = "v${snap.readyVersionName}",
@@ -314,19 +314,30 @@ class SelfUpdateManager @Inject constructor(
 
             val existingFile = snap.readyApkPath.takeIf { it.isNotBlank() }?.let(::File)
             val alreadyVerified = snap.readyVersionCode == candidate.versionCode &&
-                existingFile != null && existingFile.exists()
+                existingFile != null && existingFile.isFile && existingFile.canRead() && existingFile.length() > 1024L
 
             val apkFile: File
             val report: SelfUpdateVerificationReport
             if (alreadyVerified && existingFile != null) {
-                apkFile = existingFile
-                report = SelfUpdateVerifier.inspectAndVerifyApk(
+                val cachedReport = SelfUpdateVerifier.inspectAndVerifyApk(
                     context = context,
-                    apkFile = apkFile,
+                    apkFile = existingFile,
                     expectedSha256 = null,
                     allowSameVersion = false,
                     expectedSizeBytes = candidate.assetSizeBytes
                 )
+                if (cachedReport.allPassed) {
+                    apkFile = existingFile
+                    report = cachedReport
+                } else {
+                    runCatching { existingFile.delete() }
+                    val dl = downloadAndVerifySync(candidate, allowSameVersion = false)
+                    if (dl == null) {
+                        return@withContext BackgroundUpdateOutcome.Failed(_uiState.value.statusMessage)
+                    }
+                    apkFile = dl.first
+                    report = dl.second
+                }
             } else {
                 val dl = downloadAndVerifySync(candidate, allowSameVersion = false)
                 if (dl == null) {
@@ -377,13 +388,18 @@ class SelfUpdateManager @Inject constructor(
         val snap = selfUpdatePreferences.getSnapshot()
         val (_, installedCode) = getInstalledVersionInfo()
         val readyFile = snap.readyApkPath.takeIf { it.isNotBlank() }?.let(::File)
-        if (snap.readyVersionCode > installedCode && readyFile != null && readyFile.exists()) {
+        if (snap.readyVersionCode > installedCode &&
+            readyFile != null && readyFile.isFile && readyFile.canRead() && readyFile.length() > 1024L
+        ) {
             val report = SelfUpdateVerifier.inspectAndVerifyApk(
                 context = context,
                 apkFile = readyFile,
                 expectedSha256 = null,
                 allowSameVersion = false
             )
+            if (!report.allPassed) {
+                runCatching { readyFile.delete() }
+            }
             if (report.allPassed) {
                 val readyCandidate = SelfUpdateCandidate(
                     tagName = "v${snap.readyVersionName}",
@@ -744,6 +760,10 @@ class SelfUpdateManager @Inject constructor(
                 if (!resp.isSuccessful) {
                     error("HTTP ${resp.code} downloading ${candidate.assetName}")
                 }
+                val contentType = resp.header("Content-Type").orEmpty().lowercase()
+                if (contentType.contains("text/html") || contentType.contains("application/json")) {
+                    error("Unexpected response content type ($contentType) instead of APK binary")
+                }
                 val body = resp.body ?: error("Empty APK response body")
                 val total = body.contentLength().takeIf { it > 0L } ?: candidate.assetSizeBytes
                 var downloaded = 0L
@@ -782,7 +802,11 @@ class SelfUpdateManager @Inject constructor(
                             }
                         }
                         output.flush()
+                        runCatching { output.fd.sync() }
                     }
+                }
+                if (downloaded <= 1024L || (total > 0L && downloaded != total)) {
+                    error("Incomplete APK download ($downloaded of $total bytes)")
                 }
             }
             activeDownloadCall = null
@@ -792,6 +816,9 @@ class SelfUpdateManager @Inject constructor(
             if (!tmpFile.renameTo(apkFile)) {
                 tmpFile.copyTo(apkFile, overwrite = true)
                 tmpFile.delete()
+            }
+            if (!apkFile.isFile || !apkFile.canRead() || apkFile.length() <= 1024L) {
+                error("Saved APK file could not be read back from cache")
             }
         }
 
