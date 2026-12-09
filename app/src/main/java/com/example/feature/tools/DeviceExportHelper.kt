@@ -90,75 +90,147 @@ class DeviceExportHelper @Inject constructor(
         file
     }
 
-    suspend fun exportShareImage(snap: DeviceDashboardSnapshot): File = withContext(Dispatchers.IO) {
+    suspend fun exportShareImage(
+        snap: DeviceDashboardSnapshot,
+        cameraSummary: String? = null
+    ): File = withContext(Dispatchers.IO) {
         val width = 1080
-        val height = 1350
+        val height = 1380
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
 
-        // Clean dark Material 3 Blue-Teal spec card
-        canvas.drawColor(Color.parseColor("#0F1417"))
-        val cardPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#1B2023") }
-        val chipPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#004E60") }
+        // Deep Obsidian canvas (#0B0C10)
+        canvas.drawColor(Color.parseColor("#0B0C10"))
 
-        val cardRect = RectF(56f, 64f, width - 56f, height - 64f)
+        val cardPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#14161D") }
+        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#222634")
+            style = Paint.Style.STROKE
+            strokeWidth = 3f
+        }
+        val tilePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#1A1D26") }
+
+        val cardRect = RectF(48f, 52f, width - 48f, height - 52f)
         canvas.drawRoundRect(cardRect, 40f, 40f, cardPaint)
+        canvas.drawRoundRect(cardRect, 40f, 40f, borderPaint)
 
-        val badgeRect = RectF(100f, 112f, 480f, 174f)
-        canvas.drawRoundRect(badgeRect, 20f, 20f, chipPaint)
+        // Subtle cyan-indigo top accent strip inside card
+        val accentBarPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = android.graphics.LinearGradient(
+                96f, 96f, width - 96f, 96f,
+                intArrayOf(
+                    Color.parseColor("#818CF8"),
+                    Color.parseColor("#38BDF8"),
+                    Color.parseColor("#2DD4BF")
+                ),
+                null,
+                android.graphics.Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRoundRect(RectF(96f, 92f, width - 96f, 100f), 4f, 4f, accentBarPaint)
+
+        // A2Z DroidHub brand pill
+        val badgeFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#1E2433") }
+        val badgeStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#38BDF8")
+            alpha = 110
+            style = Paint.Style.STROKE
+            strokeWidth = 2f
+        }
+        val badgeRect = RectF(96f, 134f, 468f, 194f)
+        canvas.drawRoundRect(badgeRect, 30f, 30f, badgeFill)
+        canvas.drawRoundRect(badgeRect, 30f, 30f, badgeStroke)
 
         val badgeTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#B7EAFF")
-            textSize = 26f
+            color = Color.parseColor("#38BDF8")
+            textSize = 25f
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         }
-        canvas.drawText("A2Z DroidHub · Specs", 132f, 153f, badgeTextPaint)
+        canvas.drawText("A2Z DroidHub · Device Spec", 122f, 173f, badgeTextPaint)
 
+        // Refresh rate pill on top right
+        val hzLabel = "${snap.device.refreshInfo.maxHz} Hz"
+        val hzRect = RectF(width - 252f, 134f, width - 96f, 194f)
+        canvas.drawRoundRect(hzRect, 30f, 30f, badgeFill)
+        canvas.drawRoundRect(hzRect, 30f, 30f, badgeStroke)
+        val hzTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#2DD4BF")
+            textSize = 25f
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+        canvas.drawText(hzLabel, hzRect.centerX(), 173f, hzTextPaint)
+
+        // Device Marketing Name + Subtitle
+        val titleText = snap.device.marketingName.ifBlank { "${snap.device.brand} ${snap.device.model}" }
         val headPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#DFE3E6")
-            textSize = 52f
+            color = Color.parseColor("#F3F4F6")
+            textSize = 54f
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         }
         val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#C0C8CC")
-            textSize = 27f
+            color = Color.parseColor("#9CA3AF")
+            textSize = 26f
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
         }
-        val rowLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#5ED4F7")
-            textSize = 24f
-            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-        }
-        val rowValuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#DFE3E6")
-            textSize = 33f
-            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
-        }
-
-        canvas.drawText("${snap.device.brand} ${snap.device.model}", 100f, 254f, headPaint)
+        canvas.drawText(titleText.take(26), 96f, 276f, headPaint)
         canvas.drawText(
-            "${snap.device.androidVersion} · API ${snap.device.apiLevel} · Patch ${snap.device.securityPatch}",
-            100f,
-            302f,
+            "${snap.device.model} · ${snap.device.androidVersion} (API ${snap.device.apiLevel}) · Patch ${snap.device.securityPatch}",
+            96f,
+            322f,
             subPaint
         )
 
-        val rows = listOf(
-            "Processor & GPU" to "${snap.cpu.socName} · ${snap.cpu.gpuRenderer}",
-            "Memory" to "${formatBytes(snap.ram.usedBytes)} / ${formatBytes(snap.ram.totalBytes)} (${(snap.ram.usedFraction * 100).toInt()}%)",
-            "Storage" to "${formatBytes(snap.storage.internalUsedBytes)} / ${formatBytes(snap.storage.internalTotalBytes)}",
-            "Battery" to "${snap.battery.percentage}% · ${String.format(Locale.US, "%.1f°C", snap.battery.temperatureC)} · ${snap.battery.healthText}",
-            "Display" to "${snap.device.resolution} · ${snap.device.refreshInfo.currentHz} / ${snap.device.refreshInfo.maxHz} Hz",
-            "Private DNS" to "${snap.network.privateDnsMode} · ${snap.network.privateDnsHost}",
-            "Uptime" to snap.uptimeFormatted
+        val advRam = com.example.feature.home.advertisedRamGb(snap.ram.totalBytes)
+        val usableRam = com.example.feature.home.formatUnifiedStorage(snap.ram.totalBytes, 2)
+        val freeStorage = com.example.feature.home.formatUnifiedStorage(snap.storage.internalFreeBytes)
+        val totalStorage = com.example.feature.home.formatUnifiedStorage(snap.storage.internalTotalBytes)
+
+        val specRows = listOf(
+            Triple("PROCESSOR & GPU", "#FB923C", "${snap.cpu.socName} · ${snap.cpu.gpuRenderer}"),
+            Triple("MEMORY & STORAGE", "#FBBF24", "$advRam GB RAM ($usableRam usable) · $freeStorage free / $totalStorage"),
+            Triple("DISPLAY", "#38BDF8", "${snap.device.resolution} · ${snap.device.densityDpi} DPI · ${snap.device.refreshInfo.currentHz}/${snap.device.refreshInfo.maxHz} Hz"),
+            Triple("CAMERA", "#FB7185", cameraSummary?.ifBlank { null } ?: "Camera2 Hardware Ready"),
+            Triple("BATTERY", "#34D399", "${snap.battery.percentage}% · ${String.format(Locale.US, "%.1f°C", snap.battery.temperatureC)} · ${snap.battery.healthText}${snap.battery.designCapacityMah?.let { " · $it mAh" } ?: ""}"),
+            Triple("SYSTEM & NETWORK", "#818CF8", "${snap.device.androidVersion} · ${snap.network.transportType} · Up ${snap.uptimeFormatted}")
         )
 
-        var y = 398f
-        rows.forEach { (k, v) ->
-            canvas.drawText(k, 100f, y, rowLabelPaint)
-            canvas.drawText(v.take(46), 100f, y + 42f, rowValuePaint)
-            y += 116f
+        val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = 21f
+            letterSpacing = 0.08f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         }
+        val valuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#F3F4F6")
+            textSize = 31f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+        }
+
+        var y = 374f
+        specRows.forEach { (label, hex, value) ->
+            val tileRect = RectF(96f, y, width - 96f, y + 126f)
+            canvas.drawRoundRect(tileRect, 24f, 24f, tilePaint)
+            canvas.drawRoundRect(tileRect, 24f, 24f, borderPaint)
+
+            // Small left accent bar
+            val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor(hex) }
+            canvas.drawRoundRect(RectF(116f, y + 26f, 124f, y + 100f), 4f, 4f, dotPaint)
+
+            labelPaint.color = Color.parseColor(hex)
+            canvas.drawText(label, 146f, y + 52f, labelPaint)
+            canvas.drawText(value.take(48), 146f, y + 96f, valuePaint)
+            y += 144f
+        }
+
+        // Clean footer timestamp
+        val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#6B7280")
+            textSize = 22f
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+        }
+        val genDate = SimpleDateFormat("yyyy-MM-dd · HH:mm", Locale.US).format(Date())
+        canvas.drawText("Verified hardware report · Generated $genDate", width / 2f, height - 88f, footerPaint)
 
         val file = File(getExportsDir(), "A2Z_Device_Card_${timestamp()}.png")
         FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.PNG, 96, it) }

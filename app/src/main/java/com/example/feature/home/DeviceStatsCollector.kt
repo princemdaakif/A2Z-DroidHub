@@ -16,6 +16,7 @@ import android.opengl.GLES20
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Environment
+import android.os.PowerManager
 import android.os.StatFs
 import android.os.SystemClock
 import android.provider.Settings
@@ -108,7 +109,14 @@ data class CpuGpuStats(
     val cores: Int = 1,
     val architecture: String = "",
     val socName: String = "",
+    val socRawModel: String = "",
+    val socProcessNode: String? = null,
+    val socClusterSpec: String? = null,
     val coreFrequenciesMhz: List<Int> = emptyList(),
+    val coreMaxFrequenciesMhz: List<Int> = emptyList(),
+    val cpuLoadPercent: Int? = null,
+    val thermalStatusText: String = "Nominal",
+    val cpuTempC: Float? = null,
     val gpuRenderer: String = "Unavailable",
     val gpuVendor: String = "Unavailable"
 )
@@ -116,6 +124,7 @@ data class CpuGpuStats(
 @Immutable
 data class DeviceSpecStats(
     val model: String = "",
+    val marketingName: String = "",
     val brand: String = "",
     val androidVersion: String = "",
     val securityPatch: String = "",
@@ -163,7 +172,21 @@ data class DeviceDashboardSnapshot(
 class DeviceStatsCollector @Inject constructor(
     @ApplicationContext private val context: Context
 ) {
-    private val cachedSocName: String by lazy { resolveSocName() }
+    private val cachedSocRawModel: String by lazy { resolveRawSocModel() }
+    private val cachedSocInfo: SocSpecInfo by lazy {
+        DeviceMarketingNameResolver.resolveSocInfo(
+            rawSocModel = cachedSocRawModel,
+            boardPlatform = readProp("ro.board.platform"),
+            cpuInfoHardware = readCpuInfoHardware()
+        )
+    }
+    private val cachedMarketingName: String by lazy {
+        DeviceMarketingNameResolver.resolveDeviceMarketingName(context, ::readProp)
+    }
+    private val cachedCoreMaxMhz: List<Int> by lazy {
+        val cores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
+        (0 until cores).map { idx -> readCoreMaxFreqMhz(idx) }
+    }
     private val cachedSensors: List<SensorItem> by lazy { readSensors() }
     private val cachedGpuInfo: Pair<String, String> by lazy { queryGpuInfo() }
     private val cachedKernel: String by lazy { readKernelVersion() }
@@ -352,11 +375,30 @@ class DeviceStatsCollector @Inject constructor(
         val cores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
         val arch = Build.SUPPORTED_ABIS.firstOrNull() ?: System.getProperty("os.arch").orEmpty()
         val freqs = (0 until cores).map { idx -> readCoreFreqMhz(idx) }
+        val maxFreqs = cachedCoreMaxMhz
+        var loadSum = 0f
+        var samples = 0
+        for (i in 0 until cores) {
+            val cur = freqs.getOrNull(i) ?: 0
+            val max = maxFreqs.getOrNull(i) ?: 0
+            if (cur > 0 && max > 0) {
+                loadSum += (cur.toFloat() / max.toFloat()).coerceIn(0f, 1f)
+                samples++
+            }
+        }
+        val loadPct = if (samples > 0) ((loadSum / samples) * 100f).toInt().coerceIn(0, 100) else null
         return CpuGpuStats(
             cores = cores,
             architecture = arch,
-            socName = cachedSocName,
+            socName = cachedSocInfo.marketingName,
+            socRawModel = cachedSocRawModel,
+            socProcessNode = cachedSocInfo.processNode,
+            socClusterSpec = cachedSocInfo.cpuArchitecture,
             coreFrequenciesMhz = freqs,
+            coreMaxFrequenciesMhz = maxFreqs,
+            cpuLoadPercent = loadPct,
+            thermalStatusText = readThermalStatusText(),
+            cpuTempC = readPrimaryCpuTempC(),
             gpuRenderer = cachedGpuInfo.first,
             gpuVendor = cachedGpuInfo.second
         )
@@ -377,21 +419,76 @@ class DeviceStatsCollector @Inject constructor(
         return 0
     }
 
-    private fun resolveSocName(): String {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val soc = Build.SOC_MODEL
-            if (!soc.isNullOrBlank() && soc != Build.UNKNOWN) {
-                val mfg = Build.SOC_MANUFACTURER.takeIf { !it.isNullOrBlank() && it != Build.UNKNOWN }
-                return if (mfg != null) "$mfg $soc" else soc
+    private fun readCoreMaxFreqMhz(coreIndex: Int): Int {
+        val paths = listOf(
+            "/sys/devices/system/cpu/cpu$coreIndex/cpufreq/cpuinfo_max_freq",
+            "/sys/devices/system/cpu/cpu$coreIndex/cpufreq/scaling_max_freq"
+        )
+        for (p in paths) {
+            val f = File(p)
+            if (f.canRead()) {
+                val khz = runCatching { f.readText().trim().toIntOrNull() }.getOrNull()
+                if (khz != null && khz > 0) return khz / 1000
             }
         }
-        val cpuInfo = runCatching {
-            File("/proc/cpuinfo").readLines()
-                .firstOrNull { it.startsWith("Hardware", ignoreCase = true) || it.startsWith("model name", ignoreCase = true) }
-                ?.substringAfter(":")
-                ?.trim()
-        }.getOrNull()
-        return cpuInfo?.ifBlank { null } ?: Build.HARDWARE.uppercase(Locale.US)
+        return 0
+    }
+
+    private fun readThermalStatusText(): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return "Normal"
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return "Normal"
+        return when (pm.currentThermalStatus) {
+            PowerManager.THERMAL_STATUS_NONE -> "Nominal"
+            PowerManager.THERMAL_STATUS_LIGHT -> "Light"
+            PowerManager.THERMAL_STATUS_MODERATE -> "Moderate"
+            PowerManager.THERMAL_STATUS_SEVERE -> "Severe"
+            PowerManager.THERMAL_STATUS_CRITICAL -> "Critical"
+            PowerManager.THERMAL_STATUS_EMERGENCY -> "Emergency"
+            PowerManager.THERMAL_STATUS_SHUTDOWN -> "Shutdown"
+            else -> "Nominal"
+        }
+    }
+
+    private fun readPrimaryCpuTempC(): Float? {
+        val dir = File("/sys/class/thermal")
+        if (!dir.exists() || !dir.canRead()) return null
+        val zones = dir.listFiles()?.filter { it.name.startsWith("thermal_zone") }?.sortedBy { it.name } ?: return null
+        var fallback: Float? = null
+        for (z in zones) {
+            val type = runCatching { File("${z.path}/type").takeIf { it.canRead() }?.readText()?.trim() }.getOrNull().orEmpty()
+            val raw = runCatching { File("${z.path}/temp").takeIf { it.canRead() }?.readText()?.trim()?.toIntOrNull() }.getOrNull() ?: continue
+            val c = if (abs(raw) > 200) raw / 1000f else raw.toFloat()
+            if (c !in 10f..115f) continue
+            if (type.contains("cpu", true) || type.contains("soc", true) || type.contains("tsens", true) || type.contains("ap", true)) {
+                return c
+            }
+            if (fallback == null) fallback = c
+        }
+        return fallback
+    }
+
+    private fun readProp(key: String): String? = runCatching {
+        val clazz = Class.forName("android.os.SystemProperties")
+        val get = clazz.getMethod("get", String::class.java, String::class.java)
+        (get.invoke(null, key, "") as? String)?.trim()?.takeIf { it.isNotEmpty() }
+    }.getOrNull()
+
+    private fun readCpuInfoHardware(): String? = runCatching {
+        File("/proc/cpuinfo").takeIf { it.canRead() }?.readLines()
+            ?.firstOrNull { it.startsWith("Hardware", ignoreCase = true) || it.startsWith("model name", ignoreCase = true) }
+            ?.substringAfter(":")
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+    }.getOrNull()
+
+    private fun resolveRawSocModel(): String {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val soc = Build.SOC_MODEL
+            if (!soc.isNullOrBlank() && soc != Build.UNKNOWN) return soc.trim()
+        }
+        return readProp("ro.board.platform")
+            ?: readCpuInfoHardware()
+            ?: Build.HARDWARE.uppercase(Locale.US)
     }
 
     private fun queryGpuInfo(): Pair<String, String> = runCatching {
@@ -456,6 +553,7 @@ class DeviceStatsCollector @Inject constructor(
         val refreshInfo = RefreshRateManager.readRefreshInfo(context)
         return DeviceSpecStats(
             model = Build.MODEL,
+            marketingName = cachedMarketingName,
             brand = Build.BRAND.replaceFirstChar { it.uppercase() },
             androidVersion = "Android ${Build.VERSION.RELEASE}",
             securityPatch = Build.VERSION.SECURITY_PATCH.ifBlank { "Unknown" },

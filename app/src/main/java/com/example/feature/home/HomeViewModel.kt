@@ -57,7 +57,8 @@ data class LiveSensorReading(
     val sensorName: String,
     val sensorType: Int,
     val valuesText: String,
-    val accuracyText: String
+    val accuracyText: String,
+    val history: List<Float> = emptyList()
 )
 
 @Immutable
@@ -65,8 +66,10 @@ data class HomeUiState(
     val snapshot: DeviceDashboardSnapshot = DeviceDashboardSnapshot(),
     val reports: List<DeviceInfoCategoryReport> = emptyList(),
     val selectedCategory: DeviceInfoCategory? = null,
+    val expandedCategoryIds: Set<String> = emptySet(),
     val searchQuery: String = "",
     val isLoaded: Boolean = false,
+    val isLiveActive: Boolean = true,
     val showBatteryHistoryScreen: Boolean = false
 )
 
@@ -94,6 +97,8 @@ class HomeViewModel @Inject constructor(
     val ramHistory: StateFlow<List<Float>> = _ramHistory.asStateFlow()
 
     private var activeSensorListener: SensorEventListener? = null
+    private var lastSensorEmitMs: Long = 0L
+    private val screenActiveFlow = MutableStateFlow(true)
 
     val liveMonitorEnabled: StateFlow<Boolean> = preferencesRepository.settingsFlow
         .map { it.liveMonitorEnabled }
@@ -151,14 +156,23 @@ class HomeViewModel @Inject constructor(
             val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
             var tick = 0
             while (isActive) {
+                if (!screenActiveFlow.value && tick > 0) {
+                    delay(500L)
+                    continue
+                }
                 val snap = collector.collectSnapshot()
-                val shouldRebuildFull = tick == 0 || tick % 3 == 0 || _uiState.value.selectedCategory != null
+                val curState = _uiState.value
+                val hasDynamicExpanded = curState.selectedCategory != null ||
+                    curState.expandedCategoryIds.contains(DeviceInfoCategory.BATTERY.id) ||
+                    curState.expandedCategoryIds.contains(DeviceInfoCategory.PROCESSOR.id) ||
+                    curState.expandedCategoryIds.contains(DeviceInfoCategory.MEMORY_STORAGE.id)
+                val shouldRebuildFull = tick == 0 || tick % 3 == 0 || hasDynamicExpanded
                 val reports = if (shouldRebuildFull) {
                     detailedCollector.collectAll(snap, batteryTracking.value)
                 } else {
-                    _uiState.value.reports
+                    curState.reports
                 }
-                _uiState.value = _uiState.value.copy(
+                _uiState.value = curState.copy(
                     snapshot = snap,
                     reports = reports,
                     isLoaded = true
@@ -188,8 +202,16 @@ class HomeViewModel @Inject constructor(
                     }
                 }
                 tick++
-                delay(1_500L)
+                delay(1_000L)
             }
+        }
+    }
+
+    fun setScreenActive(active: Boolean) {
+        screenActiveFlow.value = active
+        _uiState.value = _uiState.value.copy(isLiveActive = active)
+        if (!active) {
+            stopLiveSensor()
         }
     }
 
@@ -231,6 +253,17 @@ class HomeViewModel @Inject constructor(
         _uiState.value = _uiState.value.copy(selectedCategory = category)
     }
 
+    fun toggleCategoryExpanded(category: DeviceInfoCategory) {
+        val cur = _uiState.value.expandedCategoryIds
+        val next = if (cur.contains(category.id)) {
+            if (category == DeviceInfoCategory.SENSORS) stopLiveSensor()
+            cur - category.id
+        } else {
+            cur + category.id
+        }
+        _uiState.value = _uiState.value.copy(expandedCategoryIds = next)
+    }
+
     fun setSearchQuery(query: String) {
         _uiState.value = _uiState.value.copy(searchQuery = query)
     }
@@ -241,28 +274,57 @@ class HomeViewModel @Inject constructor(
     }
 
     fun startLiveSensor(sensorType: Int, sensorName: String) {
+        // Toggle off if tapping the already-active sensor
+        val existing = _liveSensor.value
+        if (existing != null && existing.sensorType == sensorType && existing.sensorName == sensorName) {
+            stopLiveSensor()
+            return
+        }
         stopLiveSensor()
         val sm = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager ?: return
-        val sensor = sm.getDefaultSensor(sensorType) ?: return
-        _liveSensor.value = LiveSensorReading(sensorName, sensorType, "Waiting for live reading…", "—")
+        val sensor = sm.getSensorList(sensorType).firstOrNull { it.name == sensorName }
+            ?: sm.getDefaultSensor(sensorType)
+            ?: return
+        lastSensorEmitMs = 0L
+        _liveSensor.value = LiveSensorReading(sensorName, sensorType, "Waiting for live reading…", "—", emptyList())
         val listener = object : SensorEventListener {
             override fun onSensorChanged(event: SensorEvent) {
-                val formatted = event.values.mapIndexed { idx, v ->
+                val now = System.currentTimeMillis()
+                if (now - lastSensorEmitMs < 160L) return
+                lastSensorEmitMs = now
+
+                val formatted = event.values.take(4).mapIndexed { idx, v ->
                     val axis = when (idx) {
-                        0 -> "X"
+                        0 -> if (event.values.size == 1) "Val" else "X"
                         1 -> "Y"
                         2 -> "Z"
                         else -> "V$idx"
                     }
-                    "$axis: ${String.format(Locale.US, "%.3f", v)}"
-                }.joinToString("   ")
+                    "$axis: ${String.format(Locale.US, "%.2f", v)}"
+                }.joinToString("  ·  ")
                 val acc = when (event.accuracy) {
                     SensorManager.SENSOR_STATUS_ACCURACY_HIGH -> "High"
                     SensorManager.SENSOR_STATUS_ACCURACY_MEDIUM -> "Medium"
                     SensorManager.SENSOR_STATUS_ACCURACY_LOW -> "Low"
-                    else -> "Unreliable"
+                    else -> "Calibrating"
                 }
-                _liveSensor.value = LiveSensorReading(sensorName, sensorType, formatted, acc)
+                val scalar = if (event.values.size >= 3) {
+                    kotlin.math.sqrt(
+                        event.values[0] * event.values[0] +
+                            event.values[1] * event.values[1] +
+                            event.values[2] * event.values[2]
+                    )
+                } else {
+                    event.values.firstOrNull() ?: 0f
+                }
+                val prevHist = _liveSensor.value?.history.orEmpty()
+                _liveSensor.value = LiveSensorReading(
+                    sensorName = sensorName,
+                    sensorType = sensorType,
+                    valuesText = formatted,
+                    accuracyText = acc,
+                    history = (prevHist + scalar).takeLast(28)
+                )
             }
 
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
@@ -343,6 +405,27 @@ class HomeViewModel @Inject constructor(
         }
     }
 
+    fun shareMarkdownReport() {
+        viewModelScope.launch {
+            val snap = _uiState.value.snapshot
+            val reports = _uiState.value.reports.ifEmpty {
+                detailedCollector.collectAll(snap, batteryTracking.value)
+            }
+            val md = detailedCollector.formatMarkdownReport(snap, reports)
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "text/markdown"
+                putExtra(Intent.EXTRA_SUBJECT, "A2Z DroidHub — ${snap.device.marketingName} Specs")
+                putExtra(Intent.EXTRA_TEXT, md)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching {
+                context.startActivity(
+                    Intent.createChooser(send, "Share Markdown Report").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+        }
+    }
+
     fun exportAsText() {
         viewModelScope.launch {
             val file = exportHelper.exportTextFile(collector.collectSnapshot())
@@ -352,8 +435,10 @@ class HomeViewModel @Inject constructor(
 
     fun exportAsImage() {
         viewModelScope.launch {
-            val file = exportHelper.exportShareImage(collector.collectSnapshot())
-            exportHelper.shareFile(file, "image/png", "Share Device Info Card")
+            val snap = _uiState.value.snapshot.takeIf { it.device.model.isNotBlank() } ?: collector.collectSnapshot()
+            val camSummary = detailedCollector.getPrimaryCameraSummary()
+            val file = exportHelper.exportShareImage(snap, cameraSummary = camSummary)
+            exportHelper.shareFile(file, "image/png", "Share A2Z DroidHub Spec Card")
         }
     }
 

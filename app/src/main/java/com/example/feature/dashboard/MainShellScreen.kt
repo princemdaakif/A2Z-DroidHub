@@ -414,71 +414,17 @@ private fun ShellTabContent(
 
         MainShellTab.DEVICE -> {
             val homeViewModel: HomeViewModel = hiltViewModel()
-            Column(
+            HomeScreen(
+                viewModel = homeViewModel,
+                onOpenChargeGuard = onOpenChargeGuard,
+                onOpenAccuracyCheck = onOpenAccuracyCheck,
+                onOpenSettings = onOpenSettings,
+                showCompactHeader = true,
                 modifier = modifier
                     .fillMaxSize()
                     .background(ObsidianPalette.Background)
                     .statusBarsPadding()
-            ) {
-                Surface(
-                    color = ObsidianPalette.Background,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = "My Device",
-                                style = MaterialTheme.typography.titleLarge.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 21.sp
-                                ),
-                                color = ObsidianPalette.TextPrimary
-                            )
-                            Surface(
-                                shape = androidx.compose.foundation.shape.CircleShape,
-                                color = ObsidianPalette.CatDevice.copy(alpha = 0.14f),
-                                border = BorderStroke(1.dp, ObsidianPalette.CatDevice.copy(alpha = 0.3f))
-                            ) {
-                                Text(
-                                    text = "Live Telemetry",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 10.5.sp
-                                    ),
-                                    color = ObsidianPalette.CatDevice,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                        IconButton(
-                            onClick = onOpenSettings,
-                            modifier = Modifier.minimumInteractiveComponentSize()
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Settings,
-                                contentDescription = "Settings",
-                                tint = ObsidianPalette.TextSecondary,
-                                modifier = Modifier.size(21.dp)
-                            )
-                        }
-                    }
-                }
-                HomeScreen(
-                    viewModel = homeViewModel,
-                    onOpenChargeGuard = onOpenChargeGuard,
-                    onOpenAccuracyCheck = onOpenAccuracyCheck,
-                    modifier = Modifier.weight(1f).fillMaxWidth()
-                )
-            }
+            )
         }
     }
 }
