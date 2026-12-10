@@ -82,7 +82,7 @@ data class ScreenTranslateSettings(
     val ocrSourceScript: OcrSourceScript = OcrSourceScript.AUTO,
     val floatingBubbleEnabled: Boolean = false,
     val wifiOnlyPackDownload: Boolean = false,
-    val overlayOpacity: Float = 0.93f
+    val overlayOpacity: Float = 0.98f
 )
 
 /**
@@ -240,27 +240,49 @@ object ScreenTranslateEngine {
             .build()
     }
 
+    fun normalizeLoadedSettings(raw: ScreenTranslateSettings): ScreenTranslateSettings {
+        val safeSource = if (raw.sourceLang.equals(raw.targetLang, ignoreCase = true)) {
+            "auto"
+        } else {
+            raw.sourceLang.ifBlank { "auto" }
+        }
+        val safeOcrScript = if (
+            raw.ocrSourceScript == OcrSourceScript.ENGLISH &&
+            raw.targetLang.equals("en", ignoreCase = true)
+        ) {
+            OcrSourceScript.AUTO
+        } else {
+            raw.ocrSourceScript
+        }
+        return raw.copy(
+            sourceLang = safeSource,
+            ocrSourceScript = safeOcrScript,
+            overlayOpacity = raw.overlayOpacity.coerceIn(0.92f, 1.0f)
+        )
+    }
+
     fun loadSettings(context: Context): ScreenTranslateSettings {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val modeName = prefs.getString(KEY_MODE, ScreenTranslateMode.AUTO.name) ?: ScreenTranslateMode.AUTO.name
         val mode = runCatching { ScreenTranslateMode.valueOf(modeName) }.getOrDefault(ScreenTranslateMode.AUTO)
         val ocrScriptId = prefs.getString(KEY_OCR_SOURCE_SCRIPT, OcrSourceScript.AUTO.id)
-        val loaded = ScreenTranslateSettings(
+        val rawLoaded = ScreenTranslateSettings(
             sourceLang = prefs.getString(KEY_SOURCE_LANG, "auto") ?: "auto",
             targetLang = prefs.getString(KEY_TARGET_LANG, "hi") ?: "hi",
             mode = mode,
             ocrSourceScript = OcrSourceScript.fromId(ocrScriptId),
             floatingBubbleEnabled = prefs.getBoolean(KEY_FLOATING_BUBBLE, false),
             wifiOnlyPackDownload = prefs.getBoolean(KEY_WIFI_ONLY_PACK, false),
-            overlayOpacity = prefs.getFloat(KEY_OVERLAY_OPACITY, 0.93f).coerceIn(0.65f, 1.0f)
+            overlayOpacity = prefs.getFloat(KEY_OVERLAY_OPACITY, 0.98f)
         )
+        val loaded = normalizeLoadedSettings(rawLoaded)
         _settingsFlow.value = loaded
         return loaded
     }
 
     fun updateSettings(context: Context, transform: (ScreenTranslateSettings) -> ScreenTranslateSettings): ScreenTranslateSettings {
         val current = loadSettings(context)
-        val updated = transform(current)
+        val updated = normalizeLoadedSettings(transform(current))
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_SOURCE_LANG, updated.sourceLang)

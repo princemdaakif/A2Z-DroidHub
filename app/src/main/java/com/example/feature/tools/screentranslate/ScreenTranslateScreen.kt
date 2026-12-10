@@ -843,7 +843,7 @@ fun ScreenTranslateScreen(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Pick the script inside photos, or leave on Auto OCR (can also switch live on the floating pill)",
+                        text = "Pick the script inside photos, or leave on Auto (can also switch live on the floating pill)",
                         color = StTextSecondary,
                         fontSize = 11.5.sp
                     )
