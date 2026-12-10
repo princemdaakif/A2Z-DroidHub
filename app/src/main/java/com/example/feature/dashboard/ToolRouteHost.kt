@@ -687,6 +687,10 @@ fun ToolRouteHost(
                     onNotify = toolsViewModel::postBanner,
                     modifier = contentModifier
                 )
+                "screen_translate" -> com.example.feature.tools.screentranslate.ScreenTranslateScreen(
+                    onNotify = toolsViewModel::postBanner,
+                    modifier = contentModifier
+                )
                 "gif_video_trimmer" -> GifAndVideoTrimmerScreen(modifier = contentModifier)
                 "bg_remover" -> BackgroundRemoverScreen(modifier = contentModifier)
                 "edge_panel" -> com.example.feature.tools.system.EdgePanelToolScreen(modifier = contentModifier)

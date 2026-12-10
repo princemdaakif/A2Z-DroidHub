@@ -853,6 +853,13 @@ object ToolRegistry {
         // 11. UTILITIES
         // =========================================================================
         ToolRegistryEntry(
+            "screen_translate", "Live Screen Translate",
+            "Translate any app screen live in-place from your Quick Settings tile — works offline & online",
+            Icons.Rounded.TextFields, ToolCategory.UTILITIES, "Scanners & Price",
+            isPopular = true, shortHint = "Screen trans",
+            keywords = "translate screen live quick settings tile offline online hindi tamil urdu english ocr mlkit"
+        ),
+        ToolRegistryEntry(
             "document_scanner", "Scanner & PDF Tools",
             "Scan documents & IDs offline, merge/split/compress PDFs & run OCR",
             Icons.Rounded.DocumentScanner, ToolCategory.UTILITIES, "Scanners & Price",

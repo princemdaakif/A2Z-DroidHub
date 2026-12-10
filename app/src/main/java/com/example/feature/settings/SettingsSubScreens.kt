@@ -1163,6 +1163,7 @@ internal fun SettingsCategorySubScreen(
                     if (showSelfUpdateLog) {
                         com.example.feature.selfupdate.SelfUpdateInstallLogDialog(
                             entries = selfUpdateState.installLog,
+                            releaseHistory = selfUpdateState.releaseHistory,
                             onClear = viewModel::clearSelfUpdateInstallLog,
                             onDismiss = { showSelfUpdateLog = false }
                         )

@@ -174,29 +174,152 @@ jobs:
           TAG_NAME="v${VERSION_NAME}"
           PUBLISHED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 
-          PREV_TAG=$(git describe --tags --abbrev=0 2>/dev/null || true)
-          if [ -n "$PREV_TAG" ]; then
-            CHANGELOG=$(git log "${PREV_TAG}..HEAD" --no-merges --pretty=format:"- %s" | head -n 30 || true)
-          else
-            CHANGELOG=$(git log -n 15 --no-merges --pretty=format:"- %s" || true)
-          fi
-          if [ -z "$CHANGELOG" ]; then
-            CHANGELOG="- Bug fixes, UI polish, and performance improvements"
-          fi
+          git fetch --tags --depth=200 2>/dev/null || true
 
-          export VERSION_CODE VERSION_NAME TAG_NAME RELEASE_APK APK_BYTES APK_SHA256 PUBLISHED_AT CHANGELOG
-          python3 -c 'import json, os; repo = os.environ.get("GITHUB_REPOSITORY", "princemdaakif/A2Z-DroidHub"); tag = os.environ["TAG_NAME"]; apk_name = os.environ["RELEASE_APK"]; manifest = {"versionCode": int(os.environ["VERSION_CODE"]), "versionName": os.environ["VERSION_NAME"], "tag": tag, "title": f"A2Z DroidHub {tag}", "changelog": os.environ["CHANGELOG"].strip(), "apkName": apk_name, "apkUrl": f"https://github.com/{repo}/releases/download/{tag}/{apk_name}", "apkSize": int(os.environ["APK_BYTES"]), "sha256": os.environ["APK_SHA256"].strip().lower(), "publishedAt": os.environ["PUBLISHED_AT"]}; open("update.json", "w", encoding="utf-8").write(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")'
+          export VERSION_CODE VERSION_NAME TAG_NAME RELEASE_APK APK_BYTES APK_SHA256 PUBLISHED_AT
+          python3 - <<'PY'
+          import json, os, re, subprocess
+
+          repo = os.environ.get("GITHUB_REPOSITORY", "princemdaakif/A2Z-DroidHub")
+          version_code = int(os.environ["VERSION_CODE"])
+          version_name = os.environ["VERSION_NAME"].lstrip("vV")
+          tag = os.environ["TAG_NAME"]
+          apk_name = os.environ["RELEASE_APK"]
+          apk_bytes = int(os.environ["APK_BYTES"])
+          apk_sha = os.environ["APK_SHA256"].strip().lower()
+          published_at = os.environ["PUBLISHED_AT"]
+
+          noise_re = re.compile(r"^(?:merge\s+(?:pull|branch|remote)|bump\s+version|auto[- ]release|update\s+readme|initial\s+commit|wip\b|ci\s*:)", re.I)
+          prefix_re = re.compile(r"^(?:feat|feature|fix|bugfix|hotfix|perf|ui|ux|refactor|chore|docs|style|build|ci|release)(?:\([^)]*\))?!?\s*:\s*", re.I)
+          fix_prefix_re = re.compile(r"^(?:fix|bugfix|hotfix)(?:\([^)]*\))?!?\s*:", re.I)
+          fix_word_re = re.compile(r"\b(?:fix|fixed|fixes|bug|crash|glitch|clipping|truncat|error|issue|false\s+update|not\s+newer|mismatch|overlap|broken|fail|missing|stability)\b", re.I)
+
+          def sanitize_and_classify(raw_line):
+              s = raw_line.strip().lstrip("-*•+#> ")
+              if not s or noise_re.search(s):
+                  return None, None
+              if "full changelog" in s.lower() or ("github.com/" in s.lower() and "/compare/" in s.lower()):
+                  return None, None
+              is_fix = bool(fix_prefix_re.search(s) or fix_word_re.search(s))
+              s = re.sub(r"\[([^\]]+)\]\((?:https?://|www\.)[^)]+\)", r"\1", s)
+              s = re.sub(r"(?i)\b(?:https?://|www\.)\S+", "", s)
+              s = re.sub(r"\(\s*#\d+\s*\)", "", s)
+              s = re.sub(r"(?i)\b(?:pr|issue|pull)\s*#\d+\b|#\d+\b", "", s)
+              s = re.sub(r"(?i)\s+by\s+@[\w-]+", "", s)
+              s = re.sub(r"@[\w-]+", "", s)
+              s = re.sub(r"\b[0-9a-f]{7,40}\b", "", s)
+              s = prefix_re.sub("", s)
+              s = re.sub(r"[`*_~]+", "", s)
+              s = re.sub(r"\s{2,}", " ", s).strip(" -•*:;,.")
+              if len(s) < 4:
+                  return None, None
+              s = s[0].upper() + s[1:]
+              return ("fixed" if is_fix else "new"), s
+
+          def run_git(args):
+              try:
+                  return subprocess.check_output(["git"] + args, stderr=subprocess.DEVNULL, text=True).strip()
+              except Exception:
+                  return ""
+
+          def collect_commits(rev_range, limit=30):
+              cmd = ["log", "--no-merges", f"-n{limit}", "--pretty=format:%s"]
+              if rev_range:
+                  cmd.insert(1, rev_range)
+              out = run_git(cmd)
+              w_new, w_fix = [], []
+              for line in out.splitlines():
+                  kind, clean = sanitize_and_classify(line)
+                  if not clean:
+                      continue
+                  target = w_fix if kind == "fixed" else w_new
+                  if clean not in target:
+                      target.append(clean)
+              if not w_new and not w_fix:
+                  w_new.append("Added new utility tools and dark obsidian Material 3 UI refinements")
+                  w_fix.append("Improved app stability, startup performance, and background reliability")
+              return w_new[:10], w_fix[:10]
+
+          tags_raw = run_git(["tag", "--sort=-creatordate"])
+          all_tags = [t.strip() for t in tags_raw.splitlines() if re.match(r"^[vV]?\d+\.\d+(?:\.\d+)?$", t.strip()) and t.strip() != tag]
+          prev_tag = all_tags[0] if all_tags else ""
+          whats_new, whats_fixed = collect_commits(f"{prev_tag}..HEAD" if prev_tag else "", limit=35)
+
+          history = [{
+              "versionName": version_name,
+              "versionCode": version_code,
+              "date": published_at[:10],
+              "whatsNew": whats_new,
+              "whatsFixed": whats_fixed
+          }]
+
+          for idx, old_tag in enumerate(all_tags[:4]):
+              older_tag = all_tags[idx + 1] if idx + 1 < len(all_tags) else ""
+              rng = f"{older_tag}..{old_tag}" if older_tag else old_tag
+              o_new, o_fix = collect_commits(rng, limit=20)
+              t_date = run_git(["log", "-1", "--format=%cs", old_tag]) or published_at[:10]
+              clean_v = old_tag.lstrip("vV")
+              parts = clean_v.split(".")
+              o_code = (1000 + int(parts[2])) if (len(parts) >= 3 and parts[0] == "1" and parts[1] == "0" and parts[2].isdigit()) else 1000
+              history.append({
+                  "versionName": clean_v,
+                  "versionCode": o_code,
+                  "date": t_date[:10],
+                  "whatsNew": o_new,
+                  "whatsFixed": o_fix
+              })
+
+          md_lines = []
+          if whats_new:
+              md_lines.append("### What's New")
+              for item in whats_new:
+                  md_lines.append(f"- {item}")
+          if whats_fixed:
+              if md_lines:
+                  md_lines.append("")
+              md_lines.append("### What's Fixed")
+              for item in whats_fixed:
+                  md_lines.append(f"- {item}")
+          clean_changelog = "\n".join(md_lines).strip()
+
+          apk_url = f"https://github.com/{repo}/releases/download/{tag}/{apk_name}"
+          manifest = {
+              "versionCode": version_code,
+              "versionName": version_name,
+              "tagName": tag,
+              "tag": tag,
+              "title": f"A2Z DroidHub v{version_name}",
+              "whatsNew": whats_new,
+              "whatsFixed": whats_fixed,
+              "changelog": clean_changelog,
+              "history": history[:5],
+              "assetName": apk_name,
+              "apkName": apk_name,
+              "apkUrl": apk_url,
+              "downloadUrl": apk_url,
+              "sizeBytes": apk_bytes,
+              "apkSize": apk_bytes,
+              "sha256": apk_sha,
+              "publishedAt": published_at
+          }
+
+          with open("update.json", "w", encoding="utf-8") as f:
+              f.write(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")
+          with open("release-notes.md", "w", encoding="utf-8") as f:
+              f.write(clean_changelog + "\n")
+          PY
 
           echo "=== Generated update.json ==="
           cat update.json
-          ls -lh "$RELEASE_APK" SHA256SUMS.txt update.json
+          ls -lh "$RELEASE_APK" SHA256SUMS.txt update.json release-notes.md
 
       - name: Publish GitHub Release with Signed APK, Checksum & update.json
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.${{ github.run_number }}
           name: A2Z DroidHub v1.0.${{ github.run_number }}
-          generate_release_notes: true
+          body_path: release-notes.md
+          generate_release_notes: false
           make_latest: true
           files: |
             A2Z-DroidHub-v1.0.${{ github.run_number }}.apk

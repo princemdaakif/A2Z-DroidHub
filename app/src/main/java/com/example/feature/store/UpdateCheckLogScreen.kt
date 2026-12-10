@@ -144,6 +144,49 @@ fun UpdateCheckLogScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                item(key = "a2z_release_notes_card") {
+                    val (whatsNew, whatsFixed) = remember {
+                        com.example.feature.selfupdate.SelfUpdateVerifier.extractWhatsNewAndFixed(null)
+                    }
+                    CleanCard(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "A2Z DroidHub v${com.example.BuildConfig.VERSION_NAME.removePrefix("v")} — Release Notes",
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            if (whatsNew.isNotEmpty()) {
+                                Text(
+                                    text = "What's New",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = androidx.compose.ui.graphics.Color(0xFF34D399)
+                                )
+                                whatsNew.forEach { item ->
+                                    Text(
+                                        text = "• $item",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                            if (whatsFixed.isNotEmpty()) {
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = "What's Fixed",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = androidx.compose.ui.graphics.Color(0xFF38BDF8)
+                                )
+                                whatsFixed.forEach { item ->
+                                    Text(
+                                        text = "• $item",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 item(key = "log_summary_bar") {
                     CleanCard(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
                         Row(
@@ -234,11 +277,10 @@ private fun UpdateCheckLogRow(entry: UpdateCheckLogEntity) {
         LogDetailLine("Installed", entry.installedVersion)
         LogDetailLine("Remote", entry.remoteVersion)
         LogDetailLine("Asset", entry.assetName.ifBlank { "—" }, monospace = true)
-        LogDetailLine("Regex", entry.regexUsed.ifBlank { "—" }, monospace = true)
         LogDetailLine("Parsed", entry.parsedValues, monospace = true)
-        LogDetailLine("Source", entry.sourceUsed)
+        LogDetailLine("Source", entry.sourceUsed.replace(Regex("https?://\\S+"), "").trim().ifBlank { "Release channel" })
         LogDetailLine("Channel", entry.channel)
-        LogDetailLine("Reason", entry.reason)
+        LogDetailLine("Reason", entry.reason.replace(Regex("https?://\\S+"), "").trim())
 
         if (entry.latestFiveDiagnostics.isNotBlank()) {
             Spacer(Modifier.height(6.dp))
@@ -264,7 +306,7 @@ private fun UpdateCheckLogRow(entry: UpdateCheckLogEntity) {
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = entry.latestFiveDiagnostics,
+                        text = entry.latestFiveDiagnostics.replace(Regex("https?://\\S+"), "").trim(),
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(10.dp)

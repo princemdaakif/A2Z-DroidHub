@@ -90,6 +90,8 @@ private val GlassBorder = Color(0xFF222634)
 private val IndigoAccent = Color(0xFF818CF8)
 private val VioletAccent = Color(0xFFA78BFA)
 private val CyanAccent = Color(0xFF38BDF8)
+private val EmeraldAccent = Color(0xFF34D399)
+private val AmberAccent = Color(0xFFFBBF24)
 
 @Composable
 fun DashboardUpdateBanner(
@@ -187,6 +189,12 @@ fun SelfUpdateDialogHost(
     val scope = rememberCoroutineScope()
     var showLogDialog by remember { mutableStateOf(false) }
 
+    androidx.compose.runtime.LaunchedEffect(state.manualFeedbackMessage) {
+        val msg = state.manualFeedbackMessage ?: return@LaunchedEffect
+        onFeedbackMessage(msg)
+        selfUpdateManager.consumeManualFeedbackMessage()
+    }
+
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
@@ -198,7 +206,7 @@ fun SelfUpdateDialogHost(
         }
     }
 
-    if (state.showUpdateDialog) {
+    if (state.showUpdateDialog && state.candidate != null) {
         GlassmorphicUpdateDialog(
             state = state,
             selfUpdateManager = selfUpdateManager,
@@ -296,6 +304,7 @@ fun SelfUpdateDialogHost(
     if (showLogDialog) {
         SelfUpdateInstallLogDialog(
             entries = state.installLog,
+            releaseHistory = state.releaseHistory,
             onClear = { selfUpdateManager.clearInstallLog() },
             onDismiss = { showLogDialog = false }
         )
@@ -436,87 +445,133 @@ private fun GlassmorphicUpdateDialog(
                         val releaseDateLabel = remember(candidate.publishedAt) {
                             candidate.publishedAt.take(10).takeIf { it.matches(Regex("\\d{4}-\\d{2}-\\d{2}")) }
                         }
-                        val changelogLines = remember(candidate.releaseNotes) {
-                            candidate.releaseNotes
-                                .lines()
-                                .map { it.trim() }
-                                .filter { it.isNotBlank() }
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = GlassCard,
-                            border = BorderStroke(1.dp, GlassBorder),
-                            modifier = Modifier.fillMaxWidth()
+                        val (whatsNewItems, whatsFixedItems) = remember(
+                            candidate.releaseNotes,
+                            candidate.whatsNew,
+                            candidate.whatsFixed
                         ) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            SelfUpdateVerifier.extractWhatsNewAndFixed(
+                                rawNotes = candidate.releaseNotes,
+                                explicitNew = candidate.whatsNew,
+                                explicitFixed = candidate.whatsFixed
+                            )
+                        }
+                        if (whatsNewItems.isNotEmpty()) {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = GlassCard,
+                                border = BorderStroke(1.dp, EmeraldAccent.copy(alpha = 0.28f)),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Text(
-                                        text = "What's New",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = CyanAccent
-                                    )
-                                    if (releaseDateLabel != null) {
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = Color.White.copy(alpha = 0.06f)
-                                        ) {
-                                            Text(
-                                                text = releaseDateLabel,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = Color(0xFF9CA3AF),
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                            )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "What's New",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = EmeraldAccent
+                                        )
+                                        if (releaseDateLabel != null) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = Color.White.copy(alpha = 0.06f)
+                                            ) {
+                                                Text(
+                                                    text = releaseDateLabel,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = Color(0xFF9CA3AF),
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        whatsNewItems.forEach { item ->
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalAlignment = Alignment.Top
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .padding(top = 6.dp)
+                                                        .size(5.dp)
+                                                        .clip(CircleShape)
+                                                        .background(EmeraldAccent)
+                                                )
+                                                Text(
+                                                    text = item,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = Color(0xFFE5E7EB),
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                            }
                                         }
                                     }
                                 }
-                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    changelogLines.forEach { rawLine ->
-                                        val isHeader = rawLine.startsWith("#")
-                                        val cleanText = rawLine
-                                            .removePrefix("###")
-                                            .removePrefix("##")
-                                            .removePrefix("#")
-                                            .trim()
-                                            .removePrefix("- ")
-                                            .removePrefix("* ")
-                                            .removePrefix("• ")
-                                            .trim()
-                                        if (cleanText.isNotBlank()) {
-                                            if (isHeader) {
+                            }
+                        }
+                        if (whatsFixedItems.isNotEmpty()) {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = GlassCard,
+                                border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.28f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "What's Fixed",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = CyanAccent
+                                        )
+                                        if (whatsNewItems.isEmpty() && releaseDateLabel != null) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = Color.White.copy(alpha = 0.06f)
+                                            ) {
                                                 Text(
-                                                    text = cleanText,
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = Color(0xFFF3F4F6),
-                                                    modifier = Modifier.padding(top = 2.dp)
+                                                    text = releaseDateLabel,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = Color(0xFF9CA3AF),
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                                 )
-                                            } else {
-                                                Row(
-                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                    verticalAlignment = Alignment.Top
-                                                ) {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .padding(top = 6.dp)
-                                                            .size(5.dp)
-                                                            .clip(CircleShape)
-                                                            .background(CyanAccent)
-                                                    )
-                                                    Text(
-                                                        text = cleanText,
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color = Color(0xFFE5E7EB),
-                                                        modifier = Modifier.weight(1f)
-                                                    )
-                                                }
+                                            }
+                                        }
+                                    }
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        whatsFixedItems.forEach { item ->
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalAlignment = Alignment.Top
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .padding(top = 6.dp)
+                                                        .size(5.dp)
+                                                        .clip(CircleShape)
+                                                        .background(CyanAccent)
+                                                )
+                                                Text(
+                                                    text = item,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = Color(0xFFE5E7EB),
+                                                    modifier = Modifier.weight(1f)
+                                                )
                                             }
                                         }
                                     }
@@ -698,57 +753,34 @@ private fun GlassmorphicUpdateDialog(
                     }
                 }
 
-                // Footer metadata + skip / log / GitHub row
-                if (state.installLog.isNotEmpty() || (candidate != null && !isBusy && state.stage != SelfUpdateStage.SUCCEEDED)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (candidate != null && !isBusy && state.stage != SelfUpdateStage.SUCCEEDED) {
-                            TextButton(
-                                onClick = { selfUpdateManager.skipCurrentVersion() },
-                                modifier = Modifier.testTag("self_update_skip_version_btn")
-                            ) {
-                                Text(
-                                    text = "Skip v${candidate.versionName.removePrefix("v")}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = Color(0xFF9CA3AF)
-                                )
-                            }
-                        } else if (state.installLog.isNotEmpty()) {
-                            TextButton(
-                                onClick = onViewLog,
-                                modifier = Modifier.testTag("self_update_view_log_btn")
-                            ) {
-                                Icon(Icons.Rounded.History, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Install log (${state.installLog.size})")
-                            }
-                        } else {
-                            Spacer(Modifier.width(1.dp))
+                // Footer metadata + skip / log row (100% link-free — no external GitHub button)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (candidate != null && !isBusy && state.stage != SelfUpdateStage.SUCCEEDED) {
+                        TextButton(
+                            onClick = { selfUpdateManager.skipCurrentVersion() },
+                            modifier = Modifier.testTag("self_update_skip_version_btn")
+                        ) {
+                            Text(
+                                text = "Skip v${candidate.versionName.removePrefix("v")}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color(0xFF9CA3AF)
+                            )
                         }
+                    } else {
+                        Spacer(Modifier.width(1.dp))
+                    }
 
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (state.installLog.isNotEmpty() && candidate != null && !isBusy && state.stage != SelfUpdateStage.SUCCEEDED) {
-                                TextButton(
-                                    onClick = onViewLog,
-                                    modifier = Modifier.testTag("self_update_view_log_btn")
-                                ) {
-                                    Icon(Icons.Rounded.History, contentDescription = null, modifier = Modifier.size(15.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Log", style = MaterialTheme.typography.labelMedium)
-                                }
-                            }
-                            TextButton(
-                                onClick = { selfUpdateManager.openReleaseOnGitHub() },
-                                modifier = Modifier.testTag("self_update_github_btn")
-                            ) {
-                                Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(15.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("GitHub", style = MaterialTheme.typography.labelMedium)
-                            }
-                        }
+                    TextButton(
+                        onClick = onViewLog,
+                        modifier = Modifier.testTag("self_update_view_log_btn")
+                    ) {
+                        Icon(Icons.Rounded.History, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("Update Log", style = MaterialTheme.typography.labelMedium, color = CyanAccent)
                     }
                 }
 
@@ -1005,16 +1037,6 @@ private fun FailureGuidanceCard(
                         Text("Open Migration Assistant")
                     }
                 }
-                SelfUpdateFailureType.PLAY_PROTECT_BLOCKED -> {
-                    OutlinedButton(
-                        onClick = onOpenGitHub,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("View Official GitHub Release")
-                    }
-                }
                 else -> {
                     OutlinedButton(
                         onClick = onRetry,
@@ -1122,40 +1144,170 @@ fun MigrationAssistantDialog(
 @Composable
 fun SelfUpdateInstallLogDialog(
     entries: List<SelfUpdateInstallLogEntry>,
+    releaseHistory: List<ReleaseChangelogEntry> = emptyList(),
     onClear: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val displayReleases = remember(releaseHistory) {
+        if (releaseHistory.isNotEmpty()) {
+            releaseHistory
+        } else {
+            val (wNew, wFix) = SelfUpdateVerifier.extractWhatsNewAndFixed(null)
+            listOf(
+                ReleaseChangelogEntry(
+                    versionName = com.example.BuildConfig.VERSION_NAME.removePrefix("v"),
+                    versionCode = com.example.BuildConfig.VERSION_CODE,
+                    publishedAt = "Current release",
+                    whatsNew = wNew,
+                    whatsFixed = wFix
+                )
+            )
+        }
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = GlassBg,
-        title = { Text("Self-Update Install Log") },
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Rounded.History, contentDescription = null, tint = CyanAccent)
+                Text("Update Log & Release Notes", style = MaterialTheme.typography.titleLarge)
+            }
+        },
         text = {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 380.dp)
+                    .heightIn(max = 430.dp)
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                if (entries.isEmpty()) {
+                displayReleases.forEach { rel ->
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = GlassCard,
+                        border = BorderStroke(1.dp, GlassBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(13.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "v${rel.versionName.removePrefix("v")}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFF9FAFB)
+                                )
+                                if (rel.publishedAt.isNotBlank()) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = IndigoAccent.copy(alpha = 0.18f)
+                                    ) {
+                                        Text(
+                                            text = rel.publishedAt,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = IndigoAccent,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            if (rel.whatsNew.isNotEmpty()) {
+                                Text(
+                                    text = "What's New",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = EmeraldAccent
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    rel.whatsNew.forEach { line ->
+                                        val clean = SelfUpdateVerifier.sanitizeChangelogLine(line).ifBlank { line }
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.Top
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .padding(top = 6.dp)
+                                                    .size(5.dp)
+                                                    .clip(CircleShape)
+                                                    .background(EmeraldAccent)
+                                            )
+                                            Text(
+                                                text = clean,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = Color(0xFFE5E7EB),
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            if (rel.whatsFixed.isNotEmpty()) {
+                                Text(
+                                    text = "What's Fixed",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = CyanAccent
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    rel.whatsFixed.forEach { line ->
+                                        val clean = SelfUpdateVerifier.sanitizeChangelogLine(line).ifBlank { line }
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.Top
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .padding(top = 6.dp)
+                                                    .size(5.dp)
+                                                    .clip(CircleShape)
+                                                    .background(CyanAccent)
+                                            )
+                                            Text(
+                                                text = clean,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = Color(0xFFE5E7EB),
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (entries.isNotEmpty()) {
+                    HorizontalDivider(color = GlassBorder)
                     Text(
-                        "No self-update install attempts recorded yet.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = "Install Activity (${entries.size})",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = AmberAccent
                     )
-                } else {
                     val fmt = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
                     entries.forEachIndexed { idx, entry ->
-                        if (idx > 0) HorizontalDivider()
+                        if (idx > 0) HorizontalDivider(color = GlassBorder.copy(alpha = 0.6f))
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = "${entry.versionName} (${entry.versionCode}) · ${entry.status}",
+                                    text = "v${entry.versionName.removePrefix("v")} (${entry.versionCode}) · ${entry.status}",
                                     style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFFF3F4F6)
                                 )
                                 Text(
                                     text = fmt.format(Date(entry.timestampMs)),
@@ -1170,8 +1322,9 @@ fun SelfUpdateInstallLogDialog(
                                     color = MaterialTheme.colorScheme.error
                                 )
                             }
+                            val cleanDetail = SelfUpdateVerifier.sanitizeChangelogLine(entry.detail).ifBlank { entry.detail }
                             Text(
-                                text = entry.detail,
+                                text = cleanDetail,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1183,7 +1336,7 @@ fun SelfUpdateInstallLogDialog(
         confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
         dismissButton = {
             if (entries.isNotEmpty()) {
-                TextButton(onClick = onClear) { Text("Clear log") }
+                TextButton(onClick = onClear) { Text("Clear history") }
             }
         }
     )

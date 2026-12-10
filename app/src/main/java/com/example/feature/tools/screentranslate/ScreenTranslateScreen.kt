@@ -1,0 +1,1484 @@
+package com.example.feature.tools.screentranslate
+
+import android.content.Intent
+import android.provider.Settings
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccessibilityNew
+import androidx.compose.material.icons.rounded.AddToHomeScreen
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.OfflinePin
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.feature.tools.system.DroidHubAccessibilityService
+import kotlinx.coroutines.launch
+
+private val StBg = Color(0xFF0B0C10)
+private val StCard = Color(0xFF14161D)
+private val StCardElevated = Color(0xFF1A1D27)
+private val StBorder = Color(0xFF222634)
+private val StEmerald = Color(0xFF34D399)
+private val StCyan = Color(0xFF38BDF8)
+private val StIndigo = Color(0xFF818CF8)
+private val StAmber = Color(0xFFFBBF24)
+private val StRose = Color(0xFFFB7185)
+private val StTextPrimary = Color(0xFFF8FAFC)
+private val StTextSecondary = Color(0xFF94A3B8)
+private val StTextMuted = Color(0xFF64748B)
+
+private enum class PackFilterTab(val label: String) {
+    ALL("All (70+)"),
+    INDIAN("Indian"),
+    DOWNLOADED("Downloaded"),
+    OFFLINE_CAPABLE("Offline Packs")
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ScreenTranslateScreen(
+    onNotify: (String) -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    LaunchedEffect(Unit) {
+        ScreenTranslateEngine.loadSettings(context)
+        ScreenTranslateEngine.refreshDownloadedModels()
+    }
+
+    val settings by ScreenTranslateEngine.settingsFlow.collectAsStateWithLifecycle()
+    val downloadedModels by ScreenTranslateEngine.downloadedModelsFlow.collectAsStateWithLifecycle()
+    val downloadingModels by ScreenTranslateEngine.downloadingModelsFlow.collectAsStateWithLifecycle()
+    val isOverlayShowing by ScreenTranslateOverlayController.isOverlayShowing.collectAsStateWithLifecycle()
+    val isTranslating by ScreenTranslateOverlayController.isTranslating.collectAsStateWithLifecycle()
+    val lastStatusBanner by ScreenTranslateOverlayController.lastStatusBanner.collectAsStateWithLifecycle()
+    val serviceConnected by DroidHubAccessibilityService.isConnected.collectAsStateWithLifecycle()
+
+    var a11yEnabledInSettings by remember {
+        mutableStateOf(DroidHubAccessibilityService.isRunning(context))
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                a11yEnabledInSettings = DroidHubAccessibilityService.isRunning(context)
+                scope.launch { ScreenTranslateEngine.refreshDownloadedModels() }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val isA11yReady = serviceConnected || a11yEnabledInSettings
+
+    var feedbackBanner by rememberSaveable { mutableStateOf<String?>(null) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var selectedFilter by rememberSaveable { mutableStateOf(PackFilterTab.ALL) }
+    var showLanguagePickerForSource by rememberSaveable { mutableStateOf<Boolean?>(null) }
+
+    val sourceLanguage = remember(settings.sourceLang) {
+        ScreenTranslateEngine.languageByCode(settings.sourceLang)
+    }
+    val targetLanguage = remember(settings.targetLang) {
+        ScreenTranslateEngine.languageByCode(settings.targetLang)
+    }
+
+    val filteredLanguages = remember(searchQuery, selectedFilter, downloadedModels) {
+        val q = searchQuery.trim().lowercase()
+        ScreenTranslateEngine.allLanguages.filter { lang ->
+            val matchesFilter = when (selectedFilter) {
+                PackFilterTab.ALL -> true
+                PackFilterTab.INDIAN -> lang.regionGroup == "Indian" || lang.isPinnedFavorite
+                PackFilterTab.DOWNLOADED -> downloadedModels.contains(lang.code)
+                PackFilterTab.OFFLINE_CAPABLE -> lang.supportsOffline
+            }
+            val matchesQuery = q.isEmpty() ||
+                lang.name.lowercase().contains(q) ||
+                lang.nativeName.lowercase().contains(q) ||
+                lang.code.lowercase().contains(q)
+            matchesFilter && matchesQuery
+        }
+    }
+
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .background(StBg)
+            .testTag("screen_translate_list"),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // =====================================================================
+        // 1. HERO OVERVIEW & LIVE STATUS BANNER
+        // =====================================================================
+        item(key = "hero_banner") {
+            Surface(
+                color = StCard,
+                shape = RoundedCornerShape(18.dp),
+                border = BorderStroke(1.dp, StBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(StEmerald.copy(alpha = 0.14f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Translate,
+                                    contentDescription = "Live Screen Translate",
+                                    tint = StEmerald,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = "Live Screen Translate",
+                                    color = StTextPrimary,
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Same-screen overlay from Quick Settings tile • Offline & Online",
+                                    color = StTextSecondary,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+
+                        Surface(
+                            color = if (isA11yReady) StEmerald.copy(alpha = 0.15f) else StAmber.copy(alpha = 0.15f),
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (isA11yReady) StEmerald.copy(alpha = 0.4f) else StAmber.copy(alpha = 0.4f)
+                            )
+                        ) {
+                            Text(
+                                text = if (isA11yReady) "Ready" else "Setup Needed",
+                                color = if (isA11yReady) StEmerald else StAmber,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    // Live status strip
+                    Surface(
+                        color = StCardElevated,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, StBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            when {
+                                                isTranslating -> StCyan
+                                                isOverlayShowing -> StEmerald
+                                                isA11yReady -> StEmerald
+                                                else -> StAmber
+                                            }
+                                        )
+                                )
+                                Text(
+                                    text = feedbackBanner ?: lastStatusBanner,
+                                    color = StTextPrimary,
+                                    fontSize = 12.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (feedbackBanner != null) {
+                                IconButton(
+                                    onClick = { feedbackBanner = null },
+                                    modifier = Modifier.size(24.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Dismiss message",
+                                        tint = StTextMuted,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    // Primary Action Row: Translate Screen Now + Clear Overlay
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Button(
+                            onClick = {
+                                if (!isA11yReady) {
+                                    val msg = "Enable A2Z DroidHub in Accessibility Settings first so it can read & overlay screen text."
+                                    feedbackBanner = msg
+                                    onNotify(msg)
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            }
+                                        )
+                                    }
+                                } else {
+                                    val ok = ScreenTranslateOverlayController.triggerLiveTranslateNow(180L)
+                                    if (ok) {
+                                        feedbackBanner = "Translating current screen into ${targetLanguage.displayLabel}..."
+                                    } else {
+                                        feedbackBanner = "Accessibility Service is still connecting — try again in a moment."
+                                    }
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = StEmerald,
+                                contentColor = Color(0xFF062117)
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("translate_screen_now_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = "Translate Screen Now",
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (isA11yReady) "Translate Screen Now" else "Enable & Translate",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                maxLines = 1
+                            )
+                        }
+
+                        if (isOverlayShowing) {
+                            OutlinedButton(
+                                onClick = {
+                                    ScreenTranslateOverlayController.dismissAllOverlays()
+                                    feedbackBanner = "Cleared screen translation overlay"
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, StRose.copy(alpha = 0.5f)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = StRose),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("clear_translate_overlay_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Clear,
+                                    contentDescription = "Clear Overlay",
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Clear", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // =====================================================================
+        // 2. READINESS & QUICK SETTINGS NOTIFICATION TILE SETUP
+        // =====================================================================
+        item(key = "readiness_card") {
+            Surface(
+                color = StCard,
+                shape = RoundedCornerShape(18.dp),
+                border = BorderStroke(1.dp, StBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                        text = "SAME-SCREEN SETUP & QUICK TRIGGERS",
+                        color = StTextMuted,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    // Step 1: Accessibility Service
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        if (isA11yReady) StEmerald.copy(alpha = 0.14f)
+                                        else StAmber.copy(alpha = 0.14f)
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AccessibilityNew,
+                                    contentDescription = "Accessibility Service",
+                                    tint = if (isA11yReady) StEmerald else StAmber,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Column {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "1. Same-Screen Reader & Overlay",
+                                        color = StTextPrimary,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Surface(
+                                        color = if (isA11yReady) StEmerald.copy(alpha = 0.16f) else StAmber.copy(alpha = 0.16f),
+                                        shape = RoundedCornerShape(6.dp)
+                                    ) {
+                                        Text(
+                                            text = if (isA11yReady) "Active" else "Required",
+                                            color = if (isA11yReady) StEmerald else StAmber,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "Reads visible screen text & draws translated labels in-place without switching apps",
+                                    color = StTextSecondary,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        OutlinedButton(
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                    )
+                                }
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (isA11yReady) StBorder else StAmber.copy(alpha = 0.6f)
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("enable_a11y_translate_button")
+                        ) {
+                            Text(
+                                text = if (isA11yReady) "Manage" else "Enable",
+                                color = if (isA11yReady) StTextPrimary else StAmber,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(
+                        color = StBorder,
+                        thickness = 0.5.dp,
+                        modifier = Modifier.padding(vertical = 12.dp)
+                    )
+
+                    // Step 2: Quick Settings Notification Tile (beside Wi-Fi & Mobile Data)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(StCyan.copy(alpha = 0.14f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AddToHomeScreen,
+                                    contentDescription = "Quick Settings Tile",
+                                    tint = StCyan,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = "2. Quick Settings Notification Tile",
+                                    color = StTextPrimary,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "Pull down notification shade & tap 'Screen Translate' beside Wi-Fi/Data to translate any app in place",
+                                    color = StTextSecondary,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(
+                            onClick = {
+                                ScreenTranslateTileService.requestAddTileToQuickSettings(context) { msg ->
+                                    feedbackBanner = msg
+                                    onNotify(msg)
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = StCyan.copy(alpha = 0.18f),
+                                contentColor = StCyan
+                            ),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("add_qs_tile_translate_button")
+                        ) {
+                            Text(
+                                text = "Add Tile",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(
+                        color = StBorder,
+                        thickness = 0.5.dp,
+                        modifier = Modifier.padding(vertical = 12.dp)
+                    )
+
+                    // Step 3: Optional Persistent Floating Translate Pill ("文A")
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(StIndigo.copy(alpha = 0.14f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "文A",
+                                    color = StIndigo,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 14.sp
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = "3. Floating '文A' Translate Pill (Optional)",
+                                    color = StTextPrimary,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "Keep a tiny draggable button on screen edge for 1-tap re-translation as you scroll",
+                                    color = StTextSecondary,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = settings.floatingBubbleEnabled,
+                            onCheckedChange = { enabled ->
+                                ScreenTranslateEngine.updateSettings(context) {
+                                    it.copy(floatingBubbleEnabled = enabled)
+                                }
+                                ScreenTranslateOverlayController.syncFloatingBubble()
+                                feedbackBanner = if (enabled) {
+                                    if (isA11yReady) "Floating '文A' translate pill enabled on screen edge"
+                                    else "Floating pill saved — enable Accessibility Service above to display it"
+                                } else {
+                                    "Floating '文A' translate pill hidden"
+                                }
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color(0xFF062117),
+                                checkedTrackColor = StEmerald
+                            ),
+                            modifier = Modifier.testTag("floating_translate_bubble_switch")
+                        )
+                    }
+                }
+            }
+        }
+
+        // =====================================================================
+        // 3. LANGUAGE & TRANSLATION MODE CONFIGURATION CARD
+        // =====================================================================
+        item(key = "language_and_mode_card") {
+            Surface(
+                color = StCard,
+                shape = RoundedCornerShape(18.dp),
+                border = BorderStroke(1.dp, StBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                        text = "SOURCE & TARGET LANGUAGE",
+                        color = StTextMuted,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    // Source -> Target Selector Row
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        // Source Language Pill
+                        Surface(
+                            color = StCardElevated,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, StBorder),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { showLanguagePickerForSource = true }
+                                .testTag("source_language_selector")
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                                Text(
+                                    text = "FROM",
+                                    color = StTextMuted,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = sourceLanguage.name,
+                                    color = StTextPrimary,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = if (sourceLanguage.code == "auto") "ML Kit Language ID" else sourceLanguage.nativeName,
+                                    color = StTextSecondary,
+                                    fontSize = 11.sp,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+
+                        // Swap Icon Button
+                        IconButton(
+                            onClick = {
+                                if (settings.sourceLang != "auto") {
+                                    val oldSource = settings.sourceLang
+                                    val oldTarget = settings.targetLang
+                                    ScreenTranslateEngine.updateSettings(context) {
+                                        it.copy(sourceLang = oldTarget, targetLang = oldSource)
+                                    }
+                                } else {
+                                    feedbackBanner = "Source is set to Auto-Detect. Pick a specific source language to swap."
+                                }
+                            },
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(StCardElevated)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SwapHoriz,
+                                contentDescription = "Swap languages",
+                                tint = StCyan
+                            )
+                        }
+
+                        // Target Language Pill
+                        Surface(
+                            color = StEmerald.copy(alpha = 0.11f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, StEmerald.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { showLanguagePickerForSource = false }
+                                .testTag("target_language_selector")
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                                Text(
+                                    text = "TRANSLATE TO",
+                                    color = StEmerald,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = targetLanguage.name,
+                                    color = StTextPrimary,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = targetLanguage.nativeName,
+                                    color = StEmerald,
+                                    fontSize = 11.sp,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    // Pinned Quick Target Chips: Tamil, Hindi, Urdu, English + more
+                    Text(
+                        text = "Quick Target Languages:",
+                        color = StTextSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    val quickCodes = remember {
+                        listOf("ta", "hi", "ur", "en", "bn", "te", "mr", "ar", "es")
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                    ) {
+                        quickCodes.forEach { code ->
+                            val lang = ScreenTranslateEngine.languageByCode(code)
+                            val isSelected = settings.targetLang.equals(code, ignoreCase = true)
+                            val isPackReady = downloadedModels.contains(code)
+                            Surface(
+                                color = if (isSelected) StEmerald.copy(alpha = 0.2f) else StCardElevated,
+                                shape = RoundedCornerShape(999.dp),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isSelected) StEmerald else StBorder
+                                ),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable {
+                                        ScreenTranslateEngine.updateSettings(context) {
+                                            it.copy(targetLang = code)
+                                        }
+                                        feedbackBanner = "Target language set to ${lang.displayLabel}"
+                                    }
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                ) {
+                                    Text(
+                                        text = "${lang.name} (${lang.nativeName})",
+                                        color = if (isSelected) StEmerald else StTextPrimary,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                    if (isPackReady) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.OfflinePin,
+                                            contentDescription = "Offline pack ready",
+                                            tint = StEmerald,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(
+                        color = StBorder,
+                        thickness = 0.5.dp,
+                        modifier = Modifier.padding(vertical = 14.dp)
+                    )
+
+                    // Translation Engine Mode Selector (Auto / Offline Only / Online)
+                    Text(
+                        text = "TRANSLATION ENGINE MODE",
+                        color = StTextMuted,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ScreenTranslateMode.entries.forEach { mode ->
+                            val selected = settings.mode == mode
+                            Surface(
+                                color = if (selected) StCyan.copy(alpha = 0.12f) else StCardElevated,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) StCyan.copy(alpha = 0.55f) else StBorder
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        ScreenTranslateEngine.updateSettings(context) {
+                                            it.copy(mode = mode)
+                                        }
+                                        feedbackBanner = "Mode switched to ${mode.title}"
+                                    }
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = mode.title,
+                                                color = if (selected) StCyan else StTextPrimary,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            Surface(
+                                                color = if (selected) StCyan.copy(alpha = 0.2f) else StBorder,
+                                                shape = RoundedCornerShape(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = mode.shortBadge,
+                                                    color = if (selected) StCyan else StTextSecondary,
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = mode.subtitle,
+                                            color = StTextSecondary,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                    if (selected) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CheckCircle,
+                                            contentDescription = "Selected mode",
+                                            tint = StCyan,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // =====================================================================
+        // 4. OFFLINE LANGUAGE PACKS MANAGER HEADER & SEARCH
+        // =====================================================================
+        item(key = "offline_packs_header") {
+            Surface(
+                color = StCard,
+                shape = RoundedCornerShape(18.dp),
+                border = BorderStroke(1.dp, StBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Offline & Online Language Packs",
+                                color = StTextPrimary,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "${downloadedModels.size} offline pack(s) ready • Download ~30 MB models for 100% offline use",
+                                color = StTextSecondary,
+                                fontSize = 12.sp
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                scope.launch {
+                                    val models = ScreenTranslateEngine.refreshDownloadedModels()
+                                    feedbackBanner = "Refreshed: ${models.size} offline language pack(s) installed"
+                                }
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "Refresh language packs",
+                                tint = StCyan
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    // Wi-Fi only pack download toggle
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Wifi,
+                                contentDescription = "Wi-Fi preference",
+                                tint = StTextSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Require Wi-Fi when downloading ~30 MB offline models",
+                                color = StTextSecondary,
+                                fontSize = 12.sp
+                            )
+                        }
+                        Switch(
+                            checked = settings.wifiOnlyPackDownload,
+                            onCheckedChange = { wifiOnly ->
+                                ScreenTranslateEngine.updateSettings(context) {
+                                    it.copy(wifiOnlyPackDownload = wifiOnly)
+                                }
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color(0xFF062117),
+                                checkedTrackColor = StCyan
+                            )
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    // Search Bar
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = {
+                            Text(
+                                text = "Search Tamil, Hindi, Urdu, Arabic, Japanese...",
+                                color = StTextMuted,
+                                fontSize = 13.sp
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = "Search languages",
+                                tint = StTextSecondary
+                            )
+                        },
+                        trailingIcon = {
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(onClick = { searchQuery = "" }) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Clear search",
+                                        tint = StTextSecondary
+                                    )
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = StCardElevated,
+                            unfocusedContainerColor = StCardElevated,
+                            focusedBorderColor = StCyan,
+                            unfocusedBorderColor = StBorder,
+                            focusedTextColor = StTextPrimary,
+                            unfocusedTextColor = StTextPrimary
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("language_pack_search_input")
+                    )
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    // Filter Tabs
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                    ) {
+                        PackFilterTab.entries.forEach { tab ->
+                            val selected = selectedFilter == tab
+                            Surface(
+                                color = if (selected) StCyan.copy(alpha = 0.18f) else StCardElevated,
+                                shape = RoundedCornerShape(999.dp),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) StCyan else StBorder
+                                ),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable { selectedFilter = tab }
+                            ) {
+                                Text(
+                                    text = tab.label,
+                                    color = if (selected) StCyan else StTextSecondary,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // =====================================================================
+        // 5. LANGUAGE PACK LIST ROWS
+        // =====================================================================
+        items(
+            items = filteredLanguages,
+            key = { "lang_row_${it.code}" }
+        ) { lang ->
+            val isDownloaded = downloadedModels.contains(lang.code)
+            val isDownloading = downloadingModels.contains(lang.code)
+            val isCurrentTarget = settings.targetLang.equals(lang.code, ignoreCase = true)
+
+            Surface(
+                color = if (isCurrentTarget) StCardElevated else StCard,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(
+                    1.dp,
+                    if (isCurrentTarget) StEmerald.copy(alpha = 0.55f) else StBorder
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable {
+                        ScreenTranslateEngine.updateSettings(context) {
+                            it.copy(targetLang = lang.code)
+                        }
+                        feedbackBanner = "Target language set to ${lang.displayLabel}"
+                    }
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = lang.name,
+                                color = StTextPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "• ${lang.nativeName}",
+                                color = StEmerald,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            if (lang.isPinnedFavorite) {
+                                MicroBadge(text = "Pinned Favorite", color = StEmerald)
+                            }
+                            if (lang.regionGroup == "Indian") {
+                                MicroBadge(text = "Indian", color = StCyan)
+                            }
+                            if (lang.supportsOffline) {
+                                MicroBadge(
+                                    text = if (isDownloaded) "Offline Ready ✓" else "Offline Pack (~30 MB)",
+                                    color = if (isDownloaded) StEmerald else StIndigo
+                                )
+                            } else {
+                                MicroBadge(text = "Online Instant", color = StCyan)
+                            }
+                            if (isCurrentTarget) {
+                                MicroBadge(text = "Active Target", color = StEmerald)
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.width(10.dp))
+
+                    // Action control on the right: Download / Downloading / Downloaded + Delete / Online Ready
+                    when {
+                        !lang.supportsOffline -> {
+                            Surface(
+                                color = StCyan.copy(alpha = 0.12f),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, StCyan.copy(alpha = 0.35f))
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CloudDone,
+                                        contentDescription = "Online translation ready",
+                                        tint = StCyan,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = "Online",
+                                        color = StCyan,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+
+                        isDownloading -> {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    color = StCyan,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Downloading...",
+                                    color = StCyan,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+
+                        isDownloaded -> {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Surface(
+                                    color = StEmerald.copy(alpha = 0.14f),
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, StEmerald.copy(alpha = 0.4f))
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.DownloadDone,
+                                            contentDescription = "Downloaded",
+                                            tint = StEmerald,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = "Offline",
+                                            color = StEmerald,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+
+                                if (!lang.code.equals("en", ignoreCase = true)) {
+                                    IconButton(
+                                        onClick = {
+                                            scope.launch {
+                                                val res = ScreenTranslateEngine.deleteOfflinePack(lang.code)
+                                                feedbackBanner = if (res.isSuccess) {
+                                                    "Removed ${lang.name} offline pack"
+                                                } else {
+                                                    "Could not delete ${lang.name}: ${res.exceptionOrNull()?.message ?: "error"}"
+                                                }
+                                            }
+                                        },
+                                        modifier = Modifier.size(34.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.DeleteOutline,
+                                            contentDescription = "Delete ${lang.name} offline pack",
+                                            tint = StTextSecondary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        else -> {
+                            OutlinedButton(
+                                onClick = {
+                                    scope.launch {
+                                        feedbackBanner = "Downloading ${lang.displayLabel} offline pack (~30 MB)..."
+                                        val res = ScreenTranslateEngine.downloadOfflinePack(
+                                            langCode = lang.code,
+                                            requireWifi = settings.wifiOnlyPackDownload
+                                        )
+                                        feedbackBanner = if (res.isSuccess) {
+                                            "${lang.displayLabel} offline pack downloaded & ready!"
+                                        } else {
+                                            "Download failed for ${lang.name}: check internet/Wi-Fi connection"
+                                        }
+                                    }
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, StCyan.copy(alpha = 0.5f)),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier.testTag("download_pack_${lang.code}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CloudDownload,
+                                    contentDescription = "Download ${lang.name} offline pack",
+                                    tint = StCyan,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = "Download",
+                                    color = StCyan,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item(key = "bottom_spacer") {
+            Spacer(
+                modifier = Modifier
+                    .navigationBarsPadding()
+                    .height(28.dp)
+            )
+        }
+    }
+
+    // Language Picker Dialog (for Source or Target selection)
+    val pickerForSource = showLanguagePickerForSource
+    if (pickerForSource != null) {
+        LanguagePickerDialog(
+            isSourcePicker = pickerForSource,
+            currentCode = if (pickerForSource) settings.sourceLang else settings.targetLang,
+            downloadedModels = downloadedModels,
+            onSelect = { selectedCode ->
+                ScreenTranslateEngine.updateSettings(context) { current ->
+                    if (pickerForSource) {
+                        current.copy(sourceLang = selectedCode)
+                    } else {
+                        current.copy(targetLang = selectedCode)
+                    }
+                }
+                showLanguagePickerForSource = null
+            },
+            onDismiss = { showLanguagePickerForSource = null }
+        )
+    }
+}
+
+@Composable
+private fun MicroBadge(
+    text: String,
+    color: Color
+) {
+    Surface(
+        color = color.copy(alpha = 0.13f),
+        shape = RoundedCornerShape(6.dp)
+    ) {
+        Text(
+            text = text,
+            color = color,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+        )
+    }
+}
+
+@Composable
+private fun LanguagePickerDialog(
+    isSourcePicker: Boolean,
+    currentCode: String,
+    downloadedModels: Set<String>,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var query by rememberSaveable { mutableStateOf("") }
+    val allItems = remember(isSourcePicker) {
+        val base = ScreenTranslateEngine.allLanguages
+        if (isSourcePicker) {
+            listOf(
+                ScreenTranslateLanguage(
+                    code = "auto",
+                    name = "Auto-Detect Language",
+                    nativeName = "ML Kit Language ID",
+                    supportsOffline = true,
+                    isPinnedFavorite = true
+                )
+            ) + base
+        } else {
+            base
+        }
+    }
+    val filtered = remember(query, allItems) {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) allItems
+        else allItems.filter {
+            it.name.lowercase().contains(q) ||
+                it.nativeName.lowercase().contains(q) ||
+                it.code.lowercase().contains(q)
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = StCard,
+        titleContentColor = StTextPrimary,
+        textContentColor = StTextSecondary,
+        title = {
+            Text(
+                text = if (isSourcePicker) "Select Source Language" else "Select Target Language",
+                fontWeight = FontWeight.Bold,
+                fontSize = 17.sp
+            )
+        },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = {
+                        Text("Search language...", color = StTextMuted, fontSize = 13.sp)
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = StCardElevated,
+                        unfocusedContainerColor = StCardElevated,
+                        focusedBorderColor = StCyan,
+                        unfocusedBorderColor = StBorder,
+                        focusedTextColor = StTextPrimary,
+                        unfocusedTextColor = StTextPrimary
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(filtered, key = { "picker_${it.code}" }) { lang ->
+                        val selected = lang.code.equals(currentCode, ignoreCase = true)
+                        val offlineReady = downloadedModels.contains(lang.code)
+                        Surface(
+                            color = if (selected) StEmerald.copy(alpha = 0.16f) else StCardElevated,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (selected) StEmerald else StBorder
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { onSelect(lang.code) }
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = lang.displayLabel,
+                                        color = if (selected) StEmerald else StTextPrimary,
+                                        fontSize = 13.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                    Text(
+                                        text = when {
+                                            lang.code == "auto" -> "Detects screen language automatically"
+                                            offlineReady -> "Offline pack installed ✓"
+                                            lang.supportsOffline -> "Offline pack available (~30 MB) + Online ready"
+                                            else -> "Online translation ready"
+                                        },
+                                        color = StTextSecondary,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                                if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CheckCircle,
+                                        contentDescription = "Selected",
+                                        tint = StEmerald,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close", color = StCyan)
+            }
+        }
+    )
+}

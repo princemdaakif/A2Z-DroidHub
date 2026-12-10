@@ -107,6 +107,7 @@ fun toolMicroTagsFor(tool: ToolRegistryEntry): List<ToolMicroTag> {
         "theme_look", "display_look" -> "Instant Apply"
 
         // Utilities
+        "screen_translate" -> "Offline & Online"
         "document_scanner" -> "Offline PDF"
         "price_tracker" -> "Price Alerts"
         "qr_scanner", "clipboard", "quick_notes", "text_tools",
@@ -157,6 +158,8 @@ fun toolQuickInfoFor(tool: ToolRegistryEntry): ToolQuickInfo {
     val permissionsNote = when {
         isShizukuPro ->
             "Requires the free Shizuku app running via Wireless Debugging. Never requires rooting your phone."
+        tool.id == "screen_translate" ->
+            "Uses A2Z DroidHub's Accessibility Service to read visible screen text and overlay translated text boxes in place from the Quick Settings notification tile."
         tool.id in setOf("transfer_hub", "quick_share", "phone_clone", "pc_link", "apk_lan_share", "wifi_info", "wifi_analyzer", "network_scanner") ->
             "Uses local Wi-Fi / Nearby Devices permission for peer discovery and file transfer. Camera is optional for QR scanning."
         tool.id in setOf("document_scanner", "qr_scanner", "color_picker", "flashlight", "camera_info") ->

@@ -156,7 +156,10 @@ class SelfUpdateManager @Inject constructor(
 
     init {
         scope.launch {
+            val (installedName, installedCode) = getInstalledVersionInfo()
+            purgeOutdatedCachedApks(installedCode, installedName)
             selfUpdatePreferences.snapshotFlow.collectLatest { snap ->
+                val history = buildReleaseHistory(snap.cachedReleasesJson, installedName, installedCode)
                 _uiState.update { cur ->
                     cur.copy(
                         mode = snap.mode,
@@ -164,11 +167,39 @@ class SelfUpdateManager @Inject constructor(
                         chargingOnly = snap.chargingOnly,
                         includeBeta = snap.includeBeta,
                         autoInstallViaShizuku = snap.autoInstallViaShizuku,
+                        installedVersionName = installedName,
+                        installedVersionCode = installedCode,
                         lastCheckedMs = snap.lastCheckMs,
-                        installLog = snap.installLog
+                        skippedVersionCode = snap.skippedVersionCode,
+                        installLog = snap.installLog,
+                        releaseHistory = history
                     )
                 }
             }
+        }
+    }
+
+    private fun buildReleaseHistory(
+        cachedJson: String,
+        installedName: String,
+        installedCode: Int
+    ): List<ReleaseChangelogEntry> {
+        val fromJson = SelfUpdateVerifier.parseReleaseHistoryFromJson(cachedJson)
+        val cleanInstalled = SelfUpdateVerifier.normalizeVersionName(installedName).ifBlank { "1.0.12" }
+        val (defaultNew, defaultFixed) = SelfUpdateVerifier.extractWhatsNewAndFixed(null)
+        val currentEntry = ReleaseChangelogEntry(
+            versionName = cleanInstalled,
+            versionCode = installedCode,
+            publishedAt = "Installed",
+            whatsNew = defaultNew,
+            whatsFixed = defaultFixed
+        )
+        return if (fromJson.isEmpty()) {
+            listOf(currentEntry)
+        } else if (fromJson.none { SelfUpdateVerifier.normalizeVersionName(it.versionName).equals(cleanInstalled, ignoreCase = true) }) {
+            (fromJson + currentEntry).take(6)
+        } else {
+            fromJson
         }
     }
 
@@ -184,14 +215,45 @@ class SelfUpdateManager @Inject constructor(
                 context.packageManager.getPackageInfo(context.packageName, 0)
             }
         }.getOrNull()
-        val versionName = pkgInfo?.versionName ?: com.example.BuildConfig.VERSION_NAME
-        val versionCode = if (pkgInfo != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            pkgInfo.longVersionCode.toInt()
+        val rawName = pkgInfo?.versionName ?: com.example.BuildConfig.VERSION_NAME
+        val versionName = SelfUpdateVerifier.normalizeVersionName(rawName).ifBlank {
+            SelfUpdateVerifier.normalizeVersionName(com.example.BuildConfig.VERSION_NAME).ifBlank { "1.0.0" }
+        }
+        val versionCode = if (pkgInfo != null) {
+            androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(pkgInfo).toInt()
         } else {
-            @Suppress("DEPRECATION")
-            pkgInfo?.versionCode ?: com.example.BuildConfig.VERSION_CODE
+            com.example.BuildConfig.VERSION_CODE
         }
         return versionName to versionCode
+    }
+
+    /**
+     * Deletes any cached APK in `cacheDir/updates/` whose versionCode <= installedVersionCode
+     * and clears stale ready-APK preferences so outdated APKs never trigger a false update dialog.
+     */
+    private suspend fun purgeOutdatedCachedApks(installedVersionCode: Int, installedVersionName: String) {
+        runCatching {
+            val snap = selfUpdatePreferences.getSnapshot()
+            val readyNotNewer = (snap.readyVersionCode in 1..installedVersionCode) ||
+                (snap.readyVersionName.isNotBlank() &&
+                    SelfUpdateVerifier.compareSemVer(snap.readyVersionName, installedVersionName) <= 0)
+            if (readyNotNewer) {
+                selfUpdatePreferences.clearReadyDownloadedApk()
+            }
+            val dir = getUpdatesCacheDir()
+            dir.listFiles()?.forEach { file ->
+                if (file.isFile && (file.name.endsWith(".apk", ignoreCase = true) || file.name.endsWith(".part", ignoreCase = true))) {
+                    val archiveCode = SelfUpdateVerifier.getApkArchiveVersionCode(context, file)
+                    if (archiveCode <= 0 || archiveCode <= installedVersionCode) {
+                        runCatching { file.delete() }
+                    }
+                }
+            }
+        }
+    }
+
+    fun consumeManualFeedbackMessage() {
+        _uiState.update { it.copy(manualFeedbackMessage = null) }
     }
 
     /**
@@ -258,21 +320,37 @@ class SelfUpdateManager @Inject constructor(
      */
     suspend fun checkIfDueOnAppStart(): SelfUpdateCandidate? = checkOnAppOpen(force = false)
 
-    private fun restoreCachedCandidateSilently(snap: SelfUpdatePrefsSnapshot) {
+    private suspend fun restoreCachedCandidateSilently(snap: SelfUpdatePrefsSnapshot) {
         val (installedName, installedCode) = getInstalledVersionInfo()
+        purgeOutdatedCachedApks(installedCode, installedName)
         val readyFile = snap.readyApkPath.takeIf { it.isNotBlank() }?.let(::File)
+        val readyNormName = SelfUpdateVerifier.normalizeVersionName(snap.readyVersionName)
         if (snap.readyVersionCode > installedCode &&
-            snap.readyVersionName.isNotBlank() &&
-            ReleaseVersioning.isRemoteNewer(snap.readyVersionName, installedName) &&
+            readyNormName.isNotBlank() &&
+            SelfUpdateVerifier.compareSemVer(readyNormName, installedName) > 0 &&
             readyFile != null && readyFile.isFile && readyFile.canRead() && readyFile.length() > 1024L
         ) {
+            val report = SelfUpdateVerifier.inspectAndVerifyApk(
+                context = context,
+                apkFile = readyFile,
+                expectedSha256 = null,
+                allowSameVersion = false
+            )
+            if (!report.allPassed) {
+                runCatching { readyFile.delete() }
+                selfUpdatePreferences.clearReadyDownloadedApk()
+                return
+            }
+            val (whatsNew, whatsFixed) = SelfUpdateVerifier.extractWhatsNewAndFixed(snap.readyReleaseNotes)
             val candidate = SelfUpdateCandidate(
-                tagName = "v${snap.readyVersionName}",
-                releaseName = "A2Z DroidHub v${snap.readyVersionName}",
-                versionName = snap.readyVersionName,
+                tagName = "v$readyNormName",
+                releaseName = "A2Z DroidHub v$readyNormName",
+                versionName = readyNormName,
                 versionCode = snap.readyVersionCode,
                 isPrerelease = false,
-                releaseNotes = snap.readyReleaseNotes.ifBlank { "Verified update ready to install." },
+                releaseNotes = SelfUpdateVerifier.formatCleanReleaseNotes(whatsNew, whatsFixed),
+                whatsNew = whatsNew,
+                whatsFixed = whatsFixed,
                 releaseUrl = snap.readyReleaseUrl.ifBlank { SelfUpdateVerifier.RELEASES_WEB_URL },
                 publishedAt = "",
                 assetName = snap.readyAssetName.ifBlank { readyFile.name },
@@ -287,6 +365,7 @@ class SelfUpdateManager @Inject constructor(
                         stage = SelfUpdateStage.READY_TO_INSTALL,
                         candidate = candidate,
                         cachedApkPath = readyFile.absolutePath,
+                        verification = report,
                         statusMessage = "Update v${candidate.versionName} verified and ready to install."
                     )
                 } else it
@@ -417,13 +496,16 @@ class SelfUpdateManager @Inject constructor(
                 runCatching { readyFile.delete() }
             }
             if (report.allPassed) {
+                val (whatsNew, whatsFixed) = SelfUpdateVerifier.extractWhatsNewAndFixed(snap.readyReleaseNotes)
                 val readyCandidate = SelfUpdateCandidate(
-                    tagName = "v${snap.readyVersionName}",
-                    releaseName = "A2Z DroidHub v${snap.readyVersionName}",
-                    versionName = snap.readyVersionName,
+                    tagName = "v${SelfUpdateVerifier.normalizeVersionName(snap.readyVersionName)}",
+                    releaseName = "A2Z DroidHub v${SelfUpdateVerifier.normalizeVersionName(snap.readyVersionName)}",
+                    versionName = SelfUpdateVerifier.normalizeVersionName(snap.readyVersionName),
                     versionCode = snap.readyVersionCode,
                     isPrerelease = false,
-                    releaseNotes = snap.readyReleaseNotes.ifBlank { "Verified update ready to install." },
+                    releaseNotes = SelfUpdateVerifier.formatCleanReleaseNotes(whatsNew, whatsFixed),
+                    whatsNew = whatsNew,
+                    whatsFixed = whatsFixed,
                     releaseUrl = snap.readyReleaseUrl.ifBlank { SelfUpdateVerifier.RELEASES_WEB_URL },
                     publishedAt = "",
                     assetName = snap.readyAssetName.ifBlank { readyFile.name },
@@ -446,8 +528,13 @@ class SelfUpdateManager @Inject constructor(
                 return@withContext
             }
         }
-        _uiState.update { it.copy(showUpdateDialog = true) }
-        if (_uiState.value.candidate == null) {
+        val currentCandidate = _uiState.value.candidate
+        val (installedName, currentInstalledCode) = getInstalledVersionInfo()
+        if (currentCandidate != null &&
+            SelfUpdateVerifier.isCandidateNewer(currentCandidate, currentInstalledCode, installedName)
+        ) {
+            _uiState.update { it.copy(showUpdateDialog = true) }
+        } else {
             checkNow(manual = true)
         }
     }
@@ -588,13 +675,19 @@ class SelfUpdateManager @Inject constructor(
                     cachedJson = null
                 )
 
+                val (whatsNew, whatsFixed) = SelfUpdateVerifier.extractWhatsNewAndFixed(changelog)
+                val cleanChangelog = SelfUpdateVerifier.formatCleanReleaseNotes(whatsNew, whatsFixed)
+                val ciCompatibleCode = SelfUpdateVerifier.inferCiCompatibleVersionCode(parsedVer.versionName)
+
                 SelfUpdateCandidate(
                     tagName = tag,
-                    releaseName = "A2Z DroidHub $tag",
+                    releaseName = "A2Z DroidHub v${parsedVer.versionName}",
                     versionName = parsedVer.versionName,
-                    versionCode = parsedVer.versionCode,
+                    versionCode = ciCompatibleCode,
                     isPrerelease = tag.contains("-", ignoreCase = true),
-                    releaseNotes = changelog,
+                    releaseNotes = cleanChangelog,
+                    whatsNew = whatsNew,
+                    whatsFixed = whatsFixed,
                     releaseUrl = finalUrl,
                     publishedAt = "",
                     assetName = assetName,
@@ -763,17 +856,21 @@ class SelfUpdateManager @Inject constructor(
         )
 
         if (!isNewer) {
-            if (manual) {
-                _uiState.update {
-                    it.copy(
-                        stage = SelfUpdateStage.UP_TO_DATE,
-                        candidate = null,
-                        verification = null,
-                        failureType = SelfUpdateFailureType.NONE,
-                        isSwitchingToLite = false,
-                        statusMessage = "You're up to date on v$installedName."
-                    )
-                }
+            purgeOutdatedCachedApks(installedCode, installedName)
+            val cleanInstalled = SelfUpdateVerifier.normalizeVersionName(installedName)
+            val upToDateMsg = "You're already on the latest version (v$cleanInstalled)"
+            _uiState.update {
+                it.copy(
+                    stage = if (manual) SelfUpdateStage.UP_TO_DATE else SelfUpdateStage.IDLE,
+                    candidate = null,
+                    cachedApkPath = null,
+                    verification = null,
+                    failureType = SelfUpdateFailureType.NONE,
+                    isSwitchingToLite = false,
+                    showUpdateDialog = false,
+                    statusMessage = if (manual) upToDateMsg else "",
+                    manualFeedbackMessage = if (manual) upToDateMsg else null
+                )
             }
             return@withContext null
         }
@@ -786,6 +883,7 @@ class SelfUpdateManager @Inject constructor(
                 cachedApkPath = null,
                 failureType = SelfUpdateFailureType.NONE,
                 statusMessage = "A2Z DroidHub v${remoteLatest.versionName} is available.",
+                manualFeedbackMessage = null,
                 showUpdateDialog = if (manual) true else it.showUpdateDialog
             )
         }
@@ -1618,7 +1716,15 @@ class SelfUpdateManager @Inject constructor(
     }
 
     fun openDialog() {
-        _uiState.update { it.copy(showUpdateDialog = true) }
+        val currentCandidate = _uiState.value.candidate
+        val (installedName, installedCode) = getInstalledVersionInfo()
+        if (currentCandidate != null &&
+            SelfUpdateVerifier.isCandidateNewer(currentCandidate, installedCode, installedName)
+        ) {
+            _uiState.update { it.copy(showUpdateDialog = true) }
+        } else {
+            scope.launch { checkNow(manual = true) }
+        }
     }
 
     fun dismissDialog() {
