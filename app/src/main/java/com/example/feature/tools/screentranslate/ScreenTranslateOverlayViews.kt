@@ -4,15 +4,17 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.DashPathEffect
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.os.SystemClock
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
@@ -28,43 +30,33 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
-import kotlin.math.abs
-import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * Interactive Google Lens / Smart-Select style crop overlay (`TYPE_ACCESSIBILITY_OVERLAY`) displayed
- * directly over the active foreground app.
+ * Instant Mark-and-Release Area Selector (`TYPE_ACCESSIBILITY_OVERLAY`):
  *
- * - Draws a `#88000000` translucent dark scrim with a `PorterDuff.Mode.CLEAR` rounded spotlight cutout.
- * - Supports dragging anywhere to draw a fresh box, dragging any of the 4 corner handles to resize,
- *   or dragging inside the selection box to move it.
- * - Top dark-glassmorphic pill shows `"Drag to select area to translate"` + quick `Source -> Target` chips.
- * - Bottom bar provides **`Translate Area`**, **`Full Screen`**, and **`Cancel (×)`** + hardware Back support.
+ * - Starts with a clean empty `#70000000` translucent dark scrim (ZERO pre-drawn starter box).
+ * - Shows a minimal top hint pill: `"Draw a box over any text — auto-translates on release"`
+ *   with a **`× Cancel`** button and a tiny **`Full Screen`** chip.
+ * - Dragging draws a glowing `#38BDF8` rectangle with a clear `PorterDuff.Mode.CLEAR` cutout.
+ * - Lifting the finger (`ACTION_UP`) with `>= 48dp x 28dp` IMMEDIATELY triggers OCR & translation
+ *   with ZERO extra taps.
  */
 @SuppressLint("ViewConstructor", "ClickableViewAccessibility")
 internal class AreaSelectorOverlayView(
     context: Context,
-    private val safeBounds: Rect,
+    safeBounds: Rect,
     statusBarInsetPx: Int,
     navBarInsetPx: Int,
-    initialScript: OcrSourceScript,
-    initialTargetLang: ScreenTranslateLanguage,
-    private val onCycleSourceScript: () -> OcrSourceScript,
-    private val onCycleTargetLang: () -> ScreenTranslateLanguage,
-    private val onTranslateArea: (Rect) -> Unit,
+    private val onAutoTranslateArea: (Rect) -> Unit,
     private val onFullScreenFallback: () -> Unit,
     private val onCancel: () -> Unit
 ) : FrameLayout(context) {
 
     private val dp = resources.displayMetrics.density
-    private val canvasView: SpotlightCutoutCanvasView
-    private val scriptChipTv: TextView
-    private val targetChipTv: TextView
-    private val bottomBarContainer: LinearLayout
-    private val translateAreaBtn: TextView
+    private val canvasView: InstantMarkCanvasView
     private var backCallback: Any? = null
 
     init {
@@ -72,216 +64,103 @@ internal class AreaSelectorOverlayView(
         isFocusableInTouchMode = true
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
 
-        val topSafeMargin = max(statusBarInsetPx, (28 * dp).roundToInt()) + (10 * dp).roundToInt()
-        val bottomSafeMargin = max(navBarInsetPx, (24 * dp).roundToInt()) + (14 * dp).roundToInt()
+        val topSafeMargin = max(statusBarInsetPx, (26 * dp).roundToInt()) + (8 * dp).roundToInt()
+        val bottomSafeMargin = max(navBarInsetPx, (16 * dp).roundToInt())
 
-        // Interactive bounds inside safe area so handles don't collide with system bars or bottom bar
         val interactiveBounds = Rect(
-            safeBounds.left.coerceAtLeast((8 * dp).roundToInt()),
-            max(safeBounds.top, topSafeMargin + (76 * dp).roundToInt()),
-            safeBounds.right.coerceAtMost(resources.displayMetrics.widthPixels - (8 * dp).roundToInt()),
-            min(safeBounds.bottom, resources.displayMetrics.heightPixels - bottomSafeMargin - (70 * dp).roundToInt())
+            safeBounds.left.coerceAtLeast((4 * dp).roundToInt()),
+            max(safeBounds.top, topSafeMargin + (54 * dp).roundToInt()),
+            safeBounds.right.coerceAtMost(resources.displayMetrics.widthPixels - (4 * dp).roundToInt()),
+            min(safeBounds.bottom, resources.displayMetrics.heightPixels - bottomSafeMargin)
         ).let { r ->
-            if (r.width() < (100 * dp).roundToInt() || r.height() < (100 * dp).roundToInt()) {
+            if (r.width() < (96 * dp).roundToInt() || r.height() < (96 * dp).roundToInt()) {
                 Rect(safeBounds)
             } else r
         }
 
-        // Starter selection box centered nicely in the middle of the screen; user can drag anywhere to redraw
-        val defaultW = (interactiveBounds.width() * 0.78f).roundToInt().coerceAtLeast((140 * dp).roundToInt())
-        val defaultH = (interactiveBounds.height() * 0.34f).roundToInt().coerceAtLeast((110 * dp).roundToInt())
-        val defaultLeft = interactiveBounds.centerX() - defaultW / 2
-        val defaultTop = interactiveBounds.centerY() - defaultH / 2
-        val initialBox = RectF(
-            defaultLeft.toFloat(),
-            defaultTop.toFloat(),
-            (defaultLeft + defaultW).toFloat(),
-            (defaultTop + defaultH).toFloat()
-        )
-
-        canvasView = SpotlightCutoutCanvasView(
+        canvasView = InstantMarkCanvasView(
             context = context,
             dragBounds = interactiveBounds,
-            initialSelection = initialBox,
-            onSelectionChanged = { hasValidRect ->
-                translateAreaBtn.isEnabled = hasValidRect
-                translateAreaBtn.alpha = if (hasValidRect) 1f else 0.45f
+            onReleasedValidRect = { rect ->
+                onAutoTranslateArea(rect)
             }
         )
         addView(canvasView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
 
-        // Top Floating Instruction + Source -> Target Language Pill
-        val topPillCard = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding((14 * dp).toInt(), (9 * dp).toInt(), (14 * dp).toInt(), (9 * dp).toInt())
+        // Minimal top hint pill: "Draw a box over any text — auto-translates on release" + [Full Screen] + [× Cancel]
+        val topHintPill = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding((12 * dp).toInt(), (7 * dp).toInt(), (8 * dp).toInt(), (7 * dp).toInt())
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = 20 * dp
-                setColor(Color.parseColor("#EB12151E"))
+                cornerRadius = 999 * dp
+                setColor(Color.parseColor("#EC12151E"))
                 setStroke((1 * dp).toInt().coerceAtLeast(1), Color.parseColor("#38BDF8"))
             }
             elevation = 14 * dp
         }
 
-        val instructionTv = TextView(context).apply {
-            text = "Drag to select area to translate"
+        val hintTv = TextView(context).apply {
+            text = "Draw a box over any text — auto-translates on release"
             setTextColor(Color.parseColor("#F8FAFC"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            gravity = Gravity.CENTER
-        }
-        topPillCard.addView(instructionTv)
-
-        val langRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(0, (6 * dp).toInt(), 0, 0)
-        }
-
-        scriptChipTv = TextView(context).apply {
-            text = initialScript.pillLabel
-            setTextColor(Color.parseColor("#A5B4FC"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding((10 * dp).toInt(), (4 * dp).toInt(), (10 * dp).toInt(), (4 * dp).toInt())
-            background = GradientDrawable().apply {
-                cornerRadius = 12 * dp
-                setColor(Color.parseColor("#2A818CF8"))
-                setStroke((1 * dp).toInt(), Color.parseColor("#66818CF8"))
-            }
-            setOnClickListener {
-                val next = onCycleSourceScript()
-                text = next.pillLabel
-            }
-        }
-        langRow.addView(scriptChipTv)
-
-        val arrowTv = TextView(context).apply {
-            text = " → "
-            setTextColor(Color.parseColor("#94A3B8"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            typeface = Typeface.DEFAULT_BOLD
-        }
-        langRow.addView(arrowTv)
-
-        targetChipTv = TextView(context).apply {
-            text = "${initialTargetLang.name} (${initialTargetLang.code.uppercase()})"
-            setTextColor(Color.parseColor("#38BDF8"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding((10 * dp).toInt(), (4 * dp).toInt(), (10 * dp).toInt(), (4 * dp).toInt())
-            background = GradientDrawable().apply {
-                cornerRadius = 12 * dp
-                setColor(Color.parseColor("#2638BDF8"))
-                setStroke((1 * dp).toInt(), Color.parseColor("#6638BDF8"))
-            }
-            setOnClickListener {
-                val nextLang = onCycleTargetLang()
-                text = "${nextLang.name} (${nextLang.code.uppercase()})"
-                // Refresh script chip label in case English -> EN normalization reset it to Auto
-                val refreshedSettings = ScreenTranslateEngine.loadSettings(context)
-                scriptChipTv.text = refreshedSettings.ocrSourceScript.pillLabel
-            }
-        }
-        langRow.addView(targetChipTv)
-        topPillCard.addView(langRow)
-
-        val topParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
-            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            topMargin = topSafeMargin
-            leftMargin = (14 * dp).roundToInt()
-            rightMargin = (14 * dp).roundToInt()
-        }
-        addView(topPillCard, topParams)
-
-        // Bottom Floating Action Bar: [Translate Area] [Full Screen] [Cancel ×]
-        bottomBarContainer = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding((8 * dp).toInt(), (8 * dp).toInt(), (8 * dp).toInt(), (8 * dp).toInt())
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = 24 * dp
-                setColor(Color.parseColor("#F212151E"))
-                setStroke((1 * dp).toInt().coerceAtLeast(1), Color.parseColor("#2D3548"))
-            }
-            elevation = 16 * dp
-        }
-
-        translateAreaBtn = TextView(context).apply {
-            text = "Translate Area"
-            setTextColor(Color.parseColor("#04121D"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            gravity = Gravity.CENTER
-            setPadding((16 * dp).toInt(), (10 * dp).toInt(), (16 * dp).toInt(), (10 * dp).toInt())
-            background = GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#818CF8"))
-            ).apply {
-                cornerRadius = 18 * dp
-            }
-            setOnClickListener {
-                val rect = canvasView.getSelectionRectInScreen()
-                if (rect.width() >= (24 * dp).toInt() && rect.height() >= (18 * dp).toInt()) {
-                    onTranslateArea(rect)
-                }
-            }
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(
+                0,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                1f
+            ).apply { marginEnd = (8 * dp).toInt() }
         }
-        bottomBarContainer.addView(translateAreaBtn)
+        topHintPill.addView(hintTv)
 
-        val fullScreenBtn = TextView(context).apply {
+        val fullScreenChip = TextView(context).apply {
             text = "Full Screen"
-            setTextColor(Color.parseColor("#E2E8F0"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextColor(Color.parseColor("#CBD5E1"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             typeface = Typeface.DEFAULT_BOLD
+            maxLines = 1
             gravity = Gravity.CENTER
-            setPadding((12 * dp).toInt(), (10 * dp).toInt(), (12 * dp).toInt(), (10 * dp).toInt())
+            setPadding((9 * dp).toInt(), (5 * dp).toInt(), (9 * dp).toInt(), (5 * dp).toInt())
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { marginStart = (6 * dp).toInt() }
+            ).apply { marginEnd = (6 * dp).toInt() }
             background = GradientDrawable().apply {
-                cornerRadius = 18 * dp
+                cornerRadius = 999 * dp
                 setColor(Color.parseColor("#1E2434"))
-                setStroke((1 * dp).toInt(), Color.parseColor("#334155"))
+                setStroke((1 * dp).toInt().coerceAtLeast(1), Color.parseColor("#334155"))
             }
-            setOnClickListener {
-                onFullScreenFallback()
-            }
+            setOnClickListener { onFullScreenFallback() }
         }
-        bottomBarContainer.addView(fullScreenBtn)
+        topHintPill.addView(fullScreenChip)
 
         val cancelBtn = TextView(context).apply {
-            text = "Cancel ×"
+            text = "× Cancel"
             setTextColor(Color.parseColor("#FCA5A5"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             typeface = Typeface.DEFAULT_BOLD
+            maxLines = 1
             gravity = Gravity.CENTER
-            setPadding((12 * dp).toInt(), (10 * dp).toInt(), (12 * dp).toInt(), (10 * dp).toInt())
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { marginStart = (6 * dp).toInt() }
+            setPadding((10 * dp).toInt(), (5 * dp).toInt(), (10 * dp).toInt(), (5 * dp).toInt())
             background = GradientDrawable().apply {
-                cornerRadius = 18 * dp
+                cornerRadius = 999 * dp
                 setColor(Color.parseColor("#2AF87171"))
-                setStroke((1 * dp).toInt(), Color.parseColor("#66F87171"))
+                setStroke((1 * dp).toInt().coerceAtLeast(1), Color.parseColor("#77F87171"))
             }
-            setOnClickListener {
-                onCancel()
-            }
+            setOnClickListener { onCancel() }
         }
-        bottomBarContainer.addView(cancelBtn)
+        topHintPill.addView(cancelBtn)
 
-        val bottomParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
-            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            bottomMargin = bottomSafeMargin
+        val topParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            topMargin = topSafeMargin
             leftMargin = (12 * dp).roundToInt()
             rightMargin = (12 * dp).roundToInt()
         }
-        addView(bottomBarContainer, bottomParams)
+        addView(topHintPill, topParams)
     }
 
     override fun onAttachedToWindow() {
@@ -322,87 +201,43 @@ internal class AreaSelectorOverlayView(
 }
 
 /**
- * Interactive spotlight cutout canvas supporting:
- * - Drag anywhere outside the box to draw a brand-new crop rectangle
- * - Drag any of the 4 corner handles to resize smoothly
- * - Drag inside the box to move it
+ * Clean empty `#70000000` scrim canvas that draws a glowing cyan (`#38BDF8`) transparent cutout
+ * as the user drags and automatically submits on `ACTION_UP` if `>= 48dp x 28dp`.
  */
 @SuppressLint("ViewConstructor", "ClickableViewAccessibility")
-private class SpotlightCutoutCanvasView(
+private class InstantMarkCanvasView(
     context: Context,
     private val dragBounds: Rect,
-    initialSelection: RectF,
-    private val onSelectionChanged: (Boolean) -> Unit
+    private val onReleasedValidRect: (Rect) -> Unit
 ) : View(context) {
 
-    private enum class DragMode {
-        NONE,
-        DRAW_NEW,
-        MOVE_BOX,
-        RESIZE_TOP_LEFT,
-        RESIZE_TOP_RIGHT,
-        RESIZE_BOTTOM_LEFT,
-        RESIZE_BOTTOM_RIGHT
-    }
-
     private val dp = resources.displayMetrics.density
-    private val minWidthPx = 56f * dp
-    private val minHeightPx = 40f * dp
-    private val handleHitRadiusPx = 28f * dp
+    private val minWidthPx = 48f * dp
+    private val minHeightPx = 28f * dp
     private val cornerRadiusPx = 12f * dp
-    private val handleArmPx = 18f * dp
 
-    private val selection = RectF(initialSelection)
-    private var dragMode = DragMode.NONE
+    private val selection = RectF()
+    private var isDragging = false
     private var anchorX = 0f
     private var anchorY = 0f
-    private val startRect = RectF()
     private val screenLoc = IntArray(2)
 
     private val scrimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#88000000")
+        color = Color.parseColor("#70000000")
         style = Paint.Style.FILL
     }
     private val clearPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
     }
+    private val outerGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 6f * dp
+        color = Color.parseColor("#4438BDF8")
+    }
     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = 2f * dp
+        strokeWidth = 2.2f * dp
         color = Color.parseColor("#38BDF8")
-    }
-    private val innerGridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = 1f * dp
-        color = Color.parseColor("#44A5B4FC")
-        pathEffect = DashPathEffect(floatArrayOf(6f * dp, 6f * dp), 0f)
-    }
-    private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = 4f * dp
-        strokeCap = Paint.Cap.ROUND
-        color = Color.parseColor("#38BDF8")
-    }
-    private val handleKnobFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-        color = Color.parseColor("#818CF8")
-    }
-    private val handleKnobStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = 1.5f * dp
-        color = Color.WHITE
-    }
-
-    fun getSelectionRectInScreen(): Rect {
-        getLocationOnScreen(screenLoc)
-        val ox = screenLoc[0]
-        val oy = screenLoc[1]
-        return Rect(
-            (selection.left + ox).roundToInt(),
-            (selection.top + oy).roundToInt(),
-            (selection.right + ox).roundToInt(),
-            (selection.bottom + oy).roundToInt()
-        )
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -410,49 +245,14 @@ private class SpotlightCutoutCanvasView(
         val saveCount = canvas.saveLayer(0f, 0f, width.toFloat(), height.toFloat(), null)
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), scrimPaint)
 
-        if (selection.width() > 4f && selection.height() > 4f) {
+        if (isDragging && selection.width() > 4f && selection.height() > 4f) {
             canvas.drawRoundRect(selection, cornerRadiusPx, cornerRadiusPx, clearPaint)
         }
         canvas.restoreToCount(saveCount)
 
-        if (selection.width() <= 4f || selection.height() <= 4f) return
-
-        // Crisp rounded cyan border + subtle rule-of-thirds guides
-        canvas.drawRoundRect(selection, cornerRadiusPx, cornerRadiusPx, borderPaint)
-
-        if (selection.width() >= 90f * dp && selection.height() >= 70f * dp) {
-            val thirdW = selection.width() / 3f
-            val thirdH = selection.height() / 3f
-            canvas.drawLine(selection.left + thirdW, selection.top + 8f * dp, selection.left + thirdW, selection.bottom - 8f * dp, innerGridPaint)
-            canvas.drawLine(selection.left + thirdW * 2f, selection.top + 8f * dp, selection.left + thirdW * 2f, selection.bottom - 8f * dp, innerGridPaint)
-            canvas.drawLine(selection.left + 8f * dp, selection.top + thirdH, selection.right - 8f * dp, selection.top + thirdH, innerGridPaint)
-            canvas.drawLine(selection.left + 8f * dp, selection.top + thirdH * 2f, selection.right - 8f * dp, selection.top + thirdH * 2f, innerGridPaint)
-        }
-
-        // 4 draggable L-bracket corner handles + corner accent knobs
-        val l = selection.left
-        val t = selection.top
-        val r = selection.right
-        val b = selection.bottom
-        val arm = min(handleArmPx, min(selection.width() * 0.35f, selection.height() * 0.35f))
-
-        // Top-Left
-        canvas.drawLine(l, t + arm, l, t, handlePaint)
-        canvas.drawLine(l, t, l + arm, t, handlePaint)
-        // Top-Right
-        canvas.drawLine(r - arm, t, r, t, handlePaint)
-        canvas.drawLine(r, t, r, t + arm, handlePaint)
-        // Bottom-Left
-        canvas.drawLine(l, b - arm, l, b, handlePaint)
-        canvas.drawLine(l, b, l + arm, b, handlePaint)
-        // Bottom-Right
-        canvas.drawLine(r - arm, b, r, b, handlePaint)
-        canvas.drawLine(r, b - arm, r, b, handlePaint)
-
-        val knobR = 5.5f * dp
-        listOf(l to t, r to t, l to b, r to b).forEach { (cx, cy) ->
-            canvas.drawCircle(cx, cy, knobR, handleKnobFillPaint)
-            canvas.drawCircle(cx, cy, knobR, handleKnobStrokePaint)
+        if (isDragging && selection.width() > 4f && selection.height() > 4f) {
+            canvas.drawRoundRect(selection, cornerRadiusPx, cornerRadiusPx, outerGlowPaint)
+            canvas.drawRoundRect(selection, cornerRadiusPx, cornerRadiusPx, borderPaint)
         }
     }
 
@@ -464,111 +264,66 @@ private class SpotlightCutoutCanvasView(
             MotionEvent.ACTION_DOWN -> {
                 anchorX = x
                 anchorY = y
-                startRect.set(selection)
-                dragMode = resolveTouchMode(x, y)
-                if (dragMode == DragMode.DRAW_NEW) {
-                    selection.set(x, y, x + 1f, y + 1f)
-                    onSelectionChanged(false)
+                isDragging = true
+                selection.set(x, y, x + 1f, y + 1f)
+                invalidate()
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (isDragging) {
+                    val left = min(anchorX, x).coerceIn(dragBounds.left.toFloat(), dragBounds.right - 2f)
+                    val top = min(anchorY, y).coerceIn(dragBounds.top.toFloat(), dragBounds.bottom - 2f)
+                    val right = max(anchorX, x).coerceIn(left + 2f, dragBounds.right.toFloat())
+                    val bottom = max(anchorY, y).coerceIn(top + 2f, dragBounds.bottom.toFloat())
+                    selection.set(left, top, right, bottom)
                     invalidate()
                 }
                 return true
             }
-            MotionEvent.ACTION_MOVE -> {
-                val dx = x - anchorX
-                val dy = y - anchorY
-                when (dragMode) {
-                    DragMode.DRAW_NEW -> {
-                        val newLeft = min(anchorX, x).coerceIn(dragBounds.left.toFloat(), dragBounds.right - 2f)
-                        val newTop = min(anchorY, y).coerceIn(dragBounds.top.toFloat(), dragBounds.bottom - 2f)
-                        val newRight = max(anchorX, x).coerceIn(newLeft + 2f, dragBounds.right.toFloat())
-                        val newBottom = max(anchorY, y).coerceIn(newTop + 2f, dragBounds.bottom.toFloat())
-                        selection.set(newLeft, newTop, newRight, newBottom)
-                    }
-                    DragMode.MOVE_BOX -> {
-                        val w = startRect.width()
-                        val h = startRect.height()
-                        val newLeft = (startRect.left + dx).coerceIn(
-                            dragBounds.left.toFloat(),
-                            (dragBounds.right - w).coerceAtLeast(dragBounds.left.toFloat())
-                        )
-                        val newTop = (startRect.top + dy).coerceIn(
-                            dragBounds.top.toFloat(),
-                            (dragBounds.bottom - h).coerceAtLeast(dragBounds.top.toFloat())
-                        )
-                        selection.set(newLeft, newTop, newLeft + w, newTop + h)
-                    }
-                    DragMode.RESIZE_TOP_LEFT -> {
-                        selection.left = x.coerceIn(dragBounds.left.toFloat(), startRect.right - minWidthPx)
-                        selection.top = y.coerceIn(dragBounds.top.toFloat(), startRect.bottom - minHeightPx)
-                    }
-                    DragMode.RESIZE_TOP_RIGHT -> {
-                        selection.right = x.coerceIn(startRect.left + minWidthPx, dragBounds.right.toFloat())
-                        selection.top = y.coerceIn(dragBounds.top.toFloat(), startRect.bottom - minHeightPx)
-                    }
-                    DragMode.RESIZE_BOTTOM_LEFT -> {
-                        selection.left = x.coerceIn(dragBounds.left.toFloat(), startRect.right - minWidthPx)
-                        selection.bottom = y.coerceIn(startRect.top + minHeightPx, dragBounds.bottom.toFloat())
-                    }
-                    DragMode.RESIZE_BOTTOM_RIGHT -> {
-                        selection.right = x.coerceIn(startRect.left + minWidthPx, dragBounds.right.toFloat())
-                        selection.bottom = y.coerceIn(startRect.top + minHeightPx, dragBounds.bottom.toFloat())
-                    }
-                    DragMode.NONE -> Unit
+            MotionEvent.ACTION_UP -> {
+                val valid = isDragging && selection.width() >= minWidthPx && selection.height() >= minHeightPx
+                if (valid) {
+                    getLocationOnScreen(screenLoc)
+                    val ox = screenLoc[0]
+                    val oy = screenLoc[1]
+                    val screenRect = Rect(
+                        (selection.left + ox).roundToInt(),
+                        (selection.top + oy).roundToInt(),
+                        (selection.right + ox).roundToInt(),
+                        (selection.bottom + oy).roundToInt()
+                    )
+                    isDragging = false
+                    selection.setEmpty()
+                    invalidate()
+                    onReleasedValidRect(screenRect)
+                } else {
+                    isDragging = false
+                    selection.setEmpty()
+                    invalidate()
                 }
-                onSelectionChanged(selection.width() >= minWidthPx && selection.height() >= minHeightPx)
-                invalidate()
                 return true
             }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                if (dragMode == DragMode.DRAW_NEW &&
-                    (selection.width() < minWidthPx || selection.height() < minHeightPx)
-                ) {
-                    // Quick tap outside box: center a handy box around tap or keep previous
-                    if (startRect.width() >= minWidthPx && startRect.height() >= minHeightPx) {
-                        selection.set(startRect)
-                    } else {
-                        val halfW = (110f * dp)
-                        val halfH = (56f * dp)
-                        val cx = x.coerceIn(dragBounds.left + halfW, dragBounds.right - halfW)
-                        val cy = y.coerceIn(dragBounds.top + halfH, dragBounds.bottom - halfH)
-                        selection.set(cx - halfW, cy - halfH, cx + halfW, cy + halfH)
-                    }
-                }
-                dragMode = DragMode.NONE
-                onSelectionChanged(selection.width() >= minWidthPx && selection.height() >= minHeightPx)
+            MotionEvent.ACTION_CANCEL -> {
+                isDragging = false
+                selection.setEmpty()
                 invalidate()
                 return true
             }
         }
         return super.onTouchEvent(event)
     }
-
-    private fun resolveTouchMode(x: Float, y: Float): DragMode {
-        val corners = listOf(
-            DragMode.RESIZE_TOP_LEFT to hypot(x - selection.left, y - selection.top),
-            DragMode.RESIZE_TOP_RIGHT to hypot(x - selection.right, y - selection.top),
-            DragMode.RESIZE_BOTTOM_LEFT to hypot(x - selection.left, y - selection.bottom),
-            DragMode.RESIZE_BOTTOM_RIGHT to hypot(x - selection.right, y - selection.bottom)
-        )
-        val nearestCorner = corners.minByOrNull { it.second }
-        if (nearestCorner != null && nearestCorner.second <= handleHitRadiusPx) {
-            return nearestCorner.first
-        }
-        if (selection.contains(x, y)) {
-            return DragMode.MOVE_BOX
-        }
-        return DragMode.DRAW_NEW
-    }
 }
 
 /**
- * Window A view: strictly touch-passthrough (`FLAG_NOT_TOUCHABLE`) full-screen canvas.
+ * Window A view: strictly touch-passthrough (`FLAG_NOT_TOUCHABLE or FLAG_NOT_FOCUSABLE`) full-screen canvas.
  *
- * - In **Area Mode** (`focusedAreaRect != null`): renders a cohesive `#FA12151E` obsidian card
- *   (`12dp` corner radius, `#38BDF8` accent border) directly over `focusedAreaRect` so the
- *   entire cropped text/poster is cleanly covered with zero bleed-through.
- * - In **Full-Screen Mode** (`focusedAreaRect == null`): renders per-block `#FA12151E` obsidian cards
- *   with `#2D3548` hairline borders over every foreign text block.
+ * - **Scanning state (`isScanning = true`, `focusedAreaRect != null`):**
+ *   Draws an animated glowing cyan border (`#38BDF8`) + sweeping scan beam strictly inside `focusedAreaRect`.
+ * - **Area Result state (`isScanning = false`, `focusedAreaRect != null`):**
+ *   Draws a near-solid `#F512151E` obsidian card (`12dp` radius, `#38BDF8` border, `10dp` padding) directly
+ *   over `focusedAreaRect` with auto-fitted `13sp–16sp` `#FFFFFF` text (zero bleed-through).
+ * - **Full-Screen mode (`focusedAreaRect == null`):**
+ *   Draws per-block `#F512151E` obsidian cards with `#2D3548` hairline borders.
  */
 @SuppressLint("ViewConstructor")
 internal class TouchPassthroughTranslationCanvasView(
@@ -577,7 +332,8 @@ internal class TouchPassthroughTranslationCanvasView(
     initialSafeClipRect: Rect,
     initialOpacity: Float,
     initialFocusedAreaRect: Rect? = null,
-    initialFocusedTranslatedText: String? = null
+    initialFocusedTranslatedText: String? = null,
+    initialIsScanning: Boolean = false
 ) : View(context) {
 
     private var blocks: List<CapturedScreenTextBlock> = initialBlocks
@@ -586,13 +342,15 @@ internal class TouchPassthroughTranslationCanvasView(
     private var boxOpacity: Float = initialOpacity.coerceIn(0.92f, 1.0f)
     private var focusedAreaRect: Rect? = initialFocusedAreaRect?.let { Rect(it) }
     private var focusedTranslatedText: String? = initialFocusedTranslatedText
+    private var isScanning: Boolean = initialIsScanning
+    private var scanStartMs: Long = SystemClock.uptimeMillis()
 
     private val dp = resources.displayMetrics.density
     private val sp = resources.displayMetrics.scaledDensity
 
     private val boxFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
-        color = Color.parseColor("#FA12151E")
+        color = Color.parseColor("#F512151E")
     }
     private val boxStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -601,8 +359,25 @@ internal class TouchPassthroughTranslationCanvasView(
     }
     private val focusedAccentStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = (1.5f * dp).coerceAtLeast(2f)
+        strokeWidth = (1.6f * dp).coerceAtLeast(2f)
         color = Color.parseColor("#38BDF8")
+    }
+    private val scanTintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = Color.parseColor("#1838BDF8")
+    }
+    private val scanGlowStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 4.5f * dp
+        color = Color.parseColor("#4438BDF8")
+    }
+    private val scanBeamPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val scanLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 2f * dp
+        color = Color.parseColor("#E038BDF8")
     }
     private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
@@ -621,7 +396,8 @@ internal class TouchPassthroughTranslationCanvasView(
         safeClipRect: Rect = this.safeClipRect,
         opacity: Float = boxOpacity,
         focusedAreaRect: Rect? = this.focusedAreaRect,
-        focusedTranslatedText: String? = this.focusedTranslatedText
+        focusedTranslatedText: String? = this.focusedTranslatedText,
+        isScanning: Boolean = false
     ) {
         this.blocks = blocks
         this.hidden = hidden
@@ -629,22 +405,37 @@ internal class TouchPassthroughTranslationCanvasView(
         this.boxOpacity = opacity.coerceIn(0.92f, 1.0f)
         this.focusedAreaRect = focusedAreaRect?.let { Rect(it) }
         this.focusedTranslatedText = focusedTranslatedText
+        val wasScanning = this.isScanning
+        this.isScanning = isScanning
+        if (isScanning && !wasScanning) {
+            scanStartMs = SystemClock.uptimeMillis()
+        }
         invalidate()
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val areaRect = focusedAreaRect
-        val areaText = focusedTranslatedText?.trim().orEmpty()
-        if (hidden || (blocks.isEmpty() && (areaRect == null || areaText.isEmpty()))) return
-
-        val alphaInt = max(248, (boxOpacity * 255f).roundToInt()).coerceIn(245, 255)
-        boxFillPaint.color = Color.argb(alphaInt, 18, 21, 30)
+        if (hidden) return
 
         val loc = IntArray(2)
         getLocationOnScreen(loc)
         val offsetX = loc[0].toFloat()
         val offsetY = loc[1].toFloat()
+
+        if (isScanning && areaRect != null && !areaRect.isEmpty) {
+            drawScanningAnimation(canvas, areaRect, offsetX, offsetY)
+            if (isAttachedToWindow) {
+                postInvalidateOnAnimation()
+            }
+            return
+        }
+
+        val areaText = focusedTranslatedText?.trim().orEmpty()
+        if (blocks.isEmpty() && (areaRect == null || areaText.isEmpty())) return
+
+        val alphaInt = max(245, (boxOpacity * 255f).roundToInt()).coerceIn(245, 255)
+        boxFillPaint.color = Color.argb(alphaInt, 18, 21, 30)
 
         canvas.save()
         canvas.clipRect(
@@ -687,16 +478,16 @@ internal class TouchPassthroughTranslationCanvasView(
             val targetTextHeight = max(origBoxHeight, 20f * dp)
 
             val maxCandidateSp = when {
-                origBoxHeight >= 64f * dp -> 18f
-                origBoxHeight >= 44f * dp -> 16f
-                origBoxHeight >= 28f * dp -> 14.5f
+                origBoxHeight >= 64f * dp -> 16f
+                origBoxHeight >= 44f * dp -> 15f
+                origBoxHeight >= 28f * dp -> 14f
                 else -> 13f
             }
 
             var chosenSp = maxCandidateSp
             var staticLayout = buildFittedLayout(textToDraw, availTextWidth, chosenSp, maxLines = 10)
-            while (chosenSp > 11f && (staticLayout.height > targetTextHeight * 1.15f || staticLayout.height + padV * 2f > maxBoxHeight)) {
-                chosenSp = (chosenSp - 1f).coerceAtLeast(11f)
+            while (chosenSp > 12f && (staticLayout.height > targetTextHeight * 1.15f || staticLayout.height + padV * 2f > maxBoxHeight)) {
+                chosenSp = (chosenSp - 0.8f).coerceAtLeast(12f)
                 staticLayout = buildFittedLayout(textToDraw, availTextWidth, chosenSp, maxLines = 10)
             }
 
@@ -705,8 +496,8 @@ internal class TouchPassthroughTranslationCanvasView(
                 .coerceAtMost(maxBottom)
 
             val drawRect = RectF(rawLeft, rawTop, right, bottom)
-            canvas.drawRoundRect(drawRect, 8f * dp, 8f * dp, boxFillPaint)
-            canvas.drawRoundRect(drawRect, 8f * dp, 8f * dp, boxStrokePaint)
+            canvas.drawRoundRect(drawRect, 12f * dp, 12f * dp, boxFillPaint)
+            canvas.drawRoundRect(drawRect, 12f * dp, 12f * dp, boxStrokePaint)
 
             canvas.save()
             canvas.clipRect(drawRect.left + padH * 0.5f, drawRect.top + 2f * dp, drawRect.right - padH * 0.5f, drawRect.bottom - 2f * dp)
@@ -718,6 +509,55 @@ internal class TouchPassthroughTranslationCanvasView(
         canvas.restore()
     }
 
+    private fun drawScanningAnimation(
+        canvas: Canvas,
+        areaRect: Rect,
+        offsetX: Float,
+        offsetY: Float
+    ) {
+        val drawRect = RectF(
+            areaRect.left - offsetX,
+            areaRect.top - offsetY,
+            areaRect.right - offsetX,
+            areaRect.bottom - offsetY
+        )
+        val cornerR = 12f * dp
+
+        canvas.drawRoundRect(drawRect, cornerR, cornerR, scanTintPaint)
+        canvas.drawRoundRect(drawRect, cornerR, cornerR, scanGlowStrokePaint)
+        canvas.drawRoundRect(drawRect, cornerR, cornerR, focusedAccentStrokePaint)
+
+        // Smooth ping-pong vertical scan beam inside drawRect (1.2s sweep cycle)
+        val elapsed = (SystemClock.uptimeMillis() - scanStartMs) % 1400L
+        val halfCycle = elapsed / 700f
+        val progress = if (halfCycle <= 1f) halfCycle else 2f - halfCycle
+        val beamY = drawRect.top + progress * drawRect.height()
+        val beamBand = min(22f * dp, max(10f * dp, drawRect.height() * 0.25f))
+
+        canvas.save()
+        val clipPath = android.graphics.Path().apply {
+            addRoundRect(drawRect, cornerR, cornerR, android.graphics.Path.Direction.CW)
+        }
+        canvas.clipPath(clipPath)
+
+        scanBeamPaint.shader = LinearGradient(
+            0f,
+            beamY - beamBand,
+            0f,
+            beamY + beamBand,
+            intArrayOf(
+                Color.TRANSPARENT,
+                Color.parseColor("#6638BDF8"),
+                Color.TRANSPARENT
+            ),
+            floatArrayOf(0f, 0.5f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(drawRect.left, beamY - beamBand, drawRect.right, beamY + beamBand, scanBeamPaint)
+        canvas.drawLine(drawRect.left + 4f * dp, beamY, drawRect.right - 4f * dp, beamY, scanLinePaint)
+        canvas.restore()
+    }
+
     private fun drawFocusedAreaCard(
         canvas: Canvas,
         areaRect: Rect,
@@ -725,8 +565,7 @@ internal class TouchPassthroughTranslationCanvasView(
         offsetX: Float,
         offsetY: Float
     ) {
-        val padH = 11f * dp
-        val padV = 8f * dp
+        val pad = 10f * dp
         val minLeft = (safeClipRect.left - offsetX + 4f * dp).coerceAtLeast(4f * dp)
         val minTop = (safeClipRect.top - offsetY + 4f * dp).coerceAtLeast(4f * dp)
         val maxRight = (safeClipRect.right - offsetX - 4f * dp).coerceAtMost(width - 4f * dp)
@@ -737,32 +576,31 @@ internal class TouchPassthroughTranslationCanvasView(
         val right = max(areaRect.right - offsetX, left + 100f * dp).coerceAtMost(maxRight)
         val baseBottom = max(areaRect.bottom - offsetY, top + 40f * dp).coerceAtMost(maxBottom)
 
-        val availTextWidth = (right - left - padH * 2f).toInt().coerceAtLeast((56 * dp).toInt())
-        val availTextHeight = (baseBottom - top - padV * 2f).coerceAtLeast(24f * dp)
+        val availTextWidth = (right - left - pad * 2f).toInt().coerceAtLeast((56 * dp).toInt())
+        val availTextHeight = (baseBottom - top - pad * 2f).coerceAtLeast(24f * dp)
 
         val maxCandidateSp = when {
-            availTextHeight >= 140f * dp && textToDraw.length < 90 -> 18f
-            availTextHeight >= 90f * dp -> 16f
-            availTextHeight >= 50f * dp -> 14.5f
-            else -> 13f
+            availTextHeight >= 110f * dp && textToDraw.length < 140 -> 16f
+            availTextHeight >= 60f * dp -> 15f
+            else -> 14f
         }
 
         var chosenSp = maxCandidateSp
         var staticLayout = buildFittedLayout(textToDraw, availTextWidth, chosenSp, maxLines = 24)
-        while (chosenSp > 10.5f && staticLayout.height > availTextHeight) {
-            chosenSp = (chosenSp - 0.8f).coerceAtLeast(10.5f)
+        while (chosenSp > 13f && staticLayout.height > availTextHeight) {
+            chosenSp = (chosenSp - 0.5f).coerceAtLeast(13f)
             staticLayout = buildFittedLayout(textToDraw, availTextWidth, chosenSp, maxLines = 24)
         }
 
-        val expandedBottom = max(baseBottom, (top + staticLayout.height + padV * 2f).coerceAtMost(maxBottom))
+        val expandedBottom = max(baseBottom, (top + staticLayout.height + pad * 2f).coerceAtMost(maxBottom))
         val drawRect = RectF(left, top, right, expandedBottom)
         val cornerR = 12f * dp
         canvas.drawRoundRect(drawRect, cornerR, cornerR, boxFillPaint)
         canvas.drawRoundRect(drawRect, cornerR, cornerR, focusedAccentStrokePaint)
 
         canvas.save()
-        canvas.clipRect(drawRect.left + padH * 0.4f, drawRect.top + padV * 0.5f, drawRect.right - padH * 0.4f, drawRect.bottom - padV * 0.5f)
-        canvas.translate(left + padH, top + padV)
+        canvas.clipRect(drawRect.left + pad * 0.4f, drawRect.top + pad * 0.4f, drawRect.right - pad * 0.4f, drawRect.bottom - pad * 0.4f)
+        canvas.translate(left + pad, top + pad)
         staticLayout.draw(canvas)
         canvas.restore()
     }
@@ -780,7 +618,7 @@ internal class TouchPassthroughTranslationCanvasView(
 }
 
 /**
- * Clean dark obsidian mini-popup shown when the user taps **Expand** on Window B in Area Result Mode.
+ * Clean dark obsidian mini-popup shown when the user expands a translation.
  */
 @SuppressLint("ViewConstructor")
 internal class ExpandTranslationDetailView(
@@ -810,7 +648,6 @@ internal class ExpandTranslationDetailView(
             elevation = 20 * dp
         }
 
-        // Header Row
         val headerRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -892,7 +729,6 @@ internal class ExpandTranslationDetailView(
         }
         card.addView(scrollView)
 
-        // Bottom Buttons Row
         val btnRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END

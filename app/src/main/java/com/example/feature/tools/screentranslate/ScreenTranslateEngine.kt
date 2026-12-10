@@ -263,8 +263,9 @@ object ScreenTranslateEngine {
 
     private val okHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(7, TimeUnit.SECONDS)
-            .readTimeout(9, TimeUnit.SECONDS)
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(4, TimeUnit.SECONDS)
+            .writeTimeout(4, TimeUnit.SECONDS)
             .build()
     }
 
@@ -463,25 +464,54 @@ object ScreenTranslateEngine {
         return if (raw == "und") "en" else raw
     }
 
+    data class TranslationBatchOutcome(
+        val translatedTexts: List<String>,
+        val engineBadge: String,
+        val detectedSourceLangCode: String? = null
+    )
+
+    private data class CachedOnlineTranslation(
+        val text: String,
+        val detectedSourceLang: String?
+    )
+
+    private val onlineDetailCache = LruCache<String, CachedOnlineTranslation>(600)
+
     /**
-     * Translates a list of screen text blocks into [targetLang] using either:
-     * - ML Kit On-Device Translation (when offline models are downloaded and mode is AUTO or OFFLINE_ONLY)
-     * - Fast Keyless Online Translation (when mode is ONLINE_ONLY or offline pack isn't downloaded yet in AUTO mode)
-     *
-     * Returns pair of (translated strings in exact input order, engine badge used e.g. "Offline • ML Kit" or "Online").
+     * Translates a list of screen text blocks into [targetLang] and returns `(translatedTexts, engineBadge)`.
      */
     suspend fun translateBatch(
         texts: List<String>,
         sourceLang: String,
         targetLang: String,
         mode: ScreenTranslateMode
-    ): Pair<List<String>, String> = withContext(Dispatchers.IO) {
-        if (texts.isEmpty()) return@withContext emptyList<String>() to "Idle"
+    ): Pair<List<String>, String> {
+        val outcome = translateBatchDetailed(texts, sourceLang, targetLang, mode)
+        return outcome.translatedTexts to outcome.engineBadge
+    }
+
+    /**
+     * Translates a list of screen text blocks into [targetLang] using either:
+     * - ML Kit On-Device Translation (<150ms when offline models are downloaded)
+     * - Fast Keyless Online Translation (`sl=auto` Google Translate + MyMemory fallback, 4s timeout)
+     *
+     * Returns [TranslationBatchOutcome] including [TranslationBatchOutcome.detectedSourceLangCode]
+     * so overlays can show crisp badges like `TA -> EN`.
+     */
+    suspend fun translateBatchDetailed(
+        texts: List<String>,
+        sourceLang: String,
+        targetLang: String,
+        mode: ScreenTranslateMode
+    ): TranslationBatchOutcome = withContext(Dispatchers.IO) {
+        if (texts.isEmpty()) {
+            return@withContext TranslationBatchOutcome(emptyList(), "Idle", null)
+        }
 
         val downloaded = _downloadedModelsFlow.value.ifEmpty { refreshDownloadedModels() }
         val resolvedSourceForOffline = if (sourceLang.equals("auto", ignoreCase = true)) {
             val sample = texts.joinToString(" ").take(240)
-            identifyLanguageOnDevice(sample)
+            identifyLanguageOnDeviceRaw(sample).takeIf { it != "und" } ?: "en"
         } else {
             sourceLang
         }
@@ -502,24 +532,40 @@ object ScreenTranslateEngine {
         if (useOffline && srcMlCode != null && tgtMlCode != null) {
             val offlineResults = translateWithMlKitOffline(texts, srcMlCode, tgtMlCode)
             if (offlineResults != null) {
-                return@withContext offlineResults to "Offline • On-Device"
+                return@withContext TranslationBatchOutcome(
+                    translatedTexts = offlineResults,
+                    engineBadge = "Offline • On-Device",
+                    detectedSourceLangCode = resolvedSourceForOffline
+                )
             }
             if (mode == ScreenTranslateMode.OFFLINE_ONLY) {
                 val targetName = languageByCode(targetLang).name
-                return@withContext texts to "Download $targetName offline pack first"
+                return@withContext TranslationBatchOutcome(
+                    translatedTexts = texts,
+                    engineBadge = "Download $targetName offline pack first",
+                    detectedSourceLangCode = resolvedSourceForOffline
+                )
             }
         } else if (mode == ScreenTranslateMode.OFFLINE_ONLY) {
             val targetName = languageByCode(targetLang).name
-            return@withContext texts to "Download $targetName offline pack first"
+            return@withContext TranslationBatchOutcome(
+                translatedTexts = texts,
+                engineBadge = "Download $targetName offline pack first",
+                detectedSourceLangCode = resolvedSourceForOffline
+            )
         }
 
-        // Keyless Online Engine (supports all 100+ languages immediately without downloading packs)
-        val onlineResults = translateWithOnlineEngine(
+        // Keyless Online Engine (supports all 100+ languages immediately with sl=auto detection)
+        val (onlineResults, detectedLang) = translateWithOnlineEngine(
             texts = texts,
             sourceLang = if (sourceLang.equals("auto", ignoreCase = true)) "auto" else sourceLang,
             targetLang = targetLang
         )
-        onlineResults to "Online • Live"
+        TranslationBatchOutcome(
+            translatedTexts = onlineResults,
+            engineBadge = "Online • Live",
+            detectedSourceLangCode = detectedLang ?: if (!sourceLang.equals("auto", ignoreCase = true)) sourceLang else resolvedSourceForOffline
+        )
     }
 
     private suspend fun translateWithMlKitOffline(
@@ -536,8 +582,6 @@ object ScreenTranslateEngine {
         try {
             // Verify model exists locally without triggering unexpected background download
             val modelReady = suspendCancellableCoroutine<Boolean> { cont ->
-                val conditions = DownloadConditions.Builder().build()
-                // Only succeed if already downloaded or fast check passes
                 RemoteModelManager.getInstance()
                     .getDownloadedModels(TranslateRemoteModel::class.java)
                     .addOnSuccessListener { models ->
@@ -578,52 +622,62 @@ object ScreenTranslateEngine {
         texts: List<String>,
         sourceLang: String,
         targetLang: String
-    ): List<String> = coroutineScope {
-        // Resolve cached items first and batch uncached ones in chunks of 6 for ultra-fast parallel requests
+    ): Pair<List<String>, String?> = coroutineScope {
         val results = MutableList(texts.size) { idx -> texts[idx] }
         val uncachedIndices = mutableListOf<Int>()
+        var detectedLang: String? = null
 
         texts.forEachIndexed { idx, raw ->
             val trimmed = raw.trim()
             if (trimmed.isNotEmpty()) {
                 val key = "on|$sourceLang|$targetLang|$trimmed"
-                val cached = translationCache.get(key)
+                val cached = onlineDetailCache.get(key)
                 if (cached != null) {
-                    results[idx] = cached
+                    results[idx] = cached.text
+                    if (detectedLang == null && !cached.detectedSourceLang.isNullOrBlank()) {
+                        detectedLang = cached.detectedSourceLang
+                    }
                 } else {
                     uncachedIndices += idx
                 }
             }
         }
 
-        if (uncachedIndices.isEmpty()) return@coroutineScope results
+        if (uncachedIndices.isEmpty()) return@coroutineScope results to detectedLang
 
-        uncachedIndices.chunked(5).map { chunkIndices ->
+        val batchDetected = uncachedIndices.chunked(5).map { chunkIndices ->
             async(Dispatchers.IO) {
+                var chunkLang: String? = null
                 chunkIndices.forEach { idx ->
                     val raw = texts[idx].trim()
-                    val translated = fetchSingleOnlineTranslation(raw, sourceLang, targetLang) ?: raw
+                    val fetched = fetchSingleOnlineTranslation(raw, sourceLang, targetLang)
+                    val translated = fetched?.text ?: raw
+                    val det = fetched?.detectedSourceLang
+                    if (chunkLang == null && !det.isNullOrBlank()) chunkLang = det
                     val key = "on|$sourceLang|$targetLang|$raw"
+                    onlineDetailCache.put(key, CachedOnlineTranslation(translated, det))
                     translationCache.put(key, translated)
                     results[idx] = translated
                 }
+                chunkLang
             }
         }.awaitAll()
 
-        results
+        val resolvedDetected = detectedLang ?: batchDetected.firstOrNull { !it.isNullOrBlank() }
+        results to resolvedDetected
     }
 
     private fun fetchSingleOnlineTranslation(
         text: String,
         sourceLang: String,
         targetLang: String
-    ): String? {
-        if (text.isBlank()) return text
+    ): CachedOnlineTranslation? {
+        if (text.isBlank()) return CachedOnlineTranslation(text, null)
         val sl = if (sourceLang.isBlank()) "auto" else sourceLang
         val tl = targetLang.ifBlank { "hi" }
         val encoded = URLEncoder.encode(text.take(600), "UTF-8")
 
-        // Primary fast keyless endpoint: translate_a/single?client=gtx
+        // Primary fast keyless endpoint: translate_a/single?client=gtx (4s timeout)
         val gtxResult = runCatching {
             val url = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=$sl&tl=$tl&dt=t&q=$encoded"
             val req = Request.Builder()
@@ -635,17 +689,21 @@ object ScreenTranslateEngine {
                 val body = resp.body?.string().orEmpty()
                 val root = JSONArray(body)
                 val sentences = root.optJSONArray(0) ?: return@use null
-                buildString {
+                val translated = buildString {
                     for (i in 0 until sentences.length()) {
                         val seg = sentences.optJSONArray(i) ?: continue
                         val part = seg.optString(0)
                         if (part.isNotEmpty()) append(part)
                     }
-                }.trim().takeIf { it.isNotEmpty() }
+                }.trim()
+                val detectedSrc = root.optString(2).trim().takeIf {
+                    it.isNotBlank() && !it.equals("null", ignoreCase = true)
+                }
+                if (translated.isNotEmpty()) CachedOnlineTranslation(translated, detectedSrc) else null
             }
         }.getOrNull()
 
-        if (!gtxResult.isNullOrBlank()) return gtxResult
+        if (gtxResult != null) return gtxResult
 
         // Secondary keyless fallback: MyMemory API
         return runCatching {
@@ -658,10 +716,15 @@ object ScreenTranslateEngine {
             okHttpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@use null
                 val obj = JSONObject(resp.body?.string().orEmpty())
-                obj.optJSONObject("responseData")
+                val out = obj.optJSONObject("responseData")
                     ?.optString("translatedText")
                     ?.trim()
-                    ?.takeIf { it.isNotEmpty() }
+                    ?.takeIf {
+                        it.isNotEmpty() &&
+                            !it.contains("INVALID LANGUAGE PAIR", ignoreCase = true) &&
+                            !it.contains("MYMEMORY WARNING", ignoreCase = true)
+                    } ?: return@use null
+                CachedOnlineTranslation(out, if (sl == "auto") null else sl)
             }
         }.getOrNull()
     }

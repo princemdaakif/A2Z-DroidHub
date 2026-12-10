@@ -14,6 +14,8 @@ import com.google.mlkit.vision.text.devanagari.DevanagariTextRecognizerOptions
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.googlecode.tesseract.android.TessBaseAPI
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -136,31 +138,45 @@ data class MultiScriptOcrResult(
     val missingOcrPackCodes: List<String> = emptyList(),
     val missingOcrPackLabel: String? = null,
     val detectedContextScript: OcrSourceScript? = null,
-    val ocrErrorStatus: String? = null
+    val ocrErrorStatus: String? = null,
+    val detectedLangCode: String? = null
+)
+
+data class FocusedResizeSpec(
+    val targetWidth: Int,
+    val targetHeight: Int,
+    val scaleFactor: Float
 )
 
 /**
  * Manages downloadable `tessdata_fast` `.traineddata` packs in `File(context.filesDir, "tessdata/")`
- * and executes dual-pass (light + inverted dark poster) multi-script Image OCR combining:
- * 1) ML Kit Text Recognition v2 (Latin + Devanagari)
- * 2) On-device Tesseract4Android (`TessBaseAPI`) with `PSM_SPARSE_TEXT` -> `PSM_AUTO` fallback
- *    for dark social posters, Arabic, Urdu, Tamil, Hindi, Bengali, Telugu, Malayalam, Kannada, and Gujarati.
+ * and executes fast brightness-guided multi-script Image OCR combining:
+ * 1) Parallel ML Kit Text Recognition v2 (Latin + Devanagari)
+ * 2) On-device Tesseract4Android (`TessBaseAPI`) with brightness-guided single-pass `PSM_AUTO`
+ *    (inverted dark posters vs contrast-stretched light posters, max dimension <= 1000px).
  */
 object ScreenTranslateOcrManager {
 
     private const val TAG = "ScreenTranslateOCR"
     private const val TESSDATA_FAST_BASE_URL =
         "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main"
-    private const val MIN_VALID_TRAINEDDATA_BYTES = 50_000L
-    private const val MIN_TESS_CONFIDENCE = 45f
-    private const val MAX_SCALED_PIXELS = 8_000_000L
+    internal const val MIN_VALID_TRAINEDDATA_BYTES = 200_000L
+    internal const val MIN_TESS_CONFIDENCE = 40f
+    private const val MAX_OCR_DIMENSION_PX = 1000
+    private const val TINY_CROP_THRESHOLD_PX = 450
+    private const val TINY_CROP_TARGET_WIDTH_PX = 700
+    private const val DARK_BG_LUMINANCE_THRESHOLD = 130f
+
+    val CORE_AUTO_TESS_PACKS = listOf("tam", "hin", "urd", "ara", "eng")
 
     private val tessMutex = Mutex()
+    private val preDownloadMutex = Mutex()
+    @Volatile private var corePacksPreloadAttempted = false
 
     private val okHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(35, TimeUnit.SECONDS)
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
             .build()
     }
 
@@ -420,7 +436,10 @@ object ScreenTranslateOcrManager {
         }
 
         _downloadingTessPacksFlow.value = _downloadingTessPacksFlow.value + cleanCode
-        val tempFile = File(destDir, "$cleanCode.traineddata.tmp")
+        val partFile = File(destDir, "$cleanCode.traineddata.part")
+        if (partFile.exists()) {
+            runCatching { partFile.delete() }
+        }
         try {
             val url = "$TESSDATA_FAST_BASE_URL/$cleanCode.traineddata"
             val req = Request.Builder()
@@ -438,31 +457,31 @@ object ScreenTranslateOcrManager {
                     IllegalStateException("Empty response for $cleanCode.traineddata")
                 )
                 body.byteStream().use { input ->
-                    FileOutputStream(tempFile).use { output ->
+                    FileOutputStream(partFile).use { output ->
                         input.copyTo(output)
                         output.flush()
                     }
                 }
             }
 
-            if (!tempFile.exists() || tempFile.length() < MIN_VALID_TRAINEDDATA_BYTES) {
-                tempFile.delete()
+            if (!partFile.exists() || partFile.length() < MIN_VALID_TRAINEDDATA_BYTES) {
+                runCatching { partFile.delete() }
                 return@withContext Result.failure(
                     IllegalStateException("Downloaded OCR model for $cleanCode was incomplete")
                 )
             }
 
             if (finalFile.exists()) finalFile.delete()
-            if (!tempFile.renameTo(finalFile)) {
-                tempFile.copyTo(finalFile, overwrite = true)
-                tempFile.delete()
+            if (!partFile.renameTo(finalFile)) {
+                partFile.copyTo(finalFile, overwrite = true)
+                partFile.delete()
             }
 
             refreshInstalledTessPacks(context)
             Result.success(Unit)
         } catch (t: Throwable) {
             Log.w(TAG, "Failed downloading $cleanCode.traineddata", t)
-            runCatching { tempFile.delete() }
+            runCatching { partFile.delete() }
             Result.failure(t)
         } finally {
             _downloadingTessPacksFlow.value = _downloadingTessPacksFlow.value - cleanCode
@@ -487,6 +506,27 @@ object ScreenTranslateOcrManager {
         else Result.failure(lastError ?: IllegalStateException("Failed to download OCR packs"))
     }
 
+    /**
+     * Quietly pre-downloads compact core `tessdata_fast` packs (`tam`, `hin`, `urd`, `ara`, `eng`)
+     * in the background when internet is available so zero-tap Auto script detection works instantly.
+     */
+    suspend fun preDownloadCoreTessPacks(context: Context, forceRetry: Boolean = false) = withContext(Dispatchers.IO) {
+        if (!isNetworkAvailable(context)) return@withContext
+        preDownloadMutex.withLock {
+            if (corePacksPreloadAttempted && !forceRetry) {
+                val installed = refreshInstalledTessPacks(context)
+                if (CORE_AUTO_TESS_PACKS.all { it in installed }) return@withLock
+            }
+            corePacksPreloadAttempted = true
+            val installed = refreshInstalledTessPacks(context)
+            val missing = CORE_AUTO_TESS_PACKS.filterNot { it in installed }
+            if (missing.isEmpty()) return@withLock
+            for (code in missing) {
+                runCatching { downloadTessPack(context, code) }
+            }
+        }
+    }
+
     suspend fun deleteTessPack(context: Context, tessCode: String): Result<Unit> = withContext(Dispatchers.IO) {
         val cleanCode = tessCode.trim().lowercase()
         val file = File(getTessDataDir(context), "$cleanCode.traineddata")
@@ -497,41 +537,52 @@ object ScreenTranslateOcrManager {
         Result.success(Unit)
     }
 
+    /**
+     * Computes optimal OCR dimensions:
+     * - Downscales large posters/crops so `max(width, height) <= 1000px` (eliminates multi-MP CPU hangs).
+     * - ONLY upscales tiny crops (`width < 450px`) to `~700px` wide (still clamped so max dimension <= 1000px).
+     */
+    fun computeFocusedCropResizeDimensions(
+        width: Int,
+        height: Int
+    ): FocusedResizeSpec {
+        if (width <= 0 || height <= 0) {
+            return FocusedResizeSpec(targetWidth = 1, targetHeight = 1, scaleFactor = 1.0f)
+        }
+        val maxDim = max(width, height)
+        val scale = when {
+            maxDim > MAX_OCR_DIMENSION_PX -> MAX_OCR_DIMENSION_PX.toFloat() / maxDim.toFloat()
+            width < TINY_CROP_THRESHOLD_PX -> {
+                val upScale = TINY_CROP_TARGET_WIDTH_PX.toFloat() / width.toFloat()
+                val cappedScale = MAX_OCR_DIMENSION_PX.toFloat() / maxDim.toFloat()
+                min(upScale, cappedScale)
+            }
+            else -> 1.0f
+        }
+        val targetW = (width * scale).roundToInt().coerceAtLeast(1)
+        val targetH = (height * scale).roundToInt().coerceAtLeast(1)
+        return FocusedResizeSpec(
+            targetWidth = targetW,
+            targetHeight = targetH,
+            scaleFactor = scale
+        )
+    }
+
     fun computeSafeUpscaleFactor(
         width: Int,
         height: Int,
-        isFocusedCrop: Boolean
+        isFocusedCrop: Boolean = true
     ): Float {
-        if (width <= 0 || height <= 0) return 1.0f
-        val rawScale = if (isFocusedCrop) {
-            when {
-                width < 1200 -> 2.0f
-                width < 1500 -> 1.5f
-                else -> 1.0f
-            }
-        } else {
-            when {
-                width < 720 -> 2.0f
-                width < 1050 -> 1.75f
-                width < 1400 -> 1.5f
-                else -> 1.0f
-            }
-        }
-        val rawPixels = (width.toDouble() * rawScale) * (height.toDouble() * rawScale)
-        return if (rawPixels > MAX_SCALED_PIXELS.toDouble()) {
-            val safeRatio = kotlin.math.sqrt(MAX_SCALED_PIXELS.toDouble() / (width.toDouble() * height.toDouble()))
-            safeRatio.toFloat().coerceIn(1.0f, rawScale)
-        } else {
-            rawScale
-        }
+        return computeFocusedCropResizeDimensions(width, height).scaleFactor
     }
 
     /**
-     * Runs smart multi-script OCR on [croppedBitmap] (cropped to `safeContentRect` or user `selectedRect`):
-     * 1) Inspects [pageScriptHint] from screen Accessibility text nodes to prioritize the right script in Auto mode.
-     * 2) Safely upscales focused crops (`2.0x` when width < 1200px, capped cleanly against OOM) for both ML Kit & Tesseract.
-     * 3) Runs dual-pass (light + inverted dark-poster preprocessing) Tesseract4Android (`TessBaseAPI`)
-     *    on `Dispatchers.IO` for non-Latin scripts and dark news posters, or whenever ML Kit finds `< 3` non-English lines.
+     * Runs fast zero-tap multi-script OCR on [croppedBitmap]:
+     * 1) Optimizes dimensions (`<450px` tiny crops -> `~700px` wide; large posters downscaled `maxDim <= 1000px`, `ARGB_8888`).
+     * 2) Runs ML Kit Latin + Devanagari in parallel (~150ms) when in Auto/English/Hindi mode.
+     * 3) Whenever ML Kit returns empty/numbers/non-native noise (or non-Latin script is expected),
+     *    runs fast brightness-guided single-pass Tesseract (`PSM_AUTO`, opposite polarity only if `< 3` readable chars)
+     *    using [pageScriptHint] or downloaded `tessdata` scripts and selects the highest-confidence valid result.
      */
     suspend fun runMultiScriptImageOcr(
         context: Context,
@@ -553,97 +604,125 @@ object ScreenTranslateOcrManager {
             else -> resolveEffectiveOcrScript(ocrScript, sourceLang)
         }
 
-        // For focused crops (< 1200px wide), create a single 2.0x upscaled ARGB_8888 bitmap shared cleanly
-        // across ML Kit and Tesseract, then recycle it in finally (never touching caller's cached bitmap).
-        val targetScale = computeSafeUpscaleFactor(croppedBitmap.width, croppedBitmap.height, isFocusedCrop)
-        val workingScale = if (isFocusedCrop && targetScale > 1.02f) targetScale else 1.0f
-        var workingBitmap: Bitmap? = null
-        val ocrInputBitmap: Bitmap = if (workingScale > 1.02f) {
-            val w = (croppedBitmap.width * workingScale).roundToInt().coerceAtLeast(1)
-            val h = (croppedBitmap.height * workingScale).roundToInt().coerceAtLeast(1)
-            val scaled = Bitmap.createScaledBitmap(croppedBitmap, w, h, true)
-            val argb = if (scaled.config == Bitmap.Config.ARGB_8888) scaled
-            else scaled.copy(Bitmap.Config.ARGB_8888, false).also { scaled.recycle() }
-            workingBitmap = argb
+        val resizeSpec = computeFocusedCropResizeDimensions(croppedBitmap.width, croppedBitmap.height)
+        var ownedWorkingBitmap: Bitmap? = null
+        val workingBitmap: Bitmap = if (abs(resizeSpec.scaleFactor - 1.0f) > 0.02f || croppedBitmap.config != Bitmap.Config.ARGB_8888) {
+            val scaled = if (resizeSpec.targetWidth != croppedBitmap.width || resizeSpec.targetHeight != croppedBitmap.height) {
+                Bitmap.createScaledBitmap(croppedBitmap, resizeSpec.targetWidth, resizeSpec.targetHeight, true)
+            } else {
+                croppedBitmap
+            }
+            val argb = if (scaled.config == Bitmap.Config.ARGB_8888 && scaled !== croppedBitmap) {
+                scaled
+            } else {
+                scaled.copy(Bitmap.Config.ARGB_8888, false).also {
+                    if (scaled !== croppedBitmap && !scaled.isRecycled) scaled.recycle()
+                }
+            }
+            ownedWorkingBitmap = argb
             argb
         } else {
             croppedBitmap
         }
+        val workingScale = resizeSpec.scaleFactor
 
         try {
-            val collected = mutableListOf<CapturedScreenTextBlock>()
+            val mlKitBlocks = mutableListOf<CapturedScreenTextBlock>()
 
-            // 1. Fast ML Kit path for AUTO, ENGLISH, or HINDI
+            // 1. Run ML Kit Latin + Devanagari in parallel (~150ms)
             val shouldRunMlKit = effectiveScript == OcrSourceScript.AUTO ||
                 effectiveScript == OcrSourceScript.ENGLISH ||
                 effectiveScript == OcrSourceScript.HINDI
 
             if (shouldRunMlKit) {
-                val image = InputImage.fromBitmap(ocrInputBitmap, 0)
-                if (effectiveScript != OcrSourceScript.HINDI) {
-                    collected += runMlKitLatinOcr(image, cropLeft, cropTop, safeContentRect, workingScale)
-                }
-                if (effectiveScript == OcrSourceScript.AUTO || effectiveScript == OcrSourceScript.HINDI) {
-                    val devBlocks = runMlKitDevanagariOcr(image, cropLeft, cropTop, safeContentRect, workingScale)
-                    mergeBlocksPreferHigherConfidence(collected, devBlocks)
-                }
-            }
+                val image = InputImage.fromBitmap(workingBitmap, 0)
+                coroutineScope {
+                    val latinDeferred = if (effectiveScript != OcrSourceScript.HINDI) {
+                        async { runMlKitLatinOcr(image, cropLeft, cropTop, safeContentRect, workingScale) }
+                    } else null
+                    val devanagariDeferred = if (effectiveScript == OcrSourceScript.AUTO || effectiveScript == OcrSourceScript.HINDI) {
+                        async { runMlKitDevanagariOcr(image, cropLeft, cropTop, safeContentRect, workingScale) }
+                    } else null
 
-            // Count genuinely non-English lines found by ML Kit so English watermarks/handles on dark posters
-            // (e.g., "@sunnews", "LIVE", "09/12") never suppress non-Latin Tesseract OCR!
-            val mlKitNonEnglishLines = countNonEnglishLines(collected)
-
-            // 2. If a non-English script was selected or detected by Smart Context and its tessdata is missing,
-            // auto-download the compact tessdata_fast file (~1–4 MB) immediately when online.
-            var ocrErrorStatus: String? = null
-            if (effectiveScript != OcrSourceScript.AUTO && effectiveScript != OcrSourceScript.ENGLISH) {
-                val neededCodes = effectiveScript.requiredTessCodes
-                val hasRequiredPack = neededCodes.any { it in installedTess }
-                if (!hasRequiredPack && neededCodes.isNotEmpty() && isNetworkAvailable(context)) {
-                    onStageStatus?.invoke("Downloading ${effectiveScript.pillLabel} OCR…")
-                    val dlResult = downloadTessPacksBatch(context, neededCodes)
-                    installedTess = refreshInstalledTessPacks(context)
-                    if (dlResult.isFailure && neededCodes.none { it in installedTess }) {
-                        ocrErrorStatus = "Download failed (${effectiveScript.pillLabel} OCR)"
+                    latinDeferred?.await()?.let { mlKitBlocks += it }
+                    devanagariDeferred?.await()?.let { devBlocks ->
+                        mergeBlocksPreferHigherConfidence(mlKitBlocks, devBlocks)
                     }
                 }
             }
 
-            // 3. Determine Tesseract pass specs
-            val tessSpecsToRun: List<String> = when {
-                effectiveScript != OcrSourceScript.AUTO && effectiveScript != OcrSourceScript.ENGLISH -> {
-                    listOfNotNull(buildTessInitLangSpec(effectiveScript.requiredTessCodes, installedTess))
+            val mlKitReadableChars = countReadableChars(mlKitBlocks)
+            val mlKitNonEnglishLines = countNonEnglishLines(mlKitBlocks)
+            val mlKitHasStrongNonLatin = mlKitBlocks.any { analyzeUnicodeScripts(it.originalText).nonLatin >= 3 }
+
+            // 2. If a specific non-Latin script was detected or chosen and its tessdata pack is missing,
+            //    download the compact tessdata_fast file (.part -> atomic rename, >200KB) on demand when online.
+            var ocrErrorStatus: String? = null
+            if (effectiveScript != OcrSourceScript.AUTO && effectiveScript != OcrSourceScript.ENGLISH) {
+                val neededCodes = effectiveScript.requiredTessCodes
+                val hasRequiredPack = neededCodes.any { it in installedTess }
+                if (!hasRequiredPack && neededCodes.isNotEmpty()) {
+                    if (isNetworkAvailable(context)) {
+                        onStageStatus?.invoke("Downloading ${effectiveScript.pillLabel} OCR…")
+                        val dlResult = downloadTessPacksBatch(context, neededCodes)
+                        installedTess = refreshInstalledTessPacks(context)
+                        if (dlResult.isFailure && neededCodes.none { it in installedTess }) {
+                            ocrErrorStatus = "Downloading ${effectiveScript.pillLabel} OCR failed — check internet"
+                        }
+                    } else {
+                        ocrErrorStatus = "Downloading ${effectiveScript.pillLabel} OCR failed — check internet"
+                    }
                 }
-                effectiveScript == OcrSourceScript.ENGLISH -> {
-                    listOfNotNull(buildTessInitLangSpec(listOf("eng"), installedTess))
-                }
-                mlKitNonEnglishLines < 3 || collected.size < 3 -> {
-                    // Auto mode: run all user-downloaded non-Latin tessdata packs (each cleanly paired with +eng if installed)
-                    buildAutoTessLangSpecs(installedTess)
-                }
-                else -> emptyList()
             }
+
+            // 3. Determine whether Tesseract needs to run (empty/garbage/numbers from ML Kit, or non-Latin poster script)
+            val needsTesseract = when {
+                effectiveScript != OcrSourceScript.AUTO && effectiveScript != OcrSourceScript.ENGLISH ->
+                    !(effectiveScript == OcrSourceScript.HINDI && mlKitHasStrongNonLatin && mlKitReadableChars >= 6)
+                effectiveScript == OcrSourceScript.ENGLISH ->
+                    mlKitReadableChars < 4
+                else ->
+                    !mlKitHasStrongNonLatin && (mlKitReadableChars < 6 || mlKitNonEnglishLines < 2)
+            }
+
+            val tessSpecsToRun: List<String> = if (!needsTesseract) {
+                emptyList()
+            } else {
+                when {
+                    effectiveScript != OcrSourceScript.AUTO && effectiveScript != OcrSourceScript.ENGLISH ->
+                        listOfNotNull(buildTessInitLangSpec(effectiveScript.requiredTessCodes, installedTess))
+                    effectiveScript == OcrSourceScript.ENGLISH ->
+                        listOfNotNull(buildTessInitLangSpec(listOf("eng"), installedTess))
+                    else -> buildAutoTessLangSpecs(installedTess)
+                }
+            }
+
+            val collected = mlKitBlocks.toMutableList()
+            var detectedLangCode: String? = if (mlKitHasStrongNonLatin) {
+                detectScriptHintFromPageTexts(mlKitBlocks.map { it.originalText }, "auto")?.languageCodeHint()
+            } else null
 
             if (tessSpecsToRun.isNotEmpty()) {
                 val statusLabel = if (effectiveScript != OcrSourceScript.AUTO) {
-                    "OCR (${effectiveScript.pillLabel})…"
+                    "Reading ${effectiveScript.pillLabel}…"
                 } else {
-                    "OCR (Dark/Multi-Script)…"
+                    "Detecting script…"
                 }
                 onStageStatus?.invoke(statusLabel)
 
-                // If workingBitmap was already upscaled 2x for focused crop, prepareDualPassBitmaps keeps scale 1.0 relative to ocrInputBitmap,
-                // while we divide coordinates back by totalScale (= workingScale * passScale) inside runTesseractDualPass.
-                val dualPass = prepareDualPassBitmaps(
-                    source = ocrInputBitmap,
-                    isFocusedCrop = isFocusedCrop,
-                    alreadyAppliedScale = workingScale
+                val prepared = prepareBrightnessGuidedBitmaps(
+                    source = workingBitmap,
+                    totalScaleFactor = workingScale
                 )
                 try {
+                    var bestTessBlocks: List<CapturedScreenTextBlock> = emptyList()
+                    var bestTessScore = -1f
+                    var bestTessSpec: String? = null
+
                     for (langSpec in tessSpecsToRun) {
-                        val passResult = runTesseractDualPass(
+                        val passResult = runTesseractBrightnessGuided(
                             context = context,
-                            dualPass = dualPass,
+                            prepared = prepared,
                             tessLangSpec = langSpec,
                             cropLeft = cropLeft,
                             cropTop = cropTop,
@@ -653,12 +732,40 @@ object ScreenTranslateOcrManager {
                             ocrErrorStatus = passResult.errorMessage
                         }
                         if (passResult.blocks.isNotEmpty()) {
-                            mergeBlocksPreferHigherConfidence(collected, passResult.blocks)
+                            val score = scoreOcrCandidateResult(passResult.blocks, langSpec)
+                            if (score > bestTessScore) {
+                                bestTessScore = score
+                                bestTessBlocks = passResult.blocks
+                                bestTessSpec = langSpec
+                            }
+                            // Stop scanning extra scripts early if a strong, high-confidence match was found
+                            val avgConf = passResult.blocks.map { it.confidence }.average().toFloat()
+                            val readableChars = countReadableChars(passResult.blocks)
+                            val hasNonLatinMatch = passResult.blocks.any { analyzeUnicodeScripts(it.originalText).nonLatin >= 3 }
+                            if (hasNonLatinMatch && avgConf >= 72f && readableChars >= 8) {
+                                break
+                            }
+                        }
+                    }
+
+                    if (bestTessBlocks.isNotEmpty()) {
+                        val tessChars = countReadableChars(bestTessBlocks)
+                        val tessHasNonLatin = bestTessBlocks.any { analyzeUnicodeScripts(it.originalText).nonLatin >= 2 }
+                        if (collected.isEmpty() || tessHasNonLatin || tessChars > mlKitReadableChars) {
+                            mergeBlocksPreferHigherConfidence(collected, bestTessBlocks)
+                            if (detectedLangCode == null && bestTessSpec != null) {
+                                detectedLangCode = langCodeFromTessSpec(bestTessSpec, bestTessBlocks)
+                            }
                         }
                     }
                 } finally {
-                    dualPass.recycleAll(exclude = ocrInputBitmap)
+                    prepared.recycleAll(exclude = workingBitmap)
                 }
+            }
+
+            if (detectedLangCode == null && collected.isNotEmpty()) {
+                val hint = detectScriptHintFromPageTexts(collected.map { it.originalText }, "auto")
+                detectedLangCode = hint?.languageCodeHint()
             }
 
             // 4. Report missing OCR packs only if still empty and required packs aren't installed
@@ -686,7 +793,8 @@ object ScreenTranslateOcrManager {
                         missingOcrPackCodes = missingCodes,
                         missingOcrPackLabel = label,
                         detectedContextScript = pageScriptHint,
-                        ocrErrorStatus = ocrErrorStatus
+                        ocrErrorStatus = ocrErrorStatus,
+                        detectedLangCode = detectedLangCode
                     )
                 }
             }
@@ -696,14 +804,57 @@ object ScreenTranslateOcrManager {
                     .sortedWith(compareBy<CapturedScreenTextBlock> { it.boundsInScreen.top }.thenBy { it.boundsInScreen.left })
                     .take(45),
                 detectedContextScript = pageScriptHint,
-                ocrErrorStatus = ocrErrorStatus
+                ocrErrorStatus = ocrErrorStatus,
+                detectedLangCode = detectedLangCode
             )
         } finally {
             runCatching {
-                if (workingBitmap != null && workingBitmap !== croppedBitmap && !workingBitmap!!.isRecycled) {
-                    workingBitmap!!.recycle()
+                if (ownedWorkingBitmap != null && ownedWorkingBitmap !== croppedBitmap && !ownedWorkingBitmap!!.isRecycled) {
+                    ownedWorkingBitmap!!.recycle()
                 }
             }
+        }
+    }
+
+    private fun countReadableChars(blocks: List<CapturedScreenTextBlock>): Int {
+        var count = 0
+        for (block in blocks) {
+            for (ch in block.originalText) {
+                if (Character.isLetter(ch)) count++
+            }
+        }
+        return count
+    }
+
+    private fun scoreOcrCandidateResult(blocks: List<CapturedScreenTextBlock>, tessLangSpec: String): Float {
+        if (blocks.isEmpty()) return 0f
+        val avgConf = blocks.map { it.confidence }.average().toFloat()
+        val readableLetters = countReadableChars(blocks)
+        val nonLatinBonus = if (blocks.any { analyzeUnicodeScripts(it.originalText).nonLatin >= 3 } && !tessLangSpec.startsWith("eng")) {
+            25f
+        } else {
+            0f
+        }
+        return avgConf + nonLatinBonus + min(readableLetters, 40) * 0.6f
+    }
+
+    private fun langCodeFromTessSpec(tessLangSpec: String, blocks: List<CapturedScreenTextBlock>): String? {
+        val sampleText = blocks.joinToString(" ") { it.originalText }
+        val scriptHint = detectScriptHintFromPageTexts(listOf(sampleText), "auto")
+        if (scriptHint != null) return scriptHint.languageCodeHint()
+        val primary = tessLangSpec.substringBefore('+').lowercase()
+        return when (primary) {
+            "tam" -> "ta"
+            "hin" -> "hi"
+            "urd" -> "ur"
+            "ara" -> "ar"
+            "ben" -> "bn"
+            "tel" -> "te"
+            "mal" -> "ml"
+            "kan" -> "kn"
+            "guj" -> "gu"
+            "eng" -> "en"
+            else -> null
         }
     }
 
@@ -848,18 +999,18 @@ object ScreenTranslateOcrManager {
             }
     }
 
-    private data class DualPassBitmaps(
-        val passABitmap: Bitmap,
-        val passBBitmap: Bitmap,
+    private class BrightnessGuidedBitmaps(
+        val lightContrastBitmap: Bitmap,
+        val invertedOtsuBitmap: Bitmap,
         val scaleFactor: Float,
         val meanLuminance: Float
     ) {
         fun recycleAll(exclude: Bitmap? = null) {
             runCatching {
-                if (passABitmap !== exclude && !passABitmap.isRecycled) passABitmap.recycle()
+                if (lightContrastBitmap !== exclude && !lightContrastBitmap.isRecycled) lightContrastBitmap.recycle()
             }
             runCatching {
-                if (passBBitmap !== exclude && !passBBitmap.isRecycled) passBBitmap.recycle()
+                if (invertedOtsuBitmap !== exclude && !invertedOtsuBitmap.isRecycled) invertedOtsuBitmap.recycle()
             }
         }
     }
@@ -870,46 +1021,36 @@ object ScreenTranslateOcrManager {
     )
 
     /**
-     * Prepares upscaled (`1.5x–2.0x` when width < 1400px, capped cleanly for memory safety) dual-pass
-     * `ARGB_8888` bitmaps:
-     * - **Pass A:** Contrast-stretched grayscale (crisp black text on white/light backgrounds).
-     * - **Pass B:** Inverted bright-foreground extraction + adaptive background suppression (turns white/gold/cyan
-     *   headlines on dark/black news posters like Sun News & memes into crisp black text on pure white paper).
+     * Fast O(W*H) brightness-guided preprocessing (zero expensive nested kernel loops):
+     * - Samples mean luminance across the resized bitmap (`maxDim <= 1000px`).
+     * - **Light bitmap:** linear contrast stretch (`2%..98%`) keeping dark text black on white.
+     * - **Dark bitmap:** bright-foreground extraction (`max(lum, maxCh * 0.88)`) inverted + Otsu binarized
+     *   (`255 - gray`) so white/gold/cyan headlines on black/dark social posters become crisp black text on pure white.
      */
-    private fun prepareDualPassBitmaps(
+    private fun prepareBrightnessGuidedBitmaps(
         source: Bitmap,
-        isFocusedCrop: Boolean = false,
-        alreadyAppliedScale: Float = 1.0f
-    ): DualPassBitmaps {
-        val localScale = if (alreadyAppliedScale > 1.02f) {
-            1.0f
-        } else {
-            computeSafeUpscaleFactor(source.width, source.height, isFocusedCrop)
-        }
-        val totalScaleFactor = alreadyAppliedScale * localScale
+        totalScaleFactor: Float
+    ): BrightnessGuidedBitmaps {
+        val w = source.width.coerceAtLeast(1)
+        val h = source.height.coerceAtLeast(1)
+        val total = w * h
 
-        val targetW = (source.width * localScale).roundToInt().coerceAtLeast(1)
-        val targetH = (source.height * localScale).roundToInt().coerceAtLeast(1)
-        val total = targetW * targetH
-
-        val scaledBitmap = if (localScale > 1.02f || source.config != Bitmap.Config.ARGB_8888) {
-            val tmp = Bitmap.createScaledBitmap(source, targetW, targetH, true)
-            if (tmp.config == Bitmap.Config.ARGB_8888) tmp
-            else tmp.copy(Bitmap.Config.ARGB_8888, false).also { tmp.recycle() }
-        } else {
+        val argbSource = if (source.config == Bitmap.Config.ARGB_8888) {
             source
+        } else {
+            source.copy(Bitmap.Config.ARGB_8888, false)
         }
 
         val pixels = IntArray(total)
-        scaledBitmap.getPixels(pixels, 0, targetW, 0, 0, targetW, targetH)
-        if (scaledBitmap !== source && !scaledBitmap.isRecycled) {
-            scaledBitmap.recycle()
+        argbSource.getPixels(pixels, 0, w, 0, 0, w, h)
+        if (argbSource !== source && !argbSource.isRecycled) {
+            argbSource.recycle()
         }
 
         val lumArr = IntArray(total)
-        val brightArr = IntArray(total)
+        val invBrightArr = IntArray(total)
         val lumHist = IntArray(256)
-        val brightHist = IntArray(256)
+        val invHist = IntArray(256)
         var lumSum = 0L
 
         for (i in 0 until total) {
@@ -918,93 +1059,81 @@ object ScreenTranslateOcrManager {
             val g = (c ushr 8) and 0xFF
             val b = c and 0xFF
             val lum = ((299 * r + 587 * g + 114 * b) / 1000).coerceIn(0, 255)
-            // Keep bright colored headlines (gold/yellow/cyan/red on black posters) bright
             val maxCh = max(r, max(g, b))
             val bright = max(lum, (maxCh * 88) / 100).coerceIn(0, 255)
+            val inv = 255 - bright
+
             lumArr[i] = lum
-            brightArr[i] = bright
+            invBrightArr[i] = inv
             lumHist[lum]++
-            brightHist[bright]++
+            invHist[inv]++
             lumSum += lum
         }
 
         val meanLum = lumSum.toFloat() / total.coerceAtLeast(1)
-        val (lowClipA, highClipA) = computePercentileBounds(lumHist, total, 0.02f, 0.98f)
-        val spanA = (highClipA - lowClipA).coerceAtLeast(24)
+        val (lowClipLight, highClipLight) = computePercentileBounds(lumHist, total, 0.02f, 0.98f)
+        val spanLight = (highClipLight - lowClipLight).coerceAtLeast(24)
 
-        val (_, highClipB) = computePercentileBounds(brightHist, total, 0.05f, 0.99f)
-        val darkBgFloor = min(135, (meanLum.toInt() + 22).coerceIn(48, 125))
-        val spanB = (highClipB - darkBgFloor).coerceAtLeast(36)
+        val (lowClipInv, highClipInv) = computePercentileBounds(invHist, total, 0.02f, 0.98f)
+        val spanInv = (highClipInv - lowClipInv).coerceAtLeast(24)
+        val otsuThreshold = computeOtsuThreshold(invHist, total)
 
-        // Build integral image of brightArr for 33x33 local adaptive threshold on dark/gradient posters
-        val integral = LongArray(total)
-        for (y in 0 until targetH) {
-            var rowSum = 0L
-            val rowOffset = y * targetW
-            for (x in 0 until targetW) {
-                rowSum += brightArr[rowOffset + x]
-                val above = if (y > 0) integral[rowOffset - targetW + x] else 0L
-                integral[rowOffset + x] = above + rowSum
+        val lightPixels = IntArray(total)
+        val darkInvPixels = IntArray(total)
+
+        for (i in 0 until total) {
+            val gLight = (((lumArr[i] - lowClipLight) * 255) / spanLight).coerceIn(0, 255)
+            lightPixels[i] = Color.rgb(gLight, gLight, gLight)
+
+            val stretchedInv = (((invBrightArr[i] - lowClipInv) * 255) / spanInv).coerceIn(0, 255)
+            val binVal = if (invBrightArr[i] <= otsuThreshold) {
+                (stretchedInv * 35) / 100 // crisp black foreground strokes
+            } else {
+                255 // clean white paper background
             }
+            darkInvPixels[i] = Color.rgb(binVal, binVal, binVal)
         }
 
-        val passAPixels = IntArray(total)
-        val passBPixels = IntArray(total)
-        val radius = 16
-
-        for (y in 0 until targetH) {
-            val y0 = (y - radius).coerceAtLeast(0)
-            val y1 = (y + radius).coerceAtMost(targetH - 1)
-            val rowOffset = y * targetW
-            for (x in 0 until targetW) {
-                val idx = rowOffset + x
-                // Pass A: contrast-stretched standard grayscale
-                val gA = (((lumArr[idx] - lowClipA) * 255) / spanA).coerceIn(0, 255)
-                passAPixels[idx] = Color.rgb(gA, gA, gA)
-
-                // Pass B: global dark-poster inversion + local adaptive foreground sharpening
-                val x0 = (x - radius).coerceAtLeast(0)
-                val x1 = (x + radius).coerceAtMost(targetW - 1)
-                val boxArea = ((x1 - x0 + 1) * (y1 - y0 + 1)).coerceAtLeast(1)
-
-                val br = integral[y1 * targetW + x1]
-                val tl = if (x0 > 0 && y0 > 0) integral[(y0 - 1) * targetW + (x0 - 1)] else 0L
-                val tr = if (y0 > 0) integral[(y0 - 1) * targetW + x1] else 0L
-                val bl = if (x0 > 0) integral[y1 * targetW + (x0 - 1)] else 0L
-                val localMean = ((br - tr - bl + tl) / boxArea).toInt()
-
-                val bVal = brightArr[idx]
-                val globalInv = if (bVal <= darkBgFloor) {
-                    255
-                } else {
-                    (255 - (((bVal - darkBgFloor) * 255) / spanB)).coerceIn(0, 255)
-                }
-
-                val localDiff = bVal - localMean
-                val localInv = if (localDiff <= 14) {
-                    255
-                } else {
-                    (255 - ((localDiff - 14) * 5)).coerceIn(0, 255)
-                }
-
-                val gB = min(globalInv, localInv).coerceIn(0, 255)
-                passBPixels[idx] = Color.rgb(gB, gB, gB)
-            }
+        val lightBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply {
+            setPixels(lightPixels, 0, w, 0, 0, w, h)
+        }
+        val invertedBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply {
+            setPixels(darkInvPixels, 0, w, 0, 0, w, h)
         }
 
-        val passABitmap = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888).apply {
-            setPixels(passAPixels, 0, targetW, 0, 0, targetW, targetH)
-        }
-        val passBBitmap = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888).apply {
-            setPixels(passBPixels, 0, targetW, 0, 0, targetW, targetH)
-        }
-
-        return DualPassBitmaps(
-            passABitmap = passABitmap,
-            passBBitmap = passBBitmap,
+        return BrightnessGuidedBitmaps(
+            lightContrastBitmap = lightBitmap,
+            invertedOtsuBitmap = invertedBitmap,
             scaleFactor = totalScaleFactor,
             meanLuminance = meanLum
         )
+    }
+
+    private fun computeOtsuThreshold(hist: IntArray, total: Int): Int {
+        if (total <= 0) return 128
+        var sumAll = 0.0
+        for (i in 0..255) {
+            sumAll += i * hist[i].toDouble()
+        }
+        var sumB = 0.0
+        var wB = 0
+        var maxVar = -1.0
+        var threshold = 128
+        for (t in 0..255) {
+            wB += hist[t]
+            if (wB == 0) continue
+            val wF = total - wB
+            if (wF == 0) break
+            sumB += t * hist[t].toDouble()
+            val mB = sumB / wB
+            val mF = (sumAll - sumB) / wF
+            val betweenVar = wB.toDouble() * wF.toDouble() * (mB - mF) * (mB - mF)
+            if (betweenVar > maxVar) {
+                maxVar = betweenVar
+                threshold = t
+            }
+        }
+        return threshold.coerceIn(48, 210)
     }
 
     private fun computePercentileBounds(
@@ -1034,13 +1163,13 @@ object ScreenTranslateOcrManager {
     }
 
     /**
-     * Executes both Pass A (Standard) and Pass B (Inverted Dark Poster) using a single initialized
-     * [TessBaseAPI] instance, prioritizing Pass B first when the screen luminance is dark.
-     * Merges results by keeping the higher-confidence detection on overlapping rects (>50% IoU).
+     * Runs ONE fast brightness-guided `PageSegMode.PSM_AUTO` pass (`meanLuminance < 130 -> inverted Otsu`,
+     * `>= 130 -> light contrast`). Falls back to the opposite polarity ONLY if fewer than 3 readable chars
+     * were found. Always cleans up `TessBaseAPI` in `finally`.
      */
-    private suspend fun runTesseractDualPass(
+    private suspend fun runTesseractBrightnessGuided(
         context: Context,
-        dualPass: DualPassBitmaps,
+        prepared: BrightnessGuidedBitmaps,
         tessLangSpec: String,
         cropLeft: Int,
         cropTop: Int,
@@ -1066,35 +1195,39 @@ object ScreenTranslateOcrManager {
                     )
                 }
 
-                val isDarkScreen = dualPass.meanLuminance < 120f
-                val firstBmp = if (isDarkScreen) dualPass.passBBitmap else dualPass.passABitmap
-                val secondBmp = if (isDarkScreen) dualPass.passABitmap else dualPass.passBBitmap
+                val isDarkBackground = prepared.meanLuminance < DARK_BG_LUMINANCE_THRESHOLD
+                val primaryBitmap = if (isDarkBackground) prepared.invertedOtsuBitmap else prepared.lightContrastBitmap
+                val fallbackBitmap = if (isDarkBackground) prepared.lightContrastBitmap else prepared.invertedOtsuBitmap
 
-                val firstLines = extractLinesWithSparseAndAutoFallback(
+                val primaryLines = executeSingleSegModePass(
                     tess = tess,
-                    bitmap = firstBmp,
-                    scaleFactor = dualPass.scaleFactor,
+                    bitmap = primaryBitmap,
+                    pageSegMode = TessBaseAPI.PageSegMode.PSM_AUTO,
+                    scaleFactor = prepared.scaleFactor,
                     cropLeft = cropLeft,
                     cropTop = cropTop,
                     safeContentRect = safeContentRect
                 )
 
-                val secondLines = extractLinesWithSparseAndAutoFallback(
-                    tess = tess,
-                    bitmap = secondBmp,
-                    scaleFactor = dualPass.scaleFactor,
-                    cropLeft = cropLeft,
-                    cropTop = cropTop,
-                    safeContentRect = safeContentRect
-                )
+                val selectedLines = if (countReadableChars(primaryLines) < 3) {
+                    val fallbackLines = executeSingleSegModePass(
+                        tess = tess,
+                        bitmap = fallbackBitmap,
+                        pageSegMode = TessBaseAPI.PageSegMode.PSM_AUTO,
+                        scaleFactor = prepared.scaleFactor,
+                        cropLeft = cropLeft,
+                        cropTop = cropTop,
+                        safeContentRect = safeContentRect
+                    )
+                    if (countReadableChars(fallbackLines) > countReadableChars(primaryLines)) fallbackLines else primaryLines
+                } else {
+                    primaryLines
+                }
 
-                val mergedLines = firstLines.toMutableList()
-                mergeBlocksPreferHigherConfidence(mergedLines, secondLines)
-
-                val grouped = mergeAdjacentOcrLinesIntoParagraphs(mergedLines)
+                val grouped = mergeAdjacentOcrLinesIntoParagraphs(selectedLines)
                 TesseractPassOutcome(blocks = grouped)
             } catch (t: Throwable) {
-                Log.w(TAG, "Tesseract dual-pass OCR failed for $tessLangSpec", t)
+                Log.w(TAG, "Tesseract OCR failed for $tessLangSpec", t)
                 TesseractPassOutcome(
                     blocks = emptyList(),
                     errorMessage = "OCR scan error"
@@ -1104,43 +1237,6 @@ object ScreenTranslateOcrManager {
                 runCatching { tess.recycle() }
             }
         }
-    }
-
-    /**
-     * Runs Tesseract with `PageSegMode.PSM_SPARSE_TEXT`, automatically falling back to `PSM_AUTO`
-     * if sparse mode returns fewer than 2 valid lines, and keeping whichever pass finds more clean lines.
-     */
-    private fun extractLinesWithSparseAndAutoFallback(
-        tess: TessBaseAPI,
-        bitmap: Bitmap,
-        scaleFactor: Float,
-        cropLeft: Int,
-        cropTop: Int,
-        safeContentRect: Rect
-    ): List<CapturedScreenTextBlock> {
-        val sparseLines = executeSingleSegModePass(
-            tess = tess,
-            bitmap = bitmap,
-            pageSegMode = TessBaseAPI.PageSegMode.PSM_SPARSE_TEXT,
-            scaleFactor = scaleFactor,
-            cropLeft = cropLeft,
-            cropTop = cropTop,
-            safeContentRect = safeContentRect
-        )
-        if (sparseLines.size >= 2) {
-            return sparseLines
-        }
-
-        val autoLines = executeSingleSegModePass(
-            tess = tess,
-            bitmap = bitmap,
-            pageSegMode = TessBaseAPI.PageSegMode.PSM_AUTO,
-            scaleFactor = scaleFactor,
-            cropLeft = cropLeft,
-            cropTop = cropTop,
-            safeContentRect = safeContentRect
-        )
-        return if (autoLines.size > sparseLines.size) autoLines else sparseLines
     }
 
     private fun executeSingleSegModePass(

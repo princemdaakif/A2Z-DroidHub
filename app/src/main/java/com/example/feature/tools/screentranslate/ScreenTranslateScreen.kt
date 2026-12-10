@@ -122,6 +122,7 @@ fun ScreenTranslateScreen(
         ScreenTranslateEngine.loadSettings(context)
         ScreenTranslateOcrManager.refreshInstalledTessPacks(context)
         ScreenTranslateEngine.refreshDownloadedModels()
+        launch { ScreenTranslateOcrManager.preDownloadCoreTessPacks(context) }
     }
 
     val settings by ScreenTranslateEngine.settingsFlow.collectAsStateWithLifecycle()

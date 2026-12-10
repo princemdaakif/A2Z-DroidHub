@@ -132,7 +132,7 @@ class ScreenTranslateOcrTest {
     }
 
     @Test
-    fun defaultTriggerMode_defaultsToSelectAreaAndFocusedCropUpscales2xSafely() {
+    fun defaultTriggerMode_defaultsToSelectAreaAndResizeBoundsKeepFast1000pxCap() {
         val defaults = ScreenTranslateSettings()
         assertEquals(
             com.example.feature.tools.screentranslate.ScreenTranslateTriggerMode.SELECT_AREA,
@@ -147,19 +147,27 @@ class ScreenTranslateOcrTest {
             com.example.feature.tools.screentranslate.ScreenTranslateTriggerMode.fromId("full_screen")
         )
 
-        // Cropped region under 1200px wide upscales 2.0x for high small-font OCR legibility
-        assertEquals(
-            2.0f,
-            ScreenTranslateOcrManager.computeSafeUpscaleFactor(width = 900, height = 500, isFocusedCrop = true),
-            0.001f
-        )
-        assertEquals(
-            2.0f,
-            ScreenTranslateOcrManager.computeSafeUpscaleFactor(width = 1150, height = 400, isFocusedCrop = true),
-            0.001f
-        )
-        // Very large crop still stays capped cleanly so total pixels <= 8M (no OOM)
-        val capped = ScreenTranslateOcrManager.computeSafeUpscaleFactor(width = 1190, height = 2200, isFocusedCrop = true)
-        assertTrue(capped < 2.0f && capped >= 1.0f)
+        // Tiny crop (<450px wide) upscales cleanly to ~700px wide
+        val tinySpec = ScreenTranslateOcrManager.computeFocusedCropResizeDimensions(width = 350, height = 140)
+        assertEquals(700, tinySpec.targetWidth)
+        assertEquals(280, tinySpec.targetHeight)
+        assertEquals(2.0f, tinySpec.scaleFactor, 0.001f)
+
+        // Medium crop (450..1000px) stays 1:1 without unnecessary upscaling
+        val mediumSpec = ScreenTranslateOcrManager.computeFocusedCropResizeDimensions(width = 900, height = 500)
+        assertEquals(900, mediumSpec.targetWidth)
+        assertEquals(500, mediumSpec.targetHeight)
+        assertEquals(1.0f, mediumSpec.scaleFactor, 0.001f)
+
+        // Large poster crop (>1000px) downscales cleanly so max dimension <= 1000px (zero CPU hang)
+        val largePosterSpec = ScreenTranslateOcrManager.computeFocusedCropResizeDimensions(width = 1600, height = 2000)
+        assertEquals(800, largePosterSpec.targetWidth)
+        assertEquals(1000, largePosterSpec.targetHeight)
+        assertEquals(0.5f, largePosterSpec.scaleFactor, 0.001f)
+
+        // Verify pack validation (>200 KB), confidence floor (40f), and core auto pack list
+        assertEquals(200_000L, ScreenTranslateOcrManager.MIN_VALID_TRAINEDDATA_BYTES)
+        assertEquals(40f, ScreenTranslateOcrManager.MIN_TESS_CONFIDENCE, 0.001f)
+        assertEquals(listOf("tam", "hin", "urd", "ara", "eng"), ScreenTranslateOcrManager.CORE_AUTO_TESS_PACKS)
     }
 }
