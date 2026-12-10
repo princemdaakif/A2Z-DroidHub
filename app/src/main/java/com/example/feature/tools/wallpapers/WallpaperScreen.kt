@@ -136,13 +136,20 @@ fun WallpaperScreen(
     val cachedByCategory = remember(allWallpapers) {
         allWallpapers.groupingBy { it.category }.eachCount()
     }
-    val categoryPreviewThumbs = remember(allWallpapers, ui.brokenWallpaperIds) {
+    val categoryPreviewThumbs = remember(allWallpapers, ui.brokenWallpaperIds, context) {
         val map = mutableMapOf<WallpaperCategory, String>()
         WallpaperCategory.browsableCategories.forEach { cat ->
-            val match = allWallpapers.firstOrNull {
-                it.id !in ui.brokenWallpaperIds && WallpaperCategory.matchesEntity(cat, it.category)
+            if (cat == WallpaperCategory.ANIME) {
+                // Strictly lock Male Anime category card artwork to curated male anime illustration
+                map[cat] = cat.resolvedFallbackThumbUrl(context.packageName)
+            } else {
+                val match = allWallpapers.firstOrNull {
+                    it.id !in ui.brokenWallpaperIds &&
+                        WallpaperSfwGuard.isSafeWallpaper(it) &&
+                        WallpaperCategory.matchesEntity(cat, it.category)
+                }
+                if (match != null) map[cat] = match.thumbUrl
             }
-            if (match != null) map[cat] = match.thumbUrl
         }
         map
     }
@@ -193,10 +200,11 @@ fun WallpaperScreen(
             return@WallpaperDarkTheme
         }
 
-        // 2. Live Search Screen Overlay (400ms debounced + Recent + Trending Tags)
+        // 2. Live Search Screen Overlay (400ms debounced + Recent + Male-Focused Trending Tags + SFW Guard)
         if (ui.isSearchOverlayOpen) {
             WallpaperSearchScreen(
                 query = ui.searchQuery,
+                filterNotice = ui.searchFilterNotice,
                 isSearching = ui.isSearching,
                 results = ui.searchResults,
                 recentSearches = recentSearches,
@@ -251,11 +259,11 @@ fun WallpaperScreen(
                         .background(WpPalette.Background)
                         .windowInsetsPadding(WindowInsets.statusBars)
                 ) {
-                    // Compact Flagship Header
+                    // Compact Flagship Header with Emerald SFW • SAFE Badge
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 6.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                            .padding(start = 4.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -276,18 +284,14 @@ fun WallpaperScreen(
                             }
                             Text(
                                 text = "Wallpaper Studio",
-                                style = DsType.titleLarge,
+                                style = DsType.titleLarge.copy(fontSize = androidx.compose.ui.unit.TextUnit(17f, androidx.compose.ui.unit.TextUnitType.Sp)),
                                 color = WpPalette.TextPrimary,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
                             )
                             Spacer(Modifier.width(4.dp))
-                            WpPillBadge(
-                                text = "HD • 4K",
-                                containerColor = WpPalette.IrisContainer,
-                                contentColor = WpPalette.IrisBright,
-                                borderColor = WpPalette.Iris.copy(alpha = 0.35f)
-                            )
+                            WpSfwSafeBadge(modifier = Modifier.testTag("wp_sfw_safe_badge"))
                         }
 
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -314,7 +318,7 @@ fun WallpaperScreen(
                         }
                     }
 
-                    // Sleek Pill Search Bar (Discover & Categories)
+                    // Sleek Pill Search Bar + Contextual Security Status Banner (Discover & Categories)
                     if (ui.activeTab == WallpaperSubTab.DISCOVER || ui.activeTab == WallpaperSubTab.CATEGORIES) {
                         Surface(
                             modifier = Modifier
@@ -342,7 +346,7 @@ fun WallpaperScreen(
                                     modifier = Modifier.size(19.dp)
                                 )
                                 Text(
-                                    text = "Search AMOLED, cars, anime, nature...",
+                                    text = "Search AMOLED, cars, male anime, nature...",
                                     style = DsType.bodySecondary,
                                     color = WpPalette.TextSecondary,
                                     maxLines = 1,
@@ -351,7 +355,13 @@ fun WallpaperScreen(
                                 )
                             }
                         }
-                        Spacer(Modifier.height(4.dp))
+
+                        WpSfwSecurityStatusBanner(
+                            modifier = Modifier
+                                .padding(horizontal = 16.dp, vertical = 4.dp)
+                                .testTag("wp_sfw_status_banner")
+                        )
+                        Spacer(Modifier.height(2.dp))
                     }
 
                     if (ui.isLoading) {
@@ -413,6 +423,7 @@ fun WallpaperScreen(
                         wallpapers = feedWallpapers,
                         onSelectFeedMode = viewModel::selectFeedMode,
                         onSelectCategory = { cat -> viewModel.selectCategory(cat, switchToDiscover = false) },
+                        onSearchTag = { tag -> viewModel.submitSearch(tag) },
                         onOpenWallpaper = { wp, list -> viewModel.openWallpaper(wp, list) },
                         onToggleFavorite = viewModel::toggleFavorite,
                         onMarkBroken = viewModel::markWallpaperBroken,
@@ -465,6 +476,7 @@ private fun DiscoverGalleryTab(
     wallpapers: List<WallpaperEntity>,
     onSelectFeedMode: (WallpaperFeedMode) -> Unit,
     onSelectCategory: (WallpaperCategory) -> Unit,
+    onSearchTag: (String) -> Unit,
     onOpenWallpaper: (WallpaperEntity, List<WallpaperEntity>) -> Unit,
     onToggleFavorite: (WallpaperEntity) -> Unit,
     onMarkBroken: (String) -> Unit,
@@ -515,7 +527,7 @@ private fun DiscoverGalleryTab(
             }
         }
 
-        // Quick Category Pills
+        // Quick Category Pills (with "Male Anime" enforced)
         item(key = "wp_category_chips") {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
@@ -530,6 +542,35 @@ private fun DiscoverGalleryTab(
                         onClick = { onSelectCategory(cat) },
                         testTag = "wp_cat_chip_${cat.name.lowercase()}"
                     )
+                }
+            }
+        }
+
+        // Curated Safe Male-Focused Trending Tags Strip
+        item(key = "wp_discover_safe_tags") {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(WallpaperParsingAndValidation.TRENDING_SEARCH_KEYWORDS, key = { "disc_tag_$it" }) { tag ->
+                    Surface(
+                        shape = CircleShape,
+                        color = WpPalette.IrisContainer.copy(alpha = 0.55f),
+                        border = BorderStroke(0.75.dp, WpPalette.Iris.copy(alpha = 0.35f)),
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable { onSearchTag(tag) }
+                            .testTag("wp_discover_tag_${tag.lowercase().replace(' ', '_')}")
+                    ) {
+                        Text(
+                            text = tag,
+                            style = DsType.labelSmall.copy(fontWeight = DesignTokens.WeightStrong),
+                            color = WpPalette.OnIrisContainer,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                        )
+                    }
                 }
             }
         }
@@ -946,6 +987,7 @@ internal fun WpSelectPill(
 @Composable
 private fun WallpaperSearchScreen(
     query: String,
+    filterNotice: String?,
     isSearching: Boolean,
     results: List<WallpaperEntity>,
     recentSearches: List<String>,
@@ -1017,7 +1059,7 @@ private fun WallpaperSearchScreen(
                             Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                                 if (query.isEmpty()) {
                                     Text(
-                                        "Search AMOLED, cars, anime, nature...",
+                                        "Search AMOLED, cars, male anime, nature...",
                                         style = DsType.bodySecondary,
                                         color = WpPalette.TextSecondary,
                                         maxLines = 1,
@@ -1054,6 +1096,30 @@ private fun WallpaperSearchScreen(
                         }
                     }
                 }
+
+                WpSfwSecurityStatusBanner(
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
+                )
+
+                if (!filterNotice.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = WpPalette.SfwEmeraldFill.copy(alpha = 0.22f),
+                        border = BorderStroke(0.75.dp, WpPalette.SfwEmeraldAccent.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
+                            .testTag("wp_search_filter_notice")
+                    ) {
+                        Text(
+                            text = filterNotice,
+                            style = DsType.labelSmall.copy(fontWeight = DesignTokens.WeightStrong),
+                            color = WpPalette.SfwEmeraldAccent,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                        )
+                    }
+                }
+
                 if (isSearching) {
                     LinearProgressIndicator(
                         modifier = Modifier
@@ -1188,8 +1254,8 @@ private fun WallpaperSearchScreen(
                     Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                         CleanEmptyState(
                             icon = Icons.Rounded.Search,
-                            title = "No matches for \"$query\"",
-                            subtitle = "Try broader terms like AMOLED, Supercars, Anime, Space, or Minimal."
+                            title = "No SFW matches for \"$query\"",
+                            subtitle = "Try safe terms like AMOLED Male Anime, Anime Boy, Anime Warrior, Supercars, or Minimal."
                         )
                     }
                 }
@@ -1287,17 +1353,25 @@ private fun WallpaperCategoryDetailScreen(
                         )
                     }
                     Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = category.fullTitle,
+                                style = DsType.titleLarge,
+                                color = WpPalette.TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            WpSfwSafeBadge()
+                        }
                         Text(
-                            text = category.fullTitle,
-                            style = DsType.titleLarge,
-                            color = WpPalette.TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "${category.tagBadge} • ${wallpapers.size} wallpapers",
+                            text = "${category.subtitle} • ${wallpapers.size} wallpapers",
                             style = DsType.labelSmall,
-                            color = WpPalette.TextSecondary
+                            color = WpPalette.TextSecondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -1403,3 +1477,59 @@ private fun WallpaperCategoryDetailScreen(
         }
     }
 }
+
+@Composable
+internal fun WpSfwSafeBadge(modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier,
+        shape = CircleShape,
+        color = WpPalette.SfwEmeraldFill.copy(alpha = 0.30f),
+        border = BorderStroke(1.dp, WpPalette.SfwEmeraldAccent.copy(alpha = 0.78f))
+    ) {
+        Text(
+            text = "SFW • SAFE",
+            style = DsType.monoLabel.copy(
+                fontWeight = DesignTokens.WeightStrong,
+                fontSize = androidx.compose.ui.unit.TextUnit(10.5f, androidx.compose.ui.unit.TextUnitType.Sp)
+            ),
+            color = WpPalette.SfwEmeraldAccent,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+        )
+    }
+}
+
+@Composable
+internal fun WpSfwSecurityStatusBanner(modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(10.dp),
+        color = WpPalette.SfwEmeraldFill.copy(alpha = 0.13f),
+        border = BorderStroke(0.75.dp, WpPalette.SfwEmeraldAccent.copy(alpha = 0.30f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(WpPalette.SfwEmeraldAccent)
+            )
+            Text(
+                text = "100% Safe, Family-Friendly Mode Active (Filter: On) • Strictly Male Anime only",
+                style = DsType.labelSmall.copy(fontSize = androidx.compose.ui.unit.TextUnit(11f, androidx.compose.ui.unit.TextUnitType.Sp)),
+                color = WpPalette.SfwEmeraldAccent,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+

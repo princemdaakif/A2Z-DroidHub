@@ -319,6 +319,24 @@ class WallpaperManagerHelper @Inject constructor(
         wallpaperId: String?,
         fallbackMime: String
     ): Pair<String, String> {
+        if (url.startsWith("android.resource://")) {
+            val uri = Uri.parse(url)
+            val contentType = fallbackMime.ifBlank { "image/jpeg" }
+            val ext = extFromMime(contentType)
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(partFile).use { out ->
+                    val buf = ByteArray(32 * 1024)
+                    while (true) {
+                        val read = input.read(buf)
+                        if (read == -1) break
+                        out.write(buf, 0, read)
+                    }
+                    out.flush()
+                }
+            } ?: error("Bundled wallpaper stream unavailable")
+            if (wallpaperId != null) updateProgress(wallpaperId, 0.90f)
+            return contentType to ext
+        }
         val req = Request.Builder()
             .url(url)
             .header("User-Agent", WallpaperNetworkAndImageCache.USER_AGENT)
@@ -401,6 +419,13 @@ class WallpaperManagerHelper @Inject constructor(
         }
 
         val url = selectReachableUrl(wallpaper) ?: return null
+        if (url.startsWith("android.resource://")) {
+            return runCatching {
+                context.contentResolver.openInputStream(Uri.parse(url))?.use { stream ->
+                    decodeScreenScaledFromBytes(stream.readBytes())
+                }
+            }.getOrNull()
+        }
         val req = Request.Builder()
             .url(url)
             .header("User-Agent", WallpaperNetworkAndImageCache.USER_AGENT)

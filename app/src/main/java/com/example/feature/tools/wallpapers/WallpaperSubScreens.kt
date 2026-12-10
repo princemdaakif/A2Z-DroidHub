@@ -81,6 +81,7 @@ fun WallpaperCategoriesTab(
     onOpenCategoryDetail: (WallpaperCategory) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val rows = remember { WallpaperCategory.browsableCategories.chunked(2) }
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -91,7 +92,7 @@ fun WallpaperCategoriesTab(
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("Explore Categories", style = DsType.titleMedium, color = WpPalette.TextPrimary)
                 Text(
-                    "12 curated HD & 4K collections ready to browse",
+                    "12 curated 100% SFW collections ready to browse",
                     style = DsType.bodySecondary,
                     color = WpPalette.TextSecondary
                 )
@@ -104,7 +105,11 @@ fun WallpaperCategoriesTab(
             ) {
                 pair.forEach { cat ->
                     val count = cachedByCategory[cat.displayName] ?: 0
-                    val previewUrl = categoryPreviewThumbs[cat] ?: cat.fallbackThumbUrl
+                    val previewUrl = if (cat == WallpaperCategory.ANIME) {
+                        cat.resolvedFallbackThumbUrl(context.packageName)
+                    } else {
+                        categoryPreviewThumbs[cat] ?: cat.resolvedFallbackThumbUrl(context.packageName)
+                    }
                     val tintGrad = Brush.linearGradient(
                         listOf(
                             Color(cat.gradientColors.first).copy(alpha = 0.40f),
@@ -114,7 +119,7 @@ fun WallpaperCategoriesTab(
                     Surface(
                         modifier = Modifier
                             .weight(1f)
-                            .height(126.dp)
+                            .height(142.dp)
                             .clip(RoundedCornerShape(16.dp))
                             .clickable { onOpenCategoryDetail(cat) }
                             .testTag("wp_cat_card_${cat.name.lowercase()}"),
@@ -142,8 +147,8 @@ fun WallpaperCategoriesTab(
                                         Brush.verticalGradient(
                                             colors = listOf(
                                                 Color(0x220B0C10),
-                                                Color(0x700B0C10),
-                                                Color(0xE80B0C10)
+                                                Color(0x7A0B0C10),
+                                                Color(0xEE0B0C10)
                                             )
                                         )
                                     )
@@ -166,7 +171,7 @@ fun WallpaperCategoriesTab(
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                             }
-                            // Bottom-left bold category name
+                            // Bottom-left category title & subtitle
                             Column(
                                 modifier = Modifier
                                     .align(Alignment.BottomStart)
@@ -178,6 +183,13 @@ fun WallpaperCategoriesTab(
                                     text = cat.fullTitle,
                                     style = DsType.titleSmall.copy(fontWeight = DesignTokens.WeightStrong),
                                     color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = cat.subtitle,
+                                    style = DsType.labelSmall.copy(fontSize = androidx.compose.ui.unit.TextUnit(10.5f, androidx.compose.ui.unit.TextUnitType.Sp)),
+                                    color = Color.White.copy(alpha = 0.78f),
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -615,6 +627,88 @@ fun WallpaperSettingsTab(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // Permanently Locked 100% SFW Content Curation Guard Card
+        item(key = "wp_set_sfw_guard") {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("wp_sfw_locked_card"),
+                shape = RoundedCornerShape(18.dp),
+                color = WpPalette.Surface,
+                border = BorderStroke(1.dp, WpPalette.SfwEmeraldAccent.copy(alpha = 0.42f))
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(WpPalette.SfwEmeraldFill.copy(alpha = 0.10f))
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "SFW Content Curation Guard",
+                                style = DsType.titleSmall,
+                                color = WpPalette.TextPrimary
+                            )
+                            Text(
+                                text = "Permanently locked for safe, family-friendly results",
+                                style = DsType.labelSmall,
+                                color = WpPalette.SfwEmeraldAccent
+                            )
+                        }
+                        WpSfwSafeBadge()
+                    }
+
+                    HorizontalDivider(thickness = 0.5.dp, color = WpPalette.SfwEmeraldAccent.copy(alpha = 0.22f))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f).padding(end = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                text = "Content Filtering: Enabled",
+                                style = DsType.body.copy(fontWeight = DesignTokens.WeightStrong),
+                                color = WpPalette.TextPrimary
+                            )
+                            Text(
+                                text = "Strictly SFW mode",
+                                style = DsType.labelSmall,
+                                color = WpPalette.SfwEmeraldAccent
+                            )
+                            Text(
+                                text = "Categories: Safely Curated",
+                                style = DsType.labelSmall,
+                                color = WpPalette.TextSecondary
+                            )
+                        }
+                        Switch(
+                            checked = true,
+                            onCheckedChange = null,
+                            enabled = false,
+                            colors = SwitchDefaults.colors(
+                                checkedTrackColor = WpPalette.SfwEmeraldFill,
+                                checkedThumbColor = Color.White,
+                                disabledCheckedTrackColor = WpPalette.SfwEmeraldFill.copy(alpha = 0.85f),
+                                disabledCheckedThumbColor = Color.White,
+                                disabledCheckedBorderColor = WpPalette.SfwEmeraldAccent
+                            ),
+                            modifier = Modifier.testTag("wp_sfw_locked_switch")
+                        )
+                    }
+                }
+            }
+        }
+
         // Quality & Fast Load
         item(key = "wp_set_quality") {
             WpGlassCard {

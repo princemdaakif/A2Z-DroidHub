@@ -757,6 +757,9 @@ interface WallpaperDao {
     @Query("DELETE FROM wallpapers WHERE isFavorite = 0 AND (localFileUri IS NULL OR localFileUri = '') AND lastViewedAtMs = 0")
     suspend fun clearTransientCache()
 
+    @Query("DELETE FROM wallpapers WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<String>)
+
     @Query("SELECT * FROM wallpaper_collections ORDER BY createdAtMs ASC")
     fun observeCollections(): Flow<List<WallpaperCollectionEntity>>
 

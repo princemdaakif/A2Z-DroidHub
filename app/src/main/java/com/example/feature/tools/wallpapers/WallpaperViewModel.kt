@@ -1,5 +1,6 @@
 package com.example.feature.tools.wallpapers
 
+import android.content.Context
 import android.content.Intent
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
@@ -12,6 +13,7 @@ import com.example.data.local.WallpaperDao
 import com.example.data.local.WallpaperEntity
 import com.example.data.local.WallpaperHistoryEntity
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -19,6 +21,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -37,6 +40,7 @@ data class WallpaperUiState(
     val qualityFilter: WallpaperQualityFilter = WallpaperQualityFilter.ALL,
     val orientationFilter: WallpaperOrientationFilter = WallpaperOrientationFilter.ALL,
     val searchQuery: String = "",
+    val searchFilterNotice: String? = null,
     val isSearchOverlayOpen: Boolean = false,
     val isSearching: Boolean = false,
     val searchResults: List<WallpaperEntity> = emptyList(),
@@ -63,6 +67,7 @@ data class WallpaperUiState(
 
 @HiltViewModel
 class WallpaperViewModel @Inject constructor(
+    @ApplicationContext private val appContext: Context,
     private val apiProviders: WallpaperApiProviders,
     private val wallpaperDao: WallpaperDao,
     private val managerHelper: WallpaperManagerHelper,
@@ -80,15 +85,19 @@ class WallpaperViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UserSettings())
 
     val allWallpapers: StateFlow<List<WallpaperEntity>> = wallpaperDao.observeAllWallpapers()
+        .map { list -> list.filter { !WallpaperSfwGuard.shouldPurgeCachedEntity(it) } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val favorites: StateFlow<List<WallpaperEntity>> = wallpaperDao.observeFavorites()
+        .map { list -> list.filter { !WallpaperSfwGuard.shouldPurgeCachedEntity(it) } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val recentlyViewed: StateFlow<List<WallpaperEntity>> = wallpaperDao.observeRecentlyViewed()
+        .map { list -> list.filter { !WallpaperSfwGuard.shouldPurgeCachedEntity(it) } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val downloadedWallpapers: StateFlow<List<WallpaperEntity>> = wallpaperDao.observeDownloaded()
+        .map { list -> list.filter { !WallpaperSfwGuard.shouldPurgeCachedEntity(it) } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val collections: StateFlow<List<WallpaperCollectionEntity>> = wallpaperDao.observeCollections()
@@ -105,7 +114,7 @@ class WallpaperViewModel @Inject constructor(
     ) { items, ui ->
         val broken = ui.brokenWallpaperIds
         val base = items.filter { item ->
-            if (item.id in broken) return@filter false
+            if (item.id in broken || !WallpaperSfwGuard.isSafeWallpaper(item)) return@filter false
             val catMatch = WallpaperCategory.matchesEntity(ui.selectedCategory, item.category)
             val qualityMatch = WallpaperParsingAndValidation.matchesQualityFilter(item, ui.qualityFilter)
             val orientationMatch = WallpaperParsingAndValidation.matchesOrientation(item.width, item.height, ui.orientationFilter)
@@ -121,7 +130,9 @@ class WallpaperViewModel @Inject constructor(
         val cat = ui.activeCategoryDetail ?: return@combine emptyList()
         val broken = ui.brokenWallpaperIds
         val filtered = items.filter { item ->
-            item.id !in broken && WallpaperCategory.matchesEntity(cat, item.category)
+            item.id !in broken &&
+                WallpaperSfwGuard.isSafeWallpaper(item) &&
+                WallpaperCategory.matchesEntity(cat, item.category)
         }
         sortByFeedMode(filtered, ui.categoryDetailSort.feedMode)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -155,20 +166,44 @@ class WallpaperViewModel @Inject constructor(
     init {
         viewModelScope.launch(Dispatchers.IO) {
             notificationManager.ensureChannel()
+            apiProviders.invalidateStaleFeedCacheIfNeeded()
+
+            // Permanently purge any unsafe or legacy uncurated "Anime" entries cached in Room
+            val existingRoom = wallpaperDao.getAllWallpapers()
+            val toPurgeIds = existingRoom
+                .filter { WallpaperSfwGuard.shouldPurgeCachedEntity(it) }
+                .map { it.id }
+            if (toPurgeIds.isNotEmpty()) {
+                toPurgeIds.chunked(200).forEach { chunk -> wallpaperDao.deleteByIds(chunk) }
+            }
+
+            // Always ensure curated 100% SFW Male Anime portrait artworks are seeded
+            val curatedMaleAnime = WallpaperSfwGuard.curatedMaleAnimeWallpapers(appContext.packageName)
+            upsertPreservingUserFlags(curatedMaleAnime)
+
             val snap = runCatching { preferencesRepository.getSnapshot() }.getOrNull()
+            val sanitizedRecents = parseRecentSearches(snap?.wallpaperRecentSearchesCsv.orEmpty())
+            if (snap != null && sanitizedRecents.joinToString(",") != snap.wallpaperRecentSearchesCsv) {
+                preferencesRepository.setWallpaperSettings(recentSearchesCsv = sanitizedRecents.joinToString(","))
+            }
+
             val enabledSources = apiProviders.parseEnabledSources(snap?.wallpaperEnabledSourcesCsv.orEmpty())
             val cacheBytes = managerHelper.getCacheSizeBytes()
 
             // Instant cache-first hydration: load local JSON spotlight + feed cache right away
             val cachedSpotlight = apiProviders.readDailySpotlightCache()
+                .filter { WallpaperSfwGuard.isSafeWallpaper(it) }
             var roomItems = wallpaperDao.getAllWallpapers()
-            if (roomItems.isEmpty()) {
+                .filter { !WallpaperSfwGuard.shouldPurgeCachedEntity(it) }
+            if (roomItems.size <= curatedMaleAnime.size) {
                 val localFeed = apiProviders.readLocalFeedCache(
                     WallpaperCategory.ALL,
                     WallpaperFeedMode.TRENDING,
                     ""
                 )
-                val seed = (cachedSpotlight + localFeed).distinctBy { it.id }
+                val seed = (curatedMaleAnime + cachedSpotlight + localFeed)
+                    .filter { WallpaperSfwGuard.isSafeWallpaper(it) }
+                    .distinctBy { it.id }
                 if (seed.isNotEmpty()) {
                     wallpaperDao.upsertAll(seed)
                     roomItems = seed
@@ -183,18 +218,18 @@ class WallpaperViewModel @Inject constructor(
                 sourceHealth = apiProviders.getHealthSnapshot(enabledSources)
             )
 
-            // Auto-refresh silently when daily date changes or cache is empty/stale
+            // Auto-refresh silently when daily date changes or cache was purged/empty
             val today = todayDateKey()
             val dateChanged = snap?.wallpaperLastDailyDate != today
-            val shouldRefreshFeed = roomItems.isEmpty() || dateChanged
-            val shouldRefreshSpotlight = cachedSpotlight.isEmpty() || dateChanged
+            val shouldRefreshFeed = roomItems.size <= curatedMaleAnime.size || dateChanged || toPurgeIds.isNotEmpty()
+            val shouldRefreshSpotlight = cachedSpotlight.isEmpty() || dateChanged || toPurgeIds.isNotEmpty()
 
             if (snap?.offlineModeEnabled != true) {
                 if (shouldRefreshSpotlight) {
                     launch { refreshDailySpotlightSilent(snap?.wallpaperLowDataMode ?: true, today) }
                 }
                 if (shouldRefreshFeed) {
-                    refreshFeed(resetPage = true, silent = roomItems.isNotEmpty())
+                    refreshFeed(resetPage = true, silent = roomItems.size > curatedMaleAnime.size)
                 }
             }
         }
@@ -202,6 +237,7 @@ class WallpaperViewModel @Inject constructor(
 
     private suspend fun refreshDailySpotlightSilent(lowDataMode: Boolean, today: String) {
         val fresh = apiProviders.fetchDailyTrendingCarousel(lowDataMode = lowDataMode)
+            .filter { WallpaperSfwGuard.isSafeWallpaper(it) }
         if (fresh.isNotEmpty()) {
             upsertPreservingUserFlags(fresh)
             preferencesRepository.setWallpaperSettings(lastDailyDate = today)
@@ -230,7 +266,7 @@ class WallpaperViewModel @Inject constructor(
     }
 
     fun openSearchOverlay() {
-        _uiState.value = _uiState.value.copy(isSearchOverlayOpen = true)
+        _uiState.value = _uiState.value.copy(isSearchOverlayOpen = true, searchFilterNotice = null)
     }
 
     fun closeSearchOverlay() {
@@ -239,14 +275,24 @@ class WallpaperViewModel @Inject constructor(
             isSearchOverlayOpen = false,
             isSearching = false,
             searchQuery = "",
+            searchFilterNotice = null,
             searchResults = emptyList()
         )
     }
 
     fun onSearchQueryChange(query: String) {
-        _uiState.value = _uiState.value.copy(searchQuery = query)
+        val sanitized = WallpaperSfwGuard.sanitizeUserQuery(query)
+        val effectiveQuery = if (sanitized.wasFiltered) sanitized.cleanQuery else query
+        _uiState.value = _uiState.value.copy(
+            searchQuery = effectiveQuery,
+            searchFilterNotice = when {
+                sanitized.wasFiltered -> WallpaperSfwGuard.FILTER_APPLIED_NOTICE
+                effectiveQuery.isBlank() -> null
+                else -> _uiState.value.searchFilterNotice
+            }
+        )
         searchDebounceJob?.cancel()
-        val trimmed = query.trim()
+        val trimmed = effectiveQuery.trim()
         if (trimmed.isEmpty()) {
             _uiState.value = _uiState.value.copy(isSearching = false, searchResults = emptyList())
             return
@@ -259,30 +305,53 @@ class WallpaperViewModel @Inject constructor(
     }
 
     fun submitSearch(explicitQuery: String? = null) {
-        val q = (explicitQuery ?: _uiState.value.searchQuery).trim()
-        if (q.isBlank()) return
+        val raw = explicitQuery ?: _uiState.value.searchQuery
+        val sanitized = WallpaperSfwGuard.sanitizeUserQuery(raw)
+        val clean = sanitized.cleanQuery
         searchDebounceJob?.cancel()
-        _uiState.value = _uiState.value.copy(searchQuery = q, isSearchOverlayOpen = true)
+        _uiState.value = _uiState.value.copy(
+            searchQuery = clean,
+            isSearchOverlayOpen = true,
+            searchFilterNotice = if (sanitized.wasFiltered) WallpaperSfwGuard.FILTER_APPLIED_NOTICE else null,
+            statusMessage = if (sanitized.wasFiltered) WallpaperSfwGuard.FILTER_APPLIED_NOTICE else _uiState.value.statusMessage
+        )
+        if (clean.isBlank()) {
+            _uiState.value = _uiState.value.copy(isSearching = false, searchResults = emptyList())
+            return
+        }
         viewModelScope.launch {
-            executeLiveSearch(q, saveToRecent = true)
+            executeLiveSearch(clean, saveToRecent = true)
         }
     }
 
     private suspend fun executeLiveSearch(query: String, saveToRecent: Boolean) {
+        val sanitized = WallpaperSfwGuard.sanitizeUserQuery(query)
+        val safeQ = sanitized.cleanQuery
+        if (safeQ.isBlank()) {
+            _uiState.value = _uiState.value.copy(
+                isSearching = false,
+                searchResults = emptyList(),
+                searchFilterNotice = if (sanitized.wasFiltered) WallpaperSfwGuard.FILTER_APPLIED_NOTICE else null
+            )
+            return
+        }
         if (saveToRecent) {
-            saveRecentSearchTerm(query)
+            saveRecentSearchTerm(safeQ)
         }
         withContext(Dispatchers.IO) {
-            // Show instant local Room matches while live APIs respond
-            val lower = query.lowercase(Locale.ROOT)
+            // Show instant safe local Room matches while live APIs respond
+            val lower = safeQ.lowercase(Locale.ROOT)
             val broken = _uiState.value.brokenWallpaperIds
             val localMatches = allWallpapers.value.filter {
-                it.id !in broken && (
-                    it.title.lowercase(Locale.ROOT).contains(lower) ||
-                        it.category.lowercase(Locale.ROOT).contains(lower) ||
-                        it.tagsCsv.lowercase(Locale.ROOT).contains(lower) ||
-                        it.author.lowercase(Locale.ROOT).contains(lower)
-                    )
+                it.id !in broken &&
+                    WallpaperSfwGuard.isSafeWallpaper(it) &&
+                    (!sanitized.isAnimeQuery || WallpaperCategory.matchesEntity(WallpaperCategory.ANIME, it.category)) &&
+                    (
+                        it.title.lowercase(Locale.ROOT).contains(lower) ||
+                            it.category.lowercase(Locale.ROOT).contains(lower) ||
+                            it.tagsCsv.lowercase(Locale.ROOT).contains(lower) ||
+                            it.author.lowercase(Locale.ROOT).contains(lower)
+                        )
             }
             _uiState.value = _uiState.value.copy(
                 isSearching = true,
@@ -295,7 +364,7 @@ class WallpaperViewModel @Inject constructor(
             }
 
             val outcome = apiProviders.searchLiveParallel(
-                query = query,
+                query = safeQ,
                 page = 1,
                 lowDataMode = settings.value.wallpaperLowDataMode,
                 qualityFilter = _uiState.value.qualityFilter,
@@ -307,7 +376,7 @@ class WallpaperViewModel @Inject constructor(
                 emptyList()
             }
             val combined = WallpaperParsingAndValidation.deduplicateWallpapers(merged + localMatches)
-                .filter { it.id !in _uiState.value.brokenWallpaperIds }
+                .filter { it.id !in _uiState.value.brokenWallpaperIds && WallpaperSfwGuard.isSafeWallpaper(it) }
 
             _uiState.value = _uiState.value.copy(
                 isSearching = false,
@@ -320,7 +389,8 @@ class WallpaperViewModel @Inject constructor(
     }
 
     private fun saveRecentSearchTerm(term: String) {
-        val clean = term.trim().replace(",", " ").take(32)
+        val sanitized = WallpaperSfwGuard.sanitizeUserQuery(term)
+        val clean = sanitized.cleanQuery.trim().replace(",", " ").take(32)
         if (clean.isBlank()) return
         viewModelScope.launch(Dispatchers.IO) {
             val current = parseRecentSearches(preferencesRepository.getSnapshot().wallpaperRecentSearchesCsv)
@@ -346,7 +416,7 @@ class WallpaperViewModel @Inject constructor(
     fun parseRecentSearches(csv: String): List<String> =
         csv.split(",")
             .map { it.trim() }
-            .filter { it.isNotBlank() }
+            .filter { it.isNotBlank() && !WallpaperSfwGuard.containsBlockedTerms(it) }
             .distinct()
             .take(8)
 
@@ -599,9 +669,16 @@ class WallpaperViewModel @Inject constructor(
     fun computeSimilarWallpapers(current: WallpaperEntity): List<WallpaperEntity> {
         val broken = _uiState.value.brokenWallpaperIds
         val currentTags = WallpaperParsingAndValidation.extractReadableTags(current).toSet()
+        val isCurrentMaleAnime = current.category.equals(WallpaperCategory.ANIME.displayName, ignoreCase = true)
         return allWallpapers.value
             .asSequence()
-            .filter { it.id != current.id && it.id !in broken }
+            .filter { candidate ->
+                candidate.id != current.id &&
+                    candidate.id !in broken &&
+                    WallpaperSfwGuard.isSafeWallpaper(candidate) &&
+                    (!isCurrentMaleAnime || candidate.category.equals(WallpaperCategory.ANIME.displayName, ignoreCase = true) ||
+                        WallpaperSfwGuard.isSafeMaleAnimeMetadata("${candidate.title} ${candidate.tagsCsv}"))
+            }
             .sortedByDescending { candidate ->
                 var score = 0
                 if (candidate.category.equals(current.category, ignoreCase = true)) score += 10
@@ -823,8 +900,10 @@ class WallpaperViewModel @Inject constructor(
     }
 
     private suspend fun upsertPreservingUserFlags(freshItems: List<WallpaperEntity>): List<WallpaperEntity> {
+        val safeItems = freshItems.filter { WallpaperSfwGuard.isSafeWallpaper(it) }
+        if (safeItems.isEmpty()) return emptyList()
         val existingById = wallpaperDao.getAllWallpapers().associateBy { it.id }
-        val merged = freshItems.map { fresh ->
+        val merged = safeItems.map { fresh ->
             val old = existingById[fresh.id]
             if (old != null) {
                 fresh.copy(

@@ -76,6 +76,8 @@ object WpPalette {
 
     val Gold4K = Color(0xFFFBBF24)
     val EmeraldOk = Color(0xFF34D399)
+    val SfwEmeraldFill = Color(0xFF059669)
+    val SfwEmeraldAccent = Color(0xFF34D399)
     val CoralErr = Color(0xFFFB7185)
 
     val TextPrimary = Color(0xFFF3F4F6)
@@ -298,9 +300,12 @@ internal fun WpGridThumbImage(
         val targetW = with(density) { maxWidth.roundToPx() }.coerceIn(180, 720)
         val targetH = with(density) { maxHeight.roundToPx() }.coerceIn(180, 1280)
 
-        val request = remember(context, url, targetW, targetH, retryAttempt) {
+        val modelData: Any = remember(url) {
+            if (url.startsWith("android.resource://")) android.net.Uri.parse(url) else url
+        }
+        val request = remember(context, modelData, targetW, targetH, retryAttempt) {
             ImageRequest.Builder(context)
-                .data(url)
+                .data(modelData)
                 .size(targetW, targetH)
                 .precision(Precision.INEXACT)
                 .allowHardware(true)
@@ -376,9 +381,16 @@ internal fun WpProgressiveFullImage(
 
     var hdLoaded by remember(activeHdUrl) { mutableStateOf(false) }
 
-    val thumbRequest = remember(context, thumbUrl) {
+    val thumbModel: Any = remember(thumbUrl) {
+        if (thumbUrl.startsWith("android.resource://")) android.net.Uri.parse(thumbUrl) else thumbUrl
+    }
+    val hdModel: Any = remember(activeHdUrl) {
+        if (activeHdUrl.startsWith("android.resource://")) android.net.Uri.parse(activeHdUrl) else activeHdUrl
+    }
+
+    val thumbRequest = remember(context, thumbModel) {
         ImageRequest.Builder(context)
-            .data(thumbUrl)
+            .data(thumbModel)
             .allowHardware(true)
             .crossfade(false)
             .memoryCachePolicy(CachePolicy.ENABLED)
@@ -386,9 +398,9 @@ internal fun WpProgressiveFullImage(
             .build()
     }
 
-    val hdRequest = remember(context, activeHdUrl) {
+    val hdRequest = remember(context, hdModel) {
         ImageRequest.Builder(context)
-            .data(activeHdUrl)
+            .data(hdModel)
             .allowHardware(true)
             .crossfade(300)
             .memoryCachePolicy(CachePolicy.ENABLED)

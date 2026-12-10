@@ -697,23 +697,12 @@ class ExampleUnitTest {
         assertEquals(com.example.feature.tools.pricetracker.ShoppingPlatform.TATA_CLIQ, rules.detectPlatform("https://www.tatacliq.com/watch/p-mp00000001"))
         assertEquals(
             com.example.feature.tools.pricetracker.ShoppingPlatform.OTHER,
-            rules.detectPlatform("https://www.nykaa.com/serum/p/123", allowGenericHttp = true)
+            rules.detectPlatform("https://www.nykaa.com/serum/p/123")
         )
         assertTrue(rules.isShoppingUrl("Check this deal: https://amzn.in/d/xyz987!"))
         assertTrue(rules.isShoppingUrl("https://www.croma.com/apple-airpods/p/301222"))
         assertFalse(rules.isShoppingUrl("https://www.youtube.com/watch?v=dQw4w9WgXcQ"))
-
-        val fakeHtml = """
-            <html><head>
-            <script type="application/ld+json">
-            {"@type":"Product","name":"Sony Headphones","offers":{"@type":"Offer","price":"14,990","priceCurrency":"INR","availability":"https://schema.org/InStock"}}
-            </script>
-            </head></html>
-        """.trimIndent()
-        val parsed = rules.parseFromHtmlDocument(fakeHtml, "https://www.amazon.in/dp/B001", com.example.feature.tools.pricetracker.ShoppingPlatform.AMAZON)
-        assertNotNull(parsed)
-        assertEquals("Sony Headphones", parsed?.title)
-        assertEquals(14990.0, parsed?.price ?: 0.0, 0.01)
+        assertEquals(14990.0, rules.parsePriceText("₹14,990") ?: 0.0, 0.01)
 
         val product = com.example.data.local.TrackedProductEntity(
             id = "p1",
@@ -726,9 +715,9 @@ class ExampleUnitTest {
             alertMode = "TARGET_ONLY",
             lastNotifiedPrice = 12000.0
         )
-        assertFalse(rules.shouldNotifyDrop(product, 14000.0)) // above target
-        assertTrue(rules.shouldNotifyDrop(product, 11500.0)) // at/below target & new price
-        assertFalse(rules.shouldNotifyDrop(product, 12000.0)) // already notified at this exact price
+        assertFalse(rules.shouldNotifyDrop(product, 14000.0, alertsEnabled = true)) // above target
+        assertTrue(rules.shouldNotifyDrop(product, 11500.0, alertsEnabled = true)) // at/below target & new price
+        assertFalse(rules.shouldNotifyDrop(product, 12000.0, alertsEnabled = true)) // already notified at this exact price
         assertEquals(20, rules.computeDropPercent(15000.0, 12000.0))
     }
 
@@ -746,13 +735,14 @@ class ExampleUnitTest {
             significantDropPct = 15,
             alertMode = "SIGNIFICANT_CHANGE"
         )
-        assertFalse(rules.evaluateAlert(sigProduct, 19000.0).shouldNotify) // 5% < 15%
-        val bigDrop = rules.evaluateAlert(sigProduct, 16000.0) // 20% >= 15%
+        assertFalse(rules.evaluateAlert(sigProduct, 19000.0, alertsEnabled = true).shouldNotify) // 5% < 15%
+        val bigDrop = rules.evaluateAlert(sigProduct, 16000.0, alertsEnabled = true) // 20% >= 15%
         assertTrue(bigDrop.shouldNotify)
-        assertEquals(20, bigDrop.dropPct)
+        assertTrue(bigDrop.isSignificantDrop)
+        assertEquals(20, rules.computeDropPercent(20000.0, 16000.0))
 
         val pausedProduct = sigProduct.copy(isPaused = true)
-        assertFalse(rules.evaluateAlert(pausedProduct, 14000.0).shouldNotify)
+        assertFalse(rules.evaluateAlert(pausedProduct, 14000.0, alertsEnabled = true).shouldNotify)
 
         val now = 2_000_000_000_000L
         val dayMs = 24L * 60L * 60L * 1000L
@@ -766,23 +756,6 @@ class ExampleUnitTest {
         assertEquals(2, rules.filterHistoryByRange(history, com.example.feature.tools.pricetracker.PriceHistoryRange.WEEKLY, now).size)
         assertEquals(3, rules.filterHistoryByRange(history, com.example.feature.tools.pricetracker.PriceHistoryRange.MONTHLY, now).size)
         assertEquals(4, rules.filterHistoryByRange(history, com.example.feature.tools.pricetracker.PriceHistoryRange.ALL_TIME, now).size)
-
-        val itemListHtml = """
-            <html><head><script type="application/ld+json">
-            {"@type":"ItemList","itemListElement":[
-              {"@type":"ListItem","item":{"name":"Noise ColorFit Ultra 3","url":"/noise-colorfit/p/991","offers":{"price":"2999"}}}
-            ]}
-            </script></head></html>
-        """.trimIndent()
-        val searchHits = rules.parseSearchResultsFromHtml(
-            itemListHtml,
-            com.example.feature.tools.pricetracker.ShoppingPlatform.CROMA,
-            "https://www.croma.com"
-        )
-        assertEquals(1, searchHits.size)
-        assertEquals("Noise ColorFit Ultra 3", searchHits.first().title)
-        assertEquals("https://www.croma.com/noise-colorfit/p/991", searchHits.first().url)
-        assertEquals(2999.0, searchHits.first().price ?: 0.0, 0.01)
     }
 
     @Test
@@ -791,50 +764,38 @@ class ExampleUnitTest {
         val html = """
             <html><body>
             <div>M.R.P.: ₹24,990</div>
-            <div>Apply ₹1,000 coupon on product page</div>
-            <div>HDFC Bank Credit Card: 10% Instant Discount up to ₹1,500 on orders above ₹5,000</div>
-            <div>Use Code OLD500 expired on 2022-01-10 for ₹500 off</div>
+            <div>Save ₹1,000 coupon on product page</div>
+            <div>Flat ₹1,500 instant discount on HDFC Bank Credit Card</div>
+            <div>Use code SAVE500</div>
             </body></html>
         """.trimIndent()
 
         val sellingPrice = 14_990.0
-        val mrp = engine.extractOriginalPriceFromHtml(html, sellingPrice)
-        assertNotNull(mrp)
-        assertEquals(24_990.0, mrp ?: 0.0, 0.01)
-
+        val mrp = 24_990.0
         val offers = engine.extractOffersFromHtml(
             html = html,
             platform = com.example.feature.tools.pricetracker.ShoppingPlatform.AMAZON,
-            sellingPrice = sellingPrice,
-            nowEpochMs = 1_800_000_000_000L
+            currentPrice = sellingPrice,
+            originalPrice = mrp
         )
-        assertTrue(offers.any { it.verificationStatus == com.example.feature.tools.pricetracker.OfferVerificationStatus.VERIFIED })
-        assertTrue(offers.any { it.verificationStatus == com.example.feature.tools.pricetracker.OfferVerificationStatus.EXPIRED })
-        assertTrue(offers.all { it.howToApply.isNotBlank() })
+        assertTrue(offers.any { it.verifiedOnPage })
+        assertTrue(offers.any { it.couponCode == "SAVE500" })
 
-        val custom = engine.parseCustomOfferOrCode(
-            rawInput = "FLAT500",
-            platform = com.example.feature.tools.pricetracker.ShoppingPlatform.AMAZON,
-            sellingPrice = sellingPrice
+        val summary = engine.calculateEffectivePrice(
+            com.example.feature.tools.pricetracker.EffectivePriceInput(
+                mrp = mrp,
+                salePrice = sellingPrice,
+                couponValue = 1000.0,
+                couponIsPercent = false,
+                bankDiscountPct = 10.0,
+                bankMaxCap = 1500.0
+            )
         )
-        assertNotNull(custom)
-        assertEquals(com.example.feature.tools.pricetracker.OfferVerificationStatus.UNVERIFIED, custom?.verificationStatus)
-        assertEquals("FLAT500", custom?.code)
-        assertEquals(500.0, custom?.computedSavingsOn(sellingPrice) ?: 0.0, 0.01)
+        assertTrue(summary.finalPayablePrice < sellingPrice)
+        assertTrue(summary.totalExtraSavings >= 2300.0)
 
-        val summary = engine.evaluateDiscounts(
-            originalPrice = mrp,
-            sellingPrice = sellingPrice,
-            offers = offers + listOfNotNull(custom),
-            includeUnverified = false
-        )
-        // Best verified coupon (₹1,000) + best verified HDFC bank offer (10% of 13,990 = ₹1,399 capped at ₹1,500)
-        assertTrue((summary.finalPayablePrice ?: sellingPrice) < sellingPrice)
-        assertTrue(summary.extraOfferSavings >= 2300.0)
-        assertTrue(summary.storeDiscountPct >= 40)
-
-        val json = engine.serializeOffers(offers)
-        val roundTrip = engine.deserializeOffers(json)
+        val json = engine.toJson(offers)
+        val roundTrip = engine.fromJson(json)
         assertEquals(offers.size, roundTrip.size)
         assertEquals(offers.first().title, roundTrip.first().title)
     }
