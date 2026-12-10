@@ -161,7 +161,7 @@ object ScreenTranslateOcrManager {
     private const val TESSDATA_FAST_BASE_URL =
         "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main"
     internal const val MIN_VALID_TRAINEDDATA_BYTES = 200_000L
-    internal const val MIN_TESS_CONFIDENCE = 40f
+    internal const val MIN_TESS_CONFIDENCE = 25f
     private const val MAX_OCR_DIMENSION_PX = 1000
     private const val TINY_CROP_THRESHOLD_PX = 450
     private const val TINY_CROP_TARGET_WIDTH_PX = 700
@@ -1049,9 +1049,12 @@ object ScreenTranslateOcrManager {
 
         val lumArr = IntArray(total)
         val invBrightArr = IntArray(total)
+        val isFlowerColor = BooleanArray(total)
         val lumHist = IntArray(256)
         val invHist = IntArray(256)
         var lumSum = 0L
+        var neutralLumSum = 0L
+        var neutralCount = 0
 
         for (i in 0 until total) {
             val c = pixels[i]
@@ -1060,14 +1063,50 @@ object ScreenTranslateOcrManager {
             val b = c and 0xFF
             val lum = ((299 * r + 587 * g + 114 * b) / 1000).coerceIn(0, 255)
             val maxCh = max(r, max(g, b))
-            val bright = max(lum, (maxCh * 88) / 100).coerceIn(0, 255)
+            val flowerFlag = shouldSuppressVividFlowerColor(r, g, b)
+            isFlowerColor[i] = flowerFlag
+
+            if (!flowerFlag) {
+                neutralLumSum += lum
+                neutralCount++
+            }
+            lumArr[i] = lum
+            lumSum += lum
+        }
+
+        val neutralBgLum = if (neutralCount > 0) {
+            (neutralLumSum / neutralCount).toInt().coerceIn(0, 255)
+        } else {
+            (lumSum / total.coerceAtLeast(1)).toInt().coerceIn(0, 255)
+        }
+
+        for (i in 0 until total) {
+            val c = pixels[i]
+            val r = (c ushr 16) and 0xFF
+            val g = (c ushr 8) and 0xFF
+            val b = c and 0xFF
+            val lum = lumArr[i]
+            val maxCh = max(r, max(g, b))
+
+            // Neutralize vivid saturated petals/leaves toward surrounding neutral luminance so Tesseract ignores flowers
+            val filteredLum = if (isFlowerColor[i]) {
+                ((lum + neutralBgLum * 3) / 4).coerceIn(0, 255)
+            } else {
+                lum
+            }
+            lumArr[i] = filteredLum
+
+            val bright = if (isFlowerColor[i] && maxCh < 215) {
+                // Darken mid-bright red/green botanicals in the dark-poster channel unless ultra-bright gold/yellow headline
+                min(filteredLum, neutralBgLum).coerceIn(0, 255)
+            } else {
+                max(lum, (maxCh * 88) / 100).coerceIn(0, 255)
+            }
             val inv = 255 - bright
 
-            lumArr[i] = lum
             invBrightArr[i] = inv
-            lumHist[lum]++
+            lumHist[filteredLum]++
             invHist[inv]++
-            lumSum += lum
         }
 
         val meanLum = lumSum.toFloat() / total.coerceAtLeast(1)
@@ -1275,8 +1314,14 @@ object ScreenTranslateOcrManager {
                     iterator.getBoundingRect(TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE)
                 }.getOrNull()
 
+                val minAcceptedConfidence = if (hasRegionalUnicodeLetters(lineText)) {
+                    MIN_TESS_CONFIDENCE
+                } else {
+                    34f
+                }
+
                 if (lineText.length >= 2 &&
-                    confidence >= MIN_TESS_CONFIDENCE &&
+                    confidence >= minAcceptedConfidence &&
                     scaledRect != null &&
                     !scaledRect.isEmpty &&
                     hasMeaningfulLetters(lineText) &&
@@ -1400,6 +1445,31 @@ object ScreenTranslateOcrManager {
         val iou = intersection / union
         val containment = intersection / min(areaA, areaB)
         return max(iou, if (containment > 0.72f) 0.55f else iou)
+    }
+
+    /**
+     * Pure-Kotlin HSV check: vivid high-saturation botanical/decorative pixels (`saturation > 0.42f && value > 0.22f`)
+     * that frequently cause floral borders/roses to confuse local OCR.
+     */
+    fun computeRgbSaturationAndValue(r: Int, g: Int, b: Int): Pair<Float, Float> {
+        val rc = r.coerceIn(0, 255)
+        val gc = g.coerceIn(0, 255)
+        val bc = b.coerceIn(0, 255)
+        val maxC = max(rc, max(gc, bc))
+        val minC = min(rc, min(gc, bc))
+        val v = maxC / 255f
+        val s = if (maxC == 0) 0f else (maxC - minC).toFloat() / maxC.toFloat()
+        return s to v
+    }
+
+    fun shouldSuppressVividFlowerColor(r: Int, g: Int, b: Int): Boolean {
+        val (s, v) = computeRgbSaturationAndValue(r, g, b)
+        return s > 0.42f && v > 0.22f
+    }
+
+    fun hasRegionalUnicodeLetters(text: String): Boolean {
+        val breakdown = analyzeUnicodeScripts(text)
+        return breakdown.nonLatin >= 2
     }
 
     fun hasMeaningfulLetters(text: String): Boolean {

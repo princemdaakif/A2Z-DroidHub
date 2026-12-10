@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.OfflinePin
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -46,6 +47,8 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -79,6 +82,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -121,11 +126,13 @@ fun ScreenTranslateScreen(
     LaunchedEffect(Unit) {
         ScreenTranslateEngine.loadSettings(context)
         ScreenTranslateOcrManager.refreshInstalledTessPacks(context)
+        launch { ScreenTranslateEngine.loadLensAiSettings(context) }
         ScreenTranslateEngine.refreshDownloadedModels()
         launch { ScreenTranslateOcrManager.preDownloadCoreTessPacks(context) }
     }
 
     val settings by ScreenTranslateEngine.settingsFlow.collectAsStateWithLifecycle()
+    val lensAiSettings by ScreenTranslateEngine.lensAiSettingsFlow.collectAsStateWithLifecycle()
     val downloadedModels by ScreenTranslateEngine.downloadedModelsFlow.collectAsStateWithLifecycle()
     val downloadingModels by ScreenTranslateEngine.downloadingModelsFlow.collectAsStateWithLifecycle()
     val installedTessPacks by ScreenTranslateOcrManager.installedTessPacksFlow.collectAsStateWithLifecycle()
@@ -709,6 +716,282 @@ fun ScreenTranslateScreen(
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        // =====================================================================
+        // 2B. LENS AI VISION ENGINE (PRIVATE DATASTORE KEYS + TEST KEY)
+        // =====================================================================
+        item(key = "lens_ai_vision_card") {
+            var geminiInput by remember(lensAiSettings.geminiApiKey) {
+                mutableStateOf(lensAiSettings.geminiApiKey)
+            }
+            var ocrSpaceInput by remember(lensAiSettings.ocrSpaceApiKey) {
+                mutableStateOf(lensAiSettings.ocrSpaceApiKey)
+            }
+            var showGeminiKey by rememberSaveable { mutableStateOf(false) }
+            var showAdvancedOcrKey by rememberSaveable { mutableStateOf(false) }
+            var isTestingKey by remember { mutableStateOf(false) }
+            var keyStatusMessage by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+
+            Surface(
+                color = StCard,
+                shape = RoundedCornerShape(18.dp),
+                border = BorderStroke(
+                    1.dp,
+                    if (lensAiSettings.hasGeminiKey) StEmerald.copy(alpha = 0.45f) else StBorder
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(StEmerald.copy(alpha = 0.14f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = "Lens AI Vision Engine",
+                                    tint = StEmerald,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = "Lens AI Vision Engine",
+                                    color = StTextPrimary,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Google Lens accuracy for Urdu Nastaliq, Arabic & posters",
+                                    color = StTextSecondary,
+                                    fontSize = 11.5.sp
+                                )
+                            }
+                        }
+
+                        Surface(
+                            color = if (lensAiSettings.hasGeminiKey) StEmerald.copy(alpha = 0.16f) else StCardElevated,
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (lensAiSettings.hasGeminiKey) StEmerald.copy(alpha = 0.45f) else StBorder
+                            )
+                        ) {
+                            Text(
+                                text = if (lensAiSettings.hasGeminiKey) "Lens AI Active" else "Online OCR Mode",
+                                color = if (lensAiSettings.hasGeminiKey) StEmerald else StTextSecondary,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Text(
+                        text = "Paste a free Gemini API key from Google AI Studio to unlock flower-ignoring Vision translation; keys stay encrypted locally on your device.",
+                        color = StTextSecondary,
+                        fontSize = 11.5.sp
+                    )
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    OutlinedTextField(
+                        value = geminiInput,
+                        onValueChange = {
+                            geminiInput = it
+                            keyStatusMessage = null
+                        },
+                        label = { Text("Free Gemini API Key (Optional)", fontSize = 12.sp) },
+                        placeholder = { Text("AIza...", color = StTextMuted) },
+                        singleLine = true,
+                        visualTransformation = if (showGeminiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Key,
+                                contentDescription = "Gemini API Key",
+                                tint = StEmerald,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        trailingIcon = {
+                            IconButton(onClick = { showGeminiKey = !showGeminiKey }) {
+                                Icon(
+                                    imageVector = if (showGeminiKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                    contentDescription = if (showGeminiKey) "Hide key" else "Show key",
+                                    tint = StTextSecondary
+                                )
+                            }
+                        },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = StEmerald,
+                            unfocusedBorderColor = StBorder,
+                            focusedTextColor = StTextPrimary,
+                            unfocusedTextColor = StTextPrimary,
+                            focusedLabelColor = StEmerald,
+                            unfocusedLabelColor = StTextSecondary,
+                            cursorColor = StEmerald
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("lens_ai_gemini_key_input")
+                    )
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Button(
+                            onClick = {
+                                scope.launch {
+                                    val saved = ScreenTranslateEngine.saveLensAiSettings(
+                                        context = context,
+                                        geminiApiKey = geminiInput,
+                                        ocrSpaceApiKey = ocrSpaceInput
+                                    )
+                                    val msg = if (saved.hasGeminiKey) {
+                                        "Lens AI key saved locally"
+                                    } else {
+                                        "Cleared Gemini key — using keyless Online OCR"
+                                    }
+                                    keyStatusMessage = true to msg
+                                    feedbackBanner = msg
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = StEmerald,
+                                contentColor = Color(0xFF062117)
+                            ),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("save_lens_ai_key_button")
+                        ) {
+                            Text("Save Keys", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                if (!isTestingKey) {
+                                    isTestingKey = true
+                                    keyStatusMessage = null
+                                    scope.launch {
+                                        val res = ScreenTranslateEngine.testGeminiApiKey(geminiInput)
+                                        isTestingKey = false
+                                        keyStatusMessage = res.fold(
+                                            onSuccess = { okMsg ->
+                                                ScreenTranslateEngine.saveLensAiSettings(
+                                                    context = context,
+                                                    geminiApiKey = geminiInput,
+                                                    ocrSpaceApiKey = ocrSpaceInput
+                                                )
+                                                true to okMsg
+                                            },
+                                            onFailure = { err ->
+                                                false to (err.message ?: "Key check failed")
+                                            }
+                                        )
+                                    }
+                                }
+                            },
+                            enabled = !isTestingKey && geminiInput.trim().isNotEmpty(),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, StCyan.copy(alpha = 0.5f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = StCyan),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("test_lens_ai_key_button")
+                        ) {
+                            if (isTestingKey) {
+                                CircularProgressIndicator(
+                                    color = StCyan,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Testing…", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            } else {
+                                Text("Test Key", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
+                    keyStatusMessage?.let { (ok, statusMsg) ->
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Surface(
+                            color = (if (ok) StEmerald else StRose).copy(alpha = 0.13f),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, (if (ok) StEmerald else StRose).copy(alpha = 0.4f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = statusMsg,
+                                color = if (ok) StEmerald else StRose,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    TextButton(
+                        onClick = { showAdvancedOcrKey = !showAdvancedOcrKey },
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+                        modifier = Modifier.testTag("toggle_optional_ocr_space_key")
+                    ) {
+                        Text(
+                            text = if (showAdvancedOcrKey) "Hide optional OCR.space key" else "Optional: Custom OCR.space Engine 3 API key",
+                            color = StCyan,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+
+                    if (showAdvancedOcrKey) {
+                        OutlinedTextField(
+                            value = ocrSpaceInput,
+                            onValueChange = { ocrSpaceInput = it },
+                            label = { Text("OCR.space API Key (blank = default keyless)", fontSize = 12.sp) },
+                            placeholder = { Text("Optional custom key", color = StTextMuted) },
+                            singleLine = true,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = StCyan,
+                                unfocusedBorderColor = StBorder,
+                                focusedTextColor = StTextPrimary,
+                                unfocusedTextColor = StTextPrimary,
+                                focusedLabelColor = StCyan,
+                                unfocusedLabelColor = StTextSecondary,
+                                cursorColor = StCyan
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("ocr_space_custom_key_input")
+                        )
                     }
                 }
             }
