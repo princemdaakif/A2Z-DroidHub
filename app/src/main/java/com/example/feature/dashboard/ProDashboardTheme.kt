@@ -48,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -72,6 +73,15 @@ object ObsidianPalette {
     val Border = Color(0xFF222634)
     val InsetDivider = Color(0xFF222634)
     val BorderStrong = Color(0xFF2E3446)
+    val ElevatedGroupSurface = Color(0xFF13161E)
+    val ElevatedGroupBorderTop = Color(0xFF2B3246)
+    val ElevatedGroupBorder = Color(0xFF232838)
+    val CategoryDivider = Color(0xFF1F2432)
+    val CountPillBg = Color(0xFF1C212E)
+    val CountPillBorder = Color(0xFF2B3245)
+    val CountPillText = Color(0xFFCBD5E1)
+    val CatTitle = Color(0xFFF5F7FA)
+    val CatDescription = Color(0xFF94A3B8)
 
     val TextPrimary = Color(0xFFF3F4F6)
     val TextSecondary = Color(0xFF9CA3AF)
@@ -160,7 +170,8 @@ fun shortCategoryLabel(category: ToolCategory): String = when (category) {
 }
 
 /**
- * Refined tinted icon container: 15% opacity semantic tint fill + subtle colored hairline + crisp icon.
+ * Refined dual-layer glowing semantic icon container:
+ * soft vertical gradient fill (20% -> 8% opacity) + crisp 1dp accent border (30% opacity) + centered vector icon.
  */
 @Composable
 fun ProCategoryIconBadge(
@@ -177,8 +188,15 @@ fun ProCategoryIconBadge(
         modifier = modifier
             .size(containerSize)
             .clip(shape)
-            .background(accent.copy(alpha = 0.15f))
-            .border(1.dp, accent.copy(alpha = 0.22f), shape),
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        accent.copy(alpha = 0.20f),
+                        accent.copy(alpha = 0.08f)
+                    )
+                )
+            )
+            .border(1.dp, accent.copy(alpha = 0.30f), shape),
         contentAlignment = Alignment.Center
     ) {
         Icon(

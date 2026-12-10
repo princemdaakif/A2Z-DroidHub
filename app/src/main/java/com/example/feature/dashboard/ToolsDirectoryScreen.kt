@@ -1,6 +1,5 @@
 package com.example.feature.dashboard
 
-import android.content.Intent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -23,21 +22,11 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.HelpOutline
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Security
-import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -64,33 +53,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.ui.CleanEmptyState
-import com.example.feature.root.RootAccessState
-import com.example.feature.root.RootEnvironmentInfo
 import com.example.feature.root.RootManager
 import com.example.feature.shizuku.ShizukuManager
-import com.example.feature.shizuku.ShizukuStatus
 import com.example.feature.tools.ToolCategory
 import kotlinx.coroutines.launch
 
 private const val CATEGORY_FILTER_ALL = "ALL"
 
-enum class ToolAccessSection(
-    val title: String,
-    val subtitle: String,
-    val tier: ToolTier,
-    val accent: Color
-) {
-    NORMAL("Normal", "No Root Needed", ToolTier.FREE, ObsidianPalette.CatBattery),
-    SHIZUKU("Shizuku", "No-Root ADB Pro", ToolTier.PRO, ObsidianPalette.CatPro),
-    ROOT("Root", "Superuser & LSPosed", ToolTier.ROOT, ObsidianPalette.CatRoot)
-}
-
 /**
- * Dedicated "All Tools" tab organized into THREE clear access sections:
- * - Normal (No Root Needed)
- * - Shizuku (No-Root ADB Pro) with live Shizuku Status Banner
- * - Root (Superuser & LSPosed) with live Root Environment Card & Re-check button
- * Keeps category chips, Starred toggle, and instant across-all-3-sections search.
+ * Dedicated "All Tools" tab featuring:
+ * - Pro Access-Tier Switcher (`All` | `Normal` | `Shizuku` | `Root`) + `?` Compare Modes guide button
+ * - Dynamic Contextual Mode Explainer Card (collapsible, live readiness actions)
+ * - Sticky category pills + Starred toggle + across-all-modes instant search
+ * - Elevated grouped tool lists with 120Hz LazyColumn scrolling & Hold-for-info sheet
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -106,13 +81,15 @@ fun ToolsDirectoryScreen(
     val settings by viewModel.userSettings.collectAsStateWithLifecycle()
     val shizukuStatus by ShizukuManager.status.collectAsStateWithLifecycle()
     val rootEnv by RootManager.envState.collectAsStateWithLifecycle()
+    val reduceAnimations = settings.reduceAnimations
 
-    var accessSection by rememberSaveable {
+    var accessMode by rememberSaveable {
         mutableStateOf(
             when (initialFilterKey?.uppercase()) {
-                "SHIZUKU", "PRO_SHIZUKU" -> ToolAccessSection.SHIZUKU
-                "ROOT", "ROOT_SUPERUSER" -> ToolAccessSection.ROOT
-                else -> ToolAccessSection.NORMAL
+                "SHIZUKU", "PRO_SHIZUKU" -> AccessModeTab.SHIZUKU
+                "ROOT", "ROOT_SUPERUSER" -> AccessModeTab.ROOT
+                "NORMAL", "FREE" -> AccessModeTab.NORMAL
+                else -> AccessModeTab.ALL
             }
         )
     }
@@ -122,7 +99,8 @@ fun ToolsDirectoryScreen(
                 initialFilterKey.isNullOrBlank() ||
                     initialFilterKey.equals("STARRED", true) ||
                     initialFilterKey.equals("SHIZUKU", true) ||
-                    initialFilterKey.equals("ROOT", true) -> CATEGORY_FILTER_ALL
+                    initialFilterKey.equals("ROOT", true) ||
+                    initialFilterKey.equals("NORMAL", true) -> CATEGORY_FILTER_ALL
                 else -> initialFilterKey
             }
         )
@@ -133,6 +111,8 @@ fun ToolsDirectoryScreen(
     var searchAllSections by rememberSaveable { mutableStateOf(true) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var infoSheetToolId by rememberSaveable { mutableStateOf<String?>(null) }
+    var explainerCollapsed by rememberSaveable { mutableStateOf(false) }
+    var showCompareModesSheet by remember { mutableStateOf(false) }
     var isRecheckingRoot by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
@@ -151,36 +131,45 @@ fun ToolsDirectoryScreen(
                     selectedCategoryKey = CATEGORY_FILTER_ALL
                 }
                 "SHIZUKU", "PRO_SHIZUKU" -> {
-                    accessSection = ToolAccessSection.SHIZUKU
+                    accessMode = AccessModeTab.SHIZUKU
                     selectedCategoryKey = CATEGORY_FILTER_ALL
                 }
                 "ROOT", "ROOT_SUPERUSER" -> {
-                    accessSection = ToolAccessSection.ROOT
+                    accessMode = AccessModeTab.ROOT
+                    selectedCategoryKey = CATEGORY_FILTER_ALL
+                }
+                "NORMAL", "FREE" -> {
+                    accessMode = AccessModeTab.NORMAL
                     selectedCategoryKey = CATEGORY_FILTER_ALL
                 }
                 else -> {
                     val cat = ToolCategory.entries.firstOrNull { it.name.equals(initialFilterKey, true) }
-                    if (cat == ToolCategory.PRO_SHIZUKU) accessSection = ToolAccessSection.SHIZUKU
-                    else if (cat == ToolCategory.ROOT_SUPERUSER) accessSection = ToolAccessSection.ROOT
+                    accessMode = when (cat) {
+                        ToolCategory.PRO_SHIZUKU -> AccessModeTab.SHIZUKU
+                        ToolCategory.ROOT_SUPERUSER -> AccessModeTab.ROOT
+                        else -> AccessModeTab.ALL
+                    }
                     selectedCategoryKey = initialFilterKey
                 }
             }
         }
     }
 
-    LaunchedEffect(accessSection, selectedCategoryKey, starredOnly) {
+    LaunchedEffect(accessMode, selectedCategoryKey, starredOnly) {
         listState.scrollToItem(0)
     }
 
     val normalizedQuery = remember(searchQuery) { searchQuery.trim().lowercase() }
     val isSearching = normalizedQuery.isNotBlank()
 
-    val sectionTools = remember(accessSection) {
-        ToolRegistry.allTools.filter { it.tier == accessSection.tier }
+    val modePoolTools = remember(accessMode) {
+        val tier = accessMode.tier
+        if (tier == null) ToolRegistry.allTools
+        else ToolRegistry.allTools.filter { it.tier == tier }
     }
 
-    val availableCategories = remember(sectionTools) {
-        ToolCategory.entries.filter { cat -> sectionTools.any { it.category == cat } }
+    val availableCategories = remember(modePoolTools) {
+        ToolCategory.entries.filter { cat -> modePoolTools.any { it.category == cat } }
     }
 
     val selectedCategory: ToolCategory? = remember(selectedCategoryKey, availableCategories) {
@@ -188,7 +177,7 @@ fun ToolsDirectoryScreen(
     }
 
     val filteredTools: List<ToolRegistryEntry> = remember(
-        sectionTools,
+        modePoolTools,
         selectedCategory,
         starredOnly,
         normalizedQuery,
@@ -198,12 +187,11 @@ fun ToolsDirectoryScreen(
         val basePool = if (isSearching && searchAllSections) {
             ToolRegistry.allTools
         } else {
-            val byCat = if (selectedCategory != null) {
-                sectionTools.filter { it.category == selectedCategory }
+            if (selectedCategory != null) {
+                modePoolTools.filter { it.category == selectedCategory }
             } else {
-                sectionTools
+                modePoolTools
             }
-            byCat
         }
         val byStar = if (starredOnly) basePool.filter { it.id in state.favoriteToolIds } else basePool
         if (!isSearching) byStar else byStar.filter { it.matchesQuery(normalizedQuery) }
@@ -263,9 +251,23 @@ fun ToolsDirectoryScreen(
         )
     }
 
-    val sectionCounts = remember {
-        ToolAccessSection.entries.associateWith { sec ->
-            ToolRegistry.allTools.count { it.tier == sec.tier }
+    if (showCompareModesSheet) {
+        CompareModesBottomSheet(
+            shizukuStatus = shizukuStatus,
+            rootEnv = rootEnv,
+            onDismiss = { showCompareModesSheet = false },
+            onOpenShizukuGuide = {
+                ToolRegistry.findById("pro_tutorials")?.let(onOpenTool)
+            }
+        )
+    }
+
+    val modeCounts = remember {
+        AccessModeTab.entries.associateWith { tab ->
+            when (tab.tier) {
+                null -> ToolRegistry.allTools.size
+                else -> ToolRegistry.allTools.count { it.tier == tab.tier }
+            }
         }
     }
 
@@ -275,7 +277,7 @@ fun ToolsDirectoryScreen(
             .background(ObsidianPalette.Background)
             .statusBarsPadding()
     ) {
-        // Compact Header + Search Pill + 3-Mode Access Segmented Switcher
+        // Compact Header + Search Pill + Pro Access-Tier Switcher
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -298,29 +300,38 @@ fun ToolsDirectoryScreen(
                             fontSize = 21.sp,
                             letterSpacing = (-0.3).sp
                         ),
-                        color = ObsidianPalette.TextPrimary
+                        color = ObsidianPalette.CatTitle
                     )
                     Surface(
                         shape = CircleShape,
-                        color = accessSection.accent.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, accessSection.accent.copy(alpha = 0.30f))
+                        color = accessMode.accent.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, accessMode.accent.copy(alpha = 0.30f))
                     ) {
                         Text(
                             text = "${filteredTools.size} tools",
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontWeight = FontWeight.SemiBold,
-                                fontSize = 11.sp
+                                fontSize = 11.sp,
+                                fontFeatureSettings = "tnum"
                             ),
-                            color = accessSection.accent,
+                            color = accessMode.accent,
                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
                         )
                     }
                 }
-                Text(
-                    text = "Hold for info",
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                    color = ObsidianPalette.TextMuted
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Hold for info",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                        color = ObsidianPalette.TextMuted
+                    )
+                    ModesGuideHelpButton(
+                        onClick = { showCompareModesSheet = true }
+                    )
+                }
             }
 
             ToolsDirectorySearchBar(
@@ -330,20 +341,22 @@ fun ToolsDirectoryScreen(
                 modifier = Modifier.testTag("tools_dir_search_field")
             )
 
-            // Prominent 3-mode Segmented Switcher: Normal | Shizuku | Root
-            AccessSectionSegmentedSwitcher(
-                selected = accessSection,
-                counts = sectionCounts,
-                onSelect = { newSection ->
-                    if (accessSection != newSection) {
-                        accessSection = newSection
+            ProAccessTierSwitcher(
+                selectedMode = accessMode,
+                modeCounts = modeCounts,
+                shizukuStatus = shizukuStatus,
+                rootEnv = rootEnv,
+                onSelectMode = { newMode ->
+                    if (accessMode != newMode) {
+                        accessMode = newMode
                         selectedCategoryKey = CATEGORY_FILTER_ALL
                     }
-                }
+                },
+                modifier = Modifier.testTag("tools_access_segmented_switcher")
             )
         }
 
-        // Scrollable Body with Sticky Category Chips + Section Banner + Tools
+        // Scrollable Body with Sticky Category Chips + Dynamic Mode Explainer + Tools
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -377,7 +390,7 @@ fun ToolsDirectoryScreen(
                                         selected = starredOnly,
                                         accent = ObsidianPalette.StarGold,
                                         showStar = true,
-                                        count = sectionTools.count { it.id in state.favoriteToolIds },
+                                        count = modePoolTools.count { it.id in state.favoriteToolIds },
                                         onClick = { starredOnly = !starredOnly },
                                         modifier = Modifier.testTag("tools_chip_starred")
                                     )
@@ -385,18 +398,24 @@ fun ToolsDirectoryScreen(
                                 if (availableCategories.size > 1) {
                                     item(key = "chip_all") {
                                         SemanticFilterPill(
-                                            label = "All ${accessSection.title}",
+                                            label = if (accessMode == AccessModeTab.ALL) "All Categories" else "All ${accessMode.title}",
                                             selected = selectedCategoryKey == CATEGORY_FILTER_ALL,
-                                            accent = accessSection.accent,
+                                            accent = accessMode.accent,
                                             onClick = { selectedCategoryKey = CATEGORY_FILTER_ALL },
                                             modifier = Modifier.testTag("tools_chip_all")
                                         )
                                     }
                                     items(availableCategories, key = { "chip_${it.name}" }) { cat ->
+                                        val catCount = remember(cat, accessMode) {
+                                            val list = ToolRegistry.toolsForCategory(cat)
+                                            val tier = accessMode.tier
+                                            if (tier == null) list.size else list.count { it.tier == tier }
+                                        }
                                         SemanticFilterPill(
                                             label = shortCategoryLabel(cat),
                                             selected = selectedCategoryKey == cat.name,
                                             accent = categoryAccentColor(cat),
+                                            count = catCount,
                                             onClick = { selectedCategoryKey = cat.name },
                                             modifier = Modifier.testTag("tools_chip_${cat.name.lowercase()}")
                                         )
@@ -404,7 +423,6 @@ fun ToolsDirectoryScreen(
                                 }
                             }
                         } else {
-                            // Search Scope Switcher: All 3 Sections vs Current Section
                             LazyRow(
                                 modifier = Modifier.fillMaxWidth(),
                                 contentPadding = PaddingValues(horizontal = 16.dp),
@@ -412,21 +430,23 @@ fun ToolsDirectoryScreen(
                             ) {
                                 item(key = "search_scope_all") {
                                     SemanticFilterPill(
-                                        label = "All Sections (Normal + Shizuku + Root)",
+                                        label = "All Modes (Normal + Shizuku + Root)",
                                         selected = searchAllSections,
                                         accent = ObsidianPalette.CatTransfer,
                                         onClick = { searchAllSections = true },
                                         modifier = Modifier.testTag("search_scope_all_pill")
                                     )
                                 }
-                                item(key = "search_scope_cur") {
-                                    SemanticFilterPill(
-                                        label = "${accessSection.title} Only",
-                                        selected = !searchAllSections,
-                                        accent = accessSection.accent,
-                                        onClick = { searchAllSections = false },
-                                        modifier = Modifier.testTag("search_scope_cur_pill")
-                                    )
+                                if (accessMode != AccessModeTab.ALL) {
+                                    item(key = "search_scope_cur") {
+                                        SemanticFilterPill(
+                                            label = "${accessMode.title} Only",
+                                            selected = !searchAllSections,
+                                            accent = accessMode.accent,
+                                            onClick = { searchAllSections = false },
+                                            modifier = Modifier.testTag("search_scope_cur_pill")
+                                        )
+                                    }
                                 }
                                 item(key = "search_starred") {
                                     SemanticFilterPill(
@@ -443,53 +463,42 @@ fun ToolsDirectoryScreen(
                 }
             }
 
-            // Section Status Banner when NOT searching
+            // Dynamic Contextual Mode Explainer Card (when not searching)
             if (!isSearching) {
-                when (accessSection) {
-                    ToolAccessSection.SHIZUKU -> {
-                        item(key = "shizuku_status_banner") {
-                            ShizukuAccessStatusBanner(
-                                status = shizukuStatus,
-                                onRequestPermission = { ShizukuManager.requestPermission() },
-                                onOpenShizukuApp = {
-                                    val launch = context.packageManager.getLaunchIntentForPackage(ShizukuManager.SHIZUKU_PACKAGE)
-                                    if (launch != null) {
-                                        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        runCatching { context.startActivity(launch) }
-                                    } else {
-                                        ToolRegistry.findById("pro_tutorials")?.let(onOpenTool)
+                item(key = "tools_mode_explainer_card") {
+                    DynamicModeExplainerCard(
+                        selectedMode = accessMode,
+                        shizukuStatus = shizukuStatus,
+                        rootEnv = rootEnv,
+                        isCheckingRoot = isRecheckingRoot,
+                        collapsed = explainerCollapsed,
+                        reduceAnimations = reduceAnimations,
+                        onToggleCollapsed = { explainerCollapsed = !explainerCollapsed },
+                        onSelectMode = { newMode ->
+                            if (accessMode != newMode) {
+                                accessMode = newMode
+                                selectedCategoryKey = CATEGORY_FILTER_ALL
+                            }
+                        },
+                        onOpenCompareSheet = { showCompareModesSheet = true },
+                        onSetupShizuku = { ToolRegistry.findById("pro_tutorials")?.let(onOpenTool) },
+                        onGrantShizuku = { ShizukuManager.requestPermission() },
+                        onRecheckShizuku = { ShizukuManager.refreshStatus(context) },
+                        onRecheckRoot = {
+                            if (!isRecheckingRoot) {
+                                scope.launch {
+                                    isRecheckingRoot = true
+                                    try {
+                                        RootManager.refreshRootStatus(context, forceNewShell = true)
+                                    } finally {
+                                        isRecheckingRoot = false
                                     }
-                                },
-                                onOpenSetupGuide = {
-                                    ToolRegistry.findById("pro_tutorials")?.let(onOpenTool)
-                                },
-                                modifier = Modifier.padding(horizontal = 16.dp)
-                            )
-                        }
-                    }
-                    ToolAccessSection.ROOT -> {
-                        item(key = "root_env_card") {
-                            RootEnvironmentStatusCard(
-                                rootEnv = rootEnv,
-                                isChecking = isRecheckingRoot,
-                                onRequestRecheck = {
-                                    if (!isRecheckingRoot) {
-                                        scope.launch {
-                                            isRecheckingRoot = true
-                                            try {
-                                                RootManager.refreshRootStatus(context, forceNewShell = true)
-                                            } finally {
-                                                isRecheckingRoot = false
-                                            }
-                                        }
-                                    }
-                                },
-                                onOpenRootManager = { RootManager.openRootManagerOrLsposed(context) },
-                                modifier = Modifier.padding(horizontal = 16.dp)
-                            )
-                        }
-                    }
-                    ToolAccessSection.NORMAL -> Unit
+                                }
+                            }
+                        },
+                        onOpenRootManager = { RootManager.openRootManagerOrLsposed(context) },
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
                 }
             }
 
@@ -498,7 +507,7 @@ fun ToolsDirectoryScreen(
                     Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 20.dp)) {
                         CleanEmptyState(
                             icon = if (starredOnly && !isSearching) Icons.Rounded.Star else Icons.Rounded.Search,
-                            title = if (starredOnly && !isSearching) "No starred tools in ${accessSection.title}" else "No matching tools",
+                            title = if (starredOnly && !isSearching) "No starred tools in ${accessMode.title}" else "No matching tools",
                             subtitle = if (starredOnly && !isSearching) {
                                 "Tap the star icon on any tool to pin it to your favorites."
                             } else {
@@ -508,18 +517,17 @@ fun ToolsDirectoryScreen(
                     }
                 }
             } else if (isSearching) {
-                // Grouped Search Results across All 3 Modes (or current mode)
-                val sectionsToShow = if (searchAllSections) {
-                    ToolAccessSection.entries.mapNotNull { sec ->
-                        val items = filteredTools.filter { it.tier == sec.tier }
-                        if (items.isEmpty()) null else sec to items
+                val searchModes = if (searchAllSections || accessMode == AccessModeTab.ALL) {
+                    listOf(AccessModeTab.NORMAL, AccessModeTab.SHIZUKU, AccessModeTab.ROOT).mapNotNull { tab ->
+                        val items = filteredTools.filter { it.tier == tab.tier }
+                        if (items.isEmpty()) null else tab to items
                     }
                 } else {
-                    listOf(accessSection to filteredTools)
+                    listOf(accessMode to filteredTools)
                 }
 
-                sectionsToShow.forEach { (sec, tools) ->
-                    item(key = "search_sec_${sec.name}") {
+                searchModes.forEach { (tab, tools) ->
+                    item(key = "search_sec_${tab.name}") {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -534,16 +542,16 @@ fun ToolsDirectoryScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "${sec.title} · ${sec.subtitle}",
+                                    text = "${tab.title} · ${tab.subtitle}",
                                     style = MaterialTheme.typography.labelLarge.copy(
                                         fontWeight = FontWeight.SemiBold,
                                         fontSize = 12.5.sp
                                     ),
-                                    color = sec.accent
+                                    color = tab.accent
                                 )
                                 Text(
                                     text = "${tools.size}",
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                     color = ObsidianPalette.TextMuted
                                 )
                             }
@@ -562,9 +570,8 @@ fun ToolsDirectoryScreen(
                     }
                 }
             } else if (selectedCategory == null && availableCategories.size > 1) {
-                // Grouped category-wise directory inside the selected Access Section
                 groupedCategories.forEach { (cat, tools) ->
-                    item(key = "cat_group_${accessSection.name}_${cat.name}") {
+                    item(key = "cat_group_${accessMode.name}_${cat.name}") {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -591,7 +598,6 @@ fun ToolsDirectoryScreen(
                     }
                 }
             } else {
-                // Single category (e.g. Root & LSPosed, or filtered Normal/Shizuku category) -> sub-category groups
                 val subGroups = if (selectedCategory != null) {
                     groupedBySubCategory
                 } else {
@@ -603,12 +609,12 @@ fun ToolsDirectoryScreen(
                             if (items.isEmpty()) null else sub to items
                         }
                     } else {
-                        listOf(accessSection.title to filteredTools)
+                        listOf(accessMode.title to filteredTools)
                     }
                 }
 
                 subGroups.forEach { (subName, subTools) ->
-                    item(key = "sub_group_${accessSection.name}_$subName") {
+                    item(key = "sub_group_${accessMode.name}_$subName") {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -628,11 +634,11 @@ fun ToolsDirectoryScreen(
                                         fontWeight = FontWeight.SemiBold,
                                         fontSize = 12.5.sp
                                     ),
-                                    color = selectedCategory?.let(::categoryAccentColor) ?: accessSection.accent
+                                    color = selectedCategory?.let(::categoryAccentColor) ?: accessMode.accent
                                 )
                                 Text(
                                     text = "${subTools.size}",
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                     color = ObsidianPalette.TextMuted
                                 )
                             }
@@ -656,332 +662,6 @@ fun ToolsDirectoryScreen(
 }
 
 @Composable
-private fun AccessSectionSegmentedSwitcher(
-    selected: ToolAccessSection,
-    counts: Map<ToolAccessSection, Int>,
-    onSelect: (ToolAccessSection) -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = ObsidianPalette.Surface,
-        border = BorderStroke(1.dp, ObsidianPalette.Border),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("tools_access_segmented_switcher")
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            ToolAccessSection.entries.forEach { section ->
-                val isSelected = selected == section
-                val count = counts[section] ?: 0
-                Surface(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { onSelect(section) }
-                        .testTag("access_tab_${section.name.lowercase()}"),
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (isSelected) section.accent.copy(alpha = 0.18f) else Color.Transparent,
-                    border = if (isSelected) BorderStroke(1.dp, section.accent.copy(alpha = 0.45f)) else null
-                ) {
-                    Column(
-                        modifier = Modifier.padding(vertical = 7.dp, horizontal = 6.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(1.dp)
-                    ) {
-                        Text(
-                            text = "${section.title} ($count)",
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                                fontSize = 12.sp
-                            ),
-                            color = if (isSelected) section.accent else ObsidianPalette.TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = section.subtitle,
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
-                            color = if (isSelected) section.accent.copy(alpha = 0.85f) else ObsidianPalette.TextMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ShizukuAccessStatusBanner(
-    status: ShizukuStatus,
-    onRequestPermission: () -> Unit,
-    onOpenShizukuApp: () -> Unit,
-    onOpenSetupGuide: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val (title, subtitle, buttonText, accent) = when (status) {
-        ShizukuStatus.READY -> Quad(
-            "Shizuku Connected & Ready",
-            "No-root ADB shell permissions are active for Debloater, App Freezer, Firewall & Doze controls.",
-            "Guide",
-            ObsidianPalette.CatBattery
-        )
-        ShizukuStatus.PERMISSION_REQUIRED -> Quad(
-            "Shizuku Running — Grant Access",
-            "Tap below to authorize A2Z DroidHub in Shizuku so ADB Pro tools can run.",
-            "Grant",
-            ObsidianPalette.CatStorage
-        )
-        ShizukuStatus.NOT_RUNNING -> Quad(
-            "Shizuku Not Running",
-            "Start Shizuku via Wireless Debugging (Android 11+) to unlock no-root ADB Pro tools.",
-            "Open App",
-            ObsidianPalette.CatPro
-        )
-        ShizukuStatus.NOT_INSTALLED -> Quad(
-            "Shizuku Not Installed",
-            "Install the free Shizuku app and pair with Wireless Debugging for no-root Pro tools.",
-            "Setup Guide",
-            ObsidianPalette.CatPro
-        )
-    }
-
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("shizuku_status_banner"),
-        shape = RoundedCornerShape(16.dp),
-        color = ObsidianPalette.Surface,
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.35f))
-    ) {
-        Row(
-            modifier = Modifier.padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            ProCategoryIconBadge(
-                icon = if (status == ShizukuStatus.READY) Icons.Rounded.CheckCircle else Icons.Rounded.Security,
-                accent = accent,
-                containerSize = 40.dp,
-                iconSize = 20.dp
-            )
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    color = ObsidianPalette.TextPrimary
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
-                    color = ObsidianPalette.TextSecondary
-                )
-            }
-            FilledTonalButton(
-                onClick = {
-                    when (status) {
-                        ShizukuStatus.PERMISSION_REQUIRED -> onRequestPermission()
-                        ShizukuStatus.NOT_RUNNING -> onOpenShizukuApp()
-                        ShizukuStatus.NOT_INSTALLED, ShizukuStatus.READY -> onOpenSetupGuide()
-                    }
-                },
-                colors = ButtonDefaults.filledTonalButtonColors(
-                    containerColor = accent.copy(alpha = 0.16f),
-                    contentColor = accent
-                ),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                modifier = Modifier.testTag("shizuku_banner_action_btn")
-            ) {
-                Text(
-                    text = buttonText,
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                    maxLines = 1
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun RootEnvironmentStatusCard(
-    rootEnv: RootEnvironmentInfo,
-    isChecking: Boolean,
-    onRequestRecheck: () -> Unit,
-    onOpenRootManager: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val accent = when (rootEnv.accessState) {
-        RootAccessState.ROOT_GRANTED -> ObsidianPalette.CatBattery
-        RootAccessState.ROOT_DETECTED_NEEDS_GRANT -> ObsidianPalette.CatStorage
-        RootAccessState.NOT_ROOTED -> ObsidianPalette.CatRoot
-    }
-    val statusHeadline = when (rootEnv.accessState) {
-        RootAccessState.ROOT_GRANTED -> "Root Granted · ${rootEnv.managerName}"
-        RootAccessState.ROOT_DETECTED_NEEDS_GRANT -> "Root Detected · Grant Required"
-        RootAccessState.NOT_ROOTED -> "Device Not Rooted (Preview Mode)"
-    }
-
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("root_environment_card"),
-        shape = RoundedCornerShape(16.dp),
-        color = ObsidianPalette.Surface,
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.36f))
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                ProCategoryIconBadge(
-                    icon = when (rootEnv.accessState) {
-                        RootAccessState.ROOT_GRANTED -> Icons.Rounded.CheckCircle
-                        RootAccessState.ROOT_DETECTED_NEEDS_GRANT -> Icons.Rounded.WarningAmber
-                        RootAccessState.NOT_ROOTED -> Icons.Rounded.Shield
-                    },
-                    accent = accent,
-                    containerSize = 40.dp,
-                    iconSize = 20.dp
-                )
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Text(
-                        text = statusHeadline,
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = ObsidianPalette.TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = rootEnv.diagnosticNote,
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
-                        color = ObsidianPalette.TextSecondary
-                    )
-                }
-            }
-
-            // Live Chips: Manager Version, SELinux, Zygisk, LSPosed
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                if (rootEnv.managerVersion.isNotBlank()) {
-                    ToolMicroTagChip(ToolMicroTag(rootEnv.managerVersion, accent))
-                }
-                if (rootEnv.selinuxMode.isNotBlank() && rootEnv.selinuxMode != "Unknown") {
-                    ToolMicroTagChip(ToolMicroTag("SELinux: ${rootEnv.selinuxMode}"))
-                }
-                if (rootEnv.zygiskEnabled != null) {
-                    ToolMicroTagChip(
-                        ToolMicroTag(
-                            if (rootEnv.zygiskEnabled) "Zygisk On" else "Zygisk Off",
-                            if (rootEnv.zygiskEnabled) ObsidianPalette.CatBattery else null
-                        )
-                    )
-                }
-                if (rootEnv.lsposedInstalled) {
-                    ToolMicroTagChip(ToolMicroTag(rootEnv.lsposedVariant, ObsidianPalette.CatPro))
-                }
-            }
-
-            if (rootEnv.accessState != RootAccessState.ROOT_GRANTED) {
-                Text(
-                    text = "Tip: KernelSU & APatch hide `su` by default until you open KernelSU / APatch Manager -> Superuser tab and enable A2Z DroidHub.",
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, lineHeight = 15.sp),
-                    color = ObsidianPalette.TextMuted
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                FilledTonalButton(
-                    onClick = onRequestRecheck,
-                    enabled = !isChecking,
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = accent.copy(alpha = 0.16f),
-                        contentColor = accent
-                    ),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("root_section_recheck_btn")
-                ) {
-                    if (isChecking) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(14.dp),
-                            strokeWidth = 2.dp,
-                            color = accent
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = "Request or re-check root access",
-                            modifier = Modifier.size(15.dp)
-                        )
-                    }
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = if (isChecking) "Checking..." else "Request / Re-check Root",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                if (rootEnv.detectedManagers.isNotEmpty() || rootEnv.lsposedInstalled) {
-                    FilledTonalButton(
-                        onClick = onOpenRootManager,
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = ObsidianPalette.SurfaceElevated,
-                            contentColor = ObsidianPalette.TextPrimary
-                        ),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.testTag("root_section_open_mgr_btn")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.HelpOutline,
-                            contentDescription = "Open Root or LSPosed manager",
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(Modifier.width(5.dp))
-                        Text(
-                            text = "Manager",
-                            style = MaterialTheme.typography.labelMedium,
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-private data class Quad(
-    val title: String,
-    val subtitle: String,
-    val action: String,
-    val accent: Color
-)
-
-@Composable
 internal fun ToolsDirectorySearchBar(
     query: String,
     onQueryChange: (String) -> Unit,
@@ -994,7 +674,7 @@ internal fun ToolsDirectorySearchBar(
             .height(44.dp),
         shape = CircleShape,
         color = ObsidianPalette.Surface,
-        border = BorderStroke(1.dp, ObsidianPalette.GroupBorder)
+        border = BorderStroke(1.dp, ObsidianPalette.ElevatedGroupBorder)
     ) {
         Row(
             modifier = Modifier
@@ -1067,12 +747,16 @@ internal fun SemanticFilterPill(
     Surface(
         modifier = modifier
             .clip(CircleShape)
-            .clickable(onClick = onClick),
+            .clickable(
+                indication = androidx.compose.material3.ripple(),
+                interactionSource = null,
+                onClick = onClick
+            ),
         shape = CircleShape,
         color = if (selected) accent.copy(alpha = 0.20f) else ObsidianPalette.Surface,
         border = BorderStroke(
             width = 0.8.dp,
-            color = if (selected) accent.copy(alpha = 0.50f) else ObsidianPalette.GroupBorder
+            color = if (selected) accent.copy(alpha = 0.50f) else ObsidianPalette.ElevatedGroupBorder
         )
     ) {
         Row(
@@ -1116,9 +800,9 @@ internal fun CategoryDirectorySectionHeader(
         ProCategoryIconBadge(
             icon = dashboardCategoryIcon(category),
             accent = accent,
-            containerSize = 28.dp,
-            iconSize = 15.dp,
-            cornerRadius = 8.dp
+            containerSize = 30.dp,
+            iconSize = 16.dp,
+            cornerRadius = 9.dp
         )
         Text(
             text = category.title,
@@ -1126,23 +810,25 @@ internal fun CategoryDirectorySectionHeader(
                 fontWeight = FontWeight.Bold,
                 fontSize = 14.5.sp
             ),
-            color = ObsidianPalette.TextPrimary,
+            color = ObsidianPalette.CatTitle,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
         )
         Surface(
             shape = CircleShape,
-            color = accent.copy(alpha = 0.14f)
+            color = ObsidianPalette.CountPillBg,
+            border = BorderStroke(0.75.dp, ObsidianPalette.CountPillBorder)
         ) {
             Text(
                 text = "$toolCount",
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = 11.sp
+                    fontSize = 11.sp,
+                    fontFeatureSettings = "tnum"
                 ),
-                color = accent,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                color = ObsidianPalette.CountPillText,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.5.dp)
             )
         }
     }

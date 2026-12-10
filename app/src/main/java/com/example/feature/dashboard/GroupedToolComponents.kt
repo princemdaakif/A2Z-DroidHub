@@ -48,6 +48,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -72,8 +73,7 @@ enum class ToolQuickFilter(val label: String) {
 }
 
 /**
- * Calm grouped section container (#14161D surface, 18dp rounded, subtle #1F2330 hairline border).
- * Replaces repetitive boxed individual cards for a serene One UI / Solid Explorer feel.
+ * Elevated grouped section container (#13161E surface, 18dp rounded, subtle top-highlight hairline border).
  */
 @Composable
 fun ObsidianGroupedSectionCard(
@@ -83,8 +83,16 @@ fun ObsidianGroupedSectionCard(
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
-        color = ObsidianPalette.Surface,
-        border = BorderStroke(1.dp, ObsidianPalette.GroupBorder)
+        color = ObsidianPalette.ElevatedGroupSurface,
+        border = BorderStroke(
+            1.dp,
+            Brush.verticalGradient(
+                listOf(
+                    ObsidianPalette.ElevatedGroupBorderTop,
+                    ObsidianPalette.ElevatedGroupBorder
+                )
+            )
+        )
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
@@ -98,13 +106,13 @@ fun ObsidianGroupedSectionCard(
  */
 @Composable
 fun ObsidianInsetDivider(
-    startInset: Dp = 66.dp,
-    endInset: Dp = 14.dp
+    startInset: Dp = 76.dp,
+    endInset: Dp = 16.dp
 ) {
     HorizontalDivider(
         modifier = Modifier.padding(start = startInset, end = endInset),
         thickness = 0.5.dp,
-        color = ObsidianPalette.InsetDivider
+        color = ObsidianPalette.CategoryDivider
     )
 }
 
@@ -283,37 +291,71 @@ fun ToolMicroTagChip(
 }
 
 /**
- * Clean category row inside a single grouped container on Home "Browse by Category".
- * Full 2-line wrap so descriptions are never clipped with ellipses.
+ * Elevated category row inside [ObsidianGroupedSectionCard] on Home "Browse by Category" & All Tools:
+ * - 46dp glowing gradient icon tile (14dp radius)
+ * - 15.5sp SemiBold #F5F7FA title + refined access badge ONLY where access differs
+ * - 13sp Regular #94A3B8 description with full wrap (zero awkward truncation) + optional mixed-mode hint
+ * - Sleek tabular pill count badge (#1C212E / #2B3245) + chevron
  */
 @Composable
 fun GroupedCategoryRow(
     category: ToolCategory,
     toolCount: Int,
     badgeCount: Int = 0,
+    showMixedModeHint: Boolean = true,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val accent = categoryAccentColor(category)
+    val categoryTierPill = remember(category) {
+        when (category) {
+            ToolCategory.NETWORK_PRIVACY -> "Privacy" to ObsidianPalette.CatNetwork
+            ToolCategory.PRO_SHIZUKU -> "Shizuku · No Root" to ObsidianPalette.CatPro
+            ToolCategory.ROOT_SUPERUSER -> "Root Required" to ObsidianPalette.CatRoot
+            else -> null
+        }
+    }
+    val mixedModeHint = remember(category, showMixedModeHint) {
+        if (!showMixedModeHint) null
+        else {
+            val tiers = ToolRegistry.toolsForCategory(category).map { it.tier }.distinct()
+            when {
+                tiers.size <= 1 -> null
+                ToolTier.FREE in tiers && ToolTier.PRO in tiers && ToolTier.ROOT in tiers ->
+                    "Includes Normal + Shizuku + Root tools"
+                ToolTier.FREE in tiers && ToolTier.PRO in tiers ->
+                    "Includes Normal + Shizuku tools"
+                ToolTier.FREE in tiers && ToolTier.ROOT in tiers ->
+                    "Includes Normal + Root tools"
+                else -> null
+            }
+        }
+    }
+
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 13.dp),
+            .clickable(
+                indication = androidx.compose.material3.ripple(),
+                interactionSource = null,
+                role = Role.Button,
+                onClick = onClick
+            )
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         ProCategoryIconBadge(
             icon = dashboardCategoryIcon(category),
             accent = accent,
-            containerSize = 40.dp,
-            iconSize = 20.dp,
-            cornerRadius = 12.dp
+            containerSize = 46.dp,
+            iconSize = 22.dp,
+            cornerRadius = 14.dp
         )
 
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+            verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -323,17 +365,21 @@ fun GroupedCategoryRow(
                     text = category.title,
                     style = MaterialTheme.typography.titleSmall.copy(
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 15.sp,
+                        fontSize = 15.5.sp,
                         lineHeight = 20.sp
                     ),
-                    color = ObsidianPalette.TextPrimary,
+                    color = ObsidianPalette.CatTitle,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
+                categoryTierPill?.let { (pillText, pillColor) ->
+                    ProToolBadgePill(text = pillText, accent = pillColor)
+                }
                 if (badgeCount > 0) {
                     Surface(
                         shape = CircleShape,
-                        color = accent.copy(alpha = 0.15f)
+                        color = accent.copy(alpha = 0.16f)
                     ) {
                         Text(
                             text = "$badgeCount new",
@@ -350,31 +396,46 @@ fun GroupedCategoryRow(
             Text(
                 text = dashboardCategorySubtitle(category),
                 style = MaterialTheme.typography.bodySmall.copy(
-                    fontSize = 12.5.sp,
-                    lineHeight = 17.sp
+                    fontWeight = FontWeight.Normal,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp
                 ),
-                color = ObsidianPalette.TextSecondary,
-                maxLines = 2
+                color = ObsidianPalette.CatDescription,
+                maxLines = 3
             )
+            if (mixedModeHint != null) {
+                Text(
+                    text = mixedModeHint,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
+                    ),
+                    color = accent.copy(alpha = 0.85f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 1.dp)
+                )
+            }
         }
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Surface(
                 shape = CircleShape,
-                color = ObsidianPalette.SubCard,
-                border = BorderStroke(0.75.dp, ObsidianPalette.Border)
+                color = ObsidianPalette.CountPillBg,
+                border = BorderStroke(0.75.dp, ObsidianPalette.CountPillBorder)
             ) {
                 Text(
                     text = toolCount.toString(),
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 11.sp
+                        fontSize = 11.5.sp,
+                        fontFeatureSettings = "tnum"
                     ),
-                    color = ObsidianPalette.TextSecondary,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    color = ObsidianPalette.CountPillText,
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.5.dp)
                 )
             }
             Icon(

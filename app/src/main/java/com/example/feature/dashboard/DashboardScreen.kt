@@ -69,10 +69,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -95,7 +98,10 @@ import com.example.core.ui.CleanEmptyState
 import com.example.core.ui.DsType
 import com.example.core.ui.rememberSpringPressInteraction
 import com.example.data.local.UserSettings
+import com.example.feature.root.RootManager
+import com.example.feature.shizuku.ShizukuManager
 import com.example.feature.tools.ToolCategory
+import kotlinx.coroutines.launch
 
 private data class QuickAccessCandidate(
     val id: String,
@@ -143,14 +149,36 @@ fun DashboardScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val settings by viewModel.userSettings.collectAsStateWithLifecycle()
+    val shizukuStatus by ShizukuManager.status.collectAsStateWithLifecycle()
+    val rootEnv by RootManager.envState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val snap = state.snapshot
     val cached = state.cachedSummary
     val simpleMode = settings.simpleModeEnabled
     val reduceAnimations = settings.reduceAnimations
     var showEditQuickAccess by remember { mutableStateOf(false) }
     var infoSheetToolId by remember { mutableStateOf<String?>(null) }
-    var homeAccessFilter by remember { mutableStateOf<ToolTier?>(null) }
+    var homeAccessMode by rememberSaveable { mutableStateOf(AccessModeTab.ALL) }
+    var explainerCollapsed by rememberSaveable { mutableStateOf(false) }
+    var showCompareModesSheet by remember { mutableStateOf(false) }
+    var isRecheckingRoot by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        ShizukuManager.refreshStatus(context)
+        if (rootEnv.lastCheckedMs == 0L) {
+            RootManager.refreshRootStatus(context, forceNewShell = false)
+        }
+    }
+
+    val modeToolCounts = remember {
+        AccessModeTab.entries.associateWith { tab ->
+            when (tab.tier) {
+                null -> ToolRegistry.allTools.size
+                else -> ToolRegistry.allTools.count { it.tier == tab.tier }
+            }
+        }
+    }
 
     val ramPct = if (state.isLoaded) (snap.ram.usedFraction * 100).toInt().coerceIn(0, 100) else (cached?.ramUsedPct ?: 0)
     val storagePct = if (state.isLoaded) (snap.storage.internalUsedFraction * 100).toInt().coerceIn(0, 100) else (cached?.storageUsedPct ?: 0)
@@ -270,7 +298,7 @@ fun DashboardScreen(
         else UserSettings.DEFAULT_QUICK_ACCESS_IDS.mapNotNull { byId[it] }
     }
 
-    val visibleCategories = remember(simpleMode, homeAccessFilter) {
+    val visibleCategories = remember(simpleMode, homeAccessMode) {
         val base = if (simpleMode) {
             listOf(
                 ToolCategory.TRANSFER_SHARE,
@@ -283,11 +311,9 @@ fun DashboardScreen(
         } else {
             ToolCategory.entries
         }
-        when (homeAccessFilter) {
+        when (val tier = homeAccessMode.tier) {
             null -> base
-            ToolTier.FREE -> base.filter { cat -> ToolRegistry.toolsForCategory(cat).any { it.tier == ToolTier.FREE } }
-            ToolTier.PRO -> base.filter { cat -> ToolRegistry.toolsForCategory(cat).any { it.tier == ToolTier.PRO } }
-            ToolTier.ROOT -> listOf(ToolCategory.ROOT_SUPERUSER)
+            else -> base.filter { cat -> ToolRegistry.toolsForCategory(cat).any { it.tier == tier } }
         }
     }
 
@@ -728,7 +754,7 @@ fun DashboardScreen(
                     }
                 }
 
-                // 5) Browse by Category — Single Calm Grouped Container with Access Mode Filter
+                // 5) Browse by Category — Pro Access-Tier Switcher + Dynamic Mode Explainer + Elevated Grouped List
                 item(key = "home_categories_header") {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(
@@ -739,87 +765,94 @@ fun DashboardScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                val displayedToolCount = modeToolCounts[homeAccessMode] ?: ToolRegistry.allTools.size
                                 Text(
                                     text = if (simpleMode) "Essential Categories" else "Browse by Category",
                                     style = MaterialTheme.typography.titleMedium.copy(
                                         fontWeight = FontWeight.Bold,
-                                        fontSize = 16.sp
+                                        fontSize = 16.5.sp
                                     ),
-                                    color = ObsidianPalette.TextPrimary
+                                    color = ObsidianPalette.CatTitle
                                 )
                                 Text(
-                                    text = "${visibleCategories.size} categories • ${ToolRegistry.allTools.size} tools",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
-                                    color = ObsidianPalette.TextSecondary
+                                    text = "${visibleCategories.size} categories • $displayedToolCount ${if (homeAccessMode == AccessModeTab.ALL) "tools" else "${homeAccessMode.title.lowercase()} tools"}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
+                                    color = ObsidianPalette.CatDescription
                                 )
                             }
 
-                            Surface(
-                                shape = CircleShape,
-                                color = ObsidianPalette.CatTransfer.copy(alpha = 0.14f),
-                                border = BorderStroke(1.dp, ObsidianPalette.CatTransfer.copy(alpha = 0.3f)),
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .clickable(onClick = onOpenAllToolsTab)
-                                    .testTag("dashboard_see_all_tools_btn")
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Text(
-                                    text = "See all",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = ObsidianPalette.CatTransfer,
-                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
+                                ModesGuideHelpButton(
+                                    onClick = { showCompareModesSheet = true }
                                 )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = ObsidianPalette.CatTransfer.copy(alpha = 0.14f),
+                                    border = BorderStroke(1.dp, ObsidianPalette.CatTransfer.copy(alpha = 0.3f)),
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable(onClick = onOpenAllToolsTab)
+                                        .testTag("dashboard_see_all_tools_btn")
+                                ) {
+                                    Text(
+                                        text = "See all",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = ObsidianPalette.CatTransfer,
+                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                                    )
+                                }
                             }
                         }
 
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("home_access_filter_row")
-                        ) {
-                            item("home_acc_all") {
-                                SemanticFilterPill(
-                                    label = "All",
-                                    selected = homeAccessFilter == null,
-                                    accent = ObsidianPalette.CatTransfer,
-                                    onClick = { homeAccessFilter = null }
-                                )
-                            }
-                            item("home_acc_normal") {
-                                SemanticFilterPill(
-                                    label = "Normal",
-                                    selected = homeAccessFilter == ToolTier.FREE,
-                                    accent = ObsidianPalette.CatBattery,
-                                    onClick = { homeAccessFilter = ToolTier.FREE }
-                                )
-                            }
-                            item("home_acc_shizuku") {
-                                SemanticFilterPill(
-                                    label = "Shizuku",
-                                    selected = homeAccessFilter == ToolTier.PRO,
-                                    accent = ObsidianPalette.CatPro,
-                                    onClick = { homeAccessFilter = ToolTier.PRO }
-                                )
-                            }
-                            item("home_acc_root") {
-                                SemanticFilterPill(
-                                    label = "Root",
-                                    selected = homeAccessFilter == ToolTier.ROOT,
-                                    accent = ObsidianPalette.CatRoot,
-                                    onClick = { homeAccessFilter = ToolTier.ROOT }
-                                )
-                            }
-                        }
+                        ProAccessTierSwitcher(
+                            selectedMode = homeAccessMode,
+                            modeCounts = modeToolCounts,
+                            shizukuStatus = shizukuStatus,
+                            rootEnv = rootEnv,
+                            onSelectMode = { homeAccessMode = it },
+                            modifier = Modifier.testTag("home_access_filter_row")
+                        )
+
+                        DynamicModeExplainerCard(
+                            selectedMode = homeAccessMode,
+                            shizukuStatus = shizukuStatus,
+                            rootEnv = rootEnv,
+                            isCheckingRoot = isRecheckingRoot,
+                            collapsed = explainerCollapsed,
+                            reduceAnimations = reduceAnimations,
+                            onToggleCollapsed = { explainerCollapsed = !explainerCollapsed },
+                            onSelectMode = { homeAccessMode = it },
+                            onOpenCompareSheet = { showCompareModesSheet = true },
+                            onSetupShizuku = { onOpenRoute("tool/pro_tutorials") },
+                            onGrantShizuku = { ShizukuManager.requestPermission() },
+                            onRecheckShizuku = { ShizukuManager.refreshStatus(context) },
+                            onRecheckRoot = {
+                                if (!isRecheckingRoot) {
+                                    scope.launch {
+                                        isRecheckingRoot = true
+                                        try {
+                                            RootManager.refreshRootStatus(context, forceNewShell = true)
+                                        } finally {
+                                            isRecheckingRoot = false
+                                        }
+                                    }
+                                }
+                            },
+                            onOpenRootManager = { RootManager.openRootManagerOrLsposed(context) }
+                        )
                     }
                 }
 
                 item(key = "home_categories_grouped_card") {
                     ObsidianGroupedSectionCard(modifier = Modifier.testTag("home_categories_group")) {
                         visibleCategories.forEachIndexed { index, cat ->
-                            val count = remember(cat, homeAccessFilter) {
+                            val count = remember(cat, homeAccessMode) {
                                 val list = ToolRegistry.toolsForCategory(cat)
-                                if (homeAccessFilter == null) list.size else list.count { it.tier == homeAccessFilter }
+                                val tier = homeAccessMode.tier
+                                if (tier == null) list.size else list.count { it.tier == tier }
                             }
                             val sharedMod = sharedBoundsModifier(
                                 key = "category_box_${cat.name}",
@@ -831,11 +864,12 @@ fun DashboardScreen(
                                 category = cat,
                                 toolCount = count,
                                 badgeCount = if (cat == ToolCategory.APPS_PACKAGES) state.updatesCount else 0,
+                                showMixedModeHint = homeAccessMode == AccessModeTab.ALL,
                                 onClick = { onOpenCategory(cat) },
                                 modifier = sharedMod.testTag("category_tile_${cat.name.lowercase()}")
                             )
                             if (index < visibleCategories.lastIndex) {
-                                ObsidianInsetDivider(startInset = 66.dp, endInset = 14.dp)
+                                ObsidianInsetDivider(startInset = 76.dp, endInset = 16.dp)
                             }
                         }
                     }
@@ -891,6 +925,15 @@ fun DashboardScreen(
             },
             onTogglePinToHome = { viewModel.togglePinToHomeFavorites(infoSheetTool.id) },
             onToggleFavorite = { viewModel.toggleFavoriteTool(infoSheetTool.id) }
+        )
+    }
+
+    if (showCompareModesSheet) {
+        CompareModesBottomSheet(
+            shizukuStatus = shizukuStatus,
+            rootEnv = rootEnv,
+            onDismiss = { showCompareModesSheet = false },
+            onOpenShizukuGuide = { onOpenRoute("tool/pro_tutorials") }
         )
     }
 
