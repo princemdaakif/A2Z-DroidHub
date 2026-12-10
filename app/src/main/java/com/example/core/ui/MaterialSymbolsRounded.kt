@@ -213,6 +213,7 @@ object AppSymbols {
         ToolCategory.MEDIA_DOWNLOADER -> SymbolStatePair(Icons.Outlined.Download, Icons.Rounded.Download)
         ToolCategory.AUTOMATION_GAMING -> SymbolStatePair(Icons.Outlined.AutoAwesome, Icons.Rounded.AutoAwesome)
         ToolCategory.PRO_SHIZUKU -> SymbolStatePair(Icons.Outlined.Security, Icons.Rounded.Security)
+        ToolCategory.ROOT_SUPERUSER -> SymbolStatePair(Icons.Outlined.Shield, Icons.Rounded.Shield)
         ToolCategory.CUSTOMIZE -> SymbolStatePair(Icons.Outlined.Palette, Icons.Rounded.Palette)
         ToolCategory.UTILITIES -> SymbolStatePair(Icons.Outlined.Build, Icons.Rounded.Build)
     }
@@ -344,6 +345,11 @@ fun categoryTonalScheme(category: ToolCategory): CategoryTonalScheme {
             lerp(cs.errorContainer, cs.tertiaryContainer, 0.55f),
             lerp(cs.error, cs.tertiary, 0.55f),
             0.20f
+        )
+        ToolCategory.ROOT_SUPERUSER -> Triple(
+            cs.errorContainer,
+            cs.error,
+            0.24f
         )
         ToolCategory.CUSTOMIZE -> Triple(
             lerp(cs.primaryContainer, cs.tertiaryContainer, 0.42f),

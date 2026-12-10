@@ -120,12 +120,15 @@ fun ScreenTranslateScreen(
 
     LaunchedEffect(Unit) {
         ScreenTranslateEngine.loadSettings(context)
+        ScreenTranslateOcrManager.refreshInstalledTessPacks(context)
         ScreenTranslateEngine.refreshDownloadedModels()
     }
 
     val settings by ScreenTranslateEngine.settingsFlow.collectAsStateWithLifecycle()
     val downloadedModels by ScreenTranslateEngine.downloadedModelsFlow.collectAsStateWithLifecycle()
     val downloadingModels by ScreenTranslateEngine.downloadingModelsFlow.collectAsStateWithLifecycle()
+    val installedTessPacks by ScreenTranslateOcrManager.installedTessPacksFlow.collectAsStateWithLifecycle()
+    val downloadingTessPacks by ScreenTranslateOcrManager.downloadingTessPacksFlow.collectAsStateWithLifecycle()
     val isOverlayShowing by ScreenTranslateOverlayController.isOverlayShowing.collectAsStateWithLifecycle()
     val isTranslating by ScreenTranslateOverlayController.isTranslating.collectAsStateWithLifecycle()
     val lastStatusBanner by ScreenTranslateOverlayController.lastStatusBanner.collectAsStateWithLifecycle()
@@ -139,6 +142,7 @@ fun ScreenTranslateScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 a11yEnabledInSettings = DroidHubAccessibilityService.isRunning(context)
+                ScreenTranslateOcrManager.refreshInstalledTessPacks(context)
                 scope.launch { ScreenTranslateEngine.refreshDownloadedModels() }
             }
         }
@@ -829,6 +833,93 @@ fun ScreenTranslateScreen(
                         modifier = Modifier.padding(vertical = 14.dp)
                     )
 
+                    // Image / Photo OCR Script Selector (also quick-switchable on the floating pill)
+                    Text(
+                        text = "PHOTO & IMAGE OCR SCRIPT (FOR WHATSAPP / MEMES)",
+                        color = StTextMuted,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Pick the script inside photos, or leave on Auto OCR (can also switch live on the floating pill)",
+                        color = StTextSecondary,
+                        fontSize = 11.5.sp
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                    ) {
+                        OcrSourceScript.entries.forEach { script ->
+                            val isSelected = settings.ocrSourceScript == script
+                            val requiredReady = script.requiredTessCodes.isEmpty() ||
+                                script.requiredTessCodes.any { it in installedTessPacks }
+                            Surface(
+                                color = if (isSelected) StIndigo.copy(alpha = 0.22f) else StCardElevated,
+                                shape = RoundedCornerShape(999.dp),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isSelected) StIndigo else StBorder
+                                ),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable {
+                                        ScreenTranslateEngine.updateSettings(context) {
+                                            it.copy(ocrSourceScript = script)
+                                        }
+                                        if (!requiredReady && script.requiredTessCodes.isNotEmpty()) {
+                                            scope.launch {
+                                                feedbackBanner = "Downloading ${script.pillLabel} Image OCR pack..."
+                                                val res = ScreenTranslateOcrManager.downloadTessPacksBatch(
+                                                    context,
+                                                    script.requiredTessCodes
+                                                )
+                                                feedbackBanner = if (res.isSuccess) {
+                                                    "${script.pillLabel} Image OCR pack downloaded & active!"
+                                                } else {
+                                                    "Selected ${script.pillLabel} • Download its OCR pack below when online"
+                                                }
+                                            }
+                                        } else {
+                                            feedbackBanner = "Image OCR script set to ${script.displayTitle}"
+                                        }
+                                    }
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                ) {
+                                    Text(
+                                        text = script.pillLabel,
+                                        color = if (isSelected) StIndigo else StTextPrimary,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                    if (script.requiredTessCodes.isNotEmpty() && requiredReady) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CheckCircle,
+                                            contentDescription = "OCR pack installed",
+                                            tint = StEmerald,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(
+                        color = StBorder,
+                        thickness = 0.5.dp,
+                        modifier = Modifier.padding(vertical = 14.dp)
+                    )
+
                     // Translation Engine Mode Selector (Auto / Offline Only / Online)
                     Text(
                         text = "TRANSLATION ENGINE MODE",
@@ -902,6 +993,226 @@ fun ScreenTranslateScreen(
                                             tint = StCyan,
                                             modifier = Modifier.size(20.dp)
                                         )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // =====================================================================
+        // 3B. IMAGE OCR PACKS (FOR PHOTOS, WHATSAPP, INSTAGRAM & MEMES)
+        // =====================================================================
+        item(key = "image_ocr_packs_card") {
+            Surface(
+                color = StCard,
+                shape = RoundedCornerShape(18.dp),
+                border = BorderStroke(1.dp, StBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Image OCR Packs (For Photos & Memes)",
+                                color = StTextPrimary,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Fast on-device Tesseract LSTM models (~1.5 MB each) for reading Arabic, Urdu, Tamil & Indic text inside images",
+                                color = StTextSecondary,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+
+                    val priorityBundleCodes = remember { listOf("urd", "ara", "tam") }
+                    val allPriorityInstalled = priorityBundleCodes.all { it in installedTessPacks }
+                    val anyPriorityDownloading = priorityBundleCodes.any { it in downloadingTessPacks }
+
+                    if (!allPriorityInstalled) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Button(
+                            onClick = {
+                                scope.launch {
+                                    feedbackBanner = "Downloading Urdu + Arabic + Tamil Image OCR packs..."
+                                    val res = ScreenTranslateOcrManager.downloadTessPacksBatch(
+                                        context,
+                                        priorityBundleCodes
+                                    )
+                                    feedbackBanner = if (res.isSuccess) {
+                                        "Urdu, Arabic & Tamil Image OCR packs installed and ready!"
+                                    } else {
+                                        "Could not download OCR bundle: check internet connection"
+                                    }
+                                }
+                            },
+                            enabled = !anyPriorityDownloading,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = StIndigo.copy(alpha = 0.22f),
+                                contentColor = StIndigo
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("download_priority_ocr_bundle_btn")
+                        ) {
+                            if (anyPriorityDownloading) {
+                                CircularProgressIndicator(
+                                    color = StIndigo,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Downloading Urdu, Arabic & Tamil OCR...", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.CloudDownload,
+                                    contentDescription = "Download Urdu, Arabic & Tamil OCR packs",
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "1-Tap Install: Urdu + Arabic + Tamil Photo OCR (~4.6 MB)",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ScreenTranslateOcrManager.supportedOcrPacks.forEach { pack ->
+                            val isInstalled = pack.tessCode in installedTessPacks
+                            val isPackDownloading = pack.tessCode in downloadingTessPacks
+                            Surface(
+                                color = StCardElevated,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isInstalled) StEmerald.copy(alpha = 0.4f) else StBorder
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = pack.name,
+                                                color = StTextPrimary,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            Text(
+                                                text = "• ${pack.nativeName}",
+                                                color = StEmerald,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                        }
+                                        Text(
+                                            text = if (isInstalled) "Installed (${pack.approxSizeLabel}) • Ready for photo OCR"
+                                            else "tessdata_fast (${pack.approxSizeLabel})",
+                                            color = StTextSecondary,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+
+                                    when {
+                                        isPackDownloading -> {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                CircularProgressIndicator(
+                                                    color = StCyan,
+                                                    strokeWidth = 2.dp,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Text(
+                                                    text = "Downloading…",
+                                                    color = StCyan,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                            }
+                                        }
+                                        isInstalled -> {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                MicroBadge(text = "OCR Ready ✓", color = StEmerald)
+                                                IconButton(
+                                                    onClick = {
+                                                        scope.launch {
+                                                            ScreenTranslateOcrManager.deleteTessPack(context, pack.tessCode)
+                                                            feedbackBanner = "Removed ${pack.name}"
+                                                        }
+                                                    },
+                                                    modifier = Modifier.size(30.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.DeleteOutline,
+                                                        contentDescription = "Delete ${pack.name}",
+                                                        tint = StTextSecondary,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        else -> {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    scope.launch {
+                                                        feedbackBanner = "Downloading ${pack.name} (${pack.approxSizeLabel})..."
+                                                        val res = ScreenTranslateOcrManager.downloadTessPack(
+                                                            context,
+                                                            pack.tessCode
+                                                        )
+                                                        feedbackBanner = if (res.isSuccess) {
+                                                            "${pack.name} installed & ready for photo translation!"
+                                                        } else {
+                                                            "Failed to download ${pack.name}: check internet connection"
+                                                        }
+                                                    }
+                                                },
+                                                shape = RoundedCornerShape(10.dp),
+                                                border = BorderStroke(1.dp, StCyan.copy(alpha = 0.5f)),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                                                modifier = Modifier.testTag("download_ocr_pack_${pack.tessCode}")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.CloudDownload,
+                                                    contentDescription = "Download ${pack.name}",
+                                                    tint = StCyan,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text(
+                                                    text = "Get OCR",
+                                                    color = StCyan,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1265,10 +1576,11 @@ fun ScreenTranslateScreen(
                                         feedbackBanner = "Downloading ${lang.displayLabel} offline pack (~30 MB)..."
                                         val res = ScreenTranslateEngine.downloadOfflinePack(
                                             langCode = lang.code,
-                                            requireWifi = settings.wifiOnlyPackDownload
+                                            requireWifi = settings.wifiOnlyPackDownload,
+                                            context = context
                                         )
                                         feedbackBanner = if (res.isSuccess) {
-                                            "${lang.displayLabel} offline pack downloaded & ready!"
+                                            "${lang.displayLabel} offline translation + OCR pack ready!"
                                         } else {
                                             "Download failed for ${lang.name}: check internet/Wi-Fi connection"
                                         }

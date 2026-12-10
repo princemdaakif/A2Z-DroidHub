@@ -150,6 +150,7 @@ fun DashboardScreen(
     val reduceAnimations = settings.reduceAnimations
     var showEditQuickAccess by remember { mutableStateOf(false) }
     var infoSheetToolId by remember { mutableStateOf<String?>(null) }
+    var homeAccessFilter by remember { mutableStateOf<ToolTier?>(null) }
 
     val ramPct = if (state.isLoaded) (snap.ram.usedFraction * 100).toInt().coerceIn(0, 100) else (cached?.ramUsedPct ?: 0)
     val storagePct = if (state.isLoaded) (snap.storage.internalUsedFraction * 100).toInt().coerceIn(0, 100) else (cached?.storageUsedPct ?: 0)
@@ -269,8 +270,8 @@ fun DashboardScreen(
         else UserSettings.DEFAULT_QUICK_ACCESS_IDS.mapNotNull { byId[it] }
     }
 
-    val visibleCategories = remember(simpleMode) {
-        if (simpleMode) {
+    val visibleCategories = remember(simpleMode, homeAccessFilter) {
+        val base = if (simpleMode) {
             listOf(
                 ToolCategory.TRANSFER_SHARE,
                 ToolCategory.APPS_PACKAGES,
@@ -281,6 +282,12 @@ fun DashboardScreen(
             )
         } else {
             ToolCategory.entries
+        }
+        when (homeAccessFilter) {
+            null -> base
+            ToolTier.FREE -> base.filter { cat -> ToolRegistry.toolsForCategory(cat).any { it.tier == ToolTier.FREE } }
+            ToolTier.PRO -> base.filter { cat -> ToolRegistry.toolsForCategory(cat).any { it.tier == ToolTier.PRO } }
+            ToolTier.ROOT -> listOf(ToolCategory.ROOT_SUPERUSER)
         }
     }
 
@@ -721,46 +728,88 @@ fun DashboardScreen(
                     }
                 }
 
-                // 5) Browse by Category — Single Calm Grouped Container with Full 2-Line Wrap
+                // 5) Browse by Category — Single Calm Grouped Container with Access Mode Filter
                 item(key = "home_categories_header") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = if (simpleMode) "Essential Categories" else "Browse by Category",
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 16.sp
-                                ),
-                                color = ObsidianPalette.TextPrimary
-                            )
-                            Text(
-                                text = "${visibleCategories.size} categories • ${ToolRegistry.allTools.size} tools",
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
-                                color = ObsidianPalette.TextSecondary
-                            )
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = if (simpleMode) "Essential Categories" else "Browse by Category",
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 16.sp
+                                    ),
+                                    color = ObsidianPalette.TextPrimary
+                                )
+                                Text(
+                                    text = "${visibleCategories.size} categories • ${ToolRegistry.allTools.size} tools",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+                                    color = ObsidianPalette.TextSecondary
+                                )
+                            }
+
+                            Surface(
+                                shape = CircleShape,
+                                color = ObsidianPalette.CatTransfer.copy(alpha = 0.14f),
+                                border = BorderStroke(1.dp, ObsidianPalette.CatTransfer.copy(alpha = 0.3f)),
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable(onClick = onOpenAllToolsTab)
+                                    .testTag("dashboard_see_all_tools_btn")
+                            ) {
+                                Text(
+                                    text = "See all",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = ObsidianPalette.CatTransfer,
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
+                                )
+                            }
                         }
 
-                        Surface(
-                            shape = CircleShape,
-                            color = ObsidianPalette.CatTransfer.copy(alpha = 0.14f),
-                            border = BorderStroke(1.dp, ObsidianPalette.CatTransfer.copy(alpha = 0.3f)),
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier
-                                .clip(CircleShape)
-                                .clickable(onClick = onOpenAllToolsTab)
-                                .testTag("dashboard_see_all_tools_btn")
+                                .fillMaxWidth()
+                                .testTag("home_access_filter_row")
                         ) {
-                            Text(
-                                text = "See all",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = ObsidianPalette.CatTransfer,
-                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
-                            )
+                            item("home_acc_all") {
+                                SemanticFilterPill(
+                                    label = "All",
+                                    selected = homeAccessFilter == null,
+                                    accent = ObsidianPalette.CatTransfer,
+                                    onClick = { homeAccessFilter = null }
+                                )
+                            }
+                            item("home_acc_normal") {
+                                SemanticFilterPill(
+                                    label = "Normal",
+                                    selected = homeAccessFilter == ToolTier.FREE,
+                                    accent = ObsidianPalette.CatBattery,
+                                    onClick = { homeAccessFilter = ToolTier.FREE }
+                                )
+                            }
+                            item("home_acc_shizuku") {
+                                SemanticFilterPill(
+                                    label = "Shizuku",
+                                    selected = homeAccessFilter == ToolTier.PRO,
+                                    accent = ObsidianPalette.CatPro,
+                                    onClick = { homeAccessFilter = ToolTier.PRO }
+                                )
+                            }
+                            item("home_acc_root") {
+                                SemanticFilterPill(
+                                    label = "Root",
+                                    selected = homeAccessFilter == ToolTier.ROOT,
+                                    accent = ObsidianPalette.CatRoot,
+                                    onClick = { homeAccessFilter = ToolTier.ROOT }
+                                )
+                            }
                         }
                     }
                 }
@@ -768,7 +817,10 @@ fun DashboardScreen(
                 item(key = "home_categories_grouped_card") {
                     ObsidianGroupedSectionCard(modifier = Modifier.testTag("home_categories_group")) {
                         visibleCategories.forEachIndexed { index, cat ->
-                            val count = remember(cat) { ToolRegistry.toolsForCategory(cat).size }
+                            val count = remember(cat, homeAccessFilter) {
+                                val list = ToolRegistry.toolsForCategory(cat)
+                                if (homeAccessFilter == null) list.size else list.count { it.tier == homeAccessFilter }
+                            }
                             val sharedMod = sharedBoundsModifier(
                                 key = "category_box_${cat.name}",
                                 reduceAnimations = reduceAnimations,

@@ -190,7 +190,6 @@ class DeviceStatsCollector @Inject constructor(
     private val cachedSensors: List<SensorItem> by lazy { readSensors() }
     private val cachedGpuInfo: Pair<String, String> by lazy { queryGpuInfo() }
     private val cachedKernel: String by lazy { readKernelVersion() }
-    private val cachedRootStatus: String by lazy { detectRootInformational() }
 
     fun collectSnapshot(): DeviceDashboardSnapshot {
         val uptimeMs = SystemClock.elapsedRealtime()
@@ -531,18 +530,28 @@ class DeviceStatsCollector @Inject constructor(
     }
 
     private fun detectRootInformational(): String {
+        val env = com.example.feature.root.RootManager.envState.value
+        if (env.lastCheckedMs > 0L) {
+            return env.summaryLabel
+        }
         val suPaths = listOf(
             "/system/bin/su",
             "/system/xbin/su",
             "/sbin/su",
             "/su/bin/su",
+            "/vendor/bin/su",
             "/data/local/xbin/su",
-            "/data/local/bin/su"
+            "/data/local/bin/su",
+            "/sbin/.magisk",
+            "/debug_ramdisk/.magisk",
+            "/data/adb/magisk",
+            "/data/adb/ksu",
+            "/data/adb/ap"
         )
-        val hasSu = suPaths.any { runCatching { File(it).exists() }.getOrDefault(false) }
+        val hasHint = suPaths.any { runCatching { File(it).exists() }.getOrDefault(false) }
         val testKeys = Build.TAGS?.contains("test-keys") == true
         return when {
-            hasSu -> "Root binary detected (informational)"
+            hasHint -> "Root manager / binary detected"
             testKeys -> "Test-keys build"
             else -> "Not rooted"
         }
@@ -563,7 +572,7 @@ class DeviceStatsCollector @Inject constructor(
             resolution = "${dm.widthPixels} × ${dm.heightPixels}",
             densityDpi = dm.densityDpi,
             refreshInfo = refreshInfo,
-            rootStatus = cachedRootStatus
+            rootStatus = detectRootInformational()
         )
     }
 

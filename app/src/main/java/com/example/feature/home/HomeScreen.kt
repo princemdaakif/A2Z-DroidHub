@@ -61,6 +61,8 @@ fun HomeScreen(
     val chargeGuard by viewModel.chargeGuardConfig.collectAsStateWithLifecycle()
     val liveSensor by viewModel.liveSensor.collectAsStateWithLifecycle()
     val ramHistory by viewModel.ramHistory.collectAsStateWithLifecycle()
+    val rootEnv by viewModel.rootEnv.collectAsStateWithLifecycle()
+    val isCheckingRoot by viewModel.isCheckingRoot.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -272,7 +274,10 @@ fun HomeScreen(
                             onOpenBatteryHistory = { viewModel.openBatteryHistory(true) },
                             onSetLevelAlert = viewModel::setBatteryLevelAlert,
                             onSetFullAlert = viewModel::setBatteryFullAlert,
-                            onSetTempAlert = viewModel::setBatteryTempAlert
+                            onSetTempAlert = viewModel::setBatteryTempAlert,
+                            rootEnv = rootEnv,
+                            isCheckingRoot = isCheckingRoot,
+                            onRequestRecheckRoot = viewModel::requestOrRecheckRootAccess
                         )
                     }
                     item(key = "bottom_spacer") {

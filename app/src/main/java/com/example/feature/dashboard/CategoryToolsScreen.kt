@@ -88,8 +88,9 @@ fun CategoryToolsScreen(
         val byQuick = when (quickFilter) {
             ToolQuickFilter.ALL -> allInCategory
             ToolQuickFilter.STARRED -> allInCategory.filter { it.id in state.favoriteToolIds }
-            ToolQuickFilter.NO_ROOT -> allInCategory.filter { it.tier != ToolTier.PRO }
+            ToolQuickFilter.NO_ROOT -> allInCategory.filter { it.tier == ToolTier.FREE }
             ToolQuickFilter.PRO_SHIZUKU -> allInCategory.filter { it.tier == ToolTier.PRO }
+            ToolQuickFilter.ROOT -> allInCategory.filter { it.tier == ToolTier.ROOT }
         }
         if (normalizedQuery.isBlank()) byQuick
         else byQuick.filter { it.matchesQuery(normalizedQuery) }
@@ -285,11 +286,14 @@ fun CategoryToolsScreen(
                                 title = when {
                                     quickFilter == ToolQuickFilter.STARRED && normalizedQuery.isBlank() -> "No starred tools in ${shortCategoryLabel(activeCategory)}"
                                     quickFilter == ToolQuickFilter.PRO_SHIZUKU && normalizedQuery.isBlank() -> "No Shizuku Pro tools here"
+                                    quickFilter == ToolQuickFilter.ROOT && normalizedQuery.isBlank() -> "No Root tools here"
                                     else -> "No matching tools"
                                 },
                                 subtitle = when {
                                     quickFilter == ToolQuickFilter.PRO_SHIZUKU && normalizedQuery.isBlank() ->
-                                        "All tools in this category run without Shizuku or root."
+                                        "All tools in this category run without Shizuku."
+                                    quickFilter == ToolQuickFilter.ROOT && normalizedQuery.isBlank() ->
+                                        "All tools in this category run without root access."
                                     else ->
                                         "Try another keyword or switch filters above."
                                 }

@@ -90,6 +90,8 @@ object ObsidianPalette {
     val CatMedia = Color(0xFFFB7185)       // Rose
     val CatGaming = Color(0xFFFB923C)      // Orange
     val CatPro = Color(0xFFA78BFA)         // Violet
+    val CatRoot = Color(0xFFFB7185)        // Rose / Superuser
+    val CatRootWarm = Color(0xFFFB923C)    // Warm Red-Orange accent
     val CatCustomize = Color(0xFFF472B6)   // Pink
     val CatUtilities = Color(0xFF94A3B8)   // Sky/Slate
 
@@ -107,6 +109,7 @@ fun categoryAccentColor(category: ToolCategory): Color = when (category) {
     ToolCategory.MEDIA_DOWNLOADER -> ObsidianPalette.CatMedia
     ToolCategory.AUTOMATION_GAMING -> ObsidianPalette.CatGaming
     ToolCategory.PRO_SHIZUKU -> ObsidianPalette.CatPro
+    ToolCategory.ROOT_SUPERUSER -> ObsidianPalette.CatRoot
     ToolCategory.CUSTOMIZE -> ObsidianPalette.CatCustomize
     ToolCategory.UTILITIES -> ObsidianPalette.CatUtilities
 }
@@ -121,6 +124,7 @@ fun dashboardCategoryIcon(category: ToolCategory): ImageVector = when (category)
     ToolCategory.MEDIA_DOWNLOADER -> Icons.Rounded.Download
     ToolCategory.AUTOMATION_GAMING -> Icons.Rounded.AutoAwesome
     ToolCategory.PRO_SHIZUKU -> Icons.Rounded.Security
+    ToolCategory.ROOT_SUPERUSER -> Icons.Rounded.Shield
     ToolCategory.CUSTOMIZE -> Icons.Rounded.Palette
     ToolCategory.UTILITIES -> Icons.Rounded.Build
 }
@@ -135,6 +139,7 @@ fun dashboardCategorySubtitle(category: ToolCategory): String = when (category) 
     ToolCategory.MEDIA_DOWNLOADER -> "Download online videos/audio, trim clips, and edit media"
     ToolCategory.AUTOMATION_GAMING -> "Auto-run daily phone routines, boost games, and track FPS/ping"
     ToolCategory.PRO_SHIZUKU -> "Advanced system controls powered by Shizuku — no root needed"
+    ToolCategory.ROOT_SUPERUSER -> "Superuser tools for Magisk, KernelSU & APatch plus LSPosed module hub"
     ToolCategory.CUSTOMIZE -> "Personalize wallpapers, home widgets, display, and shortcuts"
     ToolCategory.UTILITIES -> "Everyday helpers: price tracker, QR scanner, text OCR & calculator"
 }
@@ -149,6 +154,7 @@ fun shortCategoryLabel(category: ToolCategory): String = when (category) {
     ToolCategory.MEDIA_DOWNLOADER -> "Media"
     ToolCategory.AUTOMATION_GAMING -> "Gaming"
     ToolCategory.PRO_SHIZUKU -> "Pro"
+    ToolCategory.ROOT_SUPERUSER -> "Root"
     ToolCategory.CUSTOMIZE -> "Customize"
     ToolCategory.UTILITIES -> "Utilities"
 }
@@ -379,7 +385,12 @@ fun ProToolListRow(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
-                    if (tool.tier == ToolTier.PRO) {
+                    if (tool.tier == ToolTier.ROOT) {
+                        ProToolBadgePill(
+                            text = "Requires Root",
+                            accent = ObsidianPalette.CatRoot
+                        )
+                    } else if (tool.tier == ToolTier.PRO) {
                         ProToolBadgePill(
                             text = "Pro · Shizuku",
                             accent = ObsidianPalette.CatPro
@@ -482,6 +493,11 @@ fun beginnerGuideForTool(toolId: String): Pair<String, Color>? = when (toolId) {
     "auto_battery_guard", "auto_sleep_routine", "auto_bluetooth_play", "auto_per_app_profiles",
     "auto_notification_filter", "auto_gesture_triggers", "auto_focus_blocker", "auto_scheduled_cleaner", "auto_qs_tiles" ->
         "Runs automatically in the background once enabled — works on any Android phone without root." to ObsidianPalette.CatGaming
+    "root_shell", "root_module_manager", "root_hosts_blocker", "root_app_backup", "root_debloater",
+    "root_cpu_thermal", "root_wifi_passwords", "root_power_menu", "root_build_props" ->
+        "Requires root access granted via Magisk, KernelSU, or APatch. Destructive actions require explicit confirmation." to ObsidianPalette.CatRoot
+    "root_module_hub" ->
+        "Browse official GitHub releases for WaEnhancer, LSPosed, AdAway, Neo Backup, App Manager, Magisk, KernelSU & APatch." to ObsidianPalette.CatRoot
     else -> null
 }
 

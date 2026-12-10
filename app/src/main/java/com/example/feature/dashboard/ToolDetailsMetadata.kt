@@ -33,7 +33,9 @@ fun toolMicroTagsFor(tool: ToolRegistryEntry): List<ToolMicroTag> {
     val tags = mutableListOf<ToolMicroTag>()
 
     // 1) Primary capability / requirement tag
-    if (tool.tier == ToolTier.PRO) {
+    if (tool.tier == ToolTier.ROOT) {
+        tags += ToolMicroTag("Requires Root", ObsidianPalette.CatRoot)
+    } else if (tool.tier == ToolTier.PRO) {
         tags += ToolMicroTag("Shizuku", ObsidianPalette.CatPro)
     } else if (tool.isPopular) {
         tags += ToolMicroTag("Popular", categoryAccentColor(tool.category))
@@ -101,6 +103,18 @@ fun toolMicroTagsFor(tool: ToolRegistryEntry): List<ToolMicroTag> {
         "shizuku_doze_standby", "shizuku_wakeup_inspector", "shizuku_job_manager" -> "No Root"
         "pro_tutorials" -> "Step-by-Step"
 
+        // Root & LSPosed
+        "root_module_hub" -> "LSPosed / GitHub"
+        "root_shell" -> "libsu"
+        "root_module_manager" -> "Magisk / KSU / APatch"
+        "root_hosts_blocker" -> "/etc/hosts"
+        "root_app_backup" -> "APK + Data"
+        "root_debloater" -> "System Apps"
+        "root_cpu_thermal" -> "Governors"
+        "root_wifi_passwords" -> "QR Share"
+        "root_power_menu" -> "Fast Reboot"
+        "root_build_props" -> "resetprop"
+
         // Customize
         "edge_panel", "widgets", "screen_filters", "quick_shortcuts" -> "No Root"
         "wallpapers_hub" -> "4K · AMOLED"
@@ -127,14 +141,21 @@ fun toolMicroTagsFor(tool: ToolRegistryEntry): List<ToolMicroTag> {
  * Returns plain-English Quick Info Sheet details for any tool.
  */
 fun toolQuickInfoFor(tool: ToolRegistryEntry): ToolQuickInfo {
+    val isRootTool = tool.tier == ToolTier.ROOT
     val isShizukuPro = tool.tier == ToolTier.PRO
     val requirementBadge = when {
+        tool.id == "root_module_hub" -> "Root + LSPosed / GitHub"
+        isRootTool -> "Root Required"
         isShizukuPro -> "Shizuku · No Root"
         tool.category == ToolCategory.AUTOMATION_GAMING && tool.id == "automation_hub" -> "No Root · Shizuku Optional"
         tool.id == "app_manager" || tool.id == "split_installer" || tool.id == "junk_cleaner" -> "No Root · Shizuku Optional"
         else -> "No Root Required"
     }
-    val requirementAccent = if (isShizukuPro) ObsidianPalette.CatPro else ObsidianPalette.CatBattery
+    val requirementAccent = when {
+        isRootTool -> ObsidianPalette.CatRoot
+        isShizukuPro -> ObsidianPalette.CatPro
+        else -> ObsidianPalette.CatBattery
+    }
 
     val customExplanation = beginnerGuideForTool(tool.id)?.first
     val whatItDoes = customExplanation ?: buildString {
@@ -150,12 +171,15 @@ fun toolQuickInfoFor(tool: ToolRegistryEntry): ToolQuickInfo {
             ToolCategory.MEDIA_DOWNLOADER -> append(" Processes media quickly and saves output directly to your phone's storage.")
             ToolCategory.AUTOMATION_GAMING -> append(" Streamlines daily actions and gaming sessions with low battery overhead.")
             ToolCategory.PRO_SHIZUKU -> append(" Unlocks advanced Android system controls using Wireless Debugging via Shizuku.")
+            ToolCategory.ROOT_SUPERUSER -> append(" Uses root privileges granted by Magisk, KernelSU, or APatch.")
             ToolCategory.CUSTOMIZE -> append(" Personalizes your device look and quick access controls immediately.")
             ToolCategory.UTILITIES -> append(" Built for everyday speed with clean offline-first reliability.")
         }
     }
 
     val permissionsNote = when {
+        isRootTool ->
+            "Requires superuser (su) permission granted in Magisk, KernelSU, or APatch. Module Hub items using LSPosed (such as WaEnhancer) also require LSPosed or Vector framework."
         isShizukuPro ->
             "Requires the free Shizuku app running via Wireless Debugging. Never requires rooting your phone."
         tool.id == "screen_translate" ->

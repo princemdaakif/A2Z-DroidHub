@@ -79,6 +79,7 @@ data class ScreenTranslateSettings(
     val sourceLang: String = "auto",
     val targetLang: String = "hi",
     val mode: ScreenTranslateMode = ScreenTranslateMode.AUTO,
+    val ocrSourceScript: OcrSourceScript = OcrSourceScript.AUTO,
     val floatingBubbleEnabled: Boolean = false,
     val wifiOnlyPackDownload: Boolean = false,
     val overlayOpacity: Float = 0.93f
@@ -94,6 +95,7 @@ object ScreenTranslateEngine {
     private const val KEY_SOURCE_LANG = "source_lang"
     private const val KEY_TARGET_LANG = "target_lang"
     private const val KEY_MODE = "translate_mode"
+    private const val KEY_OCR_SOURCE_SCRIPT = "ocr_source_script"
     private const val KEY_FLOATING_BUBBLE = "floating_bubble_enabled"
     private const val KEY_WIFI_ONLY_PACK = "wifi_only_pack_download"
     private const val KEY_OVERLAY_OPACITY = "overlay_opacity"
@@ -242,10 +244,12 @@ object ScreenTranslateEngine {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val modeName = prefs.getString(KEY_MODE, ScreenTranslateMode.AUTO.name) ?: ScreenTranslateMode.AUTO.name
         val mode = runCatching { ScreenTranslateMode.valueOf(modeName) }.getOrDefault(ScreenTranslateMode.AUTO)
+        val ocrScriptId = prefs.getString(KEY_OCR_SOURCE_SCRIPT, OcrSourceScript.AUTO.id)
         val loaded = ScreenTranslateSettings(
             sourceLang = prefs.getString(KEY_SOURCE_LANG, "auto") ?: "auto",
             targetLang = prefs.getString(KEY_TARGET_LANG, "hi") ?: "hi",
             mode = mode,
+            ocrSourceScript = OcrSourceScript.fromId(ocrScriptId),
             floatingBubbleEnabled = prefs.getBoolean(KEY_FLOATING_BUBBLE, false),
             wifiOnlyPackDownload = prefs.getBoolean(KEY_WIFI_ONLY_PACK, false),
             overlayOpacity = prefs.getFloat(KEY_OVERLAY_OPACITY, 0.93f).coerceIn(0.65f, 1.0f)
@@ -262,6 +266,7 @@ object ScreenTranslateEngine {
             .putString(KEY_SOURCE_LANG, updated.sourceLang)
             .putString(KEY_TARGET_LANG, updated.targetLang)
             .putString(KEY_MODE, updated.mode.name)
+            .putString(KEY_OCR_SOURCE_SCRIPT, updated.ocrSourceScript.id)
             .putBoolean(KEY_FLOATING_BUBBLE, updated.floatingBubbleEnabled)
             .putBoolean(KEY_WIFI_ONLY_PACK, updated.wifiOnlyPackDownload)
             .putFloat(KEY_OVERLAY_OPACITY, updated.overlayOpacity)
@@ -302,11 +307,14 @@ object ScreenTranslateEngine {
     }
 
     /**
-     * Downloads an offline ML Kit language pack (~30 MB) so the language works 100% offline.
+     * Downloads an offline ML Kit language pack (~30 MB) so the language works 100% offline,
+     * and also auto-downloads the matching `tessdata_fast` Image OCR pack (e.g. `urd`/`ara` for Urdu/Arabic, `tam` for Tamil)
+     * when [context] is provided.
      */
     suspend fun downloadOfflinePack(
         langCode: String,
-        requireWifi: Boolean = false
+        requireWifi: Boolean = false,
+        context: Context? = null
     ): Result<Unit> = withContext(Dispatchers.IO) {
         val mlCode = TranslateLanguage.fromLanguageTag(langCode)
             ?: return@withContext Result.failure(IllegalArgumentException("Language $langCode is online-only"))
@@ -329,6 +337,14 @@ object ScreenTranslateEngine {
                     .addOnFailureListener { err ->
                         if (cont.isActive) cont.resume(Result.failure(err))
                     }
+            }
+            if (context != null) {
+                val matchingTessCodes = ScreenTranslateOcrManager.tessCodesForLanguage(langCode)
+                if (matchingTessCodes.isNotEmpty()) {
+                    runCatching {
+                        ScreenTranslateOcrManager.downloadTessPacksBatch(context, matchingTessCodes)
+                    }
+                }
             }
             refreshDownloadedModels()
             res
@@ -362,27 +378,36 @@ object ScreenTranslateEngine {
     }
 
     /**
-     * Identifies the language of [sampleText] on-device using ML Kit Language ID.
+     * Identifies the language of [sampleText] on-device using ML Kit Language ID,
+     * returning raw `"und"` if undetermined.
      */
-    suspend fun identifyLanguageOnDevice(sampleText: String): String = withContext(Dispatchers.IO) {
-        if (sampleText.isBlank()) return@withContext "en"
+    suspend fun identifyLanguageOnDeviceRaw(sampleText: String): String = withContext(Dispatchers.IO) {
+        if (sampleText.isBlank()) return@withContext "und"
         suspendCancellableCoroutine { cont ->
             runCatching {
                 val identifier = LanguageIdentification.getClient()
                 identifier.identifyLanguage(sampleText.take(250))
                     .addOnSuccessListener { code ->
                         identifier.close()
-                        val resolved = if (code == "und" || code.isNullOrBlank()) "en" else code
+                        val resolved = if (code.isNullOrBlank()) "und" else code
                         if (cont.isActive) cont.resume(resolved)
                     }
                     .addOnFailureListener {
                         identifier.close()
-                        if (cont.isActive) cont.resume("en")
+                        if (cont.isActive) cont.resume("und")
                     }
             }.onFailure {
-                if (cont.isActive) cont.resume("en")
+                if (cont.isActive) cont.resume("und")
             }
         }
+    }
+
+    /**
+     * Identifies the language of [sampleText] on-device using ML Kit Language ID (defaulting to "en" if undetermined).
+     */
+    suspend fun identifyLanguageOnDevice(sampleText: String): String {
+        val raw = identifyLanguageOnDeviceRaw(sampleText)
+        return if (raw == "und") "en" else raw
     }
 
     /**

@@ -429,6 +429,7 @@ private fun iconForCategory(category: ToolCategory): ImageVector = when (categor
     ToolCategory.MEDIA_DOWNLOADER -> AppSymbols.PhonelinkSetup
     ToolCategory.AUTOMATION_GAMING -> AppSymbols.AutoAwesome
     ToolCategory.PRO_SHIZUKU -> AppSymbols.Security
+    ToolCategory.ROOT_SUPERUSER -> AppSymbols.Shield
     ToolCategory.CUSTOMIZE -> AppSymbols.Palette
     ToolCategory.UTILITIES -> AppSymbols.Build
 }

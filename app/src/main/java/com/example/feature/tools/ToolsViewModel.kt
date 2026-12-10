@@ -46,6 +46,7 @@ enum class ToolCategory(
     MEDIA_DOWNLOADER("Media and Downloader"),
     AUTOMATION_GAMING("Automation and Gaming"),
     PRO_SHIZUKU("Pro (Shizuku)"),
+    ROOT_SUPERUSER("Root & LSPosed"),
     CUSTOMIZE("Customize"),
     UTILITIES("Utilities");
 
@@ -60,6 +61,7 @@ enum class ToolCategory(
                 "STORAGE_FILES" -> STORAGE_CLEANER
                 "MEDIA_CAMERA" -> MEDIA_DOWNLOADER
                 "AUTOMATION" -> AUTOMATION_GAMING
+                "ROOT" -> ROOT_SUPERUSER
                 else -> DEVICE_HEALTH
             }
         }

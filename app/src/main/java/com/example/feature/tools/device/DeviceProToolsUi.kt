@@ -510,10 +510,15 @@ fun PhoneHealthCheckSection(
             )
 
             // 5. System integrity
-            val rootOk = snap.device.rootStatus == "Not rooted"
+            val rootEnv = com.example.feature.root.RootManager.envState.value
+            val rootOk = if (rootEnv.lastCheckedMs > 0L) {
+                rootEnv.accessState == com.example.feature.root.RootAccessState.NOT_ROOTED
+            } else {
+                snap.device.rootStatus.equals("Not rooted", ignoreCase = true)
+            }
             list += HealthCheckItem(
                 "System integrity",
-                snap.device.rootStatus,
+                if (rootEnv.lastCheckedMs > 0L) rootEnv.summaryLabel else snap.device.rootStatus,
                 if (rootOk) CheckStatus.PASS else CheckStatus.WARN
             )
 

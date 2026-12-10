@@ -88,8 +88,9 @@ class DeviceExtendedViewModel @Inject constructor(
     }
 
     fun runSecurityAudit() {
-        viewModelScope.launch {
-            _securityItems.value = withContext(Dispatchers.Default) { buildSecurityAudit() }
+        viewModelScope.launch(Dispatchers.IO) {
+            com.example.feature.root.RootManager.refreshRootStatus(context, forceNewShell = false)
+            _securityItems.value = buildSecurityAudit()
         }
     }
 
@@ -165,16 +166,17 @@ class DeviceExtendedViewModel @Inject constructor(
             }
         )
         // 2. Root / Bootloader
-        val rootInfo = deviceStatsCollector.collectSnapshot().device.rootStatus
+        val rootEnv = com.example.feature.root.RootManager.envState.value
+        val rootInfo = if (rootEnv.lastCheckedMs > 0L) rootEnv.summaryLabel else deviceStatsCollector.collectSnapshot().device.rootStatus
         val verifiedBoot = runCatching {
             val proc = Runtime.getRuntime().exec(arrayOf("getprop", "ro.boot.verifiedbootstate"))
             proc.inputStream.bufferedReader().readText().trim().ifBlank { "unknown" }
         }.getOrDefault("unknown")
-        val rootOk = rootInfo.contains("Not detected", ignoreCase = true) && verifiedBoot != "orange"
+        val rootOk = rootEnv.accessState == com.example.feature.root.RootAccessState.NOT_ROOTED && verifiedBoot != "orange"
         items += SecurityAuditItem(
             id = "boot_root",
             title = "Bootloader & root state",
-            detail = "Root: $rootInfo · Verified boot: $verifiedBoot",
+            detail = "Root: $rootInfo · SELinux: ${rootEnv.selinuxMode} · Verified boot: $verifiedBoot",
             status = if (rootOk) "GOOD" else "WARNING"
         )
         // 3. Encryption status

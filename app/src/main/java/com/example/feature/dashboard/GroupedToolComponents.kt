@@ -66,8 +66,9 @@ import com.example.feature.tools.ToolCategory
 enum class ToolQuickFilter(val label: String) {
     ALL("All"),
     STARRED("Starred"),
-    NO_ROOT("No Root"),
-    PRO_SHIZUKU("Pro · Shizuku")
+    NO_ROOT("Normal"),
+    PRO_SHIZUKU("Shizuku"),
+    ROOT("Root")
 }
 
 /**
@@ -410,6 +411,7 @@ fun QuickFilterToggleBar(
                 ToolQuickFilter.STARRED -> ObsidianPalette.StarGold
                 ToolQuickFilter.NO_ROOT -> ObsidianPalette.CatBattery
                 ToolQuickFilter.PRO_SHIZUKU -> ObsidianPalette.CatPro
+                ToolQuickFilter.ROOT -> ObsidianPalette.CatRoot
             }
             val bg = when {
                 isSelected && filter == ToolQuickFilter.ALL -> ObsidianPalette.SurfaceElevated
@@ -615,7 +617,7 @@ fun ToolQuickInfoSheet(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Icon(
-                                    imageVector = if (tool.tier == ToolTier.PRO) Icons.Rounded.Security else Icons.Rounded.CheckCircle,
+                                    imageVector = if (tool.tier == ToolTier.FREE) Icons.Rounded.CheckCircle else Icons.Rounded.Security,
                                     contentDescription = null,
                                     tint = info.requirementAccent,
                                     modifier = Modifier.size(12.dp)

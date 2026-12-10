@@ -130,6 +130,16 @@ import com.example.feature.shizuku.FirewallToolScreen
 import com.example.feature.shizuku.ShizukuProToolsScreen
 import com.example.feature.transfer.TransferDiagnosticsSubScreen
 import com.example.feature.transfer.TransferViewModel
+import com.example.feature.root.RootAppBackupScreen
+import com.example.feature.root.RootBuildPropsScreen
+import com.example.feature.root.RootCpuThermalScreen
+import com.example.feature.root.RootDebloaterScreen
+import com.example.feature.root.RootHostsBlockerScreen
+import com.example.feature.root.RootModuleHubScreen
+import com.example.feature.root.RootModuleManagerScreen
+import com.example.feature.root.RootPowerMenuScreen
+import com.example.feature.root.RootShellScreen
+import com.example.feature.root.RootWifiPasswordsScreen
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -718,6 +728,50 @@ fun ToolRouteHost(
                 "gaming_edge_sidebar" -> com.example.feature.gaming.GamingToolScreen(
                     toolId = baseToolId,
                     onOpenToolRoute = onOpenToolRoute,
+                    modifier = contentModifier
+                )
+
+                // =============================================================
+                // ROOT & LSPOSED TOOLS (10 tools)
+                // =============================================================
+                "root_module_hub" -> RootModuleHubScreen(
+                    onNotify = toolsViewModel::postBanner,
+                    modifier = contentModifier
+                )
+                "root_shell" -> RootShellScreen(
+                    onNotify = toolsViewModel::postBanner,
+                    modifier = contentModifier
+                )
+                "root_module_manager" -> RootModuleManagerScreen(
+                    onNotify = toolsViewModel::postBanner,
+                    modifier = contentModifier
+                )
+                "root_hosts_blocker" -> RootHostsBlockerScreen(
+                    onNotify = toolsViewModel::postBanner,
+                    modifier = contentModifier
+                )
+                "root_app_backup" -> RootAppBackupScreen(
+                    onNotify = toolsViewModel::postBanner,
+                    modifier = contentModifier
+                )
+                "root_debloater" -> RootDebloaterScreen(
+                    onNotify = toolsViewModel::postBanner,
+                    modifier = contentModifier
+                )
+                "root_cpu_thermal" -> RootCpuThermalScreen(
+                    onNotify = toolsViewModel::postBanner,
+                    modifier = contentModifier
+                )
+                "root_wifi_passwords" -> RootWifiPasswordsScreen(
+                    onNotify = toolsViewModel::postBanner,
+                    modifier = contentModifier
+                )
+                "root_power_menu" -> RootPowerMenuScreen(
+                    onNotify = toolsViewModel::postBanner,
+                    modifier = contentModifier
+                )
+                "root_build_props" -> RootBuildPropsScreen(
+                    onNotify = toolsViewModel::postBanner,
                     modifier = contentModifier
                 )
 

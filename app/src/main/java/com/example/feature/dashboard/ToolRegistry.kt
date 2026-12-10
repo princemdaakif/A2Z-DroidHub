@@ -73,8 +73,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import com.example.feature.tools.ToolCategory
 
 enum class ToolTier(val label: String) {
-    FREE("Free"),
-    PRO("Pro")
+    FREE("Normal"),
+    PRO("Shizuku"),
+    ROOT("Root")
 }
 
 /**
@@ -928,6 +929,80 @@ object ToolRegistry {
             Icons.Rounded.Calculate, ToolCategory.UTILITIES, "Everyday Tools",
             shortHint = "Convert",
             keywords = "unit converter calculator length weight temperature currency data"
+        ),
+
+        // =========================================================================
+        // 12. ROOT & LSPOSED
+        // =========================================================================
+        ToolRegistryEntry(
+            "root_module_hub", "Root & LSPosed Module Hub",
+            "Download & install WaEnhancer, LSPosed, AdAway, Neo Backup, Magisk & KernelSU from official GitHub releases",
+            Icons.Rounded.Download, ToolCategory.ROOT_SUPERUSER, "Module Hub & Extensions",
+            tier = ToolTier.ROOT, isPopular = true, shortHint = "WaEnhancer+",
+            keywords = "waenhancer lsposed vector magisk kernelsu apatch adaway neo backup app manager xposed github hub root"
+        ),
+        ToolRegistryEntry(
+            "root_shell", "Root Shell & Quick Scripts",
+            "Run su commands and one-tap system presets (id, SELinux, magisk -v, fstrim) with live output",
+            Icons.Rounded.Build, ToolCategory.ROOT_SUPERUSER, "Root System Tools",
+            tier = ToolTier.ROOT, shortHint = "SU Terminal",
+            keywords = "root shell terminal su command script fstrim getenforce magisk dumpsys"
+        ),
+        ToolRegistryEntry(
+            "root_module_manager", "Magisk / KernelSU Module Manager",
+            "Inspect /data/adb/modules, toggle enable/disable flags or queue module removal",
+            Icons.Rounded.Layers, ToolCategory.ROOT_SUPERUSER, "Root System Tools",
+            tier = ToolTier.ROOT, shortHint = "Modules",
+            keywords = "magisk kernelsu apatch modules lsposed zygisk disable remove reboot"
+        ),
+        ToolRegistryEntry(
+            "root_hosts_blocker", "System-Wide Hosts Ad Blocker",
+            "Block ads and trackers globally at /etc/hosts with StevenBlack / OISD lists & custom rules",
+            Icons.Rounded.Shield, ToolCategory.ROOT_SUPERUSER, "Root System Tools",
+            tier = ToolTier.ROOT, shortHint = "Hosts AdBlock",
+            keywords = "hosts adblock systemless stevenblack oisd adaway root block ads"
+        ),
+        ToolRegistryEntry(
+            "root_app_backup", "Full App + Data Backup & Restore",
+            "Back up APKs AND private app data (/data/data) as tar.gz archives with UID-safe restore",
+            Icons.Rounded.Backup, ToolCategory.ROOT_SUPERUSER, "Root System Tools",
+            tier = ToolTier.ROOT, shortHint = "App + Data",
+            keywords = "root backup titanium neo backup data tar gz restore apk"
+        ),
+        ToolRegistryEntry(
+            "root_debloater", "Root Debloater & System App Freezer",
+            "Disable, suspend, or uninstall bloatware with protected-system guard and 1-tap restore",
+            Icons.Rounded.DeleteSweep, ToolCategory.ROOT_SUPERUSER, "Root System Tools",
+            tier = ToolTier.ROOT, shortHint = "Root Debloat",
+            keywords = "root debloater freeze disable uninstall bloatware system apps"
+        ),
+        ToolRegistryEntry(
+            "root_cpu_thermal", "CPU, GPU & Thermal Control",
+            "Read and tune CPU governors, cluster frequencies, GPU clocks & thermal status",
+            Icons.Rounded.Memory, ToolCategory.ROOT_SUPERUSER, "Performance & Hardware",
+            tier = ToolTier.ROOT, shortHint = "CPU Tuning",
+            keywords = "cpu governor frequency gpu thermal kernel performance powersave schedutil root"
+        ),
+        ToolRegistryEntry(
+            "root_wifi_passwords", "Saved Wi-Fi Password Viewer",
+            "Read saved Wi-Fi SSIDs & passwords from WifiConfigStore.xml with tap-to-reveal & QR share",
+            Icons.Rounded.Wifi, ToolCategory.ROOT_SUPERUSER, "Performance & Hardware",
+            tier = ToolTier.ROOT, shortHint = "Wi-Fi Passwords",
+            keywords = "wifi password viewer saved networks qr share wificonfigstore root"
+        ),
+        ToolRegistryEntry(
+            "root_power_menu", "Advanced Power & Reboot Menu",
+            "Reboot to System, Recovery, Bootloader/Fastboot, Download/EDL, Soft Reboot, or Restart SystemUI",
+            Icons.Rounded.Tune, ToolCategory.ROOT_SUPERUSER, "Performance & Hardware",
+            tier = ToolTier.ROOT, shortHint = "Reboot Menu",
+            keywords = "reboot recovery bootloader fastboot download edl soft reboot systemui power menu root"
+        ),
+        ToolRegistryEntry(
+            "root_build_props", "Build Properties & System Tweaks",
+            "Search all Android getprop properties and apply live runtime resetprop / setprop overrides",
+            Icons.Rounded.EditNote, ToolCategory.ROOT_SUPERUSER, "Performance & Hardware",
+            tier = ToolTier.ROOT, shortHint = "Build Props",
+            keywords = "build.prop getprop resetprop setprop system properties tweaks root"
         )
     )
 

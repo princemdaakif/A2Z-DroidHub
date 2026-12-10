@@ -694,6 +694,9 @@ fun ExpandableSpecCategoryCard(
     onSetLevelAlert: (Boolean) -> Unit,
     onSetFullAlert: (Boolean) -> Unit,
     onSetTempAlert: (Boolean) -> Unit,
+    rootEnv: com.example.feature.root.RootEnvironmentInfo? = null,
+    isCheckingRoot: Boolean = false,
+    onRequestRecheckRoot: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val accent = deviceCategoryAccent(report.category)
@@ -799,6 +802,13 @@ fun ExpandableSpecCategoryCard(
                     if (report.category == DeviceInfoCategory.MEMORY_STORAGE) {
                         LiveMemoryAndStorageBars(snapshot = snapshot, ramHistory = ramHistory, accent = accent)
                     }
+                    if (report.category == DeviceInfoCategory.SECURITY && onRequestRecheckRoot != null) {
+                        SecurityRootCheckCard(
+                            rootEnv = rootEnv,
+                            isChecking = isCheckingRoot,
+                            onRequestRecheck = onRequestRecheckRoot
+                        )
+                    }
 
                     // Spec rows
                     Column(modifier = Modifier.fillMaxWidth()) {
@@ -858,6 +868,103 @@ fun ExpandableSpecCategoryCard(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SecurityRootCheckCard(
+    rootEnv: com.example.feature.root.RootEnvironmentInfo?,
+    isChecking: Boolean,
+    onRequestRecheck: () -> Unit
+) {
+    val state = rootEnv?.accessState ?: com.example.feature.root.RootAccessState.NOT_ROOTED
+    val badgeAccent = when (state) {
+        com.example.feature.root.RootAccessState.ROOT_GRANTED -> Color(0xFF34D399)
+        com.example.feature.root.RootAccessState.ROOT_DETECTED_NEEDS_GRANT -> Color(0xFFFBBF24)
+        com.example.feature.root.RootAccessState.NOT_ROOTED -> ObsidianPalette.TextSecondary
+    }
+    val statusTitle = when (state) {
+        com.example.feature.root.RootAccessState.ROOT_GRANTED ->
+            "${rootEnv?.managerName ?: "Root"} Granted"
+        com.example.feature.root.RootAccessState.ROOT_DETECTED_NEEDS_GRANT ->
+            "Root Manager Detected — Grant Required"
+        com.example.feature.root.RootAccessState.NOT_ROOTED ->
+            "No Root Granted"
+    }
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = ObsidianPalette.SubCard,
+        border = BorderStroke(1.dp, badgeAccent.copy(alpha = 0.35f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Shield,
+                        contentDescription = "Root status",
+                        tint = badgeAccent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = statusTitle,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = ObsidianPalette.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (rootEnv?.managerVersion?.isNotBlank() == true) {
+                    Surface(
+                        shape = CircleShape,
+                        color = badgeAccent.copy(alpha = 0.14f)
+                    ) {
+                        Text(
+                            text = rootEnv.managerVersion,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                            color = badgeAccent,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+            Text(
+                text = rootEnv?.diagnosticNote
+                    ?: "Tap below to request root permission or re-scan Magisk, KernelSU, or APatch.",
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
+                color = ObsidianPalette.TextSecondary
+            )
+            FilledTonalButton(
+                onClick = onRequestRecheck,
+                enabled = !isChecking,
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = badgeAccent.copy(alpha = 0.16f),
+                    contentColor = badgeAccent
+                ),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("security_recheck_root_btn")
+            ) {
+                Text(
+                    text = if (isChecking) "Checking Root..." else "Request / Re-check Root Access",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+                )
             }
         }
     }

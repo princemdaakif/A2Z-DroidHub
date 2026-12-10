@@ -96,6 +96,10 @@ class HomeViewModel @Inject constructor(
     private val _ramHistory = MutableStateFlow<List<Float>>(emptyList())
     val ramHistory: StateFlow<List<Float>> = _ramHistory.asStateFlow()
 
+    val rootEnv: StateFlow<com.example.feature.root.RootEnvironmentInfo> = com.example.feature.root.RootManager.envState
+    private val _isCheckingRoot = MutableStateFlow(false)
+    val isCheckingRoot: StateFlow<Boolean> = _isCheckingRoot.asStateFlow()
+
     private var activeSensorListener: SensorEventListener? = null
     private var lastSensorEmitMs: Long = 0L
     private val screenActiveFlow = MutableStateFlow(true)
@@ -151,8 +155,28 @@ class HomeViewModel @Inject constructor(
         startLivePolling()
     }
 
+    fun requestOrRecheckRootAccess() {
+        if (_isCheckingRoot.value) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _isCheckingRoot.value = true
+            try {
+                com.example.feature.root.RootManager.refreshRootStatus(context, forceNewShell = true)
+                val snap = collector.collectSnapshot()
+                val reports = detailedCollector.collectAll(snap, batteryTracking.value)
+                _uiState.value = _uiState.value.copy(
+                    snapshot = snap,
+                    reports = reports,
+                    isLoaded = true
+                )
+            } finally {
+                _isCheckingRoot.value = false
+            }
+        }
+    }
+
     private fun startLivePolling() {
         viewModelScope.launch(Dispatchers.Default) {
+            runCatching { com.example.feature.root.RootManager.refreshRootStatus(context, forceNewShell = false) }
             val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
             var tick = 0
             while (isActive) {
@@ -165,7 +189,8 @@ class HomeViewModel @Inject constructor(
                 val hasDynamicExpanded = curState.selectedCategory != null ||
                     curState.expandedCategoryIds.contains(DeviceInfoCategory.BATTERY.id) ||
                     curState.expandedCategoryIds.contains(DeviceInfoCategory.PROCESSOR.id) ||
-                    curState.expandedCategoryIds.contains(DeviceInfoCategory.MEMORY_STORAGE.id)
+                    curState.expandedCategoryIds.contains(DeviceInfoCategory.MEMORY_STORAGE.id) ||
+                    curState.expandedCategoryIds.contains(DeviceInfoCategory.SECURITY.id)
                 val shouldRebuildFull = tick == 0 || tick % 3 == 0 || hasDynamicExpanded
                 val reports = if (shouldRebuildFull) {
                     detailedCollector.collectAll(snap, batteryTracking.value)

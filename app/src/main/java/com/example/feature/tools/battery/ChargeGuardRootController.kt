@@ -54,13 +54,8 @@ class ChargeGuardRootController @Inject constructor(
     )
 
     suspend fun isRootAvailable(): Boolean = withContext(Dispatchers.IO) {
-        val suPaths = listOf(
-            "/system/bin/su", "/system/xbin/su", "/sbin/su",
-            "/su/bin/su", "/data/local/bin/su", "/data/local/xbin/su"
-        )
-        val hasBinary = suPaths.any { runCatching { File(it).exists() }.getOrDefault(false) }
-        if (!hasBinary) return@withContext false
-        runSuCommand("id", timeoutSec = 2L)?.contains("uid=0") == true
+        val env = com.example.feature.root.RootManager.refreshRootStatus(context, forceNewShell = false)
+        env.isGranted
     }
 
     /**
@@ -144,7 +139,7 @@ class ChargeGuardRootController @Inject constructor(
             writeNodeValue(nodePath, target)
         }
 
-    private fun writeNodeValue(path: String, value: String): Boolean {
+    private suspend fun writeNodeValue(path: String, value: String): Boolean {
         val safePath = path.replace("'", "")
         val safeVal = value.replace("'", "")
         val out = runSuCommand("printf '%s' '$safeVal' > '$safePath' && echo WRITTEN")
@@ -166,16 +161,8 @@ class ChargeGuardRootController @Inject constructor(
         return status to ma
     }
 
-    private fun runSuCommand(cmd: String, timeoutSec: Long = 3L): String? = runCatching {
-        val process = ProcessBuilder("su", "-c", cmd)
-            .redirectErrorStream(true)
-            .start()
-        val finished = process.waitFor(timeoutSec, TimeUnit.SECONDS)
-        if (!finished) {
-            process.destroyForcibly()
-            return null
-        }
-        if (process.exitValue() != 0) return null
-        process.inputStream.bufferedReader().use { it.readText() }
+    private suspend fun runSuCommand(cmd: String, timeoutSec: Long = 3L): String? = runCatching {
+        val res = com.example.feature.root.RootManager.execRoot(cmd)
+        if (res.isSuccess) res.stdout else null
     }.getOrNull()
 }

@@ -1582,10 +1582,18 @@ class DetailedDeviceInfoCollector @Inject constructor(
             else -> bioHw
         }
 
-        val hasMagisk = listOf("/sbin/.magisk", "/data/adb/magisk", "/data/adb/ksu").any {
-            runCatching { File(it).exists() }.getOrDefault(false)
+        val rootEnv = com.example.feature.root.RootManager.envState.value
+        val rootDisplay = if (rootEnv.lastCheckedMs > 0L) {
+            rootEnv.summaryLabel
+        } else {
+            val hasMagisk = listOf("/sbin/.magisk", "/debug_ramdisk/.magisk", "/data/adb/magisk", "/data/adb/ksu", "/data/adb/ap").any {
+                runCatching { File(it).exists() }.getOrDefault(false)
+            }
+            if (hasMagisk) "Magisk / KernelSU / APatch detected" else snap.device.rootStatus
         }
-        val rootDisplay = if (hasMagisk) "Magisk / KernelSU detected" else snap.device.rootStatus
+        val effectiveSelinux = rootEnv.selinuxMode.takeIf { it.isNotBlank() && it != "Unknown" }
+            ?: selinux
+            ?: unavailable("selinux")
 
         @Suppress("DEPRECATION")
         val encStatus = when (dpm?.storageEncryptionStatus) {
@@ -1603,33 +1611,55 @@ class DetailedDeviceInfoCollector @Inject constructor(
             Settings.Global.getInt(context.contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1
         }.getOrDefault(false)
 
-        val rows = listOf(
-            DeviceInfoRow("Screen Lock", if (km?.isDeviceSecure == true) "Secured (PIN / Pattern / Password)" else "No screen lock set", InfoSource.ANDROID_API),
-            DeviceInfoRow("Biometric Hardware", bioStatus, InfoSource.ANDROID_API),
-            DeviceInfoRow("Root / Magisk / SU", rootDisplay, InfoSource.SYSTEM_FILE),
-            DeviceInfoRow(
-                "SELinux Mode",
-                selinux ?: unavailable("selinux"),
-                InfoSource.SYSTEM_FILE,
-                tooltip = "Security-Enhanced Linux enforces strict app isolation. 'Enforcing' is the standard secure state on stock Android."
-            ),
-            DeviceInfoRow(
-                "Verified Boot State",
-                verifiedBoot ?: unavailable("verifiedboot"),
-                InfoSource.SYSTEM_FILE,
-                tooltip = "Verifies system partitions cryptographically on startup. 'Green' indicates unmodified official firmware."
-            ),
-            DeviceInfoRow("Bootloader Lock", flashLocked ?: unavailable("bootloader"), InfoSource.SYSTEM_FILE),
-            DeviceInfoRow(
-                "Keystore / StrongBox",
-                strongBox,
-                InfoSource.ANDROID_API,
-                tooltip = "StrongBox is a dedicated tamper-resistant security chip for storing cryptographic keys and passkeys."
-            ),
-            DeviceInfoRow("Storage Encryption", encStatus, InfoSource.ANDROID_API),
-            DeviceInfoRow("Developer Options", if (devOn) "Enabled" else "Off", InfoSource.ANDROID_API),
-            DeviceInfoRow("USB Debugging (ADB)", if (adbOn) "Enabled" else "Off", InfoSource.ANDROID_API)
-        )
+        val rows = buildList {
+            add(DeviceInfoRow("Screen Lock", if (km?.isDeviceSecure == true) "Secured (PIN / Pattern / Password)" else "No screen lock set", InfoSource.ANDROID_API))
+            add(DeviceInfoRow("Biometric Hardware", bioStatus, InfoSource.ANDROID_API))
+            add(DeviceInfoRow("Root / Magisk / KSU / APatch", rootDisplay, InfoSource.SYSTEM_FILE))
+            if (rootEnv.zygiskEnabled != null || rootEnv.isGranted) {
+                add(
+                    DeviceInfoRow(
+                        "Zygisk Runtime",
+                        when (rootEnv.zygiskEnabled) {
+                            true -> "Enabled"
+                            false -> "Disabled"
+                            null -> "Not detected"
+                        },
+                        InfoSource.SYSTEM_FILE
+                    )
+                )
+            }
+            if (rootEnv.lsposedInstalled || rootEnv.isGranted) {
+                add(DeviceInfoRow("LSPosed / Vector", rootEnv.lsposedVariant, InfoSource.SYSTEM_FILE))
+            }
+            add(
+                DeviceInfoRow(
+                    "SELinux Mode",
+                    effectiveSelinux,
+                    InfoSource.SYSTEM_FILE,
+                    tooltip = "Security-Enhanced Linux enforces strict app isolation. 'Enforcing' is the standard secure state on stock Android."
+                )
+            )
+            add(
+                DeviceInfoRow(
+                    "Verified Boot State",
+                    verifiedBoot ?: unavailable("verifiedboot"),
+                    InfoSource.SYSTEM_FILE,
+                    tooltip = "Verifies system partitions cryptographically on startup. 'Green' indicates unmodified official firmware."
+                )
+            )
+            add(DeviceInfoRow("Bootloader Lock", flashLocked ?: unavailable("bootloader"), InfoSource.SYSTEM_FILE))
+            add(
+                DeviceInfoRow(
+                    "Keystore / StrongBox",
+                    strongBox,
+                    InfoSource.ANDROID_API,
+                    tooltip = "StrongBox is a dedicated tamper-resistant security chip for storing cryptographic keys and passkeys."
+                )
+            )
+            add(DeviceInfoRow("Storage Encryption", encStatus, InfoSource.ANDROID_API))
+            add(DeviceInfoRow("Developer Options", if (devOn) "Enabled" else "Off", InfoSource.ANDROID_API))
+            add(DeviceInfoRow("USB Debugging (ADB)", if (adbOn) "Enabled" else "Off", InfoSource.ANDROID_API))
+        }
         return DeviceInfoCategoryReport(
             category = DeviceInfoCategory.SECURITY,
             summary = "Lock: ${if (km?.isDeviceSecure == true) "Secured" else "Open"} · $rootDisplay",
