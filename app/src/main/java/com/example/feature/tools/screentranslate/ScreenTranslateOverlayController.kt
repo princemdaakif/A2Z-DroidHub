@@ -6,17 +6,16 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Rect
-import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -24,9 +23,6 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.service.quicksettings.TileService
-import android.text.Layout
-import android.text.StaticLayout
-import android.text.TextPaint
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Display
@@ -80,7 +76,21 @@ private data class ActiveAppWindowContext(
 private data class AccessibilityScrapeResult(
     val blocks: List<CapturedScreenTextBlock>,
     val substantialBlockCount: Int,
-    val hasLargeMediaOrImageContainer: Boolean
+    val hasLargeMediaOrImageContainer: Boolean,
+    val mediaRects: List<Rect> = emptyList()
+)
+
+private data class CroppedAreaSessionCache(
+    val croppedBitmap: Bitmap,
+    val cropRect: Rect,
+    val safeContentRect: Rect,
+    val excludedRects: List<Rect>,
+    val packageName: String?,
+    val accessibilityBlocksInRect: List<CapturedScreenTextBlock>,
+    val hasImageInsideRect: Boolean,
+    val pageContextScript: OcrSourceScript?,
+    val lastOriginalCombined: String = "",
+    val lastTranslatedCombined: String = ""
 )
 
 /**
@@ -131,6 +141,12 @@ object ScreenTranslateOverlayController {
     // Window B: tiny WRAP_CONTENT floating control pill (FLAG_NOT_FOCUSABLE or FLAG_NOT_TOUCH_MODAL)
     private var controlPillView: View? = null
 
+    // Interactive spotlight area selector overlay (removed immediately before screenshot/OCR)
+    private var areaSelectorView: AreaSelectorOverlayView? = null
+
+    // Clean readable detail popup when user taps Expand on Window B
+    private var expandPopupView: ExpandTranslationDetailView? = null
+
     // Optional tiny WRAP_CONTENT edge bubble when enabled in settings
     private var floatingBubbleView: View? = null
 
@@ -146,6 +162,8 @@ object ScreenTranslateOverlayController {
     val lastStatusBanner: StateFlow<String> = _lastStatusBanner.asStateFlow()
 
     private var currentBlocks: List<CapturedScreenTextBlock> = emptyList()
+    private var activeSelectedAreaRect: Rect? = null
+    private var cachedAreaSession: CroppedAreaSessionCache? = null
     private var labelsHidden: Boolean = false
     private var activeEngineBadge: String = "Auto"
     private var pendingMissingOcrPackCodes: List<String> = emptyList()
@@ -155,13 +173,17 @@ object ScreenTranslateOverlayController {
         return _isOverlayShowing.value ||
             _isTranslating.value ||
             translationOverlayView != null ||
-            controlPillView != null
+            controlPillView != null ||
+            areaSelectorView != null ||
+            expandPopupView != null
     }
 
     /**
      * Triggered when the user taps the Quick Settings "Screen Translate" tile.
-     * - If overlays are already active, immediately turns translation OFF and removes both windows.
-     * - Otherwise dismisses the notification shade and translates the foreground app screen in place.
+     * - If any translation overlay or selector is already active, immediately clears everything (toggle OFF).
+     * - Otherwise collapses the notification shade (`GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE` on API 31+),
+     *   waits ~350ms for the shade to clear, and opens the configured trigger mode (`Select Area` by default,
+     *   or `Instant Full Screen`) directly over the current app without launching MainActivity.
      */
     fun triggerLiveTranslateFromTile(): Boolean {
         val service = DroidHubAccessibilityService.getActiveInstance() ?: return false
@@ -169,19 +191,25 @@ object ScreenTranslateOverlayController {
             stopAndClearAll(service)
             return true
         }
+        val settings = ScreenTranslateEngine.loadSettings(service)
         activeScanJob?.cancel()
         activeScanJob = scope.launch {
             try {
                 removeTranslationAndPillWindowsImmediate(service)
+                clearCroppedSessionCache()
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     runCatching {
                         service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
                     }
-                    delay(420L)
+                    delay(360L)
                 } else {
                     delay(260L)
                 }
-                scanAndTranslateCurrentScreen(service, forceFullImageOcr = false)
+                if (settings.defaultTriggerMode == ScreenTranslateTriggerMode.SELECT_AREA) {
+                    openAreaSelectorOverlay(service)
+                } else {
+                    scanAndTranslateCurrentScreen(service, forceFullImageOcr = false)
+                }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (_: Throwable) {
@@ -192,7 +220,38 @@ object ScreenTranslateOverlayController {
     }
 
     /**
-     * Triggered from the floating control pill Re-scan button, optional edge bubble, or in-app button.
+     * Triggered from the optional floating bubble ("文A") or in-app action button.
+     * Respects [ScreenTranslateSettings.defaultTriggerMode] unless [forceFullScreen] is explicitly true.
+     */
+    fun triggerBasedOnDefaultMode(
+        delayMs: Long = 90L,
+        forceFullScreen: Boolean = false
+    ): Boolean {
+        val service = DroidHubAccessibilityService.getActiveInstance() ?: return false
+        if (isOverlayActive()) {
+            stopAndClearAll(service)
+            return true
+        }
+        val settings = ScreenTranslateEngine.loadSettings(service)
+        if (!forceFullScreen && settings.defaultTriggerMode == ScreenTranslateTriggerMode.SELECT_AREA) {
+            activeScanJob?.cancel()
+            activeScanJob = scope.launch {
+                try {
+                    if (delayMs > 0L) delay(delayMs)
+                    openAreaSelectorOverlay(service)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    stopAndClearAll(service)
+                }
+            }
+            return true
+        }
+        return triggerLiveTranslateNow(delayMs = delayMs, forceFullImageOcr = true)
+    }
+
+    /**
+     * Triggered from the floating control pill Re-scan button, Full Screen fallback, or in-app button.
      */
     fun triggerLiveTranslateNow(
         delayMs: Long = 120L,
@@ -214,26 +273,37 @@ object ScreenTranslateOverlayController {
     }
 
     /**
-     * Fail-safe immediate cleanup: cancels any running job, removes BOTH Window A (`translationOverlayView`)
-     * and Window B (`controlPillView`), cancels the ongoing "Stop Translate" notification, and updates the QS tile.
+     * Fail-safe immediate cleanup: cancels any running job, removes Window A (`translationOverlayView`),
+     * Window B (`controlPillView`), `areaSelectorView`, and `expandPopupView`, recycles cached cropped bitmap,
+     * cancels the ongoing "Stop Translate" notification, and updates the QS tile.
      */
     fun stopAndClearAll(context: Context? = DroidHubAccessibilityService.getActiveInstance()) {
         activeScanJob?.cancel()
         activeScanJob = null
         activeTranslatedPackage = null
+        activeSelectedAreaRect = null
         currentBlocks = emptyList()
         pendingMissingOcrPackCodes = emptyList()
         labelsHidden = false
         _isTranslating.value = false
         _isOverlayShowing.value = false
         _lastStatusBanner.value = "Screen translation stopped"
+        clearCroppedSessionCache()
 
         val ctx = context ?: DroidHubAccessibilityService.getActiveInstance()
         if (ctx != null) {
             if (Looper.myLooper() == Looper.getMainLooper()) {
                 removeTranslationAndPillWindowsImmediate(ctx)
+                if (ScreenTranslateEngine.loadSettings(ctx).floatingBubbleEnabled) {
+                    floatingBubbleView?.visibility = View.VISIBLE
+                }
             } else {
-                mainHandler.post { removeTranslationAndPillWindowsImmediate(ctx) }
+                mainHandler.post {
+                    removeTranslationAndPillWindowsImmediate(ctx)
+                    if (ScreenTranslateEngine.loadSettings(ctx).floatingBubbleEnabled) {
+                        floatingBubbleView?.visibility = View.VISIBLE
+                    }
+                }
             }
             cancelActiveTranslateNotification(ctx)
             requestTileStateRefresh(ctx)
@@ -326,9 +396,40 @@ object ScreenTranslateOverlayController {
         runCatching { service.unregisterReceiver(receiver) }
     }
 
+    private fun clearCroppedSessionCache() {
+        val cache = cachedAreaSession ?: return
+        cachedAreaSession = null
+        runCatching {
+            if (!cache.croppedBitmap.isRecycled) {
+                cache.croppedBitmap.recycle()
+            }
+        }
+    }
+
+    private fun removeAreaSelectorImmediate(context: Context) {
+        val wm = (DroidHubAccessibilityService.getActiveInstance() ?: context)
+            .getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+        areaSelectorView?.let { v ->
+            runCatching { wm?.removeViewImmediate(v) }
+        }
+        areaSelectorView = null
+    }
+
+    private fun removeExpandPopupImmediate(context: Context) {
+        val wm = (DroidHubAccessibilityService.getActiveInstance() ?: context)
+            .getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+        expandPopupView?.let { v ->
+            runCatching { wm?.removeViewImmediate(v) }
+        }
+        expandPopupView = null
+    }
+
     private fun removeTranslationAndPillWindowsImmediate(context: Context) {
         val wm = (DroidHubAccessibilityService.getActiveInstance() ?: context)
             .getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+
+        removeAreaSelectorImmediate(context)
+        removeExpandPopupImmediate(context)
 
         translationOverlayView?.let { v ->
             runCatching { wm?.removeViewImmediate(v) }
@@ -344,6 +445,549 @@ object ScreenTranslateOverlayController {
         _isOverlayShowing.value = false
     }
 
+    /**
+     * Opens the interactive dark-glassmorphic `AreaSelectorOverlayView` over the active screen.
+     */
+    private suspend fun openAreaSelectorOverlay(service: AccessibilityService) {
+        removeTranslationAndPillWindowsImmediate(service)
+        clearCroppedSessionCache()
+        activeSelectedAreaRect = null
+
+        // Retry once after 120ms if the notification shade is still finishing its collapse animation
+        var activeAppContext = resolveActiveAppWindowAndSafeBounds(service)
+        if (activeAppContext == null) {
+            delay(130L)
+            activeAppContext = resolveActiveAppWindowAndSafeBounds(service)
+        }
+
+        val metrics = service.resources.displayMetrics
+        val dp = metrics.density
+        val (statusBarInsetPx, navBarInsetPx) = computeSystemBarInsetsPx(service, dp)
+        val safeBounds = activeAppContext?.safeContentRect ?: Rect(
+            0,
+            statusBarInsetPx,
+            metrics.widthPixels,
+            (metrics.heightPixels - navBarInsetPx).coerceAtLeast(statusBarInsetPx + (120 * dp).toInt())
+        )
+        activeTranslatedPackage = activeAppContext?.packageName
+
+        val wm = service.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
+        val settings = ScreenTranslateEngine.loadSettings(service)
+        val targetLang = ScreenTranslateEngine.languageByCode(settings.targetLang)
+
+        floatingBubbleView?.visibility = View.INVISIBLE
+
+        val selectorView = AreaSelectorOverlayView(
+            context = service,
+            safeBounds = safeBounds,
+            statusBarInsetPx = statusBarInsetPx,
+            navBarInsetPx = navBarInsetPx,
+            initialScript = settings.ocrSourceScript,
+            initialTargetLang = targetLang,
+            onCycleSourceScript = {
+                val cur = ScreenTranslateEngine.loadSettings(service)
+                val pillScripts = buildList {
+                    add(OcrSourceScript.AUTO)
+                    add(OcrSourceScript.ARABIC_URDU)
+                    add(OcrSourceScript.TAMIL)
+                    add(OcrSourceScript.HINDI)
+                    if (!cur.targetLang.equals("en", ignoreCase = true)) {
+                        add(OcrSourceScript.ENGLISH)
+                    }
+                }
+                val idx = pillScripts.indexOf(cur.ocrSourceScript).coerceAtLeast(0)
+                val next = pillScripts[(idx + 1) % pillScripts.size]
+                ScreenTranslateEngine.updateSettings(service) { it.copy(ocrSourceScript = next) }.ocrSourceScript
+            },
+            onCycleTargetLang = {
+                val cur = ScreenTranslateEngine.loadSettings(service)
+                val cycleOrder = listOf("en", "hi", "ta", "ur")
+                val idx = cycleOrder.indexOfFirst { it.equals(cur.targetLang, ignoreCase = true) }
+                val nextCode = cycleOrder[(idx + 1) % cycleOrder.size]
+                val updated = ScreenTranslateEngine.updateSettings(service) { it.copy(targetLang = nextCode) }
+                ScreenTranslateEngine.languageByCode(updated.targetLang)
+            },
+            onTranslateArea = { chosenRect ->
+                launchTranslateSelectedArea(service, chosenRect)
+            },
+            onFullScreenFallback = {
+                removeAreaSelectorImmediate(service)
+                if (ScreenTranslateEngine.loadSettings(service).floatingBubbleEnabled) {
+                    floatingBubbleView?.visibility = View.VISIBLE
+                }
+                triggerLiveTranslateNow(delayMs = 90L, forceFullImageOcr = true)
+            },
+            onCancel = {
+                stopAndClearAll(service)
+            }
+        )
+
+        val selectorParams = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+
+        runCatching {
+            wm.addView(selectorView, selectorParams)
+            areaSelectorView = selectorView
+            _isOverlayShowing.value = true
+            _lastStatusBanner.value = "Drag to select area to translate"
+            postActiveTranslateNotification(service, targetLang)
+            requestTileStateRefresh(service)
+        }.onFailure {
+            stopAndClearAll(service)
+        }
+    }
+
+    private fun launchTranslateSelectedArea(service: AccessibilityService, rawSelectedRect: Rect) {
+        activeScanJob?.cancel()
+        activeScanJob = scope.launch {
+            try {
+                // 1. Remove interactive selector FIRST so normal touch input & clean screen frame are restored
+                removeAreaSelectorImmediate(service)
+                if (ScreenTranslateEngine.loadSettings(service).floatingBubbleEnabled) {
+                    floatingBubbleView?.visibility = View.VISIBLE
+                }
+                delay(85L)
+                scanAndTranslateSelectedArea(service, rawSelectedRect)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                stopAndClearAll(service)
+            }
+        }
+    }
+
+    private suspend fun scanAndTranslateSelectedArea(
+        service: AccessibilityService,
+        rawSelectedRect: Rect
+    ) {
+        _isTranslating.value = true
+        pendingMissingOcrPackCodes = emptyList()
+        clearCroppedSessionCache()
+        removeExpandPopupImmediate(service)
+
+        val settings = ScreenTranslateEngine.loadSettings(service)
+        val targetLangObj = ScreenTranslateEngine.languageByCode(settings.targetLang)
+        val metrics = service.resources.displayMetrics
+        val dp = metrics.density
+
+        val activeAppContext = resolveActiveAppWindowAndSafeBounds(service)
+        val (statusBarInsetPx, navBarInsetPx) = computeSystemBarInsetsPx(service, dp)
+        val safeContentRect = activeAppContext?.safeContentRect ?: Rect(
+            0,
+            statusBarInsetPx,
+            metrics.widthPixels,
+            (metrics.heightPixels - navBarInsetPx).coerceAtLeast(statusBarInsetPx + (100 * dp).toInt())
+        )
+        val excludedRects = activeAppContext?.excludedRects ?: listOfNotNull(
+            if (statusBarInsetPx > 0) Rect(0, 0, metrics.widthPixels, statusBarInsetPx) else null,
+            if (navBarInsetPx > 0) Rect(0, metrics.heightPixels - navBarInsetPx, metrics.widthPixels, metrics.heightPixels) else null
+        )
+        activeTranslatedPackage = activeAppContext?.packageName
+
+        val clampedRect = Rect(
+            rawSelectedRect.left.coerceIn(safeContentRect.left, (safeContentRect.right - (40 * dp).toInt()).coerceAtLeast(safeContentRect.left)),
+            rawSelectedRect.top.coerceIn(safeContentRect.top, (safeContentRect.bottom - (28 * dp).toInt()).coerceAtLeast(safeContentRect.top)),
+            rawSelectedRect.right.coerceIn((rawSelectedRect.left + (40 * dp).toInt()).coerceAtMost(safeContentRect.right), safeContentRect.right),
+            rawSelectedRect.bottom.coerceIn((rawSelectedRect.top + (28 * dp).toInt()).coerceAtMost(safeContentRect.bottom), safeContentRect.bottom)
+        )
+        activeSelectedAreaRect = Rect(clampedRect)
+        _lastStatusBanner.value = "Scanning selected area..."
+
+        showOrUpdateControlPillWindowB(
+            service = service,
+            statusText = "Capturing area…",
+            ocrScript = settings.ocrSourceScript,
+            targetLang = targetLangObj,
+            hasBlocks = false,
+            missingOcrHint = null,
+            areaRectForAnchor = clampedRect
+        )
+        postActiveTranslateNotification(service, targetLangObj)
+        requestTileStateRefresh(service)
+
+        // Inspect Accessibility text nodes + image containers inside the active app window
+        val a11yScrape = if (activeAppContext != null) {
+            withContext(Dispatchers.Default) {
+                collectVisibleTextNodesFromActiveApp(service, activeAppContext)
+            }
+        } else {
+            AccessibilityScrapeResult(emptyList(), 0, false, emptyList())
+        }
+
+        val pageContextScript = if (settings.ocrSourceScript == OcrSourceScript.AUTO && a11yScrape.blocks.isNotEmpty()) {
+            ScreenTranslateOcrManager.detectPageContextScript(
+                texts = a11yScrape.blocks.map { it.originalText },
+                targetLang = settings.targetLang
+            )
+        } else null
+
+        val blocksInSelectedRect = a11yScrape.blocks.filter { block ->
+            isNodeMostlyInsideRect(block.boundsInScreen, clampedRect)
+        }
+        val selectedAreaPx = (clampedRect.width().toLong() * clampedRect.height().toLong()).coerceAtLeast(1L)
+        val hasImageInsideRect = a11yScrape.mediaRects.any { mediaRect ->
+            val interLeft = max(mediaRect.left, clampedRect.left)
+            val interTop = max(mediaRect.top, clampedRect.top)
+            val interRight = min(mediaRect.right, clampedRect.right)
+            val interBottom = min(mediaRect.bottom, clampedRect.bottom)
+            if (interRight <= interLeft || interBottom <= interTop) false
+            else {
+                val interArea = (interRight - interLeft).toLong() * (interBottom - interTop).toLong()
+                interArea >= (selectedAreaPx * 22L) / 100L
+            }
+        }
+
+        // Capture screenshot (hide pill + bubble cleanly for 85ms) & crop strictly to clampedRect
+        val croppedBitmap: Bitmap? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            captureCroppedRegionBitmap(service, clampedRect)
+        } else null
+
+        if (croppedBitmap == null) {
+            if (blocksInSelectedRect.isNotEmpty()) {
+                val dummy = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+                val session = CroppedAreaSessionCache(
+                    croppedBitmap = dummy,
+                    cropRect = Rect(clampedRect),
+                    safeContentRect = safeContentRect,
+                    excludedRects = excludedRects,
+                    packageName = activeAppContext?.packageName,
+                    accessibilityBlocksInRect = blocksInSelectedRect,
+                    hasImageInsideRect = false,
+                    pageContextScript = pageContextScript
+                )
+                cachedAreaSession = session
+                runOcrAndTranslateOnCachedArea(service, session, skipOcrUseA11yOnly = true)
+            } else {
+                _isTranslating.value = false
+                _isOverlayShowing.value = true
+                showOrUpdateControlPillWindowB(
+                    service = service,
+                    statusText = "Screenshot unavailable",
+                    ocrScript = settings.ocrSourceScript,
+                    targetLang = targetLangObj,
+                    hasBlocks = false,
+                    missingOcrHint = null,
+                    areaRectForAnchor = clampedRect
+                )
+            }
+            return
+        }
+
+        val session = CroppedAreaSessionCache(
+            croppedBitmap = croppedBitmap,
+            cropRect = Rect(clampedRect),
+            safeContentRect = safeContentRect,
+            excludedRects = excludedRects,
+            packageName = activeAppContext?.packageName,
+            accessibilityBlocksInRect = blocksInSelectedRect,
+            hasImageInsideRect = hasImageInsideRect,
+            pageContextScript = pageContextScript
+        )
+        cachedAreaSession = session
+        runOcrAndTranslateOnCachedArea(service, session, skipOcrUseA11yOnly = false)
+    }
+
+    private suspend fun captureCroppedRegionBitmap(
+        service: AccessibilityService,
+        cropRect: Rect
+    ): Bitmap? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        translationOverlayView?.visibility = View.INVISIBLE
+        controlPillView?.visibility = View.INVISIBLE
+        floatingBubbleView?.visibility = View.INVISIBLE
+        delay(85L)
+
+        val fullBitmap = suspendCancellableCoroutine<Bitmap?> { cont ->
+            runCatching {
+                service.takeScreenshot(
+                    Display.DEFAULT_DISPLAY,
+                    service.mainExecutor,
+                    object : AccessibilityService.TakeScreenshotCallback {
+                        override fun onSuccess(screenshot: AccessibilityService.ScreenshotResult) {
+                            val bmp = runCatching {
+                                val hwBuffer = screenshot.hardwareBuffer
+                                val wrapped = Bitmap.wrapHardwareBuffer(hwBuffer, screenshot.colorSpace)
+                                val soft = wrapped?.copy(Bitmap.Config.ARGB_8888, false)
+                                wrapped?.recycle()
+                                hwBuffer.close()
+                                soft
+                            }.getOrNull()
+                            if (cont.isActive) cont.resume(bmp)
+                        }
+
+                        override fun onFailure(errorCode: Int) {
+                            if (cont.isActive) cont.resume(null)
+                        }
+                    }
+                )
+            }.onFailure {
+                if (cont.isActive) cont.resume(null)
+            }
+        }
+
+        controlPillView?.visibility = View.VISIBLE
+        if (ScreenTranslateEngine.loadSettings(service).floatingBubbleEnabled) {
+            floatingBubbleView?.visibility = View.VISIBLE
+        }
+
+        if (fullBitmap == null) return null
+        return try {
+            val left = cropRect.left.coerceIn(0, fullBitmap.width - 1)
+            val top = cropRect.top.coerceIn(0, fullBitmap.height - 1)
+            val width = cropRect.width().coerceIn(1, fullBitmap.width - left)
+            val height = cropRect.height().coerceIn(1, fullBitmap.height - top)
+            if (width < 24 || height < 18) null
+            else Bitmap.createBitmap(fullBitmap, left, top, width, height)
+        } finally {
+            runCatching {
+                if (!fullBitmap.isRecycled) fullBitmap.recycle()
+            }
+        }
+    }
+
+    private suspend fun runOcrAndTranslateOnCachedArea(
+        service: AccessibilityService,
+        session: CroppedAreaSessionCache,
+        skipOcrUseA11yOnly: Boolean
+    ) {
+        val settings = ScreenTranslateEngine.loadSettings(service)
+        val targetLangObj = ScreenTranslateEngine.languageByCode(settings.targetLang)
+        val ocrScript = settings.ocrSourceScript
+
+        var rawBlocks = session.accessibilityBlocksInRect
+        var missingOcrCodes: List<String> = emptyList()
+        var missingOcrLabel: String? = null
+        var ocrErrorStatus: String? = null
+        var detectedContextScript: OcrSourceScript? = session.pageContextScript
+
+        // Run focused 2x-upscaled dual-pass OCR on the cropped bitmap whenever:
+        // - Accessibility found no substantial text inside selectedRect, OR
+        // - An image/media view overlaps selectedRect, OR
+        // - User picked a specific image OCR script (Tamil/Urdu/Hindi/English)
+        val hasSubstantialA11yInRect = session.accessibilityBlocksInRect.any { it.originalText.length >= 16 }
+        val shouldRunCroppedOcr = !skipOcrUseA11yOnly && !session.croppedBitmap.isRecycled && (
+            !hasSubstantialA11yInRect ||
+                session.hasImageInsideRect ||
+                ocrScript != OcrSourceScript.AUTO ||
+                session.pageContextScript != null
+            )
+
+        if (shouldRunCroppedOcr) {
+            val initialOcrLabel = when {
+                ocrScript != OcrSourceScript.AUTO -> "OCR (${ocrScript.pillLabel})…"
+                session.pageContextScript != null -> "OCR (${session.pageContextScript.pillLabel})…"
+                else -> "OCR area (2×)…"
+            }
+            showOrUpdateControlPillWindowB(
+                service = service,
+                statusText = initialOcrLabel,
+                ocrScript = ocrScript,
+                targetLang = targetLangObj,
+                hasBlocks = false,
+                missingOcrHint = null,
+                areaRectForAnchor = session.cropRect
+            )
+
+            val ocrRes = ScreenTranslateOcrManager.runMultiScriptImageOcr(
+                context = service,
+                croppedBitmap = session.croppedBitmap,
+                cropLeft = session.cropRect.left,
+                cropTop = session.cropRect.top,
+                safeContentRect = session.cropRect,
+                ocrScript = ocrScript,
+                sourceLang = settings.sourceLang,
+                pageScriptHint = session.pageContextScript,
+                isFocusedCrop = true,
+                onStageStatus = { stageStatus ->
+                    withContext(Dispatchers.Main.immediate) {
+                        showOrUpdateControlPillWindowB(
+                            service = service,
+                            statusText = stageStatus,
+                            ocrScript = ocrScript,
+                            targetLang = targetLangObj,
+                            hasBlocks = false,
+                            missingOcrHint = null,
+                            areaRectForAnchor = session.cropRect
+                        )
+                    }
+                }
+            )
+            missingOcrCodes = ocrRes.missingOcrPackCodes
+            missingOcrLabel = ocrRes.missingOcrPackLabel
+            ocrErrorStatus = ocrRes.ocrErrorStatus
+            detectedContextScript = ocrRes.detectedContextScript ?: session.pageContextScript
+
+            if (ocrRes.blocks.isNotEmpty()) {
+                rawBlocks = if (session.hasImageInsideRect || ocrScript != OcrSourceScript.AUTO || !hasSubstantialA11yInRect) {
+                    mergeTextBlocksWithIoU(ocrRes.blocks, session.accessibilityBlocksInRect)
+                } else {
+                    mergeTextBlocksWithIoU(session.accessibilityBlocksInRect, ocrRes.blocks)
+                }
+            }
+        }
+
+        val foreignBlocks = withContext(Dispatchers.Default) {
+            rawBlocks.filterNot { block ->
+                ScreenTranslateOcrManager.isTextAlreadyInTargetLanguage(
+                    text = block.originalText,
+                    targetLang = settings.targetLang
+                )
+            }
+        }
+
+        if (foreignBlocks.isEmpty()) {
+            _isTranslating.value = false
+            _isOverlayShowing.value = true
+            currentBlocks = emptyList()
+            translationOverlayView?.updateBlocks(
+                blocks = emptyList(),
+                hidden = true,
+                focusedAreaRect = session.cropRect,
+                focusedTranslatedText = null
+            )
+
+            if (missingOcrCodes.isNotEmpty() && !missingOcrLabel.isNullOrBlank()) {
+                pendingMissingOcrPackCodes = missingOcrCodes
+                _lastStatusBanner.value = "No text detected • $missingOcrLabel"
+                showOrUpdateControlPillWindowB(
+                    service = service,
+                    statusText = ocrErrorStatus ?: "No foreign text • Try Tamil/Urdu",
+                    ocrScript = ocrScript,
+                    targetLang = targetLangObj,
+                    hasBlocks = false,
+                    missingOcrHint = missingOcrLabel,
+                    areaRectForAnchor = session.cropRect
+                )
+            } else {
+                val msg = ocrErrorStatus ?: "No foreign text • Try Tamil/Urdu"
+                _lastStatusBanner.value = msg
+                showOrUpdateControlPillWindowB(
+                    service = service,
+                    statusText = msg,
+                    ocrScript = ocrScript,
+                    targetLang = targetLangObj,
+                    hasBlocks = false,
+                    missingOcrHint = null,
+                    areaRectForAnchor = session.cropRect
+                )
+            }
+            return
+        }
+
+        val orderedBlocks = foreignBlocks.sortedWith(
+            compareBy<CapturedScreenTextBlock> { it.boundsInScreen.top }
+                .thenBy { it.boundsInScreen.left }
+        )
+
+        showOrUpdateControlPillWindowB(
+            service = service,
+            statusText = "Translating…",
+            ocrScript = ocrScript,
+            targetLang = targetLangObj,
+            hasBlocks = false,
+            missingOcrHint = null,
+            areaRectForAnchor = session.cropRect
+        )
+
+        val resolvedScriptHint = if (ocrScript != OcrSourceScript.AUTO) ocrScript else detectedContextScript
+        val effectiveSourceLang = when {
+            !settings.sourceLang.equals("auto", ignoreCase = true) -> settings.sourceLang
+            resolvedScriptHint?.languageCodeHint() != null &&
+                !resolvedScriptHint.languageCodeHint().equals(settings.targetLang, ignoreCase = true) ->
+                resolvedScriptHint.languageCodeHint()!!
+            else -> "auto"
+        }
+
+        val originals = orderedBlocks.map { it.originalText }
+        val (translatedList, engineBadge) = ScreenTranslateEngine.translateBatch(
+            texts = originals,
+            sourceLang = effectiveSourceLang,
+            targetLang = settings.targetLang,
+            mode = settings.mode
+        )
+        activeEngineBadge = engineBadge
+
+        val meaningful = orderedBlocks.mapIndexedNotNull { idx, block ->
+            val trans = translatedList.getOrNull(idx)?.trim().orEmpty()
+            val orig = block.originalText.trim()
+            if (trans.isEmpty() || trans.equals(orig, ignoreCase = true)) null
+            else block.copy(translatedText = trans)
+        }
+
+        currentBlocks = meaningful
+        labelsHidden = false
+        _isTranslating.value = false
+        _isOverlayShowing.value = true
+
+        if (meaningful.isEmpty()) {
+            _lastStatusBanner.value = "No foreign text needed translation"
+            translationOverlayView?.updateBlocks(emptyList(), hidden = true)
+            showOrUpdateControlPillWindowB(
+                service = service,
+                statusText = "No foreign text • Try Tamil/Urdu",
+                ocrScript = ocrScript,
+                targetLang = targetLangObj,
+                hasBlocks = false,
+                missingOcrHint = null,
+                areaRectForAnchor = session.cropRect
+            )
+            return
+        }
+
+        val originalCombined = meaningful.joinToString("\n") { it.originalText.trim() }
+        val translatedCombined = meaningful.joinToString("\n") { it.translatedText.trim() }
+        cachedAreaSession = session.copy(
+            lastOriginalCombined = originalCombined,
+            lastTranslatedCombined = translatedCombined
+        )
+        _lastStatusBanner.value = "Area translated to ${targetLangObj.name} ($engineBadge)"
+
+        renderPassthroughTranslationCanvasWindowA(
+            service = service,
+            blocks = meaningful,
+            safeContentRect = session.safeContentRect,
+            opacity = settings.overlayOpacity,
+            focusedAreaRect = session.cropRect,
+            focusedTranslatedText = translatedCombined
+        )
+
+        showOrUpdateControlPillWindowB(
+            service = service,
+            statusText = "${targetLangObj.nativeName} ($engineBadge)",
+            ocrScript = ocrScript,
+            targetLang = targetLangObj,
+            hasBlocks = true,
+            missingOcrHint = null,
+            areaRectForAnchor = session.cropRect
+        )
+        postActiveTranslateNotification(service, targetLangObj)
+        requestTileStateRefresh(service)
+    }
+
+    private fun isNodeMostlyInsideRect(nodeRect: Rect, cropRect: Rect): Boolean {
+        if (nodeRect.isEmpty || cropRect.isEmpty) return false
+        if (cropRect.contains(nodeRect.centerX(), nodeRect.centerY())) return true
+        val interLeft = max(nodeRect.left, cropRect.left)
+        val interTop = max(nodeRect.top, cropRect.top)
+        val interRight = min(nodeRect.right, cropRect.right)
+        val interBottom = min(nodeRect.bottom, cropRect.bottom)
+        if (interRight <= interLeft || interBottom <= interTop) return false
+        val interArea = (interRight - interLeft).toLong() * (interBottom - interTop).toLong()
+        val nodeArea = (nodeRect.width().toLong() * nodeRect.height().toLong()).coerceAtLeast(1L)
+        return interArea >= (nodeArea * 45L) / 100L
+    }
+
     private suspend fun scanAndTranslateCurrentScreen(
         service: AccessibilityService,
         forceFullImageOcr: Boolean
@@ -351,6 +995,9 @@ object ScreenTranslateOverlayController {
         try {
             _isTranslating.value = true
             pendingMissingOcrPackCodes = emptyList()
+            activeSelectedAreaRect = null
+            clearCroppedSessionCache()
+            removeExpandPopupImmediate(service)
             val settings = ScreenTranslateEngine.loadSettings(service)
             val targetLangObj = ScreenTranslateEngine.languageByCode(settings.targetLang)
             val ocrScript = settings.ocrSourceScript
@@ -589,7 +1236,8 @@ object ScreenTranslateOverlayController {
     /**
      * Cycles the OCR Source Script chip directly on the floating pill
      * (`Auto` -> `Urdu/Arabic` -> `Tamil` -> `Hindi` -> `English` when target != en),
-     * auto-downloads any missing compact `tessdata_fast` pack on demand, and immediately re-scans!
+     * auto-downloads any missing compact `tessdata_fast` pack on demand, and immediately re-scans
+     * (reusing the cached cropped area bitmap if currently in Area Result Mode!).
      */
     private fun cycleOcrSourceScriptInPlace(service: AccessibilityService) {
         val currentSettings = ScreenTranslateEngine.loadSettings(service)
@@ -606,6 +1254,37 @@ object ScreenTranslateOverlayController {
         val nextScript = pillScripts[(curIdx + 1) % pillScripts.size]
         val updated = ScreenTranslateEngine.updateSettings(service) {
             it.copy(ocrSourceScript = nextScript)
+        }
+
+        val activeAreaSession = cachedAreaSession
+        if (activeAreaSession != null && !activeAreaSession.croppedBitmap.isRecycled) {
+            activeScanJob?.cancel()
+            activeScanJob = scope.launch {
+                try {
+                    _isTranslating.value = true
+                    val targetLangObj = ScreenTranslateEngine.languageByCode(updated.targetLang)
+                    val neededCodes = nextScript.requiredTessCodes
+                    val missingCodes = neededCodes.filterNot { ScreenTranslateOcrManager.isTessPackInstalled(service, it) }
+                    if (missingCodes.isNotEmpty() && ScreenTranslateOcrManager.isNetworkAvailable(service)) {
+                        showOrUpdateControlPillWindowB(
+                            service = service,
+                            statusText = "Downloading ${nextScript.pillLabel} OCR…",
+                            ocrScript = nextScript,
+                            targetLang = targetLangObj,
+                            hasBlocks = currentBlocks.isNotEmpty(),
+                            missingOcrHint = null,
+                            areaRectForAnchor = activeAreaSession.cropRect
+                        )
+                        ScreenTranslateOcrManager.downloadTessPacksBatch(service, missingCodes)
+                    }
+                    runOcrAndTranslateOnCachedArea(service, activeAreaSession, skipOcrUseA11yOnly = false)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    stopAndClearAll(service)
+                }
+            }
+            return
         }
 
         val neededCodes = nextScript.requiredTessCodes
@@ -638,7 +1317,7 @@ object ScreenTranslateOverlayController {
 
     /**
      * Cycles target language on the fly from Window B (`English` -> `Hindi` -> `Tamil` -> `Urdu`)
-     * and updates Window A in place.
+     * and updates Window A in place (re-translating cached cropped blocks without re-cropping!).
      */
     private fun cycleTargetLanguageInPlace(service: AccessibilityService) {
         val currentSettings = ScreenTranslateEngine.loadSettings(service)
@@ -648,8 +1327,23 @@ object ScreenTranslateOverlayController {
         val updated = ScreenTranslateEngine.updateSettings(service) { it.copy(targetLang = nextCode) }
         val nextLang = ScreenTranslateEngine.languageByCode(updated.targetLang)
 
+        val activeAreaSession = cachedAreaSession
         if (currentBlocks.isEmpty()) {
-            triggerLiveTranslateNow(delayMs = 80L, forceFullImageOcr = true)
+            if (activeAreaSession != null && !activeAreaSession.croppedBitmap.isRecycled) {
+                activeScanJob?.cancel()
+                activeScanJob = scope.launch {
+                    try {
+                        _isTranslating.value = true
+                        runOcrAndTranslateOnCachedArea(service, activeAreaSession, skipOcrUseA11yOnly = false)
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                        stopAndClearAll(service)
+                    }
+                }
+            } else {
+                triggerLiveTranslateNow(delayMs = 80L, forceFullImageOcr = true)
+            }
             return
         }
 
@@ -663,7 +1357,8 @@ object ScreenTranslateOverlayController {
                     ocrScript = updated.ocrSourceScript,
                     targetLang = nextLang,
                     hasBlocks = true,
-                    missingOcrHint = null
+                    missingOcrHint = null,
+                    areaRectForAnchor = activeAreaSession?.cropRect
                 )
                 val originals = currentBlocks.map { it.originalText }
                 val (translatedList, badge) = ScreenTranslateEngine.translateBatch(
@@ -683,16 +1378,41 @@ object ScreenTranslateOverlayController {
                 }
                 labelsHidden = false
                 _isTranslating.value = false
-                translationOverlayView?.updateBlocks(currentBlocks, hidden = false)
-                val countLabel = if (currentBlocks.size == 1) "1 block" else "${currentBlocks.size} blocks"
-                showOrUpdateControlPillWindowB(
-                    service = service,
-                    statusText = countLabel,
-                    ocrScript = updated.ocrSourceScript,
-                    targetLang = nextLang,
-                    hasBlocks = currentBlocks.isNotEmpty(),
-                    missingOcrHint = null
-                )
+
+                if (activeAreaSession != null) {
+                    val originalCombined = currentBlocks.joinToString("\n") { it.originalText.trim() }
+                    val translatedCombined = currentBlocks.joinToString("\n") { it.translatedText.trim() }
+                    cachedAreaSession = activeAreaSession.copy(
+                        lastOriginalCombined = originalCombined,
+                        lastTranslatedCombined = translatedCombined
+                    )
+                    translationOverlayView?.updateBlocks(
+                        blocks = currentBlocks,
+                        hidden = false,
+                        focusedAreaRect = activeAreaSession.cropRect,
+                        focusedTranslatedText = translatedCombined
+                    )
+                    showOrUpdateControlPillWindowB(
+                        service = service,
+                        statusText = "${nextLang.nativeName} ($badge)",
+                        ocrScript = updated.ocrSourceScript,
+                        targetLang = nextLang,
+                        hasBlocks = currentBlocks.isNotEmpty(),
+                        missingOcrHint = null,
+                        areaRectForAnchor = activeAreaSession.cropRect
+                    )
+                } else {
+                    translationOverlayView?.updateBlocks(currentBlocks, hidden = false)
+                    val countLabel = if (currentBlocks.size == 1) "1 block" else "${currentBlocks.size} blocks"
+                    showOrUpdateControlPillWindowB(
+                        service = service,
+                        statusText = countLabel,
+                        ocrScript = updated.ocrSourceScript,
+                        targetLang = nextLang,
+                        hasBlocks = currentBlocks.isNotEmpty(),
+                        missingOcrHint = null
+                    )
+                }
                 postActiveTranslateNotification(service, nextLang)
                 requestTileStateRefresh(service)
             } catch (ce: CancellationException) {
@@ -709,6 +1429,7 @@ object ScreenTranslateOverlayController {
      */
     private fun downloadMissingOcrPacksAndRescan(service: AccessibilityService) {
         val codesToDownload = pendingMissingOcrPackCodes.ifEmpty { listOf("urd", "ara", "tam") }
+        val activeAreaSession = cachedAreaSession
         activeScanJob?.cancel()
         activeScanJob = scope.launch {
             try {
@@ -720,12 +1441,17 @@ object ScreenTranslateOverlayController {
                     ocrScript = settings.ocrSourceScript,
                     targetLang = targetLangObj,
                     hasBlocks = false,
-                    missingOcrHint = null
+                    missingOcrHint = null,
+                    areaRectForAnchor = activeAreaSession?.cropRect
                 )
                 val res = ScreenTranslateOcrManager.downloadTessPacksBatch(service, codesToDownload)
                 if (res.isSuccess) {
-                    Toast.makeText(service, "Image OCR pack ready! Re-scanning screen…", Toast.LENGTH_SHORT).show()
-                    scanAndTranslateCurrentScreen(service, forceFullImageOcr = true)
+                    Toast.makeText(service, "Image OCR pack ready! Re-scanning…", Toast.LENGTH_SHORT).show()
+                    if (activeAreaSession != null && !activeAreaSession.croppedBitmap.isRecycled) {
+                        runOcrAndTranslateOnCachedArea(service, activeAreaSession, skipOcrUseA11yOnly = false)
+                    } else {
+                        scanAndTranslateCurrentScreen(service, forceFullImageOcr = true)
+                    }
                 } else {
                     showOrUpdateControlPillWindowB(
                         service = service,
@@ -733,7 +1459,8 @@ object ScreenTranslateOverlayController {
                         ocrScript = settings.ocrSourceScript,
                         targetLang = targetLangObj,
                         hasBlocks = false,
-                        missingOcrHint = "Check internet & tap to retry OCR pack"
+                        missingOcrHint = "Check internet & tap to retry OCR pack",
+                        areaRectForAnchor = activeAreaSession?.cropRect
                     )
                 }
             } catch (ce: CancellationException) {
@@ -992,6 +1719,7 @@ object ScreenTranslateOverlayController {
         val safeAreaPx = (safeRect.width().toLong() * safeRect.height().toLong()).coerceAtLeast(1L)
 
         val collected = mutableListOf<CapturedScreenTextBlock>()
+        val mediaRects = mutableListOf<Rect>()
         val seenKeys = HashSet<String>()
         var substantialBlockCount = 0
         var hasLargeMediaOrImageContainer = false
@@ -1008,8 +1736,8 @@ object ScreenTranslateOverlayController {
             val rect = Rect()
             node.getBoundsInScreen(rect)
 
-            // Detect large ImageView / PhotoView / WebView / SurfaceView / media container covering >30% of safeContentRect
-            if (!hasLargeMediaOrImageContainer && !rect.isEmpty) {
+            // Detect ImageView / PhotoView / WebView / SurfaceView / media containers
+            if (!rect.isEmpty) {
                 val className = node.className?.toString().orEmpty()
                 val contentDesc = node.contentDescription?.toString().orEmpty()
                 val isMediaOrImageClass = className.contains("ImageView", ignoreCase = true) ||
@@ -1026,6 +1754,9 @@ object ScreenTranslateOverlayController {
                 if (isMediaOrImageClass) {
                     val clippedW = (min(rect.right, safeRect.right) - max(rect.left, safeRect.left)).coerceAtLeast(0)
                     val clippedH = (min(rect.bottom, safeRect.bottom) - max(rect.top, safeRect.top)).coerceAtLeast(0)
+                    if (clippedW >= (48 * dp).toInt() && clippedH >= (48 * dp).toInt()) {
+                        mediaRects += Rect(rect)
+                    }
                     val nodeArea = clippedW.toLong() * clippedH.toLong()
                     if (nodeArea >= (safeAreaPx * 30L) / 100L) {
                         hasLargeMediaOrImageContainer = true
@@ -1073,7 +1804,8 @@ object ScreenTranslateOverlayController {
         return AccessibilityScrapeResult(
             blocks = sorted,
             substantialBlockCount = substantialBlockCount,
-            hasLargeMediaOrImageContainer = hasLargeMediaOrImageContainer
+            hasLargeMediaOrImageContainer = hasLargeMediaOrImageContainer,
+            mediaRects = mediaRects
         )
     }
 
@@ -1245,7 +1977,9 @@ object ScreenTranslateOverlayController {
         service: AccessibilityService,
         blocks: List<CapturedScreenTextBlock>,
         safeContentRect: Rect,
-        opacity: Float
+        opacity: Float,
+        focusedAreaRect: Rect? = null,
+        focusedTranslatedText: String? = null
     ) {
         val wm = service.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
         val existing = translationOverlayView
@@ -1255,7 +1989,9 @@ object ScreenTranslateOverlayController {
                 blocks = blocks,
                 hidden = labelsHidden,
                 safeClipRect = safeContentRect,
-                opacity = opacity
+                opacity = opacity,
+                focusedAreaRect = focusedAreaRect,
+                focusedTranslatedText = focusedTranslatedText
             )
             return
         }
@@ -1264,7 +2000,9 @@ object ScreenTranslateOverlayController {
             context = service,
             initialBlocks = blocks,
             initialSafeClipRect = safeContentRect,
-            initialOpacity = opacity
+            initialOpacity = opacity,
+            initialFocusedAreaRect = focusedAreaRect,
+            initialFocusedTranslatedText = focusedTranslatedText
         )
 
         val windowAFlags = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
@@ -1299,9 +2037,14 @@ object ScreenTranslateOverlayController {
     }
 
     /**
-     * Window B — Tiny Floating Control Pill (`controlPillView`).
-     * Strictly `WRAP_CONTENT` x `WRAP_CONTENT` anchored to `Gravity.TOP or Gravity.END`.
-     * Flags: `FLAG_NOT_FOCUSABLE or FLAG_NOT_TOUCH_MODAL` (NEVER `MATCH_PARENT`).
+     * Window B — Compact Draggable Control Bar (`controlPillView`).
+     * Strictly `WRAP_CONTENT` x `WRAP_CONTENT` with `FLAG_NOT_FOCUSABLE or FLAG_NOT_TOUCH_MODAL`.
+     *
+     * In **Area Result Mode** (`areaRectForAnchor != null`):
+     * - Positioned neatly just above or below `selectedRect` (clamped inside screen safe bounds)
+     * - Shows **`Select New`**, **`Script -> Target`** chips, **`Copy`**, **`Expand`**, and **`×` Close**.
+     * In **Full Screen Mode**:
+     * - Anchored `Gravity.TOP or Gravity.END` with **`Script -> Target`**, **`Hide/Show`**, **`Re-scan`**, **`Area`**, and **`×` Close**.
      */
     @SuppressLint("ClickableViewAccessibility")
     private fun showOrUpdateControlPillWindowB(
@@ -1310,37 +2053,50 @@ object ScreenTranslateOverlayController {
         ocrScript: OcrSourceScript,
         targetLang: ScreenTranslateLanguage,
         hasBlocks: Boolean,
-        missingOcrHint: String?
+        missingOcrHint: String?,
+        areaRectForAnchor: Rect? = activeSelectedAreaRect
     ) {
         val wm = service.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
         val dp = service.resources.displayMetrics.density
+        val isAreaMode = areaRectForAnchor != null
 
         controlPillView?.let { existing ->
-            existing.visibility = View.VISIBLE
-            val statusTv = existing.findViewWithTag<TextView>("pill_status_tv")
-            val scriptChipTv = existing.findViewWithTag<TextView>("pill_script_chip")
-            val langChipTv = existing.findViewWithTag<TextView>("pill_lang_chip")
-            val hideShowTv = existing.findViewWithTag<TextView>("pill_hide_show")
-            val missingOcrTv = existing.findViewWithTag<TextView>("pill_missing_ocr")
+            val wasAreaMode = (existing.tag as? String) == "mode_area"
+            if (wasAreaMode == isAreaMode) {
+                existing.visibility = View.VISIBLE
+                val statusTv = existing.findViewWithTag<TextView>("pill_status_tv")
+                val scriptChipTv = existing.findViewWithTag<TextView>("pill_script_chip")
+                val langChipTv = existing.findViewWithTag<TextView>("pill_lang_chip")
+                val hideShowTv = existing.findViewWithTag<TextView>("pill_hide_show")
+                val copyTv = existing.findViewWithTag<TextView>("pill_copy")
+                val expandTv = existing.findViewWithTag<TextView>("pill_expand")
+                val missingOcrTv = existing.findViewWithTag<TextView>("pill_missing_ocr")
 
-            statusTv?.text = statusText
-            scriptChipTv?.text = ocrScript.pillLabel
-            langChipTv?.text = "→ ${targetLang.code.uppercase()}"
-            hideShowTv?.visibility = if (hasBlocks) View.VISIBLE else View.GONE
-            hideShowTv?.text = if (labelsHidden) "Show" else "Hide"
+                statusTv?.text = statusText
+                scriptChipTv?.text = ocrScript.pillLabel
+                langChipTv?.text = "→ ${targetLang.code.uppercase()}"
+                hideShowTv?.visibility = if (!isAreaMode && hasBlocks) View.VISIBLE else View.GONE
+                hideShowTv?.text = if (labelsHidden) "Show" else "Hide"
+                copyTv?.visibility = if (isAreaMode && hasBlocks) View.VISIBLE else View.GONE
+                expandTv?.visibility = if (isAreaMode && hasBlocks) View.VISIBLE else View.GONE
 
-            if (!missingOcrHint.isNullOrBlank()) {
-                missingOcrTv?.text = "⬇ $missingOcrHint"
-                missingOcrTv?.visibility = View.VISIBLE
+                if (!missingOcrHint.isNullOrBlank()) {
+                    missingOcrTv?.text = "⬇ $missingOcrHint"
+                    missingOcrTv?.visibility = View.VISIBLE
+                } else {
+                    missingOcrTv?.visibility = View.GONE
+                }
+                return
             } else {
-                missingOcrTv?.visibility = View.GONE
+                runCatching { wm.removeViewImmediate(existing) }
+                controlPillView = null
             }
-            return
         }
 
         val rootPillContainer = LinearLayout(service).apply {
+            tag = if (isAreaMode) "mode_area" else "mode_full"
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.END
+            gravity = if (isAreaMode) Gravity.CENTER_HORIZONTAL else Gravity.END
         }
 
         val pillLayout = LinearLayout(service).apply {
@@ -1350,12 +2106,15 @@ object ScreenTranslateOverlayController {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = 16 * dp
                 setColor(Color.parseColor("#FA12151E"))
-                setStroke((1 * dp).toInt().coerceAtLeast(1), Color.parseColor("#2D3548"))
+                setStroke(
+                    (1 * dp).toInt().coerceAtLeast(1),
+                    if (isAreaMode) Color.parseColor("#38BDF8") else Color.parseColor("#2D3548")
+                )
             }
             elevation = 12 * dp
         }
 
-        // Row 1: Live Inline Status ("Scanning image…" -> "OCR (Tamil)…" -> "Translating 5 blocks…" -> "5 blocks") + Close `×`
+        // Row 1: Live Status + Close `×`
         val statusHeaderRow = LinearLayout(service).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1370,7 +2129,7 @@ object ScreenTranslateOverlayController {
             typeface = Typeface.DEFAULT_BOLD
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            maxWidth = (210 * dp).toInt()
+            maxWidth = (240 * dp).toInt()
             layoutParams = LinearLayout.LayoutParams(
                 0,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -1393,18 +2152,44 @@ object ScreenTranslateOverlayController {
         statusHeaderRow.addView(closeTv)
         pillLayout.addView(statusHeaderRow)
 
-        // Row 2: Compact Action Chips ([Script] [→ Target] [Hide] [Re-scan])
+        // Row 2: Compact Action Chips
         val actionsRow = LinearLayout(service).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
 
-        // Compact Source Script chip (Auto / Urdu-Arabic / Tamil / Hindi / English)
+        if (isAreaMode) {
+            val selectNewTv = TextView(service).apply {
+                tag = "pill_select_new"
+                text = "Select New"
+                setTextColor(Color.parseColor("#04121D"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+                typeface = Typeface.DEFAULT_BOLD
+                setPadding((7 * dp).toInt(), (3 * dp).toInt(), (7 * dp).toInt(), (3 * dp).toInt())
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = (4 * dp).toInt() }
+                background = GradientDrawable().apply {
+                    cornerRadius = 10 * dp
+                    setColor(Color.parseColor("#38BDF8"))
+                }
+                setOnClickListener {
+                    activeScanJob?.cancel()
+                    activeScanJob = scope.launch {
+                        openAreaSelectorOverlay(service)
+                    }
+                }
+            }
+            actionsRow.addView(selectNewTv)
+        }
+
+        // Source Script chip (Auto / Urdu-Arabic / Tamil / Hindi / English)
         val scriptChipTv = TextView(service).apply {
             tag = "pill_script_chip"
             text = ocrScript.pillLabel
             setTextColor(Color.parseColor("#A5B4FC"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
             typeface = Typeface.DEFAULT_BOLD
             setPadding((7 * dp).toInt(), (3 * dp).toInt(), (7 * dp).toInt(), (3 * dp).toInt())
             background = GradientDrawable().apply {
@@ -1418,12 +2203,12 @@ object ScreenTranslateOverlayController {
         }
         actionsRow.addView(scriptChipTv)
 
-        // Target Language chip (quick-switch -> EN / HI / TA / UR)
+        // Target Language chip (-> EN / HI / TA / UR)
         val langChipTv = TextView(service).apply {
             tag = "pill_lang_chip"
             text = "→ ${targetLang.code.uppercase()}"
             setTextColor(Color.parseColor("#38BDF8"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
             typeface = Typeface.DEFAULT_BOLD
             setPadding((7 * dp).toInt(), (3 * dp).toInt(), (7 * dp).toInt(), (3 * dp).toInt())
             layoutParams = LinearLayout.LayoutParams(
@@ -1441,55 +2226,100 @@ object ScreenTranslateOverlayController {
         }
         actionsRow.addView(langChipTv)
 
-        // Hide / Show toggle button (toggles Window A translated labels on/off)
-        val hideShowTv = TextView(service).apply {
-            tag = "pill_hide_show"
-            text = if (labelsHidden) "Show" else "Hide"
-            visibility = if (hasBlocks) View.VISIBLE else View.GONE
-            setTextColor(Color.parseColor("#FBBF24"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding((7 * dp).toInt(), (3 * dp).toInt(), (7 * dp).toInt(), (3 * dp).toInt())
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { marginStart = (4 * dp).toInt() }
-            background = GradientDrawable().apply {
-                cornerRadius = 10 * dp
-                setColor(Color.parseColor("#22FBBF24"))
+        if (isAreaMode) {
+            val copyTv = TextView(service).apply {
+                tag = "pill_copy"
+                text = "Copy"
+                visibility = if (hasBlocks) View.VISIBLE else View.GONE
+                setTextColor(Color.parseColor("#34D399"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+                typeface = Typeface.DEFAULT_BOLD
+                setPadding((7 * dp).toInt(), (3 * dp).toInt(), (7 * dp).toInt(), (3 * dp).toInt())
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { marginStart = (4 * dp).toInt() }
+                background = GradientDrawable().apply {
+                    cornerRadius = 10 * dp
+                    setColor(Color.parseColor("#2234D399"))
+                }
+                setOnClickListener {
+                    copyCurrentTranslatedText(service)
+                }
             }
-            setOnClickListener {
-                labelsHidden = !labelsHidden
-                text = if (labelsHidden) "Show" else "Hide"
-                translationOverlayView?.updateBlocks(
-                    blocks = currentBlocks,
-                    hidden = labelsHidden
-                )
-            }
-        }
-        actionsRow.addView(hideShowTv)
+            actionsRow.addView(copyTv)
 
-        // Re-scan button (force-runs full image OCR on safeContentRect)
-        val rescanTv = TextView(service).apply {
-            tag = "pill_rescan"
-            text = "Re-scan"
-            setTextColor(Color.parseColor("#34D399"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding((7 * dp).toInt(), (3 * dp).toInt(), (7 * dp).toInt(), (3 * dp).toInt())
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { marginStart = (4 * dp).toInt() }
-            background = GradientDrawable().apply {
-                cornerRadius = 10 * dp
-                setColor(Color.parseColor("#2234D399"))
+            val expandTv = TextView(service).apply {
+                tag = "pill_expand"
+                text = "Expand"
+                visibility = if (hasBlocks) View.VISIBLE else View.GONE
+                setTextColor(Color.parseColor("#FBBF24"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+                typeface = Typeface.DEFAULT_BOLD
+                setPadding((7 * dp).toInt(), (3 * dp).toInt(), (7 * dp).toInt(), (3 * dp).toInt())
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { marginStart = (4 * dp).toInt() }
+                background = GradientDrawable().apply {
+                    cornerRadius = 10 * dp
+                    setColor(Color.parseColor("#22FBBF24"))
+                }
+                setOnClickListener {
+                    showExpandTranslationPopup(service)
+                }
             }
-            setOnClickListener {
-                triggerLiveTranslateNow(delayMs = 80L, forceFullImageOcr = true)
+            actionsRow.addView(expandTv)
+        } else {
+            val hideShowTv = TextView(service).apply {
+                tag = "pill_hide_show"
+                text = if (labelsHidden) "Show" else "Hide"
+                visibility = if (hasBlocks) View.VISIBLE else View.GONE
+                setTextColor(Color.parseColor("#FBBF24"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+                typeface = Typeface.DEFAULT_BOLD
+                setPadding((7 * dp).toInt(), (3 * dp).toInt(), (7 * dp).toInt(), (3 * dp).toInt())
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { marginStart = (4 * dp).toInt() }
+                background = GradientDrawable().apply {
+                    cornerRadius = 10 * dp
+                    setColor(Color.parseColor("#22FBBF24"))
+                }
+                setOnClickListener {
+                    labelsHidden = !labelsHidden
+                    text = if (labelsHidden) "Show" else "Hide"
+                    translationOverlayView?.updateBlocks(
+                        blocks = currentBlocks,
+                        hidden = labelsHidden
+                    )
+                }
             }
+            actionsRow.addView(hideShowTv)
+
+            val rescanTv = TextView(service).apply {
+                tag = "pill_rescan"
+                text = "Re-scan"
+                setTextColor(Color.parseColor("#34D399"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+                typeface = Typeface.DEFAULT_BOLD
+                setPadding((7 * dp).toInt(), (3 * dp).toInt(), (7 * dp).toInt(), (3 * dp).toInt())
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { marginStart = (4 * dp).toInt() }
+                background = GradientDrawable().apply {
+                    cornerRadius = 10 * dp
+                    setColor(Color.parseColor("#2234D399"))
+                }
+                setOnClickListener {
+                    triggerLiveTranslateNow(delayMs = 80L, forceFullImageOcr = true)
+                }
+            }
+            actionsRow.addView(rescanTv)
         }
-        actionsRow.addView(rescanTv)
+
         pillLayout.addView(actionsRow)
         rootPillContainer.addView(pillLayout)
 
@@ -1520,16 +2350,54 @@ object ScreenTranslateOverlayController {
         val windowBFlags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
 
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            windowBFlags,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.END
-            x = (10 * dp).toInt()
-            y = (50 * dp).toInt()
+        val metrics = service.resources.displayMetrics
+        val (statusBarInsetPx, navBarInsetPx) = computeSystemBarInsetsPx(service, dp)
+        val approxBarHeight = (74 * dp).toInt()
+        val approxBarWidth = (290 * dp).toInt()
+
+        val params = if (isAreaMode && areaRectForAnchor != null) {
+            val spaceBelow = (metrics.heightPixels - navBarInsetPx) - areaRectForAnchor.bottom
+            val spaceAbove = areaRectForAnchor.top - statusBarInsetPx
+            val yPos = if (spaceBelow >= approxBarHeight + (14 * dp).toInt() || spaceBelow >= spaceAbove) {
+                (areaRectForAnchor.bottom + (8 * dp).toInt()).coerceIn(
+                    statusBarInsetPx + (8 * dp).toInt(),
+                    (metrics.heightPixels - navBarInsetPx - approxBarHeight - (8 * dp).toInt())
+                        .coerceAtLeast(statusBarInsetPx + (8 * dp).toInt())
+                )
+            } else {
+                (areaRectForAnchor.top - approxBarHeight - (8 * dp).toInt()).coerceIn(
+                    statusBarInsetPx + (8 * dp).toInt(),
+                    (metrics.heightPixels - navBarInsetPx - approxBarHeight - (8 * dp).toInt())
+                        .coerceAtLeast(statusBarInsetPx + (8 * dp).toInt())
+                )
+            }
+            val xPos = (areaRectForAnchor.centerX() - approxBarWidth / 2).coerceIn(
+                (8 * dp).toInt(),
+                (metrics.widthPixels - approxBarWidth - (8 * dp).toInt()).coerceAtLeast((8 * dp).toInt())
+            )
+            WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                windowBFlags,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.START
+                x = xPos
+                y = yPos
+            }
+        } else {
+            WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                windowBFlags,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.END
+                x = (10 * dp).toInt()
+                y = (50 * dp).toInt()
+            }
         }
 
         var downRawX = 0f
@@ -1546,13 +2414,17 @@ object ScreenTranslateOverlayController {
                     false
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val dx = (downRawX - ev.rawX).toInt()
+                    val rawDx = (ev.rawX - downRawX).toInt()
                     val dy = (ev.rawY - downRawY).toInt()
-                    if (abs(dx) > 8 || abs(dy) > 8) {
-                        params.x = (startX + dx).coerceAtLeast((6 * dp).toInt())
+                    if (abs(rawDx) > 8 || abs(dy) > 8) {
+                        params.x = if (isAreaMode) {
+                            (startX + rawDx).coerceIn((4 * dp).toInt(), (metrics.widthPixels - (80 * dp).toInt()).coerceAtLeast((4 * dp).toInt()))
+                        } else {
+                            (startX - rawDx).coerceAtLeast((6 * dp).toInt())
+                        }
                         params.y = (startY + dy).coerceIn(
                             (36 * dp).toInt(),
-                            service.resources.displayMetrics.heightPixels - (96 * dp).toInt()
+                            metrics.heightPixels - (96 * dp).toInt()
                         )
                         runCatching { wm.updateViewLayout(rootPillContainer, params) }
                         true
@@ -1567,6 +2439,67 @@ object ScreenTranslateOverlayController {
             controlPillView = rootPillContainer
         }.onFailure {
             stopAndClearAll(service)
+        }
+    }
+
+    private fun copyCurrentTranslatedText(service: Context, explicitText: String? = null) {
+        val textToCopy = (explicitText
+            ?: cachedAreaSession?.lastTranslatedCombined?.takeIf { it.isNotBlank() }
+            ?: currentBlocks.joinToString("\n") { it.translatedText.trim() }).trim()
+        if (textToCopy.isEmpty()) {
+            Toast.makeText(service, "No translated text to copy", Toast.LENGTH_SHORT).show()
+            return
+        }
+        runCatching {
+            val clipboard = service.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            clipboard?.setPrimaryClip(ClipData.newPlainText("Translated Text", textToCopy))
+            Toast.makeText(service, "Translation copied to clipboard", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun showExpandTranslationPopup(service: AccessibilityService) {
+        val wm = service.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
+        removeExpandPopupImmediate(service)
+
+        val session = cachedAreaSession
+        val originalText = session?.lastOriginalCombined?.takeIf { it.isNotBlank() }
+            ?: currentBlocks.joinToString("\n") { it.originalText.trim() }
+        val translatedText = session?.lastTranslatedCombined?.takeIf { it.isNotBlank() }
+            ?: currentBlocks.joinToString("\n") { it.translatedText.trim() }
+
+        if (translatedText.isBlank()) {
+            Toast.makeText(service, "Nothing to expand yet", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val settings = ScreenTranslateEngine.loadSettings(service)
+        val targetLang = ScreenTranslateEngine.languageByCode(settings.targetLang)
+        val sourceLabel = settings.ocrSourceScript.pillLabel
+
+        val popup = ExpandTranslationDetailView(
+            context = service,
+            originalText = originalText,
+            translatedText = translatedText,
+            sourceLabel = sourceLabel,
+            targetLabel = targetLang.name,
+            onCopy = { txt -> copyCurrentTranslatedText(service, txt) },
+            onClose = { removeExpandPopupImmediate(service) }
+        )
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.CENTER
+        }
+
+        runCatching {
+            wm.addView(popup, params)
+            expandPopupView = popup
         }
     }
 
@@ -1639,7 +2572,7 @@ object ScreenTranslateOverlayController {
                         if (isOverlayActive()) {
                             stopAndClearAll(service)
                         } else {
-                            triggerLiveTranslateNow(delayMs = 90L, forceFullImageOcr = true)
+                            triggerBasedOnDefaultMode(delayMs = 90L)
                         }
                     }
                     true
@@ -1720,150 +2653,5 @@ object ScreenTranslateOverlayController {
                 ComponentName(context, ScreenTranslateTileService::class.java)
             )
         }
-    }
-}
-
-/**
- * Window A view: strictly touch-passthrough (`FLAG_NOT_TOUCHABLE`) full-screen canvas.
- * Renders translated text in near-solid `#FA12151E` obsidian pills (98% opacity + `1dp` `#2D3548` border,
- * crisp `#FFFFFF` medium/bold auto-sized `11sp–18sp` text) so original text underneath never bleeds through.
- */
-@SuppressLint("ViewConstructor")
-private class TouchPassthroughTranslationCanvasView(
-    context: Context,
-    initialBlocks: List<CapturedScreenTextBlock>,
-    initialSafeClipRect: Rect,
-    initialOpacity: Float
-) : View(context) {
-
-    private var blocks: List<CapturedScreenTextBlock> = initialBlocks
-    private var hidden: Boolean = false
-    private var safeClipRect: Rect = Rect(initialSafeClipRect)
-    private var boxOpacity: Float = initialOpacity.coerceIn(0.92f, 1.0f)
-
-    private val dp = resources.displayMetrics.density
-    private val sp = resources.displayMetrics.scaledDensity
-
-    private val boxFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-        color = Color.parseColor("#FA12151E")
-    }
-    private val boxStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = (1f * dp).coerceAtLeast(1f)
-        color = Color.parseColor("#2D3548")
-    }
-    private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
-        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-    }
-
-    init {
-        isClickable = false
-        isFocusable = false
-        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-    }
-
-    fun updateBlocks(
-        blocks: List<CapturedScreenTextBlock>,
-        hidden: Boolean,
-        safeClipRect: Rect = this.safeClipRect,
-        opacity: Float = boxOpacity
-    ) {
-        this.blocks = blocks
-        this.hidden = hidden
-        this.safeClipRect = Rect(safeClipRect)
-        this.boxOpacity = opacity.coerceIn(0.92f, 1.0f)
-        invalidate()
-    }
-
-    override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        if (hidden || blocks.isEmpty()) return
-
-        // Near-solid #FA12151E (alpha 245..255, default 250 = 98% opacity) so underlying letters never bleed through
-        val alphaInt = max(248, (boxOpacity * 255f).roundToInt()).coerceIn(245, 255)
-        boxFillPaint.color = Color.argb(alphaInt, 18, 21, 30)
-        boxStrokePaint.color = Color.parseColor("#2D3548")
-        boxStrokePaint.strokeWidth = (1f * dp).coerceAtLeast(1f)
-
-        val loc = IntArray(2)
-        getLocationOnScreen(loc)
-        val offsetX = loc[0].toFloat()
-        val offsetY = loc[1].toFloat()
-
-        canvas.save()
-        canvas.clipRect(
-            safeClipRect.left - offsetX,
-            safeClipRect.top - offsetY,
-            safeClipRect.right - offsetX,
-            safeClipRect.bottom - offsetY
-        )
-
-        for (block in blocks) {
-            val textToDraw = block.translatedText.trim().ifBlank { continue }
-            val padH = 8f * dp
-            val padV = 5f * dp
-            val minLeft = (safeClipRect.left - offsetX + 4f * dp).coerceAtLeast(4f * dp)
-            val minTop = (safeClipRect.top - offsetY + 4f * dp).coerceAtLeast(4f * dp)
-            val maxRight = (safeClipRect.right - offsetX - 4f * dp).coerceAtMost(width - 4f * dp)
-            val maxBottom = (safeClipRect.bottom - offsetY - 4f * dp).coerceAtMost(height - 4f * dp)
-
-            val rawLeft = (block.boundsInScreen.left - offsetX - padH).coerceIn(minLeft, maxRight)
-            val rawTop = (block.boundsInScreen.top - offsetY - padV).coerceIn(minTop, maxBottom)
-            val rawRight = (block.boundsInScreen.right - offsetX + padH).coerceIn(rawLeft, maxRight)
-            val minWidth = min(
-                maxRight - rawLeft,
-                max(block.boundsInScreen.width().toFloat() + padH * 2f, 80f * dp)
-            )
-            val right = max(rawRight, rawLeft + minWidth).coerceAtMost(maxRight)
-            val availTextWidth = (right - rawLeft - padH * 2f).toInt().coerceAtLeast((48 * dp).toInt())
-
-            val origBoxHeight = block.boundsInScreen.height().toFloat()
-            val maxBoxHeight = (maxBottom - rawTop).coerceAtLeast(origBoxHeight + padV * 2f)
-            val targetTextHeight = max(origBoxHeight, 20f * dp)
-
-            // Auto-fit font size cleanly in 11sp..18sp so text stays crisp inside the box without clipping
-            val maxCandidateSp = when {
-                origBoxHeight >= 64f * dp -> 18f
-                origBoxHeight >= 44f * dp -> 16f
-                origBoxHeight >= 28f * dp -> 14.5f
-                else -> 13f
-            }
-
-            var chosenSp = maxCandidateSp
-            var staticLayout = buildFittedLayout(textToDraw, availTextWidth, chosenSp)
-            while (chosenSp > 11f && (staticLayout.height > targetTextHeight * 1.15f || staticLayout.height + padV * 2f > maxBoxHeight)) {
-                chosenSp = (chosenSp - 1f).coerceAtLeast(11f)
-                staticLayout = buildFittedLayout(textToDraw, availTextWidth, chosenSp)
-            }
-
-            val neededHeight = staticLayout.height + padV * 2f
-            val bottom = max(block.boundsInScreen.bottom - offsetY + padV, rawTop + neededHeight)
-                .coerceAtMost(maxBottom)
-
-            val drawRect = RectF(rawLeft, rawTop, right, bottom)
-            canvas.drawRoundRect(drawRect, 8f * dp, 8f * dp, boxFillPaint)
-            canvas.drawRoundRect(drawRect, 8f * dp, 8f * dp, boxStrokePaint)
-
-            canvas.save()
-            canvas.clipRect(drawRect.left + padH * 0.5f, drawRect.top + 2f * dp, drawRect.right - padH * 0.5f, drawRect.bottom - 2f * dp)
-            canvas.translate(rawLeft + padH, rawTop + padV)
-            staticLayout.draw(canvas)
-            canvas.restore()
-        }
-
-        canvas.restore()
-    }
-
-    private fun buildFittedLayout(text: String, availWidthPx: Int, sizeSp: Float): StaticLayout {
-        textPaint.textSize = sizeSp * sp
-        return StaticLayout.Builder
-            .obtain(text, 0, text.length, textPaint, availWidthPx)
-            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-            .setIncludePad(false)
-            .setMaxLines(10)
-            .setEllipsize(TextUtils.TruncateAt.END)
-            .build()
     }
 }

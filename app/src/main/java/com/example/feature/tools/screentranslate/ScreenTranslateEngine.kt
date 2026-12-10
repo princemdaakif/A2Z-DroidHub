@@ -74,12 +74,39 @@ data class ScreenTranslateLanguage(
         }
 }
 
+enum class ScreenTranslateTriggerMode(
+    val id: String,
+    val title: String,
+    val shortLabel: String,
+    val subtitle: String
+) {
+    SELECT_AREA(
+        id = "select_area",
+        title = "Select Area (Recommended)",
+        shortLabel = "Select Area",
+        subtitle = "Opens an interactive crop box like Google Lens to translate only the selected message or poster"
+    ),
+    FULL_SCREEN(
+        id = "full_screen",
+        title = "Instant Full Screen",
+        shortLabel = "Full Screen",
+        subtitle = "Immediately scans and translates the entire active app screen"
+    );
+
+    companion object {
+        fun fromId(id: String?): ScreenTranslateTriggerMode {
+            return entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: SELECT_AREA
+        }
+    }
+}
+
 @Immutable
 data class ScreenTranslateSettings(
     val sourceLang: String = "auto",
     val targetLang: String = "hi",
     val mode: ScreenTranslateMode = ScreenTranslateMode.AUTO,
     val ocrSourceScript: OcrSourceScript = OcrSourceScript.AUTO,
+    val defaultTriggerMode: ScreenTranslateTriggerMode = ScreenTranslateTriggerMode.SELECT_AREA,
     val floatingBubbleEnabled: Boolean = false,
     val wifiOnlyPackDownload: Boolean = false,
     val overlayOpacity: Float = 0.98f
@@ -96,6 +123,7 @@ object ScreenTranslateEngine {
     private const val KEY_TARGET_LANG = "target_lang"
     private const val KEY_MODE = "translate_mode"
     private const val KEY_OCR_SOURCE_SCRIPT = "ocr_source_script"
+    private const val KEY_DEFAULT_TRIGGER_MODE = "default_trigger_mode"
     private const val KEY_FLOATING_BUBBLE = "floating_bubble_enabled"
     private const val KEY_WIFI_ONLY_PACK = "wifi_only_pack_download"
     private const val KEY_OVERLAY_OPACITY = "overlay_opacity"
@@ -266,11 +294,13 @@ object ScreenTranslateEngine {
         val modeName = prefs.getString(KEY_MODE, ScreenTranslateMode.AUTO.name) ?: ScreenTranslateMode.AUTO.name
         val mode = runCatching { ScreenTranslateMode.valueOf(modeName) }.getOrDefault(ScreenTranslateMode.AUTO)
         val ocrScriptId = prefs.getString(KEY_OCR_SOURCE_SCRIPT, OcrSourceScript.AUTO.id)
+        val triggerModeId = prefs.getString(KEY_DEFAULT_TRIGGER_MODE, ScreenTranslateTriggerMode.SELECT_AREA.id)
         val rawLoaded = ScreenTranslateSettings(
             sourceLang = prefs.getString(KEY_SOURCE_LANG, "auto") ?: "auto",
             targetLang = prefs.getString(KEY_TARGET_LANG, "hi") ?: "hi",
             mode = mode,
             ocrSourceScript = OcrSourceScript.fromId(ocrScriptId),
+            defaultTriggerMode = ScreenTranslateTriggerMode.fromId(triggerModeId),
             floatingBubbleEnabled = prefs.getBoolean(KEY_FLOATING_BUBBLE, false),
             wifiOnlyPackDownload = prefs.getBoolean(KEY_WIFI_ONLY_PACK, false),
             overlayOpacity = prefs.getFloat(KEY_OVERLAY_OPACITY, 0.98f)
@@ -289,6 +319,7 @@ object ScreenTranslateEngine {
             .putString(KEY_TARGET_LANG, updated.targetLang)
             .putString(KEY_MODE, updated.mode.name)
             .putString(KEY_OCR_SOURCE_SCRIPT, updated.ocrSourceScript.id)
+            .putString(KEY_DEFAULT_TRIGGER_MODE, updated.defaultTriggerMode.id)
             .putBoolean(KEY_FLOATING_BUBBLE, updated.floatingBubbleEnabled)
             .putBoolean(KEY_WIFI_ONLY_PACK, updated.wifiOnlyPackDownload)
             .putFloat(KEY_OVERLAY_OPACITY, updated.overlayOpacity)

@@ -334,9 +334,13 @@ fun ScreenTranslateScreen(
                                         )
                                     }
                                 } else {
-                                    val ok = ScreenTranslateOverlayController.triggerLiveTranslateNow(180L)
+                                    val ok = ScreenTranslateOverlayController.triggerBasedOnDefaultMode(180L)
                                     if (ok) {
-                                        feedbackBanner = "Translating current screen into ${targetLanguage.displayLabel}..."
+                                        feedbackBanner = if (settings.defaultTriggerMode == ScreenTranslateTriggerMode.SELECT_AREA) {
+                                            "Area Selector opened — drag to select any region to translate"
+                                        } else {
+                                            "Translating current screen into ${targetLanguage.displayLabel}..."
+                                        }
                                     } else {
                                         feedbackBanner = "Accessibility Service is still connecting — try again in a moment."
                                     }
@@ -634,6 +638,76 @@ fun ScreenTranslateScreen(
                             ),
                             modifier = Modifier.testTag("floating_translate_bubble_switch")
                         )
+                    }
+
+                    HorizontalDivider(
+                        color = StBorder,
+                        thickness = 0.5.dp,
+                        modifier = Modifier.padding(vertical = 12.dp)
+                    )
+
+                    // Step 4: Default Trigger Mode (Select Area vs Instant Full Screen)
+                    Text(
+                        text = "DEFAULT TRIGGER MODE (TILE & FLOATING BUTTON)",
+                        color = StTextMuted,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ScreenTranslateTriggerMode.entries.forEach { triggerMode ->
+                            val selected = settings.defaultTriggerMode == triggerMode
+                            Surface(
+                                color = if (selected) StCyan.copy(alpha = 0.13f) else StCardElevated,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) StCyan.copy(alpha = 0.55f) else StBorder
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        ScreenTranslateEngine.updateSettings(context) {
+                                            it.copy(defaultTriggerMode = triggerMode)
+                                        }
+                                        feedbackBanner = "Default trigger mode set to ${triggerMode.title}"
+                                    }
+                                    .testTag("trigger_mode_${triggerMode.id}")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = triggerMode.title,
+                                            color = if (selected) StCyan else StTextPrimary,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = triggerMode.subtitle,
+                                            color = StTextSecondary,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                    if (selected) {
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Icon(
+                                            imageVector = Icons.Rounded.CheckCircle,
+                                            contentDescription = "Selected trigger mode",
+                                            tint = StCyan,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

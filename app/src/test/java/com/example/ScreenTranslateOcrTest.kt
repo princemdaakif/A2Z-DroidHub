@@ -130,4 +130,36 @@ class ScreenTranslateOcrTest {
         assertFalse(ScreenTranslateOcrManager.hasMeaningfulLetters("12:45 PM"))
         assertTrue(ScreenTranslateOcrManager.isTimestampOrUiCounterOnly("Yesterday 09:42 PM"))
     }
+
+    @Test
+    fun defaultTriggerMode_defaultsToSelectAreaAndFocusedCropUpscales2xSafely() {
+        val defaults = ScreenTranslateSettings()
+        assertEquals(
+            com.example.feature.tools.screentranslate.ScreenTranslateTriggerMode.SELECT_AREA,
+            defaults.defaultTriggerMode
+        )
+        assertEquals(
+            com.example.feature.tools.screentranslate.ScreenTranslateTriggerMode.SELECT_AREA,
+            com.example.feature.tools.screentranslate.ScreenTranslateTriggerMode.fromId(null)
+        )
+        assertEquals(
+            com.example.feature.tools.screentranslate.ScreenTranslateTriggerMode.FULL_SCREEN,
+            com.example.feature.tools.screentranslate.ScreenTranslateTriggerMode.fromId("full_screen")
+        )
+
+        // Cropped region under 1200px wide upscales 2.0x for high small-font OCR legibility
+        assertEquals(
+            2.0f,
+            ScreenTranslateOcrManager.computeSafeUpscaleFactor(width = 900, height = 500, isFocusedCrop = true),
+            0.001f
+        )
+        assertEquals(
+            2.0f,
+            ScreenTranslateOcrManager.computeSafeUpscaleFactor(width = 1150, height = 400, isFocusedCrop = true),
+            0.001f
+        )
+        // Very large crop still stays capped cleanly so total pixels <= 8M (no OOM)
+        val capped = ScreenTranslateOcrManager.computeSafeUpscaleFactor(width = 1190, height = 2200, isFocusedCrop = true)
+        assertTrue(capped < 2.0f && capped >= 1.0f)
+    }
 }
