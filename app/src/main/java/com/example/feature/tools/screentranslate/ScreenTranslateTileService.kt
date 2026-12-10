@@ -33,12 +33,19 @@ class ScreenTranslateTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
+        // Fail-safe exit #2: If translation overlays are currently active, tapping the tile immediately turns them OFF!
+        if (ScreenTranslateOverlayController.isOverlayActive()) {
+            ScreenTranslateOverlayController.stopAndClearAll(this)
+            refreshTileState(forceActive = false)
+            return
+        }
+
         val a11yActive = DroidHubAccessibilityService.isRunning(this)
         if (a11yActive) {
             // Stay on the exact current screen! Dismiss notification shade via Accessibility & translate in place.
             val triggered = ScreenTranslateOverlayController.triggerLiveTranslateFromTile()
             if (triggered) {
-                refreshTileState()
+                refreshTileState(forceActive = true)
                 return
             }
         }
@@ -47,26 +54,22 @@ class ScreenTranslateTileService : TileService() {
         launchSetupScreenAndCollapse()
     }
 
-    private fun refreshTileState() {
+    private fun refreshTileState(forceActive: Boolean? = null) {
         val tile = qsTile ?: return
         val settings = ScreenTranslateEngine.loadSettings(this)
         val targetLang = ScreenTranslateEngine.languageByCode(settings.targetLang)
         val a11yActive = DroidHubAccessibilityService.isRunning(this)
-        val overlayShowing = ScreenTranslateOverlayController.isOverlayShowing.value
+        val overlayActive = forceActive ?: ScreenTranslateOverlayController.isOverlayActive()
 
         tile.label = "Screen Translate"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            tile.subtitle = if (a11yActive) {
-                "→ ${targetLang.nativeName}"
-            } else {
-                "Tap to set up"
+            tile.subtitle = when {
+                overlayActive -> "Active • Tap to stop"
+                a11yActive -> "→ ${targetLang.nativeName}"
+                else -> "Tap to set up"
             }
         }
-        tile.state = when {
-            overlayShowing -> Tile.STATE_ACTIVE
-            a11yActive -> Tile.STATE_ACTIVE
-            else -> Tile.STATE_INACTIVE
-        }
+        tile.state = if (overlayActive) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         runCatching { tile.updateTile() }
     }
 

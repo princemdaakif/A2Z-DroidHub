@@ -856,6 +856,15 @@
             </intent-filter>
         </service>
 
+        <!-- 1-Tap Stop Receiver for Active Screen Translate Notification -->
+        <receiver
+            android:name=".feature.tools.screentranslate.ScreenTranslateStopReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.example.feature.tools.screentranslate.ACTION_STOP_TRANSLATE" />
+            </intent-filter>
+        </receiver>
+
         <!-- Optional NotificationListenerService for History, Summary & Blocker -->
         <service
             android:name=".feature.tools.system.DroidHubNotificationListenerService"

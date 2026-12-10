@@ -20,8 +20,13 @@ class DroidHubAccessibilityService : AccessibilityService() {
         runCatching { ScreenTranslateOverlayController.onServiceConnected(this) }
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
-    override fun onInterrupt() = Unit
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        runCatching { ScreenTranslateOverlayController.onAccessibilityEvent(this, event) }
+    }
+
+    override fun onInterrupt() {
+        runCatching { ScreenTranslateOverlayController.onServiceInterrupted(this) }
+    }
 
     override fun onUnbind(intent: Intent?): Boolean {
         runCatching { ScreenTranslateOverlayController.onServiceDestroyed(this) }
