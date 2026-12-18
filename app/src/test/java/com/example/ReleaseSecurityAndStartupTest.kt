@@ -12,6 +12,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import com.example.core.startup.AppBootstrapInitializer
+import com.example.core.version.ReleaseVersioning
 import com.example.feature.home.LiveMonitorService
 import com.example.feature.selfupdate.SelfUpdateCandidate
 import com.example.feature.selfupdate.SelfUpdateVerifier
@@ -127,7 +128,7 @@ class ReleaseSecurityAndStartupTest {
             tagName = "v9.9.9",
             releaseName = "A2Z DroidHub v9.9.9",
             versionName = "9.9.9",
-            versionCode = 9_09_09_00,
+            versionCode = ReleaseVersioning.computeVersionCode(9, 9, 9),
             isPrerelease = false,
             releaseNotes = "",
             releaseUrl = "",

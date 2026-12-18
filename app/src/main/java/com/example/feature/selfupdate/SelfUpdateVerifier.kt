@@ -163,6 +163,8 @@ object SelfUpdateVerifier {
             .replace(HANDLE_REGEX, "")
             .replace(COMMIT_HASH_REGEX, "")
             .replace(CONVENTIONAL_PREFIX_REGEX, "")
+            .replace(Regex("""\(\s*\)"""), "")
+            .replace(Regex("""\[\s*]"""), "")
             .replace(Regex("""[`*_~]+"""), "")
             .replace(Regex("""\s{2,}"""), " ")
             .trim()

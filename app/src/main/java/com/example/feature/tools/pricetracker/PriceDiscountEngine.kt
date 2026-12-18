@@ -1,7 +1,8 @@
 package com.example.feature.tools.pricetracker
 
-import org.json.JSONArray
-import org.json.JSONObject
+import com.squareup.moshi.JsonAdapter
+import com.squareup.moshi.Moshi
+import com.squareup.moshi.Types
 import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
@@ -391,47 +392,51 @@ object PriceDiscountEngine {
         )
     }
 
+    private val offerListAdapter: JsonAdapter<List<Map<String, Any?>>> by lazy {
+        val moshi = Moshi.Builder().build()
+        val mapType = Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java)
+        val listType = Types.newParameterizedType(List::class.java, mapType)
+        moshi.adapter(listType)
+    }
+
     fun toJson(offers: List<ProductOffer>): String {
-        val arr = JSONArray()
-        offers.forEach { o ->
-            arr.put(
-                JSONObject().apply {
-                    put("id", o.id)
-                    put("type", o.type.name)
-                    put("title", o.title)
-                    put("description", o.description)
-                    o.couponCode?.let { put("couponCode", it) }
-                    o.discountPercent?.let { put("discountPercent", it) }
-                    o.flatDiscount?.let { put("flatDiscount", it) }
-                    o.minSpend?.let { put("minSpend", it) }
-                    o.maxDiscount?.let { put("maxDiscount", it) }
-                    put("source", o.source)
-                    put("verifiedOnPage", o.verifiedOnPage)
-                }
-            )
+        val maps = offers.map { o ->
+            buildMap<String, Any?> {
+                put("id", o.id)
+                put("type", o.type.name)
+                put("title", o.title)
+                put("description", o.description)
+                o.couponCode?.let { put("couponCode", it) }
+                o.discountPercent?.let { put("discountPercent", it) }
+                o.flatDiscount?.let { put("flatDiscount", it) }
+                o.minSpend?.let { put("minSpend", it) }
+                o.maxDiscount?.let { put("maxDiscount", it) }
+                put("source", o.source)
+                put("verifiedOnPage", o.verifiedOnPage)
+            }
         }
-        return arr.toString()
+        return offerListAdapter.toJson(maps)
     }
 
     fun fromJson(raw: String?): List<ProductOffer> {
         if (raw.isNullOrBlank()) return emptyList()
         return runCatching {
-            val arr = JSONArray(raw)
-            (0 until arr.length()).mapNotNull { i ->
-                val obj = arr.optJSONObject(i) ?: return@mapNotNull null
-                val type = OfferType.entries.firstOrNull { it.name == obj.optString("type") } ?: OfferType.COUPON
+            val list = offerListAdapter.fromJson(raw).orEmpty()
+            list.mapIndexed { i, obj ->
+                val typeName = obj["type"]?.toString().orEmpty()
+                val type = OfferType.entries.firstOrNull { it.name == typeName } ?: OfferType.COUPON
                 ProductOffer(
-                    id = obj.optString("id", "offer_$i"),
+                    id = obj["id"]?.toString()?.ifBlank { null } ?: "offer_$i",
                     type = type,
-                    title = obj.optString("title", "Offer"),
-                    description = obj.optString("description", ""),
-                    couponCode = obj.optString("couponCode").takeIf { it.isNotBlank() },
-                    discountPercent = if (obj.has("discountPercent")) obj.optDouble("discountPercent") else null,
-                    flatDiscount = if (obj.has("flatDiscount")) obj.optDouble("flatDiscount") else null,
-                    minSpend = if (obj.has("minSpend")) obj.optDouble("minSpend") else null,
-                    maxDiscount = if (obj.has("maxDiscount")) obj.optDouble("maxDiscount") else null,
-                    source = obj.optString("source", "store_page"),
-                    verifiedOnPage = obj.optBoolean("verifiedOnPage", true)
+                    title = obj["title"]?.toString()?.ifBlank { null } ?: "Offer",
+                    description = obj["description"]?.toString().orEmpty(),
+                    couponCode = obj["couponCode"]?.toString()?.takeIf { it.isNotBlank() },
+                    discountPercent = (obj["discountPercent"] as? Number)?.toDouble(),
+                    flatDiscount = (obj["flatDiscount"] as? Number)?.toDouble(),
+                    minSpend = (obj["minSpend"] as? Number)?.toDouble(),
+                    maxDiscount = (obj["maxDiscount"] as? Number)?.toDouble(),
+                    source = obj["source"]?.toString()?.ifBlank { null } ?: "store_page",
+                    verifiedOnPage = (obj["verifiedOnPage"] as? Boolean) ?: true
                 )
             }
         }.getOrDefault(emptyList())

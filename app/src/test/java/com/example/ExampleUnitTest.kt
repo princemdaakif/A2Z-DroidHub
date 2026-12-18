@@ -132,7 +132,7 @@ class ExampleUnitTest {
     fun toolRegistry_hasUniqueIdsAcrossAllElevenOrderedCategories() {
         val expectedOrder = listOf(
             "Transfer and Share",
-            "App Store (Open Source)",
+            "Apps & Manager",
             "Network and Privacy",
             "Device and Health",
             "Battery and Power",
@@ -140,6 +140,7 @@ class ExampleUnitTest {
             "Media and Downloader",
             "Automation and Gaming",
             "Pro (Shizuku)",
+            "Root & LSPosed",
             "Customize",
             "Utilities"
         )
@@ -157,7 +158,7 @@ class ExampleUnitTest {
             assertTrue("Category $cat must not be empty", ToolRegistry.byCategory(cat).isNotEmpty())
             assertTrue("Category $cat must define sub-categories", ToolRegistry.subCategoriesFor(cat).isNotEmpty())
         }
-        assertEquals("App Store (Open Source)", ToolRegistry.findById("apps_store")?.name)
+        assertEquals("App Store", ToolRegistry.findById("apps_store")?.name)
         assertEquals(ToolCategory.APPS_PACKAGES, ToolRegistry.findById("shizuku_debloater")?.category)
         assertEquals(ToolCategory.APPS_PACKAGES, ToolRegistry.findById("shizuku_freezer")?.category)
         assertEquals(ToolCategory.STORAGE_CLEANER, ToolRegistry.findById("junk_cleaner")?.category)

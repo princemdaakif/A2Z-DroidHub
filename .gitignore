@@ -18,6 +18,8 @@ captures/
 # Keystores & secrets
 *.keystore
 *.jks
+keystore/*.jks
+release.keystore
 .env
 
 # Generated APK/AAB/ZIP outputs and release metadata

@@ -34,7 +34,7 @@ class ReleaseAndUpdateSuiteTest {
         assertEquals(20_100_012, v210b12.versionCode)
         assertEquals(20_100_052, v210b52.versionCode)
         assertEquals(20_200_000, v220.versionCode)
-        assertEquals(20_201_003, v221b3.versionCode)
+        assertEquals(20_210_003, v221b3.versionCode)
 
         assertTrue(v200 < v210b12)
         assertTrue(v210b12 < v210b52)

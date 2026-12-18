@@ -541,6 +541,7 @@ private fun AnimatedUpdateBottomSheet(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .weight(1f, fill = false)
                     .heightIn(max = 360.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -1216,6 +1217,7 @@ fun WhatsNewPostUpdateModalSheet(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .weight(1f, fill = false)
                     .heightIn(max = 380.dp)
                     .verticalScroll(rememberScrollState())
             ) {
