@@ -675,7 +675,9 @@ private fun playStereoTone(
     useEarpiece: Boolean = false,
     onDone: (() -> Unit)? = null
 ) {
-    CoroutineScope(Dispatchers.IO).launch {
+    CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + Dispatchers.IO + kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> }
+    ).launch {
         runCatching {
             val sr = 44100
             val frames = (sr * durationMs) / 1000

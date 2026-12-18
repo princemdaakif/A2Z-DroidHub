@@ -331,6 +331,8 @@ fun SendPickerScreen(
     onToggleItem: (String) -> Unit,
     onToggleSelectAll: () -> Unit,
     onPickFromPhone: () -> Unit,
+    onPickPhotos: (() -> Unit)? = null,
+    onPickFolder: (() -> Unit)? = null,
     onStartSend: () -> Unit,
     onShareViaAnyApp: (() -> Unit)? = null
 ) {
@@ -358,7 +360,7 @@ fun SendPickerScreen(
         ) {
             // 5 clean SHAREit tabs: Apps, Photos, Videos, Audio, Files
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(SendPickerTab.entries) { tab ->
+                items(items = SendPickerTab.entries, key = { "picker_tab_${it.name}" }) { tab ->
                     val tabItems = state.pickerItems[tab].orEmpty()
                     val pickedInTab = tabItems.count { it.id in state.selectedItemIds }
                     val labelText = if (pickedInTab > 0) "${tab.title} · $pickedInTab" else "${tab.title} (${tabItems.size})"
@@ -460,7 +462,7 @@ fun SendPickerScreen(
                     .testTag("send_picker_search_input")
             )
 
-            // Quick Select All + Browse Storage bar
+            // Quick Select All + Photo Picker / Files / Folder bar (min 48dp touch targets)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -477,13 +479,38 @@ fun SendPickerScreen(
                         fontWeight = FontWeight.SemiBold
                     )
                 }
-                FilledTonalButton(
-                    onClick = onPickFromPhone,
-                    modifier = Modifier.testTag("send_pick_more_btn")
-                ) {
-                    Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Browse Storage", fontSize = 12.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (onPickPhotos != null) {
+                        FilledTonalButton(
+                            onClick = onPickPhotos,
+                            contentPadding = PaddingValues(horizontal = 10.dp),
+                            modifier = Modifier.testTag("send_pick_photos_btn")
+                        ) {
+                            Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Gallery", fontSize = 12.sp)
+                        }
+                    }
+                    FilledTonalButton(
+                        onClick = onPickFromPhone,
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        modifier = Modifier.testTag("send_pick_more_btn")
+                    ) {
+                        Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Files", fontSize = 12.sp)
+                    }
+                    if (onPickFolder != null) {
+                        FilledTonalButton(
+                            onClick = onPickFolder,
+                            contentPadding = PaddingValues(horizontal = 10.dp),
+                            modifier = Modifier.testTag("send_pick_folder_btn")
+                        ) {
+                            Icon(Icons.Rounded.Folder, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Folder", fontSize = 12.sp)
+                        }
+                    }
                 }
             }
 
@@ -1117,7 +1144,9 @@ fun RadarDiscoveryScreen(
                     serviceLabel = "Quick Share over Wi-Fi",
                     activePort = quickShareWebPort,
                     qrGenerator = { url -> TransferCrypto.generateQrBitmap(url) },
-                    onNotify = onShowSnackbar
+                    onNotify = onShowSnackbar,
+                    initiallyExpanded = false,
+                    onRequestDirectHotspot = if (!isReceiver) onCreateDirectLink else null
                 )
             }
         }
@@ -1710,7 +1739,7 @@ fun TransferHelpGuideScreen() {
         item {
             Text(stringResource(R.string.transfer_help_title), style = DsType.display)
         }
-        items(steps) { (title, desc, icon) ->
+        items(items = steps, key = { "transfer_help_${it.first}" }) { (title, desc, icon) ->
             DsSurfaceCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(

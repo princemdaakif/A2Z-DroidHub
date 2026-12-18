@@ -215,7 +215,7 @@ fun PermissionViewerSection(
     ) {
         item(key = "perm_filters") {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(filters) { f ->
+                items(items = filters, key = { "perm_filter_$it" }) { f ->
                     FilterChip(
                         selected = state.selectedPermissionFilter == f,
                         onClick = { viewModel.setPermissionFilter(f) },

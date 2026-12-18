@@ -16,6 +16,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import dagger.hilt.android.EntryPointAccessors
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -29,17 +30,19 @@ import kotlin.math.abs
 
 /**
  * Dedicated Foreground Service for live Android notification bar download & install progress.
- * Displays real-time progress bars, speed (MB/s), downloaded/total MB, working Cancel/Retry
+ * Displays real-time progress bars, speed (MB/s), downloaded/total MB, working Pause/Resume/Cancel/Retry
  * notification actions, and smooth transitions from Downloading -> Installing -> Installed.
  */
 class AppStoreDownloadService : Service() {
 
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val ceHandler = CoroutineExceptionHandler { _, _ -> }
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + ceHandler)
     private var collectJob: Job? = null
 
     private val lastProgressUpdateMs = ConcurrentHashMap<String, Long>()
     private val lastPhaseByApp = ConcurrentHashMap<String, DownloadPhase>()
     private val activeIndividualNotificationIds = ConcurrentHashMap.newKeySet<Int>()
+    private val pausedNotificationIds = ConcurrentHashMap.newKeySet<Int>()
     private var isForegroundStarted = false
 
     private val notificationManager: NotificationManager by lazy {
@@ -69,16 +72,30 @@ class AppStoreDownloadService : Service() {
         val targetAppId = intent?.getStringExtra(EXTRA_APP_ID)
 
         when (action) {
+            ACTION_PAUSE_DOWNLOAD -> {
+                if (!targetAppId.isNullOrBlank()) {
+                    downloadManager?.pauseDownload(targetAppId)
+                }
+            }
+            ACTION_RESUME_DOWNLOAD -> {
+                if (!targetAppId.isNullOrBlank()) {
+                    cancelPausedNotification(targetAppId)
+                    notificationManager.cancel(completionNotificationIdForApp(targetAppId))
+                    downloadManager?.resumeDownloadById(targetAppId)
+                }
+            }
             ACTION_CANCEL_DOWNLOAD -> {
                 if (!targetAppId.isNullOrBlank()) {
                     lastPhaseByApp.remove(targetAppId)
                     lastProgressUpdateMs.remove(targetAppId)
                     cancelIndividualNotification(targetAppId)
+                    cancelPausedNotification(targetAppId)
                     downloadManager?.cancelDownload(targetAppId)
                 }
             }
             ACTION_RETRY_DOWNLOAD -> {
                 if (!targetAppId.isNullOrBlank()) {
+                    cancelPausedNotification(targetAppId)
                     notificationManager.cancel(completionNotificationIdForApp(targetAppId))
                     downloadManager?.retryInstall(targetAppId)
                 }
@@ -124,7 +141,7 @@ class AppStoreDownloadService : Service() {
     ) {
         val now = System.currentTimeMillis()
 
-        // 1. Handle terminal transitions (COMPLETED / ERROR) and removed tasks
+        // 1. Handle transitions (PAUSED / COMPLETED / ERROR) and removed tasks
         val knownAppIds = (lastPhaseByApp.keys + downloadsMap.keys).toSet()
         for (appId in knownAppIds) {
             val previousPhase = lastPhaseByApp[appId]
@@ -134,6 +151,7 @@ class AppStoreDownloadService : Service() {
                 lastPhaseByApp.remove(appId)
                 lastProgressUpdateMs.remove(appId)
                 cancelIndividualNotification(appId)
+                cancelPausedNotification(appId)
                 continue
             }
 
@@ -142,15 +160,24 @@ class AppStoreDownloadService : Service() {
                 lastPhaseByApp[appId] = currentTask.phase
             }
 
-            if (phaseChanged && previousPhase != null && previousPhase.isActivePhase()) {
+            if (currentTask.phase != DownloadPhase.PAUSED) {
+                cancelPausedNotification(appId)
+            }
+
+            if (currentTask.phase == DownloadPhase.PAUSED && (phaseChanged || forceProgressUpdate)) {
+                cancelIndividualNotification(appId)
+                postPausedNotification(currentTask)
+            } else if (phaseChanged && previousPhase != null && (previousPhase.isActivePhase() || previousPhase == DownloadPhase.PAUSED)) {
                 when (currentTask.phase) {
                     DownloadPhase.COMPLETED -> {
                         cancelIndividualNotification(appId)
+                        cancelPausedNotification(appId)
                         lastProgressUpdateMs.remove(appId)
                         postCompletionNotification(currentTask)
                     }
                     DownloadPhase.ERROR -> {
                         cancelIndividualNotification(appId)
+                        cancelPausedNotification(appId)
                         lastProgressUpdateMs.remove(appId)
                         postErrorNotification(currentTask)
                     }
@@ -300,6 +327,11 @@ class AppStoreDownloadService : Service() {
                     .setGroup(GROUP_DOWNLOADS)
                     .setContentIntent(openStoreIntent)
                     .addAction(
+                        android.R.drawable.ic_media_pause,
+                        "Pause",
+                        createPausePendingIntent(task.appId)
+                    )
+                    .addAction(
                         android.R.drawable.ic_menu_close_clear_cancel,
                         "Cancel",
                         createCancelPendingIntent(task.appId)
@@ -405,6 +437,51 @@ class AppStoreDownloadService : Service() {
         notificationManager.notify(completionNotificationIdForApp(task.appId), notif)
     }
 
+    private fun postPausedNotification(task: DownloadTaskState) {
+        if (!canPostNotifications()) return
+        val displayTitle = task.appName.ifBlank { task.appId }
+        val pct = (task.progress * 100f).toInt().coerceIn(0, 100)
+        val totalStr = if (task.totalBytes > 0L) {
+            "${formatBytes(task.downloadedBytes)} / ${formatBytes(task.totalBytes)}"
+        } else {
+            formatBytes(task.downloadedBytes)
+        }
+        val subtitle = "Paused • $pct% • $totalStr"
+        val notif = NotificationCompat.Builder(this, CHANNEL_DOWNLOADS)
+            .setSmallIcon(android.R.drawable.ic_media_pause)
+            .setContentTitle("Paused: $displayTitle")
+            .setContentText(subtitle)
+            .setSubText("$pct%")
+            .setProgress(100, pct, false)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setAutoCancel(false)
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setContentIntent(createOpenStorePendingIntent(task.appId))
+            .addAction(
+                android.R.drawable.ic_media_play,
+                "Resume",
+                createResumePendingIntent(task.appId)
+            )
+            .addAction(
+                android.R.drawable.ic_menu_close_clear_cancel,
+                "Cancel",
+                createCancelPendingIntent(task.appId)
+            )
+            .build()
+
+        val id = pausedNotificationIdForApp(task.appId)
+        pausedNotificationIds.add(id)
+        notificationManager.notify(id, notif)
+    }
+
+    private fun cancelPausedNotification(appId: String) {
+        val id = pausedNotificationIdForApp(appId)
+        pausedNotificationIds.remove(id)
+        notificationManager.cancel(id)
+    }
+
     private fun cancelIndividualNotification(appId: String) {
         val id = progressNotificationIdForApp(appId)
         activeIndividualNotificationIds.remove(id)
@@ -448,6 +525,24 @@ class AppStoreDownloadService : Service() {
         notificationManager.cancel(FOREGROUND_NOTIFICATION_ID)
         isForegroundStarted = false
         stopSelf()
+    }
+
+    private fun createPausePendingIntent(appId: String): PendingIntent {
+        val intent = Intent(this, AppStoreDownloadService::class.java).apply {
+            action = ACTION_PAUSE_DOWNLOAD
+            putExtra(EXTRA_APP_ID, appId)
+        }
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        return PendingIntent.getService(this, ("pause_$appId").hashCode(), intent, flags)
+    }
+
+    private fun createResumePendingIntent(appId: String): PendingIntent {
+        val intent = Intent(this, AppStoreDownloadService::class.java).apply {
+            action = ACTION_RESUME_DOWNLOAD
+            putExtra(EXTRA_APP_ID, appId)
+        }
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        return PendingIntent.getService(this, ("resume_$appId").hashCode(), intent, flags)
     }
 
     private fun createCancelPendingIntent(appId: String): PendingIntent {
@@ -543,7 +638,10 @@ class AppStoreDownloadService : Service() {
             this == DownloadPhase.INSTALLING
 
     private fun progressNotificationIdForApp(appId: String): Int =
-        31000 + (abs(appId.hashCode()) % 8000)
+        31000 + (abs(appId.hashCode()) % 4000)
+
+    private fun pausedNotificationIdForApp(appId: String): Int =
+        35000 + (abs(appId.hashCode()) % 4000)
 
     private fun completionNotificationIdForApp(appId: String): Int =
         41000 + (abs(appId.hashCode()) % 8000)
@@ -557,6 +655,8 @@ class AppStoreDownloadService : Service() {
         private const val PROGRESS_THROTTLE_MS = 500L
 
         const val ACTION_SYNC_PROGRESS = "com.a2zdroidhub.action.SYNC_DOWNLOAD_PROGRESS"
+        const val ACTION_PAUSE_DOWNLOAD = "com.a2zdroidhub.action.PAUSE_STORE_DOWNLOAD"
+        const val ACTION_RESUME_DOWNLOAD = "com.a2zdroidhub.action.RESUME_STORE_DOWNLOAD"
         const val ACTION_CANCEL_DOWNLOAD = "com.a2zdroidhub.action.CANCEL_STORE_DOWNLOAD"
         const val ACTION_RETRY_DOWNLOAD = "com.a2zdroidhub.action.RETRY_STORE_DOWNLOAD"
         const val ACTION_CONFIRM_INSTALL = "com.a2zdroidhub.action.CONFIRM_STORE_INSTALL"

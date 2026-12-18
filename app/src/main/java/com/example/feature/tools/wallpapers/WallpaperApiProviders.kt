@@ -137,7 +137,7 @@ object WallpaperNetworkAndImageCache {
                 .allowHardware(true)
                 .memoryCache {
                     MemoryCache.Builder(appCtx)
-                        .maxSizePercent(0.25)
+                        .maxSizePercent(0.20)
                         .build()
                 }
                 .diskCache {

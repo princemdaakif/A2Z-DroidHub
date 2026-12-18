@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -17,12 +18,13 @@ import com.example.MainActivity
 import com.example.R
 
 /**
- * Foreground service (foregroundServiceType="dataSync") that keeps offline transfers alive
- * with a wake lock and a live progress notification.
+ * Foreground service (foregroundServiceType="connectedDevice|dataSync") that keeps offline transfers alive
+ * with WakeLock + WifiLock and a live progress notification.
  */
 class TransferForegroundService : Service() {
 
     private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -34,11 +36,24 @@ class TransferForegroundService : Service() {
             setReferenceCounted(false)
             acquire(30 * 60_000L)
         }
+        runCatching {
+            val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+            } else {
+                @Suppress("DEPRECATION")
+                WifiManager.WIFI_MODE_FULL_HIGH_PERF
+            }
+            wifiLock = wm?.createWifiLock(mode, "DroidHub::TransferWifiLock")?.apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
+            runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
             stopSelf()
             return START_NOT_STICKY
         }
@@ -47,10 +62,23 @@ class TransferForegroundService : Service() {
         val pct = intent?.getIntExtra(EXTRA_PROGRESS, 0) ?: 0
         val notif = buildNotification(title, body, pct)
         runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-            } else {
-                startForeground(NOTIF_ID, notif)
+            when {
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> {
+                    try {
+                        startForeground(
+                            NOTIF_ID,
+                            notif,
+                            ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or
+                                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                        )
+                    } catch (_: SecurityException) {
+                        startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                    }
+                }
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> {
+                    startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                }
+                else -> startForeground(NOTIF_ID, notif)
             }
         }.onFailure {
             stopSelf()
@@ -61,6 +89,9 @@ class TransferForegroundService : Service() {
     override fun onDestroy() {
         runCatching {
             if (wakeLock?.isHeld == true) wakeLock?.release()
+        }
+        runCatching {
+            if (wifiLock?.isHeld == true) wifiLock?.release()
         }
         super.onDestroy()
     }

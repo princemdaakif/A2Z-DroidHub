@@ -73,7 +73,9 @@ class EdgePanelOverlayHost @Inject constructor(
     private val floatingToolsManager: EdgeFloatingToolsManager
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> }
+    )
 
     private var wm: WindowManager? = null
     private var handleView: View? = null

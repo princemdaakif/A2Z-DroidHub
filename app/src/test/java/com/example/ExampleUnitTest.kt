@@ -170,7 +170,7 @@ class ExampleUnitTest {
         assertEquals(com.example.feature.dashboard.ToolTier.PRO, ToolRegistry.findById("shizuku_debloater")?.tier)
         assertEquals(com.example.feature.dashboard.ToolTier.PRO, ToolRegistry.findById("shizuku_freezer")?.tier)
         assertEquals(com.example.feature.dashboard.ToolTier.PRO, ToolRegistry.findById("shizuku_firewall")?.tier)
-        assertEquals(17, com.example.data.local.AppDatabaseMigrations.ALL.size)
+        assertEquals(18, com.example.data.local.AppDatabaseMigrations.ALL.size)
 
         val defaultSettings = UserSettings()
         assertFalse("Recent history must default to OFF for privacy", defaultSettings.saveRecentHistory)

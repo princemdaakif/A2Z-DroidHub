@@ -534,7 +534,9 @@ class AppPackageChangedReceiver : BroadcastReceiver() {
         }
 
         val pendingResult = goAsync()
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+        CoroutineScope(
+            SupervisorJob() + Dispatchers.IO + kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> }
+        ).launch {
             try {
                 val entryPoint = EntryPointAccessors.fromApplication(
                     context.applicationContext,

@@ -106,7 +106,9 @@ class NearbyConnectionsTransport @Inject constructor(
 ) {
     private val serviceId = "com.deviceinfo.aakif.transfer"
     private val strategy = Strategy.P2P_CLUSTER
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> }
+    )
 
     private val _engineState = MutableStateFlow(TransferEngineState.Idle)
     val engineState: StateFlow<TransferEngineState> = _engineState.asStateFlow()

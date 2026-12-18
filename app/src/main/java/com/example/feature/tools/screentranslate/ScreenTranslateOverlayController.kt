@@ -130,7 +130,9 @@ object ScreenTranslateOverlayController {
     private const val NOTIFICATION_ID = 7409
     private const val SCAN_TIMEOUT_MS = 10_000L
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Main.immediate + kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> }
+    )
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var activeScanJob: Job? = null

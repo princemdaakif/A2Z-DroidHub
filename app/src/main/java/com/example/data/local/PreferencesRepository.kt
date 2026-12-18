@@ -64,6 +64,7 @@ data class UserSettings(
     // GitHub optional token (encrypted in DataStore) + F-Droid index sync timestamp
     val hasGitHubToken: Boolean = false,
     val fdroidIndexLastSyncMs: Long = 0L,
+    val izzyIndexLastSyncMs: Long = 0L,
     // Live Overlay
     val overlayEnabled: Boolean = false,
     val overlayScale: Float = 1.0f,
@@ -197,6 +198,7 @@ class PreferencesRepository @Inject constructor(
         val CACHED_DASHBOARD_SUMMARY = stringPreferencesKey("cached_dashboard_summary_json")
         val ENCRYPTED_GH_TOKEN = stringPreferencesKey("encrypted_github_token")
         val FDROID_LAST_SYNC_MS = longPreferencesKey("fdroid_index_last_sync_ms")
+        val IZZY_LAST_SYNC_MS = longPreferencesKey("izzy_index_last_sync_ms")
 
         val OVERLAY_ENABLED = booleanPreferencesKey("overlay_enabled")
         val OVERLAY_SCALE = floatPreferencesKey("overlay_scale")
@@ -324,6 +326,7 @@ class PreferencesRepository @Inject constructor(
             cachedDashboardSummaryJson = prefs[Keys.CACHED_DASHBOARD_SUMMARY] ?: "",
             hasGitHubToken = !prefs[Keys.ENCRYPTED_GH_TOKEN].isNullOrBlank(),
             fdroidIndexLastSyncMs = prefs[Keys.FDROID_LAST_SYNC_MS] ?: 0L,
+            izzyIndexLastSyncMs = prefs[Keys.IZZY_LAST_SYNC_MS] ?: 0L,
             overlayEnabled = prefs[Keys.OVERLAY_ENABLED] ?: false,
             overlayScale = prefs[Keys.OVERLAY_SCALE] ?: 1.0f,
             overlayAlpha = prefs[Keys.OVERLAY_ALPHA] ?: 0.88f,
@@ -649,6 +652,10 @@ class PreferencesRepository @Inject constructor(
 
     suspend fun setFdroidIndexLastSyncMs(epochMs: Long) {
         context.settingsDataStore.edit { it[Keys.FDROID_LAST_SYNC_MS] = epochMs }
+    }
+
+    suspend fun setIzzyIndexLastSyncMs(epochMs: Long) {
+        context.settingsDataStore.edit { it[Keys.IZZY_LAST_SYNC_MS] = epochMs }
     }
 
     @Volatile

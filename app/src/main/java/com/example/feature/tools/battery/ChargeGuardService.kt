@@ -183,7 +183,9 @@ class ChargeGuardService : Service() {
     @Inject lateinit var rootController: ChargeGuardRootController
     @Inject lateinit var automationEngine: AutomationEngine
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> }
+    )
     private var alarmRepeatJob: Job? = null
     private var mediaPlayer: MediaPlayer? = null
 

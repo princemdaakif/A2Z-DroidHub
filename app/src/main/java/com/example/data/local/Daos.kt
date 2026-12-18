@@ -189,9 +189,19 @@ interface FDroidAppDao {
     @Query(
         "SELECT * FROM fdroid_index_apps WHERE name LIKE '%' || :query || '%' " +
             "OR summary LIKE '%' || :query || '%' OR packageName LIKE '%' || :query || '%' " +
+            "OR categories LIKE '%' || :query || '%' " +
             "ORDER BY lastUpdatedMs DESC LIMIT :limit"
     )
-    suspend fun search(query: String, limit: Int = 20): List<FDroidAppEntity>
+    suspend fun search(query: String, limit: Int = 30): List<FDroidAppEntity>
+
+    @Query(
+        "SELECT * FROM fdroid_index_apps WHERE categories LIKE '%' || :category || '%' " +
+            "ORDER BY lastUpdatedMs DESC LIMIT :limit"
+    )
+    suspend fun getByCategory(category: String, limit: Int = 60): List<FDroidAppEntity>
+
+    @Query("SELECT * FROM fdroid_index_apps ORDER BY lastUpdatedMs DESC LIMIT :limit")
+    suspend fun getTopApps(limit: Int = 60): List<FDroidAppEntity>
 
     @Query("SELECT * FROM fdroid_index_apps WHERE packageName = :packageName LIMIT 1")
     suspend fun getByPackage(packageName: String): FDroidAppEntity?
@@ -199,11 +209,38 @@ interface FDroidAppDao {
     @Query("SELECT COUNT(*) FROM fdroid_index_apps")
     suspend fun count(): Int
 
+    @Query("SELECT COUNT(*) FROM fdroid_index_apps WHERE sourceRepo = :sourceRepo")
+    suspend fun countBySource(sourceRepo: String): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(apps: List<FDroidAppEntity>)
 
+    @Query("DELETE FROM fdroid_index_apps WHERE sourceRepo = :sourceRepo")
+    suspend fun clearBySource(sourceRepo: String)
+
     @Query("DELETE FROM fdroid_index_apps")
     suspend fun clearAll()
+}
+
+@Dao
+interface DownloadTaskDao {
+    @Query("SELECT * FROM store_download_tasks ORDER BY updatedAtMs DESC")
+    fun observeAll(): Flow<List<DownloadTaskEntity>>
+
+    @Query("SELECT * FROM store_download_tasks ORDER BY updatedAtMs DESC")
+    suspend fun getAll(): List<DownloadTaskEntity>
+
+    @Query("SELECT * FROM store_download_tasks WHERE appId = :appId LIMIT 1")
+    suspend fun getByAppId(appId: String): DownloadTaskEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(task: DownloadTaskEntity)
+
+    @Query("DELETE FROM store_download_tasks WHERE appId = :appId")
+    suspend fun deleteByAppId(appId: String)
+
+    @Query("DELETE FROM store_download_tasks WHERE status = 'COMPLETED'")
+    suspend fun clearCompleted()
 }
 
 @Dao

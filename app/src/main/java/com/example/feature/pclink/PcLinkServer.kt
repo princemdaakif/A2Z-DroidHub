@@ -596,7 +596,9 @@ class LocalFtpServer(
 }
 
 class PcLinkForegroundService : Service() {
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val serviceScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> }
+    )
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -733,7 +735,9 @@ class PcLinkForegroundService : Service() {
 }
 
 object PcLinkController {
-    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val ioScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> }
+    )
     private var httpServer: PcLinkHttpServer? = null
     private var ftpServer: LocalFtpServer? = null
 

@@ -45,9 +45,10 @@ import androidx.room.RoomDatabase
         PinnedApp::class,
         FavoriteContact::class,
         ClipItem::class,
-        Note::class
+        Note::class,
+        DownloadTaskEntity::class
     ],
-    version = 18,
+    version = 19,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -86,4 +87,5 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun storageScanSnapshotDao(): StorageScanSnapshotDao
     abstract fun wallpaperDao(): WallpaperDao
     abstract fun edgePanelDao(): EdgePanelDao
+    abstract fun downloadTaskDao(): DownloadTaskDao
 }

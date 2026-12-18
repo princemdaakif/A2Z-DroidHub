@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.Apps
@@ -752,7 +753,10 @@ fun ShizukuProToolsScreen(
                     }
                 }
                 item { DsSectionHeader("Hidden Settings Launcher") }
-                items(hiddenShortcuts) { item ->
+                itemsIndexed(
+                    items = hiddenShortcuts,
+                    key = { idx, item -> "hidden_${idx}_${item.title}" }
+                ) { _, item ->
                     DsCard {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {

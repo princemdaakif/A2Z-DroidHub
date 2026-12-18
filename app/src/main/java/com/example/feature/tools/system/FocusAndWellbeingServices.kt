@@ -553,7 +553,9 @@ class WindDownAlarmReceiver : BroadcastReceiver() {
 class GameBoosterService : Service() {
     @Inject lateinit var prefs: SystemToolsPrefs
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> }
+    )
     private var pollJob: Job? = null
     private var activeGamePkg: String? = null
     private var prevDndFilter = NotificationManager.INTERRUPTION_FILTER_ALL
@@ -564,7 +566,7 @@ class GameBoosterService : Service() {
         if (intent?.action == ACTION_STOP) {
             deactivateGameSession()
             _isRunning.value = false
-            stopForeground(STOP_FOREGROUND_REMOVE)
+            runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
             stopSelf()
             return START_NOT_STICKY
         }
@@ -577,10 +579,17 @@ class GameBoosterService : Service() {
             .setContentText("Watching selected games for DND & performance overlay")
             .setOngoing(true)
             .build()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        } else {
-            startForeground(NOTIF_ID, notif)
+        val started = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            } else {
+                startForeground(NOTIF_ID, notif)
+            }
+            true
+        }.getOrDefault(false)
+        if (!started) {
+            stopSelf()
+            return START_NOT_STICKY
         }
 
         _isRunning.value = true

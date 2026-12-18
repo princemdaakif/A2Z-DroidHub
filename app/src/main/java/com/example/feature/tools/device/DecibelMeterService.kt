@@ -50,7 +50,9 @@ data class DecibelSnapshot(
  */
 class DecibelMeterService : Service() {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> }
+    )
     private var captureJob: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null

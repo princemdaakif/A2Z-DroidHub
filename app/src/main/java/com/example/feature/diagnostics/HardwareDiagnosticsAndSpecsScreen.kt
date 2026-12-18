@@ -831,7 +831,10 @@ private fun BurnInColorUniformityTab() {
                 }
             }
         }
-        itemsIndexed(swatches) { index, (name, color) ->
+        itemsIndexed(
+            items = swatches,
+            key = { idx, (name, _) -> "swatch_${idx}_$name" }
+        ) { index, (name, color) ->
             DsCard {
                 Row(
                     modifier = Modifier

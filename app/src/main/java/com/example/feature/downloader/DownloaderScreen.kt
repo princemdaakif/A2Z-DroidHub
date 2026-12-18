@@ -934,7 +934,10 @@ fun DownloaderScreen(
                             color = DlProPalette.TextSecondary
                         )
                     }
-                    items(MediaPlatformDetector.popularPlatforms) { p ->
+                    items(
+                        items = MediaPlatformDetector.popularPlatforms,
+                        key = { "platform_${it.name}" }
+                    ) { p ->
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = DlProPalette.CardElevated,

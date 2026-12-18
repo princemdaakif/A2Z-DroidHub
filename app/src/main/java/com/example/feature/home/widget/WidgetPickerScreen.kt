@@ -177,7 +177,7 @@ fun WidgetPickerScreen(
             }
 
             if (snapshot == null) {
-                items(4) { SubtleShimmerBox(Modifier.fillMaxWidth().height(120.dp)) }
+                items(count = 4, key = { "widget_shimmer_$it" }) { SubtleShimmerBox(Modifier.fillMaxWidth().height(120.dp)) }
             } else {
                 val live = snapshot!!
                 items(WidgetRegistry.allWidgets, key = { it.id }) { def ->

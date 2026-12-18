@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -334,7 +335,10 @@ fun UpdateSelfTestScreen(
                         }
                     }
                 } else {
-                    items(s.installLogLines) { line ->
+                    itemsIndexed(
+                        items = s.installLogLines,
+                        key = { idx, _ -> "self_update_log_$idx" }
+                    ) { _, line ->
                         Surface(
                             shape = MaterialTheme.shapes.small,
                             color = MaterialTheme.colorScheme.surfaceContainerLow,

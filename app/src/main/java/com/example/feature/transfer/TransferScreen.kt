@@ -9,6 +9,7 @@ import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -217,6 +218,18 @@ fun TransferScreen(
         viewModel.addDocumentUris(uris)
     }
 
+    val pickPhotosLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia()
+    ) { uris ->
+        viewModel.addDocumentUris(uris)
+    }
+
+    val pickFolderLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        viewModel.addFolderTreeUri(uri)
+    }
+
     val importCloneLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -391,6 +404,12 @@ fun TransferScreen(
                         onToggleItem = viewModel::togglePickerItem,
                         onToggleSelectAll = viewModel::toggleSelectAllInActiveTab,
                         onPickFromPhone = { openFilesLauncher.launch(arrayOf("*/*")) },
+                        onPickPhotos = {
+                            pickPhotosLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                            )
+                        },
+                        onPickFolder = { pickFolderLauncher.launch(null) },
                         onStartSend = { viewModel.startSenderDiscoveryAndHost(isClone = false) },
                         onShareViaAnyApp = viewModel::shareSelectedViaSystemSheet
                     )
@@ -899,7 +918,8 @@ private fun TransferHomeContent(
                             serviceLabel = "Quick Share over Wi-Fi",
                             activePort = state.quickShareWebPort,
                             qrGenerator = { url -> TransferCrypto.generateQrBitmap(url) },
-                            onNotify = onShowSnackbar
+                            onNotify = onShowSnackbar,
+                            initiallyExpanded = false
                         )
                     }
                 }
@@ -1079,14 +1099,10 @@ private fun TransferHomeContent(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(DsSpace.sm)
                 ) {
-                    OutlinedButton(
-                        onClick = { showHomeDoctorDialog = true },
-                        modifier = Modifier.weight(1f).testTag("open_quick_share_doctor_btn")
-                    ) { Text("Connection Doctor") }
                     TextButton(
                         onClick = onOpenDiagnostics,
-                        modifier = Modifier.weight(1f).testTag("open_transfer_diagnostics_btn")
-                    ) { Text("Transfer Log") }
+                        modifier = Modifier.fillMaxWidth().testTag("open_transfer_diagnostics_btn")
+                    ) { Text("Transfer Diagnostics & Logs") }
                 }
             }
         }

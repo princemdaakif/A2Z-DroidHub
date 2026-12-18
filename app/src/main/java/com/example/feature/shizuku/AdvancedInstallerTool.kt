@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.FolderOpen
@@ -289,7 +290,10 @@ fun AdvancedInstallerToolScreen(
 
             if (results.isNotEmpty()) {
                 item { DsSectionHeader("Execution Log") }
-                items(results) { item ->
+                itemsIndexed(
+                    items = results,
+                    key = { idx, item -> "inst_log_${idx}_${item.name}" }
+                ) { _, item ->
                     DsCard {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(

@@ -10,6 +10,8 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import com.example.data.local.CatalogAppEntity
+import com.example.data.local.DownloadTaskDao
+import com.example.data.local.DownloadTaskEntity
 import com.example.data.local.InstalledBuildRecordDao
 import com.example.data.local.InstalledBuildRecordEntity
 import com.example.data.local.PreferencesRepository
@@ -110,7 +112,8 @@ class ApkDownloadInstallManager @Inject constructor(
     private val okHttpClient: OkHttpClient,
     private val preferencesRepository: PreferencesRepository,
     private val updateNotificationManager: AppUpdateNotificationManager,
-    private val installedBuildRecordDao: InstalledBuildRecordDao
+    private val installedBuildRecordDao: InstalledBuildRecordDao,
+    private val downloadTaskDao: DownloadTaskDao
 ) {
     private val ceHandler = kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + ceHandler)
@@ -118,6 +121,7 @@ class ApkDownloadInstallManager @Inject constructor(
     private val activeCalls = ConcurrentHashMap<String, Call>()
     private val timeoutJobs = ConcurrentHashMap<String, Job>()
     private val activeApps = ConcurrentHashMap<String, CatalogAppEntity>()
+    private val pausedByUserIds = ConcurrentHashMap.newKeySet<String>()
     private val sessionToAppId = ConcurrentHashMap<Int, String>()
     private val installingPackageToAppId = ConcurrentHashMap<String, String>()
     private val triedUrlsByApp = ConcurrentHashMap<String, MutableSet<String>>()
@@ -153,6 +157,69 @@ class ApkDownloadInstallManager @Inject constructor(
     private val _skipInstallScanPro = MutableStateFlow(false)
     val skipInstallScanPro: StateFlow<Boolean> = _skipInstallScanPro.asStateFlow()
 
+    init {
+        scope.launch {
+            val savedTasks = runCatching { downloadTaskDao.getAll() }.getOrDefault(emptyList())
+            savedTasks.forEach { entity ->
+                val partFile = File(entity.partFilePath)
+                val finalFile = File(entity.finalFilePath)
+                when (entity.status) {
+                    "PAUSED", "DOWNLOADING" -> {
+                        val synthetic = entityToCatalogApp(entity)
+                        activeApps.putIfAbsent(entity.appId, synthetic)
+                        val bytesOnDisk = when {
+                            partFile.exists() -> partFile.length()
+                            finalFile.exists() -> finalFile.length()
+                            else -> entity.downloadedBytes
+                        }
+                        val total = entity.totalBytes.coerceAtLeast(0L)
+                        val prog = if (total > 0L) (bytesOnDisk.toFloat() / total).coerceIn(0f, 1f) else 0f
+                        if (_downloads.value[entity.appId] == null) {
+                            updateState(entity.appId, allowProgressReset = true) {
+                                it.copy(
+                                    appName = entity.appName,
+                                    packageName = entity.packageName,
+                                    phase = DownloadPhase.PAUSED,
+                                    progress = prog,
+                                    downloadedBytes = bytesOnDisk,
+                                    totalBytes = total,
+                                    apkFilePath = partFile.absolutePath,
+                                    message = if (total > 0L) {
+                                        "Paused • ${(prog * 100).toInt()}%"
+                                    } else {
+                                        "Paused"
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    "ERROR" -> {
+                        val synthetic = entityToCatalogApp(entity)
+                        activeApps.putIfAbsent(entity.appId, synthetic)
+                        if (_downloads.value[entity.appId] == null) {
+                            val bytesOnDisk = if (partFile.exists()) partFile.length() else entity.downloadedBytes
+                            val total = entity.totalBytes.coerceAtLeast(0L)
+                            val prog = if (total > 0L) (bytesOnDisk.toFloat() / total).coerceIn(0f, 1f) else 0f
+                            updateState(entity.appId, allowProgressReset = true) {
+                                it.copy(
+                                    appName = entity.appName,
+                                    packageName = entity.packageName,
+                                    phase = DownloadPhase.ERROR,
+                                    progress = prog,
+                                    downloadedBytes = bytesOnDisk,
+                                    totalBytes = total,
+                                    apkFilePath = if (partFile.exists()) partFile.absolutePath else finalFile.absolutePath,
+                                    failureType = InstallFailureType.GENERIC,
+                                    message = entity.errorMessage ?: "Download failed. Tap Retry."
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fun setSkipInstallScanPro(enabled: Boolean) {
         _skipInstallScanPro.value = enabled
     }
@@ -166,7 +233,7 @@ class ApkDownloadInstallManager @Inject constructor(
         }
 
     fun getApkCacheDir(): File {
-        val base = context.getExternalFilesDir("apks") ?: File(context.cacheDir, "apks")
+        val base = File(context.filesDir, "store_downloads")
         if (!base.exists()) base.mkdirs()
         return base
     }
@@ -193,14 +260,9 @@ class ApkDownloadInstallManager @Inject constructor(
             return
         }
 
-        // Security rule: only download APKs from trusted GitHub release or F-Droid hosts
-        val host = runCatching { Uri.parse(url).host.orEmpty().lowercase() }.getOrDefault("")
-        val isTrustedHost = host == "github.com" ||
-            host.endsWith(".github.com") ||
-            host.endsWith(".githubusercontent.com") ||
-            host == "f-droid.org" ||
-            host.endsWith(".f-droid.org")
-        if (!isTrustedHost) {
+        // Security rule: only download APKs from trusted GitHub, F-Droid, or IzzyOnDroid hosts
+        if (!isTrustedDownloadHost(url)) {
+            val host = runCatching { Uri.parse(url).host.orEmpty().lowercase() }.getOrDefault("")
             updateState(app.id, allowProgressReset = true) {
                 it.copy(
                     appName = app.name,
@@ -214,6 +276,8 @@ class ApkDownloadInstallManager @Inject constructor(
             }
             return
         }
+
+        pausedByUserIds.remove(app.id)
 
         if (resetTriedUrls) {
             triedUrlsByApp[app.id] = ConcurrentHashMap.newKeySet<String>().apply { add(url) }
@@ -229,9 +293,9 @@ class ApkDownloadInstallManager @Inject constructor(
         val previousJob = activeJobs.remove(app.id)
         previousJob?.cancel()
 
-        val safeBase = (app.apkFileName ?: "${app.id}.apk").replace(Regex("[^a-zA-Z0-9._-]"), "_")
-        val fileName = "${app.id.replace(Regex("[^a-zA-Z0-9._-]"), "_")}_$safeBase"
-        val targetFile = File(getApkCacheDir(), fileName)
+        val downloadDir = getApkCacheDir()
+        val finalFile = buildFinalApkFile(downloadDir, app)
+        val partFile = buildPartFile(downloadDir, app)
 
         val newJob = scope.launch {
             // Strictly wait for the previous job and stream to close before touching files or state
@@ -242,17 +306,18 @@ class ApkDownloadInstallManager @Inject constructor(
 
             while (currentAttempt <= 1 && coroutineContext.isActive) {
                 try {
-                    if (currentAttempt > 0 && targetFile.exists()) {
-                        runCatching { targetFile.delete() }
+                    if (currentAttempt > 0) {
+                        runCatching { partFile.delete() }
+                        runCatching { finalFile.delete() }
                     }
 
-                    var existingBytes = if (targetFile.exists()) targetFile.length() else 0L
+                    // Migrate any legacy non-.part file from cache if needed
+                    var existingBytes = if (partFile.exists()) partFile.length() else 0L
                     if (app.apkSizeBytes > 0L && existingBytes > app.apkSizeBytes) {
-                        runCatching { targetFile.delete() }
+                        runCatching { partFile.delete() }
                         existingBytes = 0L
                     }
 
-                    // Reset progress ONLY when starting fresh from 0 bytes after previous job terminated
                     val initialTotal = app.apkSizeBytes.coerceAtLeast(0L)
                     val initialProgress = if (initialTotal > 0L && existingBytes > 0L) {
                         (existingBytes.toFloat() / initialTotal).coerceIn(0f, 1f)
@@ -272,10 +337,19 @@ class ApkDownloadInstallManager @Inject constructor(
                             downloadedBytes = existingBytes,
                             totalBytes = initialTotal,
                             progress = initialProgress,
-                            apkFilePath = targetFile.absolutePath,
-                            message = statusMessageOverride ?: "Pending..."
+                            apkFilePath = partFile.absolutePath,
+                            message = statusMessageOverride ?: if (existingBytes > 0L) "Resuming..." else "Pending..."
                         )
                     }
+                    persistTaskEntity(
+                        app = app,
+                        partFile = partFile,
+                        finalFile = finalFile,
+                        downloadedBytes = existingBytes,
+                        totalBytes = initialTotal,
+                        status = "DOWNLOADING",
+                        errorMessage = null
+                    )
                     AppStoreDownloadService.notifyDownloadStarted(context, app.id)
 
                     val reqBuilder = Request.Builder().url(url)
@@ -292,14 +366,24 @@ class ApkDownloadInstallManager @Inject constructor(
 
                     call.execute().use { response ->
                         if (!response.isSuccessful && response.code != 206) {
-                            if (response.code == 416 && targetFile.exists() && targetFile.length() > 0L) {
-                                val retryNeeded = verifyAndInstall(app, targetFile, expectedSizeBytes, currentAttempt)
+                            if (response.code == 416 && partFile.exists() && partFile.length() > 0L) {
+                                promotePartToFinal(partFile, finalFile)
+                                val retryNeeded = verifyAndInstall(app, finalFile, expectedSizeBytes, currentAttempt)
                                 if (retryNeeded != null) {
                                     shouldRetryCleanly = true
                                     retryReasonMessage = retryNeeded
                                 }
                                 return@use
                             }
+                            persistTaskEntity(
+                                app = app,
+                                partFile = partFile,
+                                finalFile = finalFile,
+                                downloadedBytes = existingBytes,
+                                totalBytes = expectedSizeBytes,
+                                status = "ERROR",
+                                errorMessage = "Download failed (HTTP ${response.code})."
+                            )
                             updateState(app.id, allowProgressReset = false) {
                                 it.copy(
                                     appName = app.name,
@@ -315,7 +399,12 @@ class ApkDownloadInstallManager @Inject constructor(
                         }
 
                         val body = response.body ?: throw IllegalStateException("Empty download stream")
-                        val append = response.code == 206 && existingBytes > 0L
+                        val append = computeResumeWriteMode(response.code, existingBytes)
+                        if (!append && existingBytes > 0L) {
+                            // Server ignored Range and sent full 200 OK from byte 0
+                            runCatching { partFile.delete() }
+                            existingBytes = 0L
+                        }
                         val contentLength = body.contentLength().coerceAtLeast(0L)
                         val total = when {
                             append && contentLength > 0L -> existingBytes + contentLength
@@ -345,21 +434,25 @@ class ApkDownloadInstallManager @Inject constructor(
                                 downloadedBytes = monotonicDownloaded,
                                 totalBytes = total,
                                 progress = monotonicProgress,
-                                apkFilePath = targetFile.absolutePath,
+                                apkFilePath = partFile.absolutePath,
                                 message = statusMessageOverride ?: "Downloading..."
                             )
                         }
 
                         body.byteStream().use { input ->
-                            FileOutputStream(targetFile, append).use { output ->
+                            FileOutputStream(partFile, append).use { output ->
                                 val buffer = ByteArray(16 * 1024)
                                 var read = 0
                                 var lastEmitMs = System.currentTimeMillis()
+                                var lastDbPersistMs = lastEmitMs
                                 var lastSpeedSampleMs = lastEmitMs
                                 var lastSpeedSampleBytes = monotonicDownloaded
                                 var smoothedSpeedBps = 0L
 
-                                while (coroutineContext.isActive && input.read(buffer).also { read = it } != -1) {
+                                while (coroutineContext.isActive &&
+                                    !pausedByUserIds.contains(app.id) &&
+                                    input.read(buffer).also { read = it } != -1
+                                ) {
                                     output.write(buffer, 0, read)
                                     rawDownloaded += read
                                     // Strictly monotonic byte counter: never jump backward
@@ -399,6 +492,18 @@ class ApkDownloadInstallManager @Inject constructor(
                                             )
                                         }
                                     }
+                                    if (now - lastDbPersistMs >= 600L) {
+                                        lastDbPersistMs = now
+                                        persistTaskEntity(
+                                            app = app,
+                                            partFile = partFile,
+                                            finalFile = finalFile,
+                                            downloadedBytes = monotonicDownloaded,
+                                            totalBytes = total,
+                                            status = "DOWNLOADING",
+                                            errorMessage = null
+                                        )
+                                    }
                                 }
                                 output.flush()
                             }
@@ -407,8 +512,34 @@ class ApkDownloadInstallManager @Inject constructor(
 
                     activeCalls.remove(app.id)
 
+                    if (pausedByUserIds.contains(app.id) || !coroutineContext.isActive) {
+                        val savedBytes = if (partFile.exists()) partFile.length() else _downloads.value[app.id]?.downloadedBytes ?: 0L
+                        persistTaskEntity(
+                            app = app,
+                            partFile = partFile,
+                            finalFile = finalFile,
+                            downloadedBytes = savedBytes,
+                            totalBytes = expectedSizeBytes,
+                            status = "PAUSED",
+                            errorMessage = null
+                        )
+                        return@launch
+                    }
+
                     if (!shouldRetryCleanly) {
-                        val retryMsg = verifyAndInstall(app, targetFile, expectedSizeBytes, currentAttempt)
+                        if (partFile.exists()) {
+                            promotePartToFinal(partFile, finalFile)
+                        }
+                        persistTaskEntity(
+                            app = app,
+                            partFile = partFile,
+                            finalFile = finalFile,
+                            downloadedBytes = finalFile.length(),
+                            totalBytes = expectedSizeBytes.coerceAtLeast(finalFile.length()),
+                            status = "VERIFYING",
+                            errorMessage = null
+                        )
+                        val retryMsg = verifyAndInstall(app, finalFile, expectedSizeBytes, currentAttempt)
                         if (retryMsg != null) {
                             shouldRetryCleanly = true
                             retryReasonMessage = retryMsg
@@ -423,10 +554,46 @@ class ApkDownloadInstallManager @Inject constructor(
                     break
                 } catch (ce: CancellationException) {
                     activeCalls.remove(app.id)
+                    if (pausedByUserIds.contains(app.id)) {
+                        val savedBytes = if (partFile.exists()) partFile.length() else _downloads.value[app.id]?.downloadedBytes ?: 0L
+                        persistTaskEntity(
+                            app = app,
+                            partFile = partFile,
+                            finalFile = finalFile,
+                            downloadedBytes = savedBytes,
+                            totalBytes = expectedSizeBytesFallback(app),
+                            status = "PAUSED",
+                            errorMessage = null
+                        )
+                    }
                     throw ce
                 } catch (e: Exception) {
                     activeCalls.remove(app.id)
+                    if (pausedByUserIds.contains(app.id)) {
+                        val savedBytes = if (partFile.exists()) partFile.length() else _downloads.value[app.id]?.downloadedBytes ?: 0L
+                        persistTaskEntity(
+                            app = app,
+                            partFile = partFile,
+                            finalFile = finalFile,
+                            downloadedBytes = savedBytes,
+                            totalBytes = expectedSizeBytesFallback(app),
+                            status = "PAUSED",
+                            errorMessage = null
+                        )
+                        return@launch
+                    }
                     if (!coroutineContext.isActive) throw CancellationException()
+                    val partialBytes = if (partFile.exists()) partFile.length() else 0L
+                    val msg = e.localizedMessage?.takeIf { m -> m.isNotBlank() } ?: "Download interrupted"
+                    persistTaskEntity(
+                        app = app,
+                        partFile = partFile,
+                        finalFile = finalFile,
+                        downloadedBytes = partialBytes,
+                        totalBytes = expectedSizeBytesFallback(app),
+                        status = "ERROR",
+                        errorMessage = msg
+                    )
                     updateState(app.id, allowProgressReset = false) {
                         it.copy(
                             appName = app.name,
@@ -434,8 +601,9 @@ class ApkDownloadInstallManager @Inject constructor(
                             phase = DownloadPhase.ERROR,
                             isConnecting = false,
                             speedBytesPerSec = 0L,
+                            downloadedBytes = maxOf(it.downloadedBytes, partialBytes),
                             failureType = InstallFailureType.GENERIC,
-                            message = e.localizedMessage?.takeIf { m -> m.isNotBlank() } ?: "Download failed"
+                            message = if (partialBytes > 0L) "$msg (Tap Retry to resume)" else msg
                         )
                     }
                     break
@@ -445,41 +613,113 @@ class ApkDownloadInstallManager @Inject constructor(
         activeJobs[app.id] = newJob
     }
 
+    fun resumeDownloadById(appId: String): Boolean {
+        val existingApp = activeApps[appId]
+        if (existingApp != null) {
+            startOrResumeDownload(existingApp, attempt = 0, resetTriedUrls = false)
+            return true
+        }
+        scope.launch {
+            val saved = runCatching { downloadTaskDao.getByAppId(appId) }.getOrNull() ?: return@launch
+            val synthetic = entityToCatalogApp(saved)
+            activeApps[appId] = synthetic
+            startOrResumeDownload(synthetic, attempt = 0, resetTriedUrls = false)
+        }
+        return true
+    }
+
     fun pauseDownload(appId: String) {
+        pausedByUserIds.add(appId)
         activeCalls.remove(appId)?.cancel()
-        activeJobs.remove(appId)?.cancel()
+        val prevJob = activeJobs.remove(appId)
+        prevJob?.cancel()
+
+        val cur = _downloads.value[appId]
+        val partBytes = cur?.apkFilePath?.let { File(it) }?.takeIf { it.exists() }?.length()
+            ?: cur?.downloadedBytes
+            ?: 0L
+        val total = cur?.totalBytes ?: activeApps[appId]?.apkSizeBytes ?: 0L
+        val prog = if (total > 0L) (partBytes.toFloat() / total).coerceIn(0f, 1f) else (cur?.progress ?: 0f)
+
         updateState(appId, allowProgressReset = false) {
             it.copy(
                 phase = DownloadPhase.PAUSED,
                 isConnecting = false,
                 speedBytesPerSec = 0L,
+                downloadedBytes = maxOf(it.downloadedBytes, partBytes),
+                progress = maxOf(it.progress, prog),
                 message = "Paused"
             )
+        }
+
+        val app = activeApps[appId]
+        if (app != null) {
+            val dir = getApkCacheDir()
+            val partFile = buildPartFile(dir, app)
+            val finalFile = buildFinalApkFile(dir, app)
+            scope.launch {
+                runCatching { prevJob?.cancelAndJoin() }
+                persistTaskEntity(
+                    app = app,
+                    partFile = partFile,
+                    finalFile = finalFile,
+                    downloadedBytes = if (partFile.exists()) partFile.length() else partBytes,
+                    totalBytes = total,
+                    status = "PAUSED",
+                    errorMessage = null
+                )
+            }
         }
     }
 
     fun cancelDownload(appId: String) {
+        pausedByUserIds.remove(appId)
         activeCalls.remove(appId)?.cancel()
         val prevJob = activeJobs.remove(appId)
         prevJob?.cancel()
         timeoutJobs.remove(appId)?.cancel()
         val path = _downloads.value[appId]?.apkFilePath
+        val app = activeApps.remove(appId)
         _downloads.update { it - appId }
         scope.launch {
             runCatching { prevJob?.cancelAndJoin() }
             if (path != null) runCatching { File(path).delete() }
+            if (app != null) {
+                val dir = getApkCacheDir()
+                runCatching { buildPartFile(dir, app).delete() }
+                runCatching { buildFinalApkFile(dir, app).delete() }
+            }
+            runCatching { downloadTaskDao.deleteByAppId(appId) }
+        }
+    }
+
+    fun clearFinishedDownloads() {
+        val finishedIds = _downloads.value.values
+            .filter { it.phase == DownloadPhase.COMPLETED || it.phase == DownloadPhase.ERROR }
+            .map { it.appId }
+        if (finishedIds.isNotEmpty()) {
+            _downloads.update { it - finishedIds.toSet() }
+        }
+        scope.launch {
+            runCatching { downloadTaskDao.clearCompleted() }
         }
     }
 
     fun retryInstall(appId: String) {
         val state = _downloads.value[appId]
-        val app = activeApps[appId] ?: return
-        val existingFile = state?.apkFilePath?.let { File(it) }
+        val app = activeApps[appId]
+        if (app == null) {
+            resumeDownloadById(appId)
+            return
+        }
+        val finalFile = buildFinalApkFile(getApkCacheDir(), app)
+        val existingFile = state?.apkFilePath?.let { File(it) }?.takeIf { !it.name.endsWith(".part") }
+            ?: finalFile.takeIf { it.exists() }
         val canReuseFile = existingFile != null &&
             existingFile.exists() &&
             existingFile.length() > 0L &&
-            state.failureType != InstallFailureType.INVALID &&
-            state.failureType != InstallFailureType.INCOMPATIBLE &&
+            state?.failureType != InstallFailureType.INVALID &&
+            state?.failureType != InstallFailureType.INCOMPATIBLE &&
             isValidZipArchive(existingFile)
 
         if (canReuseFile && existingFile != null) {
@@ -1105,6 +1345,7 @@ class ApkDownloadInstallManager @Inject constructor(
             if (prefs?.deleteApkAfterInstall == true && !apkPath.isNullOrBlank()) {
                 runCatching { File(apkPath).delete() }
             }
+            runCatching { downloadTaskDao.deleteByAppId(appId) }
             if (packageName.isNotBlank() && !packageName.startsWith("github.")) {
                 runCatching { updateNotificationManager.onPackageInstalledOrReplaced(packageName) }
             } else {
@@ -1112,6 +1353,67 @@ class ApkDownloadInstallManager @Inject constructor(
             }
         }
     }
+
+    private fun expectedSizeBytesFallback(app: CatalogAppEntity): Long =
+        (_downloads.value[app.id]?.totalBytes ?: 0L).coerceAtLeast(app.apkSizeBytes)
+
+    private fun promotePartToFinal(partFile: File, finalFile: File) {
+        if (!partFile.exists()) return
+        if (finalFile.exists()) runCatching { finalFile.delete() }
+        if (!partFile.renameTo(finalFile)) {
+            partFile.copyTo(finalFile, overwrite = true)
+            runCatching { partFile.delete() }
+        }
+    }
+
+    private suspend fun persistTaskEntity(
+        app: CatalogAppEntity,
+        partFile: File,
+        finalFile: File,
+        downloadedBytes: Long,
+        totalBytes: Long,
+        status: String,
+        errorMessage: String?
+    ) {
+        runCatching {
+            downloadTaskDao.upsert(
+                DownloadTaskEntity(
+                    appId = app.id,
+                    appName = app.name,
+                    packageName = app.packageName,
+                    versionName = app.latestVersion.orEmpty(),
+                    versionCode = app.remoteVersionCode ?: 0L,
+                    apkUrl = app.apkDownloadUrl.orEmpty(),
+                    apkFileName = app.apkFileName ?: finalFile.name,
+                    expectedSha256 = app.expectedSha256,
+                    partFilePath = partFile.absolutePath,
+                    finalFilePath = finalFile.absolutePath,
+                    downloadedBytes = downloadedBytes,
+                    totalBytes = totalBytes,
+                    status = status,
+                    errorMessage = errorMessage,
+                    updatedAtMs = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
+    private fun entityToCatalogApp(entity: DownloadTaskEntity): CatalogAppEntity = CatalogAppEntity(
+        id = entity.appId,
+        name = entity.appName,
+        packageName = entity.packageName,
+        githubRepo = "",
+        category = "Open Source",
+        group = "ONLINE",
+        description = "",
+        iconCode = entity.appName.take(2).uppercase(),
+        latestVersion = entity.versionName.takeIf { it.isNotBlank() },
+        remoteVersionCode = entity.versionCode.takeIf { it > 0L },
+        apkDownloadUrl = entity.apkUrl,
+        apkFileName = entity.apkFileName,
+        apkSizeBytes = entity.totalBytes,
+        expectedSha256 = entity.expectedSha256
+    )
 
     private fun startInstallTimeout(appId: String) {
         timeoutJobs.remove(appId)?.cancel()
@@ -1250,6 +1552,33 @@ class ApkDownloadInstallManager @Inject constructor(
 
     companion object {
         const val INSTALL_TIMEOUT_MS = 60_000L
+
+        fun isTrustedDownloadHost(url: String): Boolean {
+            val host = runCatching { java.net.URI(url).host.orEmpty().lowercase() }.getOrDefault("")
+            if (host.isBlank()) return false
+            return host == "github.com" ||
+                host.endsWith(".github.com") ||
+                host.endsWith(".githubusercontent.com") ||
+                host == "f-droid.org" ||
+                host.endsWith(".f-droid.org") ||
+                host == "izzysoft.de" ||
+                host.endsWith(".izzysoft.de")
+        }
+
+        fun computeResumeWriteMode(httpCode: Int, existingBytes: Long): Boolean =
+            httpCode == 206 && existingBytes > 0L
+
+        fun buildBaseFileKey(app: CatalogAppEntity): String {
+            val safeId = app.id.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            val safeBase = (app.apkFileName ?: "${app.id}.apk").replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            return "${safeId}_${app.remoteVersionCode ?: 0L}_$safeBase"
+        }
+
+        fun buildFinalApkFile(dir: File, app: CatalogAppEntity): File =
+            File(dir, buildBaseFileKey(app))
+
+        fun buildPartFile(dir: File, app: CatalogAppEntity): File =
+            File(dir, "${buildBaseFileKey(app)}.part")
 
         fun detectPackageType(file: File): ApkPackageType {
             val lower = file.name.lowercase()

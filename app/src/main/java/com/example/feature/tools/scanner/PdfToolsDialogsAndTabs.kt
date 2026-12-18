@@ -253,7 +253,10 @@ fun PdfToolWorkflowView(
                         val selectable = tool == PdfToolId.DELETE_PAGES || tool == PdfToolId.SPLIT_PDF || tool == PdfToolId.ROTATE_PDF
                         val reorderable = tool == PdfToolId.REORDER_PAGES
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            itemsIndexed(ui.previewPages) { pos, page ->
+                            itemsIndexed(
+                                items = ui.previewPages,
+                                key = { pos, page -> "pdf_prev_${pos}_${page.pageIndex}" }
+                            ) { pos, page ->
                                 val selected = page.pageIndex in ui.selectedPageIndices
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,

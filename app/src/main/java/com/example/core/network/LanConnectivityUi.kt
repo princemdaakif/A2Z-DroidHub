@@ -139,28 +139,19 @@ fun LanServerControlCard(
     qrGenerator: (String) -> Bitmap?,
     onNotify: (String) -> Unit,
     extraUrlSuffix: String = "",
+    initiallyExpanded: Boolean = true,
+    onRequestDirectHotspot: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val snapshot by LanServerRegistry.networkSnapshot.collectAsStateWithLifecycle()
     val toolStatuses by LanServerRegistry.toolStatuses.collectAsStateWithLifecycle()
-    val allLogs by LanServerRegistry.requestLogs.collectAsStateWithLifecycle()
 
     val status = toolStatuses[serviceId]
-    val serviceLogs = remember(allLogs, serviceId) {
-        allLogs.filter { it.serviceId == serviceId }
-    }
-    var showDoctorDialog by remember { mutableStateOf(false) }
-    var showSleepGuide by remember { mutableStateOf(false) }
-    var showRequestLogExpanded by remember { mutableStateOf(true) }
+    var expanded by remember(serviceId) { mutableStateOf(initiallyExpanded) }
 
     LaunchedEffect(activePort, snapshot.updatedAtMs) {
         LanServerRegistry.refreshNetworkSnapshot(context)
-    }
-
-    val batteryExempt = remember(showSleepGuide, activePort) {
-        LanServerRegistry.isBatteryOptimizationExempt(context)
     }
 
     val effectiveUrls: List<LanInterfaceUrl> = remember(status, snapshot, activePort, extraUrlSuffix) {
@@ -196,6 +187,7 @@ fun LanServerControlCard(
     val amber = Color(0xFFFBBF24)
     val rose = ObsidianPalette.CatMedia
     val isConnected = status?.hasDeviceConnected == true
+    val selfCheckFailed = status?.selfCheckPassed == false
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -207,87 +199,112 @@ fun LanServerControlCard(
         )
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // 1. Live Connection Status Pill + Active Port
+            // Collapsible header: "Open on PC / Any Phone Browser" + compact status pill
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { expanded = !expanded }
+                    .padding(horizontal = 4.dp, vertical = 4.dp)
+                    .testTag("${serviceId}_browser_card_toggle"),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = "Open on PC / Any Phone Browser",
+                        style = DsType.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = ObsidianPalette.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val subtitleText = when {
+                        isConnected -> "Device connected${status?.lastClientIp?.let { " · $it" }.orEmpty()}"
+                        displayUrl.isNotBlank() -> displayUrl
+                        else -> "Waiting for Wi-Fi or Hotspot link"
+                    }
+                    Text(
+                        text = subtitleText,
+                        style = DsType.labelSmall.copy(
+                            fontFamily = if (!isConnected && displayUrl.isNotBlank()) FontFamily.Monospace else FontFamily.Default
+                        ),
+                        color = if (isConnected) emerald else cyan,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Spacer(Modifier.width(8.dp))
+
                 Surface(
                     shape = RoundedCornerShape(999.dp),
                     color = (if (isConnected) emerald else amber).copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, (if (isConnected) emerald else amber).copy(alpha = 0.4f)),
+                    border = BorderStroke(1.dp, (if (isConnected) emerald else amber).copy(alpha = 0.38f)),
                     modifier = Modifier.testTag("${serviceId}_connection_status_pill")
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(if (isConnected) emerald else amber)
-                        )
-                        Text(
-                            text = if (isConnected) {
-                                val clientIp = status?.lastClientIp?.let { " · $it" }.orEmpty()
-                                "Device connected$clientIp"
-                            } else {
-                                "Waiting for a device"
-                            },
-                            style = DsType.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isConnected) emerald else amber
-                        )
-                    }
-                }
-
-                if (activePort > 0) {
                     Text(
-                        text = "0.0.0.0:$activePort",
-                        style = DsType.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                        color = ObsidianPalette.TextSecondary
-                    )
-                }
-            }
-
-            // 2. VPN Warning Banner when active
-            if (snapshot.isExternalVpnActive) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = rose.copy(alpha = 0.12f),
-                    border = BorderStroke(1.dp, rose.copy(alpha = 0.45f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(Icons.Rounded.VpnLock, contentDescription = null, tint = rose, modifier = Modifier.size(18.dp))
-                        Text(
-                            text = "VPN is active — local links may not load. Turn it off or allow LAN access.",
-                            style = DsType.bodySmall,
-                            color = rose,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-            }
-
-            // 3. Multi-Interface Picker when Wi-Fi / Hotspot / USB / Wi-Fi Direct exist
-            if (effectiveUrls.size > 1) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        "Available network links (${effectiveUrls.size}) — choose interface:",
+                        text = if (isConnected) "Connected" else if (expanded) "Hide" else "Show QR",
                         style = DsType.labelSmall,
-                        color = ObsidianPalette.TextSecondary
+                        fontWeight = FontWeight.Bold,
+                        color = if (isConnected) emerald else amber,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                     )
+                }
+            }
+
+            if (expanded) {
+                if (snapshot.isExternalVpnActive) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = rose.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, rose.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Rounded.VpnLock, contentDescription = null, tint = rose, modifier = Modifier.size(18.dp))
+                            Text(
+                                text = "VPN is active — turn off VPN or use Auto Direct Hotspot if link won't open.",
+                                style = DsType.bodySmall,
+                                color = rose,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+
+                if (selfCheckFailed) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = amber.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, amber.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = amber, modifier = Modifier.size(18.dp))
+                            Text(
+                                text = "Local HTTP check delayed. If your router blocks devices, tap Direct Hotspot below.",
+                                style = DsType.bodySmall,
+                                color = ObsidianPalette.TextPrimary,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+
+                if (effectiveUrls.size > 1) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -324,281 +341,132 @@ fun LanServerControlCard(
                         }
                     }
                 }
-            }
 
-            // 4. QR Code + Full http:// Link + Copy Button + Mandatory http:// note
-            if (displayUrl.isNotBlank()) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    qrBitmap?.let { bmp ->
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = Color.White
-                        ) {
-                            Image(
-                                bitmap = bmp.asImageBitmap(),
-                                contentDescription = "$serviceLabel QR code",
-                                modifier = Modifier
-                                    .size(188.dp)
-                                    .padding(10.dp)
-                            )
-                        }
-                    }
-
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = ObsidianPalette.Background,
-                        border = BorderStroke(1.dp, ObsidianPalette.Border),
-                        modifier = Modifier.fillMaxWidth()
+                if (displayUrl.isNotBlank()) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                selectedUrlEntry?.entry?.let { entry ->
-                                    Text(
-                                        entry.displayTitle,
-                                        style = DsType.labelSmall,
-                                        color = ObsidianPalette.TextSecondary
-                                    )
-                                }
-                                Text(
-                                    text = displayUrl,
-                                    style = DsType.titleSmall.copy(fontFamily = FontFamily.Monospace),
-                                    fontWeight = FontWeight.Bold,
-                                    color = cyan,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.testTag("${serviceId}_url_text")
+                        qrBitmap?.let { bmp ->
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = Color.White
+                            ) {
+                                Image(
+                                    bitmap = bmp.asImageBitmap(),
+                                    contentDescription = "$serviceLabel QR code",
+                                    modifier = Modifier
+                                        .size(176.dp)
+                                        .padding(10.dp)
                                 )
                             }
-                            IconButton(
-                                onClick = {
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = ObsidianPalette.Background,
+                            border = BorderStroke(1.dp, ObsidianPalette.Border),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
                                     copyToClipboard(context, "$serviceLabel URL", displayUrl)
                                     onNotify("Link copied to clipboard")
-                                },
-                                modifier = Modifier.testTag("${serviceId}_copy_url_btn")
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy link", tint = cyan)
+                                Column(Modifier.weight(1f)) {
+                                    selectedUrlEntry?.entry?.let { entry ->
+                                        Text(
+                                            entry.displayTitle,
+                                            style = DsType.labelSmall,
+                                            color = ObsidianPalette.TextSecondary
+                                        )
+                                    }
+                                    Text(
+                                        text = displayUrl,
+                                        style = DsType.titleSmall.copy(fontFamily = FontFamily.Monospace),
+                                        fontWeight = FontWeight.Bold,
+                                        color = cyan,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.testTag("${serviceId}_url_text")
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        copyToClipboard(context, "$serviceLabel URL", displayUrl)
+                                        onNotify("Link copied to clipboard")
+                                    },
+                                    modifier = Modifier.testTag("${serviceId}_copy_url_btn")
+                                ) {
+                                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy link", tint = cyan)
+                                }
                             }
                         }
-                    }
 
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = cyan.copy(alpha = 0.08f),
-                        border = BorderStroke(1.dp, cyan.copy(alpha = 0.25f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Icon(Icons.Rounded.Info, contentDescription = null, tint = cyan, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Rounded.Info, contentDescription = null, tint = cyan, modifier = Modifier.size(15.dp))
                             Text(
                                 text = LanServerRegistry.BROWSER_HTTP_NOTE,
                                 style = DsType.bodySmall,
-                                color = ObsidianPalette.TextPrimary
-                            )
-                        }
-                    }
-                }
-            } else {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = rose.copy(alpha = 0.1f),
-                    border = BorderStroke(1.dp, rose.copy(alpha = 0.35f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        "No active Wi-Fi, Hotspot, or USB IP detected. Connect to Wi-Fi or turn on your phone's hotspot.",
-                        style = DsType.bodySmall,
-                        color = rose,
-                        modifier = Modifier.padding(12.dp)
-                    )
-                }
-            }
-
-            // 5. Battery optimization warning (compact)
-            if (!batteryExempt) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = amber.copy(alpha = 0.1f),
-                    border = BorderStroke(1.dp, amber.copy(alpha = 0.35f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { showSleepGuide = true }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(Icons.Rounded.BatteryAlert, contentDescription = null, tint = amber, modifier = Modifier.size(18.dp))
-                        Text(
-                            "Battery optimization is ON — phone may pause transfers when locked. Tap to keep awake.",
-                            style = DsType.bodySmall,
-                            color = ObsidianPalette.TextPrimary,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-            }
-
-            // 6. Diagnostics + Hotspot + Sleep Guide Actions
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedButton(
-                    onClick = { showDoctorDialog = true },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("${serviceId}_connection_doctor_btn")
-                ) {
-                    Icon(Icons.Rounded.HealthAndSafety, contentDescription = null, modifier = Modifier.size(16.dp), tint = cyan)
-                    Spacer(Modifier.width(6.dp))
-                    Text("Connection Doctor", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-
-                OutlinedButton(
-                    onClick = { showSleepGuide = true },
-                    modifier = Modifier.testTag("${serviceId}_sleep_guide_btn")
-                ) {
-                    Text("Sleep Guide")
-                }
-            }
-
-            OutlinedButton(
-                onClick = {
-                    runCatching { context.startActivity(LanServerRegistry.buildHotspotSettingsIntent()) }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("${serviceId}_use_hotspot_btn")
-            ) {
-                Icon(Icons.Rounded.WifiTethering, contentDescription = null, modifier = Modifier.size(16.dp), tint = emerald)
-                Spacer(Modifier.width(6.dp))
-                Text("Use phone hotspot instead (bypass router blocks)")
-            }
-
-            // 7. Incoming HTTP Request Log (time, IP, path) + Copy Button
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = ObsidianPalette.Background,
-                border = BorderStroke(1.dp, ObsidianPalette.Border),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "Incoming HTTP requests (${serviceLogs.size})",
-                            style = DsType.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = ObsidianPalette.TextPrimary,
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable { showRequestLogExpanded = !showRequestLogExpanded }
-                                .padding(vertical = 4.dp)
-                        )
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(
-                                onClick = {
-                                    val text = LanServerRegistry.formatLogsForClipboard(serviceLogs)
-                                    copyToClipboard(context, "$serviceLabel Request Log", text)
-                                    onNotify("Request log copied")
-                                },
-                                modifier = Modifier.testTag("${serviceId}_copy_log_btn")
-                            ) {
-                                Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy request log", tint = cyan, modifier = Modifier.size(18.dp))
-                            }
-                            if (serviceLogs.isNotEmpty()) {
-                                IconButton(
-                                    onClick = { LanServerRegistry.clearLogsForService(serviceId) }
-                                ) {
-                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Clear log", tint = ObsidianPalette.TextSecondary, modifier = Modifier.size(18.dp))
-                                }
-                            }
-                        }
-                    }
-
-                    if (showRequestLogExpanded) {
-                        if (serviceLogs.isEmpty()) {
-                            Text(
-                                "Waiting for browser or device requests… Every page load, health probe, and file request appears here.",
-                                style = DsType.bodySmall,
                                 color = ObsidianPalette.TextSecondary
                             )
-                        } else {
-                            val fmt = remember { SimpleDateFormat("HH:mm:ss", Locale.US) }
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(max = 150.dp)
-                                    .verticalScroll(rememberScrollState()),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                serviceLogs.take(20).forEach { log ->
-                                    Text(
-                                        text = "${fmt.format(Date(log.timestampMs))} · ${log.clientIp} · ${log.method} ${log.path} (${log.statusCode})",
-                                        style = DsType.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                        color = if (log.statusCode in 200..399) emerald else rose,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
                         }
                     }
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = rose.copy(alpha = 0.1f),
+                        border = BorderStroke(1.dp, rose.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            "No active Wi-Fi or Hotspot link found. Connect to Wi-Fi or tap Auto Direct Hotspot below.",
+                            style = DsType.bodySmall,
+                            color = rose,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        if (onRequestDirectHotspot != null) {
+                            onRequestDirectHotspot()
+                        } else {
+                            runCatching { context.startActivity(LanServerRegistry.buildHotspotSettingsIntent()) }
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("${serviceId}_use_hotspot_btn")
+                ) {
+                    Icon(Icons.Rounded.WifiTethering, contentDescription = null, modifier = Modifier.size(16.dp), tint = emerald)
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = if (onRequestDirectHotspot != null) {
+                            "Router blocked? Tap for Auto Direct Hotspot"
+                        } else {
+                            "Router blocked? Open Hotspot"
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
-    }
-
-    if (showDoctorDialog) {
-        ConnectionDoctorDialog(
-            serviceId = serviceId,
-            serviceLabel = serviceLabel,
-            activePort = activePort,
-            selectedIp = selectedUrlEntry?.entry?.ipAddress,
-            onDismiss = { showDoctorDialog = false },
-            onOpenSleepGuide = {
-                showDoctorDialog = false
-                showSleepGuide = true
-            }
-        )
-    }
-
-    if (showSleepGuide) {
-        BatterySleepGuideDialog(
-            batteryExempt = batteryExempt,
-            onRequestIgnoreBatteryOpt = {
-                runCatching { context.startActivity(LanServerRegistry.buildBatteryOptimizationIntent(context)) }
-            },
-            onOpenAppInfo = {
-                runCatching {
-                    context.startActivity(
-                        Intent(
-                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                            Uri.parse("package:${context.packageName}")
-                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    )
-                }
-            },
-            onDismiss = { showSleepGuide = false }
-        )
     }
 }
 

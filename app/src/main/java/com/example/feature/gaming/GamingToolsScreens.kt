@@ -251,7 +251,7 @@ private fun RefreshRateLockerUi(
         item {
             GlassSectionCard(title = "Instant Refresh Rate Test & Revert") {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(hzChoices) { hz ->
+                    items(items = hzChoices, key = { "hz_$it" }) { hz ->
                         Button(
                             onClick = { scope.launch { feedback = GamingToolsActions.applyRefreshRatePro(context, hz) } },
                             colors = ButtonDefaults.buttonColors(containerColor = AutoGlassPalette.CardElevated),

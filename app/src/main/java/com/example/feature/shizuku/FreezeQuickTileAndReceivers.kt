@@ -32,7 +32,9 @@ import java.util.concurrent.TimeUnit
  * Quick Settings tile ("Freeze now") that freezes the configured Freeze group (or all grouped non-DNF apps).
  */
 class FreezeQuickTileService : TileService() {
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val serviceScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> }
+    )
 
     override fun onStartListening() {
         super.onStartListening()
@@ -88,7 +90,9 @@ class FreezeQuickTileService : TileService() {
  * Unfreezes/unhides/unsuspends the target app via Shizuku, launches it, and schedules re-freeze.
  */
 class FreezeLaunchShortcutActivity : Activity() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> }
+    )
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -257,7 +261,9 @@ class FreezeScheduleReceiver : BroadcastReceiver() {
         val ruleId = intent.getStringExtra(EXTRA_RULE_ID).orEmpty()
         if (ruleId.isBlank()) return
         val pending = goAsync()
-        CoroutineScope(Dispatchers.IO).launch {
+        CoroutineScope(
+            kotlinx.coroutines.SupervisorJob() + Dispatchers.IO + kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> }
+        ).launch {
             try {
                 val cfg = AppFreezerStore.load(context)
                 val rule = cfg.schedules.firstOrNull { it.id == ruleId && it.enabled }

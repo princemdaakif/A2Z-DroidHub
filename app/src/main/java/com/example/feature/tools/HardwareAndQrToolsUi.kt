@@ -874,7 +874,9 @@ private fun triggerVibrationPattern(context: Context, pattern: String) {
 }
 
 private fun playToneAsync(freqHz: Double, durationMs: Int) {
-    CoroutineScope(Dispatchers.IO).launch {
+    CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + Dispatchers.IO + kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> }
+    ).launch {
         runCatching {
             val sampleRate = 44100
             val count = (sampleRate * durationMs) / 1000

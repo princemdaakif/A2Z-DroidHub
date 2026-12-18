@@ -264,11 +264,11 @@
                 android:value="Live battery temperature and RAM monitor notification requested by user" />
         </service>
 
-        <!-- 2. Offline Phone Clone & File Transfer Foreground Service (dataSync) -->
+        <!-- 2. Offline Phone Clone & File Transfer Foreground Service (connectedDevice|dataSync) -->
         <service
             android:name=".feature.transfer.TransferForegroundService"
             android:exported="false"
-            android:foregroundServiceType="dataSync" />
+            android:foregroundServiceType="connectedDevice|dataSync" />
 
         <!-- 2b. DroidHub Media Downloader Foreground Service (dataSync) -->
         <service

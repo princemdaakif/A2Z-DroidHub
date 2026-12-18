@@ -428,7 +428,7 @@ private fun BatteryChargeGuardToolUi(state: SmartAutomationState, context: Conte
         item {
             GlassSectionCard(title = "Charge Limit Alert (${state.chargeLimitPct}%)") {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(presets) { pct ->
+                    items(items = presets, key = { "preset_$it" }) { pct ->
                         FilterChip(
                             selected = state.chargeLimitPct == pct,
                             onClick = { SmartAutomationPrefs.update(context) { it.copy(chargeLimitPct = pct) } },

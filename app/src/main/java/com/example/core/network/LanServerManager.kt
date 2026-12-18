@@ -59,7 +59,9 @@ data class LanToolStatus(
     val activeClientsCount: Int = 0,
     val lastClientIp: String? = null,
     val lastActivityMs: Long = 0L,
-    val pathSuffix: String = ""
+    val pathSuffix: String = "",
+    val selfCheckPassed: Boolean? = null,
+    val selfCheckDetail: String = ""
 ) {
     val connectionBadgeText: String
         get() = if (hasDeviceConnected) "Device connected" else "Waiting for a device"
@@ -249,10 +251,22 @@ object LanServerRegistry {
                 isRunning = false,
                 port = 0,
                 hasDeviceConnected = false,
-                activeClientsCount = 0
+                activeClientsCount = 0,
+                selfCheckPassed = null,
+                selfCheckDetail = ""
             ))
         }
         releaseLanLocks(context, serviceId)
+    }
+
+    fun recordSelfCheckResult(serviceId: String, passed: Boolean, detail: String = "") {
+        _toolStatuses.update { map ->
+            val cur = map[serviceId] ?: return@update map
+            map + (serviceId to cur.copy(
+                selfCheckPassed = passed,
+                selfCheckDetail = detail
+            ))
+        }
     }
 
     fun recordIncomingRequest(

@@ -87,6 +87,18 @@ data class UnifiedUpdateCheckResult(
     val hadSyncError: Boolean = false
 )
 
+@Immutable
+data class DynamicAppDetailBundle(
+    val item: StoreAppItem,
+    val sourceLabel: String,
+    val iconUrl: String? = null,
+    val license: String = "",
+    val sourceUrl: String = "",
+    val screenshots: List<String> = emptyList(),
+    val categories: List<String> = emptyList(),
+    val onlineResult: OnlineSearchAppResult? = null
+)
+
 @Singleton
 class StoreRepository @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -102,6 +114,86 @@ class StoreRepository @Inject constructor(
     private val updateNotificationManager: AppUpdateNotificationManager,
     private val moshi: Moshi
 ) {
+    private val dynamicOnlineApps = ConcurrentHashMap<String, OnlineSearchAppResult>()
+
+    fun registerOnlineApps(apps: List<OnlineSearchAppResult>) {
+        apps.forEach { dynamicOnlineApps[it.id] = it }
+    }
+
+    fun registerOnlineApp(app: OnlineSearchAppResult) {
+        dynamicOnlineApps[app.id] = app
+    }
+
+    fun mapOnlineResultToStoreItem(result: OnlineSearchAppResult): StoreAppItem {
+        val syntheticEntity = CatalogAppEntity(
+            id = result.id,
+            name = result.name,
+            packageName = result.packageName,
+            githubRepo = result.repoOrPkg,
+            repo = result.repoOrPkg,
+            channel = "stable",
+            category = result.categories.firstOrNull().orEmpty().ifBlank { "Open Source" },
+            group = result.source.name,
+            description = result.description,
+            iconCode = result.name.take(2).uppercase(),
+            latestVersion = result.latestVersion,
+            remoteVersionCode = result.versionCode.takeIf { it > 0L },
+            releaseNotes = result.releaseNotes.takeIf { it.isNotBlank() },
+            apkDownloadUrl = result.apkDownloadUrl,
+            apkFileName = result.apkFileName,
+            apkSizeBytes = result.apkSizeBytes,
+            expectedSha256 = result.expectedSha256,
+            releaseHtmlUrl = result.sourceUrl.takeIf { it.isNotBlank() }
+                ?: if (result.source == AppSource.GITHUB) "https://github.com/${result.repoOrPkg}/releases" else null
+        )
+        return if (result.packageName.startsWith("github.")) {
+            StoreAppItem(
+                entity = syntheticEntity,
+                installedVersion = null,
+                status = AppInstallStatus.NOT_INSTALLED
+            )
+        } else {
+            mapToStoreApp(syntheticEntity, null, null)
+        }
+    }
+
+    suspend fun resolveDynamicAppDetail(appId: String): DynamicAppDetailBundle? = withContext(Dispatchers.IO) {
+        val cached = dynamicOnlineApps[appId]
+            ?: onlineAppSearchRepository.findIndexedAppById(appId)?.also { dynamicOnlineApps[appId] = it }
+            ?: savedUserAppDao.getById(appId)?.let { saved ->
+                val src = when (saved.source) {
+                    AppSource.FDROID.name -> AppSource.FDROID
+                    AppSource.IZZYONDROID.name -> AppSource.IZZYONDROID
+                    else -> AppSource.GITHUB
+                }
+                OnlineSearchAppResult(
+                    id = saved.id,
+                    source = src,
+                    name = saved.name,
+                    packageName = saved.packageName,
+                    repoOrPkg = saved.repoOrPkg,
+                    description = saved.description,
+                    iconUrl = saved.iconUrl,
+                    latestVersion = saved.latestVersion ?: "Latest",
+                    apkDownloadUrl = saved.apkDownloadUrl.orEmpty(),
+                    apkFileName = saved.apkFileName ?: "${saved.id}.apk",
+                    apkSizeBytes = saved.apkSizeBytes,
+                    expectedSha256 = saved.expectedSha256
+                ).also { dynamicOnlineApps[appId] = it }
+            }
+            ?: return@withContext null
+
+        DynamicAppDetailBundle(
+            item = mapOnlineResultToStoreItem(cached),
+            sourceLabel = cached.source.label,
+            iconUrl = cached.iconUrl,
+            license = cached.license,
+            sourceUrl = cached.sourceUrl,
+            screenshots = cached.screenshots,
+            categories = cached.categories,
+            onlineResult = cached
+        )
+    }
     fun observeCatalog(): Flow<List<StoreAppItem>> =
         combine(
             catalogDao.observeAll(),

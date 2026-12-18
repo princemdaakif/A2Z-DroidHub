@@ -34,6 +34,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -86,6 +88,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -97,6 +100,9 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
+import coil.request.CachePolicy
+import coil.request.ImageRequest
 import com.example.R
 import com.example.core.ui.CleanEmptyState
 import com.example.core.ui.SubtleStatusChip
@@ -113,7 +119,10 @@ fun AppDetailScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    val item = state.findCatalogAppById(appId)
+    val dynamicBundle = state.selectedDynamicDetail?.takeIf { it.item.entity.id == appId }
+    val item = state.findCatalogAppById(appId) ?: dynamicBundle?.item
+    val isDynamicOnline = dynamicBundle != null
+    val isSavedOnline = item != null && item.entity.id in state.savedAppIds
 
     var menuExpanded by remember { mutableStateOf(false) }
     var expandNotes by rememberSaveable(appId) { mutableStateOf(true) }
@@ -158,6 +167,7 @@ fun AppDetailScreen(
     }
 
     LaunchedEffect(appId) {
+        viewModel.loadDynamicDetail(appId)
         item?.let { viewModel.loadApkAssetsForDetail(it) }
     }
 
@@ -192,19 +202,28 @@ fun AppDetailScreen(
                 },
                 actions = {
                     if (item != null) {
+                        val isStarred = if (isDynamicOnline) isSavedOnline else item.entity.isFavorite
                         IconButton(
-                            onClick = { viewModel.toggleFavorite(item) },
+                            onClick = {
+                                val onlineRes = dynamicBundle?.onlineResult
+                                if (onlineRes != null) {
+                                    viewModel.toggleSaveOnlineApp(onlineRes)
+                                } else {
+                                    viewModel.toggleFavorite(item)
+                                }
+                            },
                             modifier = Modifier.testTag("detail_favorite_btn")
                         ) {
                             Icon(
-                                imageVector = if (item.entity.isFavorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,
-                                contentDescription = if (item.entity.isFavorite) "Remove from favorites" else "Add to favorites",
-                                tint = if (item.entity.isFavorite) PlayStoreColors.PrimaryBlue else PlayStoreColors.TextSecondary
+                                imageVector = if (isStarred) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                                contentDescription = if (isStarred) "Remove from favorites" else "Add to favorites",
+                                tint = if (isStarred) PlayStoreColors.PrimaryBlue else PlayStoreColors.TextSecondary
                             )
                         }
                         IconButton(
                             onClick = {
-                                val repoUrl = item.entity.releaseHtmlUrl
+                                val repoUrl = dynamicBundle?.sourceUrl?.takeIf { it.isNotBlank() }
+                                    ?: item.entity.releaseHtmlUrl
                                     ?: "https://github.com/${item.entity.effectiveRepo}"
                                 val share = Intent(Intent.ACTION_SEND).apply {
                                     type = "text/plain"
@@ -230,7 +249,7 @@ fun AppDetailScreen(
                                 )
                             }
                             DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                                if (!item.entity.latestVersion.isNullOrBlank()) {
+                                if (!isDynamicOnline && !item.entity.latestVersion.isNullOrBlank()) {
                                     DropdownMenuItem(
                                         text = { Text(if (item.isVersionIgnored) "Unignore this version" else "Ignore this version") },
                                         onClick = {
@@ -239,13 +258,15 @@ fun AppDetailScreen(
                                         }
                                     )
                                 }
-                                DropdownMenuItem(
-                                    text = { Text(if (item.isMuted) "Unmute updates" else "Mute updates") },
-                                    onClick = {
-                                        menuExpanded = false
-                                        viewModel.toggleMuteUpdates(item)
-                                    }
-                                )
+                                if (!isDynamicOnline) {
+                                    DropdownMenuItem(
+                                        text = { Text(if (item.isMuted) "Unmute updates" else "Mute updates") },
+                                        onClick = {
+                                            menuExpanded = false
+                                            viewModel.toggleMuteUpdates(item)
+                                        }
+                                    )
+                                }
                                 DropdownMenuItem(
                                     text = { Text("Check for updates") },
                                     onClick = {
@@ -276,11 +297,25 @@ fun AppDetailScreen(
                     .padding(24.dp),
                 contentAlignment = Alignment.Center
             ) {
-                CleanEmptyState(
-                    icon = Icons.Rounded.Download,
-                    title = "App not found",
-                    subtitle = "Go back to App Store to refresh the catalog."
-                )
+                if (state.isLoadingDynamicDetail) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CircularProgressIndicator(color = PlayStoreColors.PrimaryBlue)
+                        Text(
+                            text = "Loading app details...",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = PlayStoreColors.TextSecondary
+                        )
+                    }
+                } else {
+                    CleanEmptyState(
+                        icon = Icons.Rounded.Download,
+                        title = "App not found",
+                        subtitle = "Go back to App Store to refresh the catalog."
+                    )
+                }
             }
             return@Scaffold
         }
@@ -290,9 +325,12 @@ fun AppDetailScreen(
         val buildDate = remember(item.entity.releasePublishedAt) {
             VersionComparator.formatBuildDate(item.entity.releasePublishedAt)
         }
-        val categoryLabel = remember(item.entity.id, item.entity.category) {
-            resolvePlayStoreCategory(item)
+        val categoryLabel = remember(item.entity.id, item.entity.category, dynamicBundle) {
+            dynamicBundle?.categories?.firstOrNull()?.takeIf { it.isNotBlank() }
+                ?: resolvePlayStoreCategory(item)
         }
+        val sourceLabel = dynamicBundle?.sourceLabel ?: "GitHub"
+        val screenshots = dynamicBundle?.screenshots.orEmpty()
         val rankedAssets = state.detailAssetsByAppId[item.entity.id].orEmpty()
         val isLoadingAssets = state.loadingDetailAssetsAppId == item.entity.id
 
@@ -323,12 +361,22 @@ fun AppDetailScreen(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            PlayStoreAnimatedBrandIcon(
-                                item = item,
-                                downloadFlow = downloadFlow,
-                                size = 68.dp,
-                                cornerRadius = 16.dp
-                            )
+                            if (dynamicBundle?.iconUrl != null) {
+                                PlayStoreAnimatedUrlIcon(
+                                    iconUrl = dynamicBundle.iconUrl,
+                                    fallbackText = item.entity.name.take(2).uppercase(),
+                                    downloadFlow = downloadFlow,
+                                    size = 68.dp,
+                                    cornerRadius = 16.dp
+                                )
+                            } else {
+                                PlayStoreAnimatedBrandIcon(
+                                    item = item,
+                                    downloadFlow = downloadFlow,
+                                    size = 68.dp,
+                                    cornerRadius = 16.dp
+                                )
+                            }
                             Spacer(Modifier.width(16.dp))
                             Column(
                                 modifier = Modifier.weight(1f),
@@ -345,7 +393,7 @@ fun AppDetailScreen(
                                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
                                     Text(
-                                        text = "Open Source • GitHub • ${item.entity.githubRepo}",
+                                        text = "Open Source • $sourceLabel • ${item.entity.githubRepo}",
                                         style = MaterialTheme.typography.labelLarge,
                                         color = PlayStoreColors.PrimaryBlue,
                                         maxLines = 1,
@@ -417,8 +465,8 @@ fun AppDetailScreen(
                                         .background(PlayStoreColors.Divider)
                                 )
                                 PlayStoreInfoColumn(
-                                    value = categoryLabel,
-                                    label = "FOSS • Verified",
+                                    value = dynamicBundle?.license?.ifBlank { categoryLabel } ?: categoryLabel,
+                                    label = "$sourceLabel • Verified",
                                     modifier = Modifier.weight(1f)
                                 )
                             }
@@ -459,7 +507,7 @@ fun AppDetailScreen(
                                 }
                                 DownloadPhase.PAUSED -> {
                                     Button(
-                                        onClick = { viewModel.installOrUpdate(item) },
+                                        onClick = { viewModel.resumeDownload(item.entity.id) },
                                         shape = CircleShape,
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = PlayStoreColors.PrimaryBlue,
@@ -553,6 +601,52 @@ fun AppDetailScreen(
                 }
             }
 
+            if (screenshots.isNotEmpty()) {
+                item(key = "detail_screenshots") {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = PlayStoreColors.Surface,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "Preview screenshots",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = PlayStoreColors.TextPrimary
+                            )
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                items(screenshots, key = { "shot_$it" }) { shotUrl ->
+                                    val shotRequest = remember(shotUrl, context) {
+                                        ImageRequest.Builder(context)
+                                            .data(shotUrl)
+                                            .crossfade(true)
+                                            .memoryCachePolicy(CachePolicy.ENABLED)
+                                            .diskCachePolicy(CachePolicy.ENABLED)
+                                            .build()
+                                    }
+                                    AsyncImage(
+                                        model = shotRequest,
+                                        contentDescription = "${item.entity.name} screenshot",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .height(210.dp)
+                                            .width(120.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(PlayStoreColors.SurfaceHigh)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // 2. What's new (Release Notes)
             item(key = "detail_notes") {
                 Surface(
@@ -582,7 +676,9 @@ fun AppDetailScreen(
                                 }
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                item.entity.releaseHtmlUrl?.let { url ->
+                                val externalLink = dynamicBundle?.sourceUrl?.takeIf { it.isNotBlank() }
+                                    ?: item.entity.releaseHtmlUrl
+                                externalLink?.let { url ->
                                     TextButton(onClick = { openUrl(context, url) }) {
                                         Icon(
                                             Icons.AutoMirrored.Rounded.OpenInNew,
@@ -591,7 +687,10 @@ fun AppDetailScreen(
                                             tint = PlayStoreColors.PrimaryBlue
                                         )
                                         Spacer(Modifier.width(4.dp))
-                                        Text("GitHub", color = PlayStoreColors.PrimaryBlue)
+                                        Text(
+                                            text = if (sourceLabel == "GitHub") "GitHub" else "Source",
+                                            color = PlayStoreColors.PrimaryBlue
+                                        )
                                     }
                                 }
                                 IconButton(onClick = { expandNotes = !expandNotes }) {
@@ -606,7 +705,7 @@ fun AppDetailScreen(
                         AnimatedVisibility(visible = expandNotes) {
                             Text(
                                 text = item.entity.releaseNotes?.takeIf { it.isNotBlank() }
-                                    ?: "Direct release asset verified from ${item.entity.githubRepo}.",
+                                    ?: "Direct release asset verified from $sourceLabel (${item.entity.githubRepo}).",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = PlayStoreColors.TextSecondary,
                                 modifier = Modifier.padding(top = 6.dp)
@@ -656,14 +755,18 @@ fun AppDetailScreen(
                             append("v${item.entity.latestVersion?.let { VersionComparator.normalize(it) } ?: "—"}")
                             if (buildDate != null) append(" • $buildDate")
                         }
+                        DetailMetadataRow("Source", sourceLabel)
                         DetailMetadataRow("Category", categoryLabel)
+                        if (!dynamicBundle?.license.isNullOrBlank()) {
+                            DetailMetadataRow("License", dynamicBundle?.license.orEmpty())
+                        }
                         DetailMetadataRow("Installed build", installedSummary)
                         DetailMetadataRow("Latest release", remoteSummary)
-                        DetailMetadataRow("Repository", item.entity.githubRepo)
+                        DetailMetadataRow("Identifier", item.entity.githubRepo)
                         DetailMetadataRow(
                             "Verification",
                             item.entity.expectedSha256?.let { "SHA-256 ${it.take(12)}…${it.takeLast(6)}" }
-                                ?: "HTTPS GitHub Release TLS"
+                                ?: "HTTPS Verified ($sourceLabel)"
                         )
                     }
                 }
@@ -792,8 +895,7 @@ fun AppDetailScreen(
                                         color = PlayStoreColors.TextPrimary
                                     )
                                     IconButton(
-                                        onClick = { viewModel.loadApkAssetsForDetail(item) },
-                                        modifier = Modifier.size(32.dp)
+                                        onClick = { viewModel.loadApkAssetsForDetail(item) }
                                     ) {
                                         Icon(
                                             Icons.Rounded.Refresh,

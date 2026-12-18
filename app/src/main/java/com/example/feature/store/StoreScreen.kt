@@ -54,8 +54,10 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.ClearAll
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.GetApp
@@ -81,13 +83,16 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -95,6 +100,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -259,7 +265,7 @@ fun StoreScreen(
     var isNotifBlocked by remember { mutableStateOf(isNotificationsBlockedOrMuted(context)) }
     var sortMenuExpanded by remember { mutableStateOf(false) }
     var topMenuExpanded by remember { mutableStateOf(false) }
-    var selectedOnlineDetail by remember { mutableStateOf<OnlineSearchAppResult?>(null) }
+    var showDownloadsQueueSheet by rememberSaveable { mutableStateOf(false) }
 
     val notifPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -356,11 +362,13 @@ fun StoreScreen(
                 isSyncing = state.isSyncing,
                 selectedTab = selectedTab,
                 totalUpdatesCount = state.totalUpdatesCount,
+                activeDownloadQueueCount = state.activeDownloadQueueCount,
                 topMenuExpanded = topMenuExpanded,
                 onTopMenuExpandedChange = { topMenuExpanded = it },
                 showBackButton = showBackButton,
                 onBack = onBack,
                 onCheckNow = { viewModel.checkNow() },
+                onOpenDownloadsQueue = { showDownloadsQueueSheet = true },
                 onOpenUpdateLog = onOpenUpdateLog,
                 onOpenStoreSettings = { showStoreSettingsDialog = true },
                 onSelectTab = { tab ->
@@ -427,7 +435,7 @@ fun StoreScreen(
                             onOpenDetail = { onOpenAppDetail(app.entity.id) },
                             onPrimaryClick = { startDirectInstall(app) },
                             onPause = { viewModel.pauseDownload(app.entity.id) },
-                            onResume = { viewModel.installOrUpdate(app) },
+                            onResume = { viewModel.resumeDownload(app.entity.id) },
                             onCancel = { viewModel.cancelDownload(app.entity.id) },
                             onRetry = { viewModel.retryInstall(app.entity.id) },
                             onUninstallAndRetry = { viewModel.uninstallAndRetryInstall(app.entity.id) },
@@ -457,7 +465,7 @@ fun StoreScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                PlayStoreSectionTitle("More open-source releases (GitHub & F-Droid)")
+                                PlayStoreSectionTitle("More open-source releases (F-Droid, IzzyOnDroid & GitHub)")
                                 if (state.onlineSearch.fromCache) {
                                     SubtleStatusChip("Cached")
                                 }
@@ -489,7 +497,7 @@ fun StoreScreen(
                                 CleanEmptyState(
                                     icon = Icons.Rounded.Search,
                                     title = "No APK releases found",
-                                    subtitle = "No matching GitHub APK release or F-Droid package for \"${state.searchQuery.trim()}\"."
+                                    subtitle = "No matching GitHub APK release or F-Droid/IzzyOnDroid package for \"${state.searchQuery.trim()}\"."
                                 )
                             }
                         }
@@ -499,10 +507,13 @@ fun StoreScreen(
                                     app = app,
                                     isSaved = app.id in state.savedAppIds,
                                     downloadFlow = remember(app.id) { viewModel.observeDownload(app.id) },
-                                    onOpenDetails = { selectedOnlineDetail = app },
+                                    onOpenDetails = {
+                                        viewModel.registerOnlineAppForDetail(app)
+                                        onOpenAppDetail(app.id)
+                                    },
                                     onInstall = { startOnlineDirectInstall(app) },
                                     onPause = { viewModel.pauseDownload(app.id) },
-                                    onResume = { startOnlineDirectInstall(app) },
+                                    onResume = { viewModel.resumeDownload(app.id) },
                                     onCancel = { viewModel.cancelDownload(app.id) },
                                     onRetry = { viewModel.retryInstall(app.id) },
                                     onUninstallAndRetry = { viewModel.uninstallAndRetryInstall(app.id) },
@@ -518,7 +529,7 @@ fun StoreScreen(
                     }
                 }
             } else if (state.isLoading) {
-                items(5) { SubtleShimmerBox(Modifier.fillMaxWidth().height(72.dp)) }
+                items(count = 5, key = { "store_shimmer_$it" }) { SubtleShimmerBox(Modifier.fillMaxWidth().height(72.dp)) }
             } else {
                 // =========================================================================
                 // TAB 1: FOR YOU (Unified Play Store Home Feed)
@@ -641,7 +652,7 @@ fun StoreScreen(
                                     onOpenDetail = { onOpenAppDetail(app.entity.id) },
                                     onPrimaryClick = { startDirectInstall(app) },
                                     onPause = { viewModel.pauseDownload(app.entity.id) },
-                                    onResume = { viewModel.installOrUpdate(app) },
+                                    onResume = { viewModel.resumeDownload(app.entity.id) },
                                     onCancel = { viewModel.cancelDownload(app.entity.id) },
                                     onRetry = { viewModel.retryInstall(app.entity.id) },
                                     onUninstallAndRetry = { viewModel.uninstallAndRetryInstall(app.entity.id) },
@@ -707,7 +718,7 @@ fun StoreScreen(
                                     onOpenDetail = { onOpenAppDetail(app.entity.id) },
                                     onPrimaryClick = { startDirectInstall(app) },
                                     onPause = { viewModel.pauseDownload(app.entity.id) },
-                                    onResume = { viewModel.installOrUpdate(app) },
+                                    onResume = { viewModel.resumeDownload(app.entity.id) },
                                     onCancel = { viewModel.cancelDownload(app.entity.id) },
                                     onRetry = { viewModel.retryInstall(app.entity.id) },
                                     onUninstallAndRetry = { viewModel.uninstallAndRetryInstall(app.entity.id) },
@@ -749,7 +760,7 @@ fun StoreScreen(
                                     onOpenDetail = { onOpenAppDetail(app.entity.id) },
                                     onPrimaryClick = { startDirectInstall(app) },
                                     onPause = { viewModel.pauseDownload(app.entity.id) },
-                                    onResume = { viewModel.installOrUpdate(app) },
+                                    onResume = { viewModel.resumeDownload(app.entity.id) },
                                     onCancel = { viewModel.cancelDownload(app.entity.id) },
                                     onRetry = { viewModel.retryInstall(app.entity.id) },
                                     onUninstallAndRetry = { viewModel.uninstallAndRetryInstall(app.entity.id) },
@@ -767,6 +778,43 @@ fun StoreScreen(
                                 )
                             }
                         }
+
+                        // 6. Open-Source Discovery (F-Droid & IzzyOnDroid live index)
+                        if (state.fossDiscoveryApps.isNotEmpty()) {
+                            item(key = "foss_discovery_header") {
+                                PlayStoreSectionHeader(
+                                    title = "Open-source discovery",
+                                    subtitle = "Popular apps from F-Droid & IzzyOnDroid",
+                                    onMoreClick = {
+                                        topChartsFilter = "F-Droid & Izzy"
+                                        selectedTab = PlayStoreMainTab.TOP_CHARTS
+                                    }
+                                )
+                            }
+                            items(state.fossDiscoveryApps.take(15), key = { "foss_disc_${it.id}" }) { app ->
+                                OnlineSearchAppRow(
+                                    app = app,
+                                    isSaved = app.id in state.savedAppIds,
+                                    downloadFlow = remember(app.id) { viewModel.observeDownload(app.id) },
+                                    onOpenDetails = {
+                                        viewModel.registerOnlineAppForDetail(app)
+                                        onOpenAppDetail(app.id)
+                                    },
+                                    onInstall = { startOnlineDirectInstall(app) },
+                                    onPause = { viewModel.pauseDownload(app.id) },
+                                    onResume = { viewModel.resumeDownload(app.id) },
+                                    onCancel = { viewModel.cancelDownload(app.id) },
+                                    onRetry = { viewModel.retryInstall(app.id) },
+                                    onUninstallAndRetry = { viewModel.uninstallAndRetryInstall(app.id) },
+                                    onOpenInstallHelp = { viewModel.openInstallHelp(app.id) },
+                                    onOpenUnknownSources = {
+                                        runCatching { installPermLauncher.launch(viewModel.createInstallPermissionIntent()) }
+                                    },
+                                    onOpenConfirmPrompt = { viewModel.relaunchConfirmationPrompt(app.id) },
+                                    onToggleSave = { viewModel.toggleSaveOnlineApp(app) }
+                                )
+                            }
+                        }
                     }
 
                     // =========================================================================
@@ -774,7 +822,7 @@ fun StoreScreen(
                     // =========================================================================
                     PlayStoreMainTab.TOP_CHARTS -> {
                         item(key = "top_charts_chips") {
-                            val chartChips = listOf("Top open source", "Trending", "Installed")
+                            val chartChips = listOf("Top open source", "F-Droid & Izzy", "Trending", "Installed")
                             LazyRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 contentPadding = PaddingValues(vertical = 6.dp)
@@ -797,51 +845,87 @@ fun StoreScreen(
                             }
                         }
 
-                        val rankedList = when (topChartsFilter) {
-                            "Trending" -> unifiedApps.sortedByDescending { it.entity.releasePublishedAt.orEmpty() }
-                            "Installed" -> unifiedApps.filter {
-                                it.installedVersion != null && it.status != AppInstallStatus.SYSTEM_CONFLICT
-                            }
-                            else -> unifiedApps.sortedWith(
-                                compareByDescending<StoreAppItem> { it.entity.featured }
-                                    .thenByDescending { it.installedVersion != null }
-                                    .thenBy { it.entity.name.lowercase() }
-                            )
-                        }
-
-                        if (rankedList.isEmpty()) {
-                            item(key = "top_charts_empty") {
-                                CleanEmptyState(
-                                    icon = Icons.Rounded.GetApp,
-                                    title = "No apps in this chart",
-                                    subtitle = "Switch back to Top open source to browse all ranked apps."
-                                )
+                        if (topChartsFilter == "F-Droid & Izzy") {
+                            if (state.fossDiscoveryApps.isEmpty()) {
+                                item(key = "top_charts_foss_empty") {
+                                    CleanEmptyState(
+                                        icon = Icons.Rounded.Explore,
+                                        title = "Syncing F-Droid & IzzyOnDroid...",
+                                        subtitle = "Pulling the latest verified open-source packages or search above anytime."
+                                    )
+                                }
+                            } else {
+                                itemsIndexed(state.fossDiscoveryApps, key = { _, item -> "chart_foss_${item.id}" }) { _, app ->
+                                    OnlineSearchAppRow(
+                                        app = app,
+                                        isSaved = app.id in state.savedAppIds,
+                                        downloadFlow = remember(app.id) { viewModel.observeDownload(app.id) },
+                                        onOpenDetails = {
+                                            viewModel.registerOnlineAppForDetail(app)
+                                            onOpenAppDetail(app.id)
+                                        },
+                                        onInstall = { startOnlineDirectInstall(app) },
+                                        onPause = { viewModel.pauseDownload(app.id) },
+                                        onResume = { viewModel.resumeDownload(app.id) },
+                                        onCancel = { viewModel.cancelDownload(app.id) },
+                                        onRetry = { viewModel.retryInstall(app.id) },
+                                        onUninstallAndRetry = { viewModel.uninstallAndRetryInstall(app.id) },
+                                        onOpenInstallHelp = { viewModel.openInstallHelp(app.id) },
+                                        onOpenUnknownSources = {
+                                            runCatching { installPermLauncher.launch(viewModel.createInstallPermissionIntent()) }
+                                        },
+                                        onOpenConfirmPrompt = { viewModel.relaunchConfirmationPrompt(app.id) },
+                                        onToggleSave = { viewModel.toggleSaveOnlineApp(app) }
+                                    )
+                                }
                             }
                         } else {
-                            itemsIndexed(rankedList, key = { _, item -> "chart_${item.entity.id}" }) { index, app ->
-                                PlayStoreAppRow(
-                                    item = app,
-                                    rankNumber = index + 1,
-                                    downloadFlow = remember(app.entity.id) { viewModel.observeDownload(app.entity.id) },
-                                    onOpenDetail = { onOpenAppDetail(app.entity.id) },
-                                    onPrimaryClick = { startDirectInstall(app) },
-                                    onPause = { viewModel.pauseDownload(app.entity.id) },
-                                    onResume = { viewModel.installOrUpdate(app) },
-                                    onCancel = { viewModel.cancelDownload(app.entity.id) },
-                                    onRetry = { viewModel.retryInstall(app.entity.id) },
-                                    onUninstallAndRetry = { viewModel.uninstallAndRetryInstall(app.entity.id) },
-                                    onOpenInstallHelp = { viewModel.openInstallHelp(app.entity.id) },
-                                    onOpenUnknownSources = {
-                                        runCatching { installPermLauncher.launch(viewModel.createInstallPermissionIntent()) }
-                                    },
-                                    onOpenConfirmPrompt = { viewModel.relaunchConfirmationPrompt(app.entity.id) },
-                                    onUninstall = { viewModel.uninstallApp(app.entity.packageName) },
-                                    onReleaseNotes = { viewModel.showReleaseNotes(app) },
-                                    onVersionRollback = { viewModel.openVersionRollback(app) },
-                                    onToggleFavorite = { viewModel.toggleFavorite(app) },
-                                    onIgnoreVersion = { viewModel.ignoreCurrentVersion(app) },
-                                    onToggleMute = { viewModel.toggleMuteUpdates(app) }
+                            val rankedList = when (topChartsFilter) {
+                                "Trending" -> unifiedApps.sortedByDescending { it.entity.releasePublishedAt.orEmpty() }
+                                "Installed" -> unifiedApps.filter {
+                                    it.installedVersion != null && it.status != AppInstallStatus.SYSTEM_CONFLICT
+                                }
+                                else -> unifiedApps.sortedWith(
+                                    compareByDescending<StoreAppItem> { it.entity.featured }
+                                        .thenByDescending { it.installedVersion != null }
+                                        .thenBy { it.entity.name.lowercase() }
                                 )
+                            }
+
+                            if (rankedList.isEmpty()) {
+                                item(key = "top_charts_empty") {
+                                    CleanEmptyState(
+                                        icon = Icons.Rounded.GetApp,
+                                        title = "No apps in this chart",
+                                        subtitle = "Switch back to Top open source to browse all ranked apps."
+                                    )
+                                }
+                            } else {
+                                itemsIndexed(rankedList, key = { _, item -> "chart_${item.entity.id}" }) { index, app ->
+                                    PlayStoreAppRow(
+                                        item = app,
+                                        rankNumber = index + 1,
+                                        downloadFlow = remember(app.entity.id) { viewModel.observeDownload(app.entity.id) },
+                                        onOpenDetail = { onOpenAppDetail(app.entity.id) },
+                                        onPrimaryClick = { startDirectInstall(app) },
+                                        onPause = { viewModel.pauseDownload(app.entity.id) },
+                                        onResume = { viewModel.resumeDownload(app.entity.id) },
+                                        onCancel = { viewModel.cancelDownload(app.entity.id) },
+                                        onRetry = { viewModel.retryInstall(app.entity.id) },
+                                        onUninstallAndRetry = { viewModel.uninstallAndRetryInstall(app.entity.id) },
+                                        onOpenInstallHelp = { viewModel.openInstallHelp(app.entity.id) },
+                                        onOpenUnknownSources = {
+                                            runCatching { installPermLauncher.launch(viewModel.createInstallPermissionIntent()) }
+                                        },
+                                        onOpenConfirmPrompt = { viewModel.relaunchConfirmationPrompt(app.entity.id) },
+                                        onUninstall = { viewModel.uninstallApp(app.entity.packageName) },
+                                        onReleaseNotes = { viewModel.showReleaseNotes(app) },
+                                        onVersionRollback = { viewModel.openVersionRollback(app) },
+                                        onToggleFavorite = { viewModel.toggleFavorite(app) },
+                                        onIgnoreVersion = { viewModel.ignoreCurrentVersion(app) },
+                                        onToggleMute = { viewModel.toggleMuteUpdates(app) }
+                                    )
+                                }
                             }
                         }
                     }
@@ -926,6 +1010,9 @@ fun StoreScreen(
                             }
                         } else {
                             item(key = "category_selected_bar") {
+                                LaunchedEffect(activeCat) {
+                                    viewModel.loadFossCategory(activeCat)
+                                }
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -973,7 +1060,7 @@ fun StoreScreen(
                                     onOpenDetail = { onOpenAppDetail(app.entity.id) },
                                     onPrimaryClick = { startDirectInstall(app) },
                                     onPause = { viewModel.pauseDownload(app.entity.id) },
-                                    onResume = { viewModel.installOrUpdate(app) },
+                                    onResume = { viewModel.resumeDownload(app.entity.id) },
                                     onCancel = { viewModel.cancelDownload(app.entity.id) },
                                     onRetry = { viewModel.retryInstall(app.entity.id) },
                                     onUninstallAndRetry = { viewModel.uninstallAndRetryInstall(app.entity.id) },
@@ -989,6 +1076,50 @@ fun StoreScreen(
                                     onIgnoreVersion = { viewModel.ignoreCurrentVersion(app) },
                                     onToggleMute = { viewModel.toggleMuteUpdates(app) }
                                 )
+                            }
+
+                            item(key = "cat_foss_header") {
+                                PlayStoreSectionHeader(
+                                    title = "F-Droid & IzzyOnDroid in $activeCat",
+                                    subtitle = "Verified open-source packages"
+                                )
+                            }
+                            if (state.isLoadingFossCategory) {
+                                items(3, key = { "cat_foss_shimmer_$it" }) {
+                                    SubtleShimmerBox(Modifier.fillMaxWidth().height(72.dp))
+                                }
+                            } else if (state.categoryDiscoveryApps.isNotEmpty()) {
+                                items(state.categoryDiscoveryApps, key = { "cat_foss_${it.id}" }) { app ->
+                                    OnlineSearchAppRow(
+                                        app = app,
+                                        isSaved = app.id in state.savedAppIds,
+                                        downloadFlow = remember(app.id) { viewModel.observeDownload(app.id) },
+                                        onOpenDetails = {
+                                            viewModel.registerOnlineAppForDetail(app)
+                                            onOpenAppDetail(app.id)
+                                        },
+                                        onInstall = { startOnlineDirectInstall(app) },
+                                        onPause = { viewModel.pauseDownload(app.id) },
+                                        onResume = { viewModel.resumeDownload(app.id) },
+                                        onCancel = { viewModel.cancelDownload(app.id) },
+                                        onRetry = { viewModel.retryInstall(app.id) },
+                                        onUninstallAndRetry = { viewModel.uninstallAndRetryInstall(app.id) },
+                                        onOpenInstallHelp = { viewModel.openInstallHelp(app.id) },
+                                        onOpenUnknownSources = {
+                                            runCatching { installPermLauncher.launch(viewModel.createInstallPermissionIntent()) }
+                                        },
+                                        onOpenConfirmPrompt = { viewModel.relaunchConfirmationPrompt(app.id) },
+                                        onToggleSave = { viewModel.toggleSaveOnlineApp(app) }
+                                    )
+                                }
+                            } else if (categoryApps.isEmpty()) {
+                                item(key = "cat_foss_empty") {
+                                    CleanEmptyState(
+                                        icon = Icons.Rounded.Apps,
+                                        title = "No apps found in $activeCat",
+                                        subtitle = "Try searching above by app name, package ID, or GitHub repo."
+                                    )
+                                }
                             }
                         }
                     }
@@ -1270,7 +1401,7 @@ fun StoreScreen(
                                     onOpenDetail = { onOpenAppDetail(app.entity.id) },
                                     onPrimaryClick = { startDirectInstall(app) },
                                     onPause = { viewModel.pauseDownload(app.entity.id) },
-                                    onResume = { viewModel.installOrUpdate(app) },
+                                    onResume = { viewModel.resumeDownload(app.entity.id) },
                                     onCancel = { viewModel.cancelDownload(app.entity.id) },
                                     onRetry = { viewModel.retryInstall(app.entity.id) },
                                     onUninstallAndRetry = { viewModel.uninstallAndRetryInstall(app.entity.id) },
@@ -1292,7 +1423,7 @@ fun StoreScreen(
                         if (state.savedApps.isNotEmpty()) {
                             item(key = "header_my_apps") {
                                 PlayStoreSectionHeader(
-                                    title = "Saved from GitHub & F-Droid",
+                                    title = "Saved from GitHub, F-Droid & IzzyOnDroid",
                                     subtitle = "Custom repositories you starred"
                                 )
                             }
@@ -1300,9 +1431,10 @@ fun StoreScreen(
                                 SavedUserAppRow(
                                     item = saved,
                                     downloadFlow = remember(saved.entity.id) { viewModel.observeDownload(saved.entity.id) },
+                                    onOpenDetail = { onOpenAppDetail(saved.entity.id) },
                                     onPrimaryClick = { viewModel.installSavedApp(saved) },
                                     onPause = { viewModel.pauseDownload(saved.entity.id) },
-                                    onResume = { viewModel.installSavedApp(saved) },
+                                    onResume = { viewModel.resumeDownload(saved.entity.id) },
                                     onCancel = { viewModel.cancelDownload(saved.entity.id) },
                                     onRetry = { viewModel.retryInstall(saved.entity.id) },
                                     onUninstallAndRetry = { viewModel.uninstallAndRetryInstall(saved.entity.id) },
@@ -1424,62 +1556,16 @@ fun StoreScreen(
         )
     }
 
-    // Online App Detail Dialog
-    selectedOnlineDetail?.let { onlineApp ->
-        AlertDialog(
-            onDismissRequest = { selectedOnlineDetail = null },
-            title = { Text(onlineApp.name) },
-            text = {
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "${onlineApp.source.label} · ${onlineApp.repoOrPkg}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = PlayStoreColors.PrimaryBlue
-                    )
-                    Text(
-                        text = onlineApp.description,
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    HorizontalDivider()
-                    Text(
-                        text = "Version: ${VersionComparator.normalize(onlineApp.latestVersion)}",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    Text(
-                        text = "Package: ${onlineApp.packageName}",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    if (onlineApp.apkSizeBytes > 0L) {
-                        Text(
-                            text = "Size: ${formatBytes(onlineApp.apkSizeBytes)}",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    val target = onlineApp
-                    selectedOnlineDetail = null
-                    startOnlineDirectInstall(target)
-                }) {
-                    Text("Install")
-                }
-            },
-            dismissButton = {
-                Row {
-                    val saved = onlineApp.id in state.savedAppIds
-                    TextButton(onClick = { viewModel.toggleSaveOnlineApp(onlineApp) }) {
-                        Text(if (saved) "Saved" else "Save")
-                    }
-                    TextButton(onClick = { selectedOnlineDetail = null }) {
-                        Text("Close")
-                    }
-                }
-            }
+    // Downloads Queue Bottom Sheet
+    if (showDownloadsQueueSheet) {
+        DownloadsQueueBottomSheet(
+            downloadsFlow = viewModel.downloadsFlow,
+            onPause = viewModel::pauseDownload,
+            onResume = viewModel::resumeDownload,
+            onRetry = viewModel::retryInstall,
+            onCancel = viewModel::cancelDownload,
+            onClearFinished = viewModel::clearFinishedDownloads,
+            onDismiss = { showDownloadsQueueSheet = false }
         )
     }
 
@@ -1691,8 +1777,7 @@ private fun PlayStoreSectionHeader(
         }
         if (onMoreClick != null) {
             IconButton(
-                onClick = onMoreClick,
-                modifier = Modifier.size(36.dp)
+                onClick = onMoreClick
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
@@ -1711,11 +1796,13 @@ private fun PlayStoreTopChrome(
     isSyncing: Boolean,
     selectedTab: PlayStoreMainTab,
     totalUpdatesCount: Int,
+    activeDownloadQueueCount: Int,
     topMenuExpanded: Boolean,
     onTopMenuExpandedChange: (Boolean) -> Unit,
     showBackButton: Boolean = true,
     onBack: () -> Unit,
     onCheckNow: () -> Unit,
+    onOpenDownloadsQueue: () -> Unit,
     onOpenUpdateLog: () -> Unit,
     onOpenStoreSettings: () -> Unit,
     onSelectTab: (PlayStoreMainTab) -> Unit
@@ -1779,7 +1866,7 @@ private fun PlayStoreTopChrome(
                     ) {
                         if (query.isEmpty()) {
                             Text(
-                                text = "Search open-source apps...",
+                                text = "Search F-Droid, GitHub & FOSS apps...",
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = PlayStoreColors.TextSecondary,
                                 maxLines = 1,
@@ -1806,6 +1893,34 @@ private fun PlayStoreTopChrome(
                                 contentDescription = stringResource(R.string.cd_clear),
                                 tint = PlayStoreColors.TextSecondary
                             )
+                        }
+                    }
+                    IconButton(
+                        onClick = onOpenDownloadsQueue,
+                        modifier = Modifier.testTag("apps_downloads_queue_btn")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Rounded.Download,
+                                contentDescription = "Downloads queue",
+                                tint = if (activeDownloadQueueCount > 0) PlayStoreColors.PrimaryBlue else PlayStoreColors.TextSecondary
+                            )
+                            if (activeDownloadQueueCount > 0) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = PlayStoreColors.PrimaryBlue,
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                ) {
+                                    Text(
+                                        text = activeDownloadQueueCount.coerceAtMost(99).toString(),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                                        fontWeight = FontWeight.Bold,
+                                        color = PlayStoreColors.OnPrimaryBlue,
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 0.5.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                     IconButton(
@@ -2272,8 +2387,7 @@ private fun PlayStoreRowActionControls(
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 IconButton(
-                    onClick = onPause,
-                    modifier = Modifier.size(34.dp)
+                    onClick = onPause
                 ) {
                     Icon(
                         Icons.Rounded.Pause,
@@ -2305,8 +2419,7 @@ private fun PlayStoreRowActionControls(
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 IconButton(
-                    onClick = onCancel,
-                    modifier = Modifier.size(34.dp)
+                    onClick = onCancel
                 ) {
                     Icon(
                         Icons.Rounded.Close,
@@ -2822,9 +2935,7 @@ private fun OnlineSearchAppRow(
             }
             IconButton(
                 onClick = onToggleSave,
-                modifier = Modifier
-                    .size(36.dp)
-                    .testTag("online_save_${app.id}")
+                modifier = Modifier.testTag("online_save_${app.id}")
             ) {
                 Icon(
                     imageVector = if (isSaved) Icons.Rounded.Star else Icons.Rounded.StarOutline,
@@ -2860,6 +2971,7 @@ private fun OnlineSearchAppRow(
 private fun SavedUserAppRow(
     item: SavedUserAppItem,
     downloadFlow: Flow<DownloadTaskState?>,
+    onOpenDetail: () -> Unit,
     onPrimaryClick: () -> Unit,
     onPause: () -> Unit,
     onResume: () -> Unit,
@@ -2871,7 +2983,11 @@ private fun SavedUserAppRow(
     onOpenConfirmPrompt: () -> Unit,
     onRemove: () -> Unit
 ) {
-    val sourceLabel = if (item.entity.source == AppSource.FDROID.name) "F-Droid" else "GitHub"
+    val sourceLabel = when (item.entity.source) {
+        AppSource.FDROID.name -> "F-Droid"
+        AppSource.IZZYONDROID.name -> "IzzyOnDroid"
+        else -> "GitHub"
+    }
     val ver = buildString {
         append(sourceLabel)
         append(" • ")
@@ -2883,6 +2999,8 @@ private fun SavedUserAppRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onOpenDetail)
             .padding(vertical = 8.dp, horizontal = 2.dp)
             .testTag("saved_app_row_${item.entity.id}")
     ) {
@@ -2917,8 +3035,7 @@ private fun SavedUserAppRow(
                 )
             }
             IconButton(
-                onClick = onRemove,
-                modifier = Modifier.size(36.dp)
+                onClick = onRemove
             ) {
                 Icon(
                     Icons.Rounded.DeleteOutline,
@@ -3223,3 +3340,223 @@ private fun isNotificationsBlockedOrMuted(context: Context): Boolean {
     val ch = nm.getNotificationChannel(AppUpdateNotificationManager.CHANNEL_ID)
     return ch != null && ch.importance == NotificationManager.IMPORTANCE_NONE
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DownloadsQueueBottomSheet(
+    downloadsFlow: Flow<Map<String, DownloadTaskState>>,
+    onPause: (String) -> Unit,
+    onResume: (String) -> Unit,
+    onRetry: (String) -> Unit,
+    onCancel: (String) -> Unit,
+    onClearFinished: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val downloadsMap by downloadsFlow.collectAsStateWithLifecycle(initialValue = emptyMap())
+    val tasks = remember(downloadsMap) {
+        downloadsMap.values
+            .filter { it.phase != DownloadPhase.IDLE }
+            .sortedWith(
+                compareBy<DownloadTaskState> {
+                    when (it.phase) {
+                        DownloadPhase.DOWNLOADING -> 0
+                        DownloadPhase.INSTALLING, DownloadPhase.VERIFYING -> 1
+                        DownloadPhase.PAUSED -> 2
+                        DownloadPhase.ERROR -> 3
+                        DownloadPhase.COMPLETED -> 4
+                        DownloadPhase.IDLE -> 5
+                    }
+                }.thenBy { it.appName.lowercase() }
+            )
+    }
+    val hasFinished = tasks.any { it.phase == DownloadPhase.COMPLETED || it.phase == DownloadPhase.ERROR }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = PlayStoreColors.Surface,
+        contentColor = PlayStoreColors.TextPrimary
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 8.dp)
+                .windowInsetsPadding(WindowInsets.navigationBars)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Downloads & Install Queue",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = PlayStoreColors.TextPrimary
+                )
+                if (hasFinished) {
+                    TextButton(
+                        onClick = onClearFinished,
+                        modifier = Modifier.testTag("queue_clear_finished_btn")
+                    ) {
+                        Icon(
+                            Icons.Rounded.ClearAll,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = PlayStoreColors.PrimaryBlue
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text("Clear finished", color = PlayStoreColors.PrimaryBlue)
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+
+            if (tasks.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 28.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CleanEmptyState(
+                        icon = Icons.Rounded.Download,
+                        title = "No active downloads",
+                        subtitle = "Active, paused, and completed APK downloads appear here with live Pause & Resume."
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(bottom = 20.dp)
+                ) {
+                    items(tasks, key = { "queue_${it.appId}" }) { task ->
+                        val subtitle = formatPlayStoreDownloadSubtitle(task) ?: task.message.orEmpty()
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = PlayStoreColors.Background,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = task.appName.ifBlank { task.appId },
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = PlayStoreColors.TextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = subtitle.ifBlank { task.phase.name },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (task.phase == DownloadPhase.ERROR) {
+                                                MaterialTheme.colorScheme.error
+                                            } else {
+                                                PlayStoreColors.TextSecondary
+                                            },
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    when (task.phase) {
+                                        DownloadPhase.DOWNLOADING -> {
+                                            IconButton(onClick = { onPause(task.appId) }) {
+                                                Icon(
+                                                    Icons.Rounded.Pause,
+                                                    contentDescription = "Pause ${task.appName}",
+                                                    tint = PlayStoreColors.PrimaryBlue
+                                                )
+                                            }
+                                            IconButton(onClick = { onCancel(task.appId) }) {
+                                                Icon(
+                                                    Icons.Rounded.Close,
+                                                    contentDescription = "Cancel ${task.appName}",
+                                                    tint = PlayStoreColors.TextSecondary
+                                                )
+                                            }
+                                        }
+                                        DownloadPhase.PAUSED -> {
+                                            FilledTonalButton(
+                                                onClick = { onResume(task.appId) },
+                                                shape = CircleShape,
+                                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                                                modifier = Modifier.height(34.dp)
+                                            ) {
+                                                Text("Resume", style = MaterialTheme.typography.labelMedium)
+                                            }
+                                            IconButton(onClick = { onCancel(task.appId) }) {
+                                                Icon(
+                                                    Icons.Rounded.Close,
+                                                    contentDescription = "Cancel ${task.appName}",
+                                                    tint = PlayStoreColors.TextSecondary
+                                                )
+                                            }
+                                        }
+                                        DownloadPhase.ERROR -> {
+                                            FilledTonalButton(
+                                                onClick = { onRetry(task.appId) },
+                                                shape = CircleShape,
+                                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                                                modifier = Modifier.height(34.dp)
+                                            ) {
+                                                Text("Retry", style = MaterialTheme.typography.labelMedium)
+                                            }
+                                            IconButton(onClick = { onCancel(task.appId) }) {
+                                                Icon(
+                                                    Icons.Rounded.Close,
+                                                    contentDescription = "Dismiss ${task.appName}",
+                                                    tint = PlayStoreColors.TextSecondary
+                                                )
+                                            }
+                                        }
+                                        else -> {}
+                                    }
+                                }
+                                if (task.phase == DownloadPhase.DOWNLOADING || task.phase == DownloadPhase.PAUSED) {
+                                    if (task.totalBytes > 0L) {
+                                        LinearProgressIndicator(
+                                            progress = { task.progress.coerceIn(0f, 1f) },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(4.dp)
+                                                .clip(CircleShape),
+                                            color = if (task.phase == DownloadPhase.PAUSED) {
+                                                PlayStoreColors.TextSecondary
+                                            } else {
+                                                PlayStoreColors.PrimaryBlue
+                                            },
+                                            trackColor = PlayStoreColors.Track
+                                        )
+                                    } else {
+                                        LinearProgressIndicator(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(4.dp)
+                                                .clip(CircleShape),
+                                            color = PlayStoreColors.PrimaryBlue,
+                                            trackColor = PlayStoreColors.Track
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+

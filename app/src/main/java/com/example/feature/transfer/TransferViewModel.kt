@@ -13,6 +13,7 @@ import android.net.NetworkRequest
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import androidx.compose.runtime.Immutable
 import androidx.core.content.ContextCompat
@@ -833,6 +834,69 @@ class TransferViewModel @Inject constructor(
                         customPickedFiles = (it.customPickedFiles + added).distinctBy { d -> d.file.absolutePath },
                         statusSnackbar = "Added ${added.size} file${if (added.size == 1) "" else "s"}"
                     )
+                }
+            }
+        }
+    }
+
+    fun addFolderTreeUri(treeUri: Uri?) {
+        if (treeUri == null) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull() ?: return@launch
+            val cacheRoot = File(context.cacheDir, "transfer_send_cache/folder_${System.currentTimeMillis()}").apply { mkdirs() }
+            val added = mutableListOf<TransferItemDescriptor>()
+
+            fun walk(parentDocId: String, relPrefix: String, depth: Int) {
+                if (depth > 8 || added.size >= 400) return
+                val childUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+                val projection = arrayOf(
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                    DocumentsContract.Document.COLUMN_MIME_TYPE
+                )
+                runCatching {
+                    context.contentResolver.query(childUri, projection, null, null, null)?.use { c ->
+                        val idIdx = c.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                        val nameIdx = c.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                        val mimeIdx = c.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                        while (c.moveToNext() && added.size < 400) {
+                            val docId = c.getString(idIdx) ?: continue
+                            val rawName = c.getString(nameIdx)?.takeIf { it.isNotBlank() } ?: continue
+                            val safeName = rawName.replace(Regex("[^A-Za-z0-9._ -]"), "_").ifBlank { "file" }
+                            val mime = c.getString(mimeIdx).orEmpty()
+                            if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                                walk(docId, if (relPrefix.isEmpty()) safeName else "$relPrefix/$safeName", depth + 1)
+                            } else {
+                                val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                                val subDir = if (relPrefix.isEmpty()) cacheRoot else File(cacheRoot, relPrefix).apply { mkdirs() }
+                                val dest = TransferNetworkUtils.makeUniqueFile(subDir, safeName)
+                                runCatching {
+                                    context.contentResolver.openInputStream(docUri)?.use { input ->
+                                        FileOutputStream(dest).use { output -> input.copyTo(output) }
+                                    }
+                                    if (dest.exists() && dest.length() > 0L) {
+                                        val cat = guessCategoryFromName(dest.name)
+                                        val relPath = if (relPrefix.isEmpty()) "$cat/${dest.name}" else "$relPrefix/${dest.name}"
+                                        added += TransferItemDescriptor(relPath, cat, dest)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            walk(rootDocId, "", 0)
+            if (added.isNotEmpty()) {
+                _uiState.update {
+                    it.copy(
+                        customPickedFiles = (it.customPickedFiles + added).distinctBy { d -> d.file.absolutePath },
+                        statusSnackbar = "Added ${added.size} file${if (added.size == 1) "" else "s"} from folder"
+                    )
+                }
+            } else {
+                _uiState.update {
+                    it.copy(statusSnackbar = "Selected folder has no readable files.")
                 }
             }
         }

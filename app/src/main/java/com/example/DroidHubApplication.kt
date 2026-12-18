@@ -43,7 +43,7 @@ import javax.inject.Inject
  * All background jobs run on Dispatchers.IO with a CoroutineExceptionHandler after first frame.
  */
 @HiltAndroidApp
-class DroidHubApplication : Application(), Configuration.Provider {
+class DroidHubApplication : Application(), Configuration.Provider, coil.ImageLoaderFactory {
 
     companion object {
         private val shellBuilderInitialized = AtomicBoolean(false)
@@ -77,6 +77,18 @@ class DroidHubApplication : Application(), Configuration.Provider {
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder()
             .setWorkerFactory(workerFactory.get())
+            .build()
+
+    override fun newImageLoader(): coil.ImageLoader =
+        coil.ImageLoader.Builder(this)
+            .allowHardware(true)
+            .crossfade(true)
+            .respectCacheHeaders(false)
+            .memoryCache {
+                coil.memory.MemoryCache.Builder(this)
+                    .maxSizePercent(0.20)
+                    .build()
+            }
             .build()
 
     override fun onCreate() {

@@ -41,7 +41,9 @@ class LocalAdBlockVpnService : VpnService() {
     @Inject lateinit var preferencesRepository: PreferencesRepository
     @Inject lateinit var dnsRuleDao: DnsRuleDao
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> }
+    )
     private var vpnInterface: ParcelFileDescriptor? = null
     private var loopJob: Job? = null
 

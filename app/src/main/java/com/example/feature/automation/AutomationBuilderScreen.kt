@@ -128,7 +128,10 @@ fun AutomationBuilderScreen(
                     // Active triggers with quick inline editors
                     if (draft.triggers.isNotEmpty()) {
                         item { Text("Selected triggers", style = DsType.sectionTitle) }
-                        itemsIndexed(draft.triggers) { idx, trig ->
+                        itemsIndexed(
+                            items = draft.triggers,
+                            key = { idx, trig -> "trig_${idx}_${trig.typeId}" }
+                        ) { idx, trig ->
                             val spec = AutomationRegistry.triggerById(trig.typeId)
                             DsSurfaceCard {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -177,7 +180,10 @@ fun AutomationBuilderScreen(
                 1 -> {
                     if (draft.conditions.isNotEmpty()) {
                         item { Text("Active conditions", style = DsType.sectionTitle) }
-                        itemsIndexed(draft.conditions) { idx, cond ->
+                        itemsIndexed(
+                            items = draft.conditions,
+                            key = { idx, cond -> "cond_${idx}_${cond.typeId}" }
+                        ) { idx, cond ->
                             val spec = AutomationRegistry.conditionById(cond.typeId)
                             DsSurfaceCard {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -233,7 +239,10 @@ fun AutomationBuilderScreen(
                 2 -> {
                     if (draft.actions.isNotEmpty()) {
                         item { Text("Selected actions", style = DsType.sectionTitle) }
-                        itemsIndexed(draft.actions) { idx, action ->
+                        itemsIndexed(
+                            items = draft.actions,
+                            key = { idx, action -> "act_${idx}_${action.typeId}" }
+                        ) { idx, action ->
                             val spec = AutomationRegistry.actionById(action.typeId)
                             DsSurfaceCard {
                                 Row(verticalAlignment = Alignment.CenterVertically) {

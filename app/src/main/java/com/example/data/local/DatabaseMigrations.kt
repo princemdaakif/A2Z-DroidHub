@@ -541,6 +541,41 @@ object AppDatabaseMigrations {
         }
     }
 
+    val MIGRATION_18_19 = object : Migration(18, 19) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            if (tableExists(db, "fdroid_index_apps")) {
+                addColumnIfMissing(db, "fdroid_index_apps", "sourceRepo", "TEXT NOT NULL DEFAULT 'FDROID'")
+                addColumnIfMissing(db, "fdroid_index_apps", "categories", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "fdroid_index_apps", "license", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "fdroid_index_apps", "sourceUrl", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "fdroid_index_apps", "screenshotsJson", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "fdroid_index_apps", "description", "TEXT NOT NULL DEFAULT ''")
+            }
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `store_download_tasks` (
+                    `appId` TEXT NOT NULL,
+                    `appName` TEXT NOT NULL,
+                    `packageName` TEXT NOT NULL,
+                    `versionName` TEXT NOT NULL,
+                    `versionCode` INTEGER NOT NULL,
+                    `apkUrl` TEXT NOT NULL,
+                    `apkFileName` TEXT NOT NULL,
+                    `expectedSha256` TEXT,
+                    `partFilePath` TEXT NOT NULL,
+                    `finalFilePath` TEXT NOT NULL,
+                    `downloadedBytes` INTEGER NOT NULL,
+                    `totalBytes` INTEGER NOT NULL,
+                    `status` TEXT NOT NULL,
+                    `errorMessage` TEXT,
+                    `updatedAtMs` INTEGER NOT NULL,
+                    PRIMARY KEY(`appId`)
+                )
+                """.trimIndent()
+            )
+        }
+    }
+
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_11,
         MIGRATION_2_11,
@@ -558,6 +593,7 @@ object AppDatabaseMigrations {
         MIGRATION_14_15,
         MIGRATION_15_16,
         MIGRATION_16_17,
-        MIGRATION_17_18
+        MIGRATION_17_18,
+        MIGRATION_18_19
     )
 }

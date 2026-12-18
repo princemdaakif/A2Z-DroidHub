@@ -64,7 +64,9 @@ class LiveOverlayService : Service() {
     @Inject lateinit var preferencesRepository: PreferencesRepository
     @Inject lateinit var sessionDao: PerformanceSessionDao
 
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val serviceScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Main.immediate + kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> }
+    )
     private var wm: WindowManager? = null
     private var overlayView: TextView? = null
     private var layoutParams: WindowManager.LayoutParams? = null
@@ -107,10 +109,17 @@ class LiveOverlayService : Service() {
 
         createChannel()
         val notif = buildNotification()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        } else {
-            startForeground(NOTIF_ID, notif)
+        val started = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            } else {
+                startForeground(NOTIF_ID, notif)
+            }
+            true
+        }.getOrDefault(false)
+        if (!started) {
+            stopSelf()
+            return START_NOT_STICKY
         }
 
         if (overlayView == null) {
@@ -249,7 +258,9 @@ class LiveOverlayService : Service() {
                 batteryUsedPct = drain,
                 peakCpuMhz = peakCpu
             )
-            CoroutineScope(Dispatchers.IO).launch {
+            CoroutineScope(
+                SupervisorJob() + Dispatchers.IO + kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> }
+            ).launch {
                 runCatching { sessionDao.insert(entity) }
             }
         }

@@ -48,7 +48,9 @@ class EdgeFloatingToolsManager @Inject constructor(
     private val edgePanelDao: EdgePanelDao
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> }
+    )
 
     private var wm: WindowManager? = null
     private val openWindows = linkedMapOf<String, FloatingWindowEntry>()

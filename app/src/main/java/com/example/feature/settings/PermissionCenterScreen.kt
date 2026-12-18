@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -306,7 +307,10 @@ fun PermissionCenterScreen(
         }
 
         item { DsSectionHeader("Core & Special Permissions") }
-        items(coreItems) { item ->
+        itemsIndexed(
+            items = coreItems,
+            key = { idx, item -> "core_${idx}_${item.title}" }
+        ) { _, item ->
             DsCard {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -358,7 +362,10 @@ fun PermissionCenterScreen(
         }
 
         item { DsSectionHeader("Shizuku Pro Tools Registry") }
-        items(proToolsRegistryList) { (name, desc, route) ->
+        itemsIndexed(
+            items = proToolsRegistryList,
+            key = { idx, item -> "pro_${idx}_${item.third}" }
+        ) { _, (name, desc, route) ->
             DsCard(
                 modifier = Modifier
                     .fillMaxWidth()

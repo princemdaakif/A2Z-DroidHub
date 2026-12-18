@@ -593,7 +593,7 @@ private fun DroidHubDashboardNavHost(
                         )
                     },
                     onOpenAppDetail = { appId ->
-                        navController.navigate("apps/detail/$appId") { launchSingleTop = true }
+                        navController.navigate("apps/detail/${Uri.encode(appId)}") { launchSingleTop = true }
                     },
                     onOpenUpdateLog = {
                         navController.navigate("apps/update_log") { launchSingleTop = true }
@@ -736,7 +736,7 @@ private fun DroidHubDashboardNavHost(
                     focusUpdates = focusUpdates,
                     onBack = { navController.popBackStack() },
                     onOpenAppDetail = { appId ->
-                        navController.navigate("apps/detail/$appId") { launchSingleTop = true }
+                        navController.navigate("apps/detail/${Uri.encode(appId)}") { launchSingleTop = true }
                     },
                     onOpenUpdateLog = {
                         navController.navigate("apps/update_log") { launchSingleTop = true }
@@ -754,7 +754,7 @@ private fun DroidHubDashboardNavHost(
                     viewModel = storeViewModel,
                     onBack = { navController.popBackStack() },
                     onOpenAppDetail = { appId ->
-                        navController.navigate("apps/detail/$appId") { launchSingleTop = true }
+                        navController.navigate("apps/detail/${Uri.encode(appId)}") { launchSingleTop = true }
                     },
                     onOpenUpdateLog = {
                         navController.navigate("apps/update_log") { launchSingleTop = true }
@@ -768,7 +768,8 @@ private fun DroidHubDashboardNavHost(
             route = "apps/detail/{appId}",
             arguments = listOf(navArgument("appId") { type = NavType.StringType; defaultValue = "" })
         ) { backStackEntry ->
-            val appId = backStackEntry.arguments?.getString("appId").orEmpty()
+            val rawAppId = backStackEntry.arguments?.getString("appId").orEmpty()
+            val appId = remember(rawAppId) { runCatching { Uri.decode(rawAppId) }.getOrDefault(rawAppId) }
             val storeViewModel: StoreViewModel = hiltViewModel()
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                 if (appId.isBlank()) {

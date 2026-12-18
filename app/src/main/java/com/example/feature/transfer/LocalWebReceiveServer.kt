@@ -16,12 +16,10 @@ import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.core.network.LanServerRegistry
-import fi.iki.elonen.NanoHTTPD
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -47,129 +45,159 @@ data class WebReceiveServerState(
 
 class LocalWebReceiveServer(
     private val context: Context,
-    port: Int,
+    private val preferredPort: Int,
     private val pin4: String,
     private val maxSizeBytes: Long,
     private val saveDir: File,
     private val onRequestApproval: suspend (WebSenderApprovalRequest) -> Boolean,
     private val onFileSaved: (File) -> Unit
-) : NanoHTTPD("0.0.0.0", port) {
-
+) {
     private val approvedClientIps = ConcurrentHashMap<String, Boolean>()
+    private var httpServer: LocalShareHttpServer? = null
 
-    override fun serve(session: IHTTPSession): Response {
-        val uri = session.uri.orEmpty().ifBlank { "/" }
-        val methodName = session.method?.name ?: "GET"
-        val clientIp = session.remoteIpAddress
+    val listeningPort: Int
+        get() = httpServer?.listeningPort ?: 0
 
-        val response = when {
-            uri == "/health" -> newFixedLengthResponse(
-                Response.Status.OK,
-                "application/json; charset=utf-8",
-                LanServerRegistry.healthJsonResponse("Receive from any device", listeningPort)
-            )
-            session.method == Method.GET && uri == "/" -> serveUploadPage("")
-            session.method == Method.POST && uri == "/upload" -> handleUpload(session)
-            else -> newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "Not found")
-        }
-
-        LanServerRegistry.recordIncomingRequest(
+    fun start(preferredIp: String? = null): Int {
+        stop()
+        val srv = LocalShareHttpServer(
+            context = context.applicationContext,
             serviceId = LanServerRegistry.SERVICE_WEB_RECEIVE,
             serviceLabel = "Receive from any device",
-            clientIp = clientIp,
-            method = methodName,
-            path = uri,
-            statusCode = response.status?.requestStatus ?: 200
-        )
-        return response
-    }
+            preferredPort = preferredPort,
+            maxUploadBytes = maxSizeBytes,
+            handler = object : LocalHttpHandler {
+                override suspend fun handleGetOrHead(request: HttpRequestContext): LocalHttpResponse {
+                    return when (request.path) {
+                        "/" -> LocalHttpResponse.Text(
+                            statusCode = 200,
+                            statusText = "OK",
+                            contentType = "text/html; charset=utf-8",
+                            body = buildUploadPageHtml("")
+                        )
+                        else -> LocalHttpResponse.Text(
+                            statusCode = 404,
+                            statusText = "Not Found",
+                            contentType = "text/plain; charset=utf-8",
+                            body = "Not found"
+                        )
+                    }
+                }
 
-    private fun handleUpload(session: IHTTPSession): Response {
-        val contentLength = session.headers["content-length"]?.toLongOrNull() ?: 0L
-        if (contentLength > maxSizeBytes) {
-            val maxMb = maxSizeBytes / (1024 * 1024)
-            return serveUploadPage("File exceeds the ${maxMb} MB size limit set on the phone.", isError = true)
-        }
+                override suspend fun handlePostUpload(
+                    request: HttpRequestContext,
+                    upload: MultipartUploadResult
+                ): LocalHttpResponse {
+                    val submittedPin = upload.fields["pin"]?.trim().orEmpty()
+                    if (submittedPin != pin4) {
+                        return LocalHttpResponse.Text(
+                            statusCode = 200,
+                            statusText = "OK",
+                            contentType = "text/html; charset=utf-8",
+                            body = buildUploadPageHtml("Incorrect 4-digit PIN. Check the code on A2Z DroidHub.", isError = true)
+                        )
+                    }
 
-        val files = HashMap<String, String>()
-        val parseOk = runCatching {
-            session.parseBody(files)
-            true
-        }.getOrDefault(false)
-        if (!parseOk) {
-            return serveUploadPage("Could not read uploaded file. Please try again.", isError = true)
-        }
+                    val tempFile = upload.tempFile
+                    if (tempFile == null || !tempFile.exists() || tempFile.length() <= 0L) {
+                        return LocalHttpResponse.Text(
+                            statusCode = 200,
+                            statusText = "OK",
+                            contentType = "text/html; charset=utf-8",
+                            body = buildUploadPageHtml("Please choose a file first.", isError = true)
+                        )
+                    }
 
-        val params = session.parameters
-        val submittedPin = params["pin"]?.firstOrNull()?.trim().orEmpty()
-        if (submittedPin != pin4) {
-            return serveUploadPage("Incorrect 4-digit PIN. Check the code on A2Z DroidHub.", isError = true)
-        }
+                    if (tempFile.length() > maxSizeBytes) {
+                        val maxMb = maxSizeBytes / (1024L * 1024L)
+                        return LocalHttpResponse.Text(
+                            statusCode = 200,
+                            statusText = "OK",
+                            contentType = "text/html; charset=utf-8",
+                            body = buildUploadPageHtml("File exceeds the ${maxMb} MB size limit.", isError = true)
+                        )
+                    }
 
-        val tempPath = files["file"] ?: return serveUploadPage("Please choose a file first.", isError = true)
-        val tempFile = File(tempPath)
-        if (!tempFile.exists() || tempFile.length() <= 0L) {
-            return serveUploadPage("Uploaded file was empty.", isError = true)
-        }
-        if (tempFile.length() > maxSizeBytes) {
-            runCatching { tempFile.delete() }
-            val maxMb = maxSizeBytes / (1024 * 1024)
-            return serveUploadPage("File exceeds the ${maxMb} MB limit.", isError = true)
-        }
+                    val rawName = upload.originalFileName?.takeIf { it.isNotBlank() }
+                        ?: "upload_${System.currentTimeMillis()}"
+                    val safeBaseName = File(rawName.replace('\\', '/')).name
+                        .replace(Regex("[^A-Za-z0-9._ -]"), "_")
+                        .ifBlank { "file_${System.currentTimeMillis()}" }
 
-        val rawName = params["file"]?.firstOrNull()?.takeIf { it.isNotBlank() } ?: "upload_${System.currentTimeMillis()}"
-        val safeBaseName = File(rawName.replace('\\', '/')).name
-            .replace(Regex("[^A-Za-z0-9._ -]"), "_")
-            .ifBlank { "file_${System.currentTimeMillis()}" }
+                    val remoteIp = request.clientIp.ifBlank { "unknown" }
+                    val ua = request.headers["user-agent"].orEmpty().take(80)
 
-        val remoteIp = session.remoteIpAddress ?: "unknown"
-        val ua = session.headers["user-agent"].orEmpty().take(80)
+                    val approved = approvedClientIps[remoteIp] ?: withTimeoutOrNull(45_000L) {
+                        onRequestApproval(
+                            WebSenderApprovalRequest(
+                                requestId = "${remoteIp}_${System.currentTimeMillis()}",
+                                remoteIp = remoteIp,
+                                userAgent = ua,
+                                fileName = safeBaseName,
+                                sizeBytes = tempFile.length()
+                            )
+                        )
+                    } ?: false
 
-        val approved = approvedClientIps[remoteIp] ?: runBlocking {
-            withTimeoutOrNull(45_000L) {
-                onRequestApproval(
-                    WebSenderApprovalRequest(
-                        requestId = "${remoteIp}_${System.currentTimeMillis()}",
-                        remoteIp = remoteIp,
-                        userAgent = ua,
-                        fileName = safeBaseName,
-                        sizeBytes = tempFile.length()
-                    )
-                )
-            } ?: false
-        }
+                    if (!approved) {
+                        return LocalHttpResponse.Text(
+                            statusCode = 200,
+                            statusText = "OK",
+                            contentType = "text/html; charset=utf-8",
+                            body = buildUploadPageHtml("Sender was declined or timed out on the phone.", isError = true)
+                        )
+                    }
+                    approvedClientIps[remoteIp] = true
 
-        if (!approved) {
-            runCatching { tempFile.delete() }
-            return serveUploadPage("Sender was declined or timed out on the phone.", isError = true)
-        }
-        approvedClientIps[remoteIp] = true
+                    if (!saveDir.exists()) saveDir.mkdirs()
+                    val target = TransferNetworkUtils.makeUniqueFile(saveDir, safeBaseName)
+                    val partFile = File(saveDir, "${target.name}.part")
+                    val saved = runCatching {
+                        if (!tempFile.renameTo(partFile)) {
+                            tempFile.copyTo(partFile, overwrite = true)
+                        }
+                        if (!partFile.renameTo(target)) {
+                            partFile.copyTo(target, overwrite = true)
+                            partFile.delete()
+                        }
+                        MediaScannerConnection.scanFile(context, arrayOf(target.absolutePath), null, null)
+                        true
+                    }.getOrDefault(false)
 
-        if (!saveDir.exists()) saveDir.mkdirs()
-        val target = TransferNetworkUtils.makeUniqueFile(saveDir, safeBaseName)
-        val partFile = File(saveDir, "${target.name}.part")
-        val saved = runCatching {
-            tempFile.copyTo(partFile, overwrite = true)
-            if (!partFile.renameTo(target)) {
-                partFile.copyTo(target, overwrite = true)
-                partFile.delete()
+                    return if (saved) {
+                        onFileSaved(target)
+                        LocalHttpResponse.Text(
+                            statusCode = 200,
+                            statusText = "OK",
+                            contentType = "text/html; charset=utf-8",
+                            body = buildUploadPageHtml("Received \"${escapeHtml(target.name)}\" safely on your phone!")
+                        )
+                    } else {
+                        runCatching { partFile.delete() }
+                        LocalHttpResponse.Text(
+                            statusCode = 200,
+                            statusText = "OK",
+                            contentType = "text/html; charset=utf-8",
+                            body = buildUploadPageHtml("Could not save file on phone storage.", isError = true)
+                        )
+                    }
+                }
+            },
+            onSelfCheckResult = { passed, detail ->
+                LanServerRegistry.recordSelfCheckResult(LanServerRegistry.SERVICE_WEB_RECEIVE, passed, detail)
             }
-            MediaScannerConnection.scanFile(context, arrayOf(target.absolutePath), null, null)
-            true
-        }.getOrDefault(false)
-        runCatching { tempFile.delete() }
-
-        return if (saved) {
-            onFileSaved(target)
-            serveUploadPage("Received \"${escapeHtml(target.name)}\" safely on your phone!")
-        } else {
-            runCatching { partFile.delete() }
-            serveUploadPage("Could not save file on phone storage.", isError = true)
-        }
+        )
+        httpServer = srv
+        return srv.start(preferredIp = preferredIp)
     }
 
-    private fun serveUploadPage(statusMessage: String, isError: Boolean = false): Response {
-        val maxMb = (maxSizeBytes / (1024 * 1024)).coerceAtLeast(1)
+    fun stop() {
+        runCatching { httpServer?.stop() }
+        httpServer = null
+    }
+
+    private fun buildUploadPageHtml(statusMessage: String, isError: Boolean = false): String {
+        val maxMb = (maxSizeBytes / (1024L * 1024L)).coerceAtLeast(1L)
         val statusHtml = if (statusMessage.isNotBlank()) {
             val bg = if (isError) "rgba(251,113,133,0.14)" else "rgba(52,211,153,0.14)"
             val fg = if (isError) "#FB7185" else "#34D399"
@@ -177,7 +205,7 @@ class LocalWebReceiveServer(
             """<div style="padding:12px 14px;border-radius:12px;margin-bottom:16px;background:$bg;color:$fg;border:1px solid $br;font-weight:600;">${escapeHtml(statusMessage)}</div>"""
         } else ""
 
-        val html = """
+        return """
             <!DOCTYPE html>
             <html lang="en">
             <head>
@@ -213,7 +241,6 @@ class LocalWebReceiveServer(
             </body>
             </html>
         """.trimIndent()
-        return newFixedLengthResponse(Response.Status.OK, "text/html; charset=utf-8", html)
     }
 
     private fun escapeHtml(input: String): String = buildString(input.length) {
@@ -236,7 +263,7 @@ class WebReceiveForegroundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
+            runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
             stopSelf()
             return START_NOT_STICKY
         }
@@ -314,11 +341,9 @@ object WebReceiveServerController {
             ?: throw IllegalStateException("Connect to Wi-Fi, turn on Hotspot, or enable USB tethering first.")
 
         val pin = TransferCrypto.generateFourDigitCode()
-        val chosenPort = LanServerRegistry.findAvailablePort(port, LanServerRegistry.SAFE_HTTP_PORT_RANGE)
-        val url = "http://$resolvedHost:$chosenPort"
         val srv = LocalWebReceiveServer(
             context = context.applicationContext,
-            port = chosenPort,
+            preferredPort = port,
             pin4 = pin,
             maxSizeBytes = maxFileSizeMb.toLong().coerceAtLeast(10L) * 1024L * 1024L,
             saveDir = saveDir,
@@ -337,15 +362,9 @@ object WebReceiveServerController {
                 )
             }
         )
-        srv.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
+        val chosenPort = srv.start(preferredIp = resolvedHost)
+        val url = "http://$resolvedHost:$chosenPort"
         server = srv
-        LanServerRegistry.registerServerStarted(
-            context = context,
-            serviceId = LanServerRegistry.SERVICE_WEB_RECEIVE,
-            serviceLabel = "Receive from any device",
-            port = chosenPort,
-            preferredIp = resolvedHost
-        )
         _state.value = WebReceiveServerState(
             isRunning = true,
             url = url,
@@ -369,7 +388,6 @@ object WebReceiveServerController {
         approvalDeferred = null
         runCatching { server?.stop() }
         server = null
-        LanServerRegistry.registerServerStopped(context, LanServerRegistry.SERVICE_WEB_RECEIVE)
         WebReceiveForegroundService.stop(context)
         _state.value = WebReceiveServerState(isRunning = false)
     }

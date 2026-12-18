@@ -16,22 +16,30 @@ import com.example.MainActivity
 import com.example.R
 import com.example.core.network.LanServerRegistry
 import com.example.feature.tools.InstalledAppRecord
-import java.io.BufferedReader
+import com.example.feature.transfer.HttpRequestContext
+import com.example.feature.transfer.LocalHttpHandler
+import com.example.feature.transfer.LocalHttpResponse
+import com.example.feature.transfer.LocalShareHttpServer
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import java.io.File
-import java.io.InputStreamReader
-import java.net.ServerSocket
-import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Foreground Service keeping APK Share over Wi-Fi alive in the background across screen-off
- * and app switches, binding 0.0.0.0 inside safe browser ports 8080..8099 with WifiLock/WakeLock.
+ * and app switches, backed by raw [LocalShareHttpServer] on 0.0.0.0:8080..8099.
  */
 class ApkLanShareService : Service() {
 
-    private var serverSocket: ServerSocket? = null
-    private val running = AtomicBoolean(false)
-    private val executor = Executors.newCachedThreadPool()
+    private val serviceScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, err ->
+            ApkLanShareController.reportError(err.localizedMessage ?: "APK Share error")
+        }
+    )
+    private var httpServer: LocalShareHttpServer? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -52,7 +60,7 @@ class ApkLanShareService : Service() {
             return START_NOT_STICKY
         }
 
-        executor.execute {
+        serviceScope.launch {
             runCatching {
                 stopServerOnly()
                 val apkFile = File(apkPath)
@@ -64,29 +72,48 @@ class ApkLanShareService : Service() {
                 val hostIp = snap.preferred?.ipAddress
                     ?: throw IllegalStateException("Connect to Wi-Fi, turn on Hotspot, or plug in USB tethering first.")
 
-                val (ss, port) = LanServerRegistry.openBoundServerSocket(LanServerRegistry.PORT_MIN)
-                serverSocket = ss
-                running.set(true)
+                val safeName = appName.replace(Regex("[^A-Za-z0-9._-]"), "_") + ".apk"
+                val sizeLabel = "%.1f MB".format(apkFile.length() / (1024.0 * 1024.0))
 
-                LanServerRegistry.registerServerStarted(
+                val srv = LocalShareHttpServer(
                     context = applicationContext,
                     serviceId = LanServerRegistry.SERVICE_APK_SHARE,
                     serviceLabel = "APK Share",
-                    port = port,
-                    preferredIp = hostIp
+                    preferredPort = LanServerRegistry.PORT_MIN,
+                    handler = object : LocalHttpHandler {
+                        override suspend fun handleGetOrHead(request: HttpRequestContext): LocalHttpResponse {
+                            return when {
+                                request.path.startsWith("/download") -> {
+                                    LocalHttpResponse.FileStream(
+                                        file = apkFile,
+                                        downloadName = safeName,
+                                        mimeType = "application/vnd.android.package-archive",
+                                        asAttachment = true,
+                                        onTransferCompleted = { ApkLanShareController.incrementDownloads() }
+                                    )
+                                }
+                                else -> {
+                                    val html = buildLandingHtml(appName, versionName, sizeLabel)
+                                    LocalHttpResponse.Text(
+                                        statusCode = 200,
+                                        statusText = "OK",
+                                        contentType = "text/html; charset=utf-8",
+                                        body = html
+                                    )
+                                }
+                            }
+                        }
+                    },
+                    onSelfCheckResult = { passed, detail ->
+                        LanServerRegistry.recordSelfCheckResult(LanServerRegistry.SERVICE_APK_SHARE, passed, detail)
+                    }
                 )
+                val port = srv.start(preferredIp = hostIp)
+                httpServer = srv
 
                 val baseUrl = "http://$hostIp:$port"
                 ApkLanShareController.updateRunning(appName = appName, url = baseUrl, port = port)
                 updateNotification("Sharing $appName at $baseUrl")
-
-                val safeName = appName.replace(Regex("[^A-Za-z0-9._-]"), "_") + ".apk"
-                while (running.get() && !ss.isClosed) {
-                    val client = runCatching { ss.accept() }.getOrNull() ?: break
-                    executor.execute {
-                        handleClient(client, appName, versionName, safeName, apkFile, port)
-                    }
-                }
             }.onFailure { err ->
                 ApkLanShareController.reportError(err.localizedMessage ?: "APK Share error")
                 stopServerAndSelf()
@@ -95,104 +122,56 @@ class ApkLanShareService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun handleClient(
-        sock: java.net.Socket,
-        appName: String,
-        versionName: String,
-        safeName: String,
-        apkFile: File,
-        port: Int
-    ) {
-        runCatching {
-            sock.use { s ->
-                val clientIp = s.inetAddress?.hostAddress
-                val reader = BufferedReader(InputStreamReader(s.getInputStream()))
-                val reqLine = reader.readLine().orEmpty()
-                val parts = reqLine.split(" ")
-                val method = parts.getOrNull(0).orEmpty().ifBlank { "GET" }
-                val path = parts.getOrNull(1).orEmpty().ifBlank { "/" }
-                val out = s.getOutputStream()
+    private fun buildLandingHtml(appName: String, versionName: String, sizeLabel: String): String {
+        val escName = escapeHtml(appName)
+        val escVer = escapeHtml(versionName)
+        return """
+            <!DOCTYPE html>
+            <html lang="en">
+            <head>
+              <meta charset="utf-8" />
+              <meta name="viewport" content="width=device-width,initial-scale=1" />
+              <title>$escName - A2Z DroidHub</title>
+              <style>
+                :root{color-scheme:dark}
+                body{font-family:system-ui,-apple-system,sans-serif;background:#0B0C10;color:#F3F4F6;min-height:92vh;display:flex;align-items:center;justify-content:center;margin:0;padding:18px}
+                .card{background:#14161D;border:1px solid #222634;border-radius:20px;padding:28px 22px;max-width:420px;width:100%;text-align:center}
+                .badge{display:inline-block;padding:4px 10px;border-radius:999px;background:rgba(56,189,248,0.14);color:#38BDF8;font-size:12px;font-weight:700;margin-bottom:10px}
+                h2{margin:6px 0 4px;font-size:22px}
+                .meta{color:#9CA3AF;font-size:14px;margin-bottom:22px}
+                a.btn{display:block;padding:14px 24px;background:#38BDF8;color:#0B0C10;text-decoration:none;border-radius:14px;font-weight:700;font-size:15px}
+                .foot{color:#6B7280;font-size:12px;margin-top:20px}
+              </style>
+            </head>
+            <body>
+              <div class="card">
+                <div class="badge">APK WI-FI SHARE</div>
+                <h2>$escName</h2>
+                <div class="meta">Version $escVer · $sizeLabel</div>
+                <a class="btn" href="/download">Download APK</a>
+                <div class="foot">Direct local Wi-Fi transfer via A2Z DroidHub · No app needed</div>
+              </div>
+            </body>
+            </html>
+        """.trimIndent()
+    }
 
-                when {
-                    path.startsWith("/health") -> {
-                        val json = LanServerRegistry.healthJsonResponse("APK Share", port).toByteArray(Charsets.UTF_8)
-                        val header = "HTTP/1.1 200 OK\r\n" +
-                            "Content-Type: application/json; charset=utf-8\r\n" +
-                            "Content-Length: ${json.size}\r\n" +
-                            "Connection: close\r\n\r\n"
-                        out.write(header.toByteArray(Charsets.UTF_8))
-                        out.write(json)
-                        out.flush()
-                        LanServerRegistry.recordIncomingRequest(
-                            serviceId = LanServerRegistry.SERVICE_APK_SHARE,
-                            serviceLabel = "APK Share",
-                            clientIp = clientIp,
-                            method = method,
-                            path = path,
-                            statusCode = 200
-                        )
-                    }
-                    path.startsWith("/download") -> {
-                        val header = "HTTP/1.1 200 OK\r\n" +
-                            "Content-Type: application/vnd.android.package-archive\r\n" +
-                            "Content-Disposition: attachment; filename=\"$safeName\"\r\n" +
-                            "Content-Length: ${apkFile.length()}\r\n" +
-                            "Connection: close\r\n\r\n"
-                        out.write(header.toByteArray(Charsets.UTF_8))
-                        apkFile.inputStream().use { it.copyTo(out) }
-                        out.flush()
-                        ApkLanShareController.incrementDownloads()
-                        LanServerRegistry.recordIncomingRequest(
-                            serviceId = LanServerRegistry.SERVICE_APK_SHARE,
-                            serviceLabel = "APK Share",
-                            clientIp = clientIp,
-                            method = method,
-                            path = path,
-                            statusCode = 200
-                        )
-                    }
-                    else -> {
-                        val sizeLabel = "%.1f MB".format(apkFile.length() / (1024.0 * 1024.0))
-                        val html = """
-                            <!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-                            <title>$appName - A2Z DroidHub</title>
-                            <style>:root{color-scheme:dark}body{font-family:system-ui,-apple-system,sans-serif;background:#0B0C10;color:#F3F4F6;min-height:92vh;display:flex;align-items:center;justify-content:center;margin:0;padding:18px}
-                            .card{background:#14161D;border:1px solid #222634;border-radius:20px;padding:28px 22px;max-width:420px;width:100%;text-align:center}
-                            .badge{display:inline-block;padding:4px 10px;border-radius:999px;background:rgba(56,189,248,0.14);color:#38BDF8;font-size:12px;font-weight:700;margin-bottom:10px}
-                            h2{margin:6px 0 4px;font-size:22px}.meta{color:#9CA3AF;font-size:14px;margin-bottom:22px}
-                            a.btn{display:block;padding:14px 24px;background:#38BDF8;color:#0B0C10;text-decoration:none;border-radius:14px;font-weight:700;font-size:15px}
-                            .foot{color:#6B7280;font-size:12px;margin-top:20px}</style></head>
-                            <body><div class="card"><div class="badge">APK WI-FI SHARE</div><h2>$appName</h2>
-                            <div class="meta">Version $versionName · $sizeLabel</div>
-                            <a class="btn" href="/download">Download APK</a>
-                            <div class="foot">Direct local Wi-Fi transfer via A2Z DroidHub · No app needed</div></div></body></html>
-                        """.trimIndent().toByteArray(Charsets.UTF_8)
-                        val header = "HTTP/1.1 200 OK\r\n" +
-                            "Content-Type: text/html; charset=utf-8\r\n" +
-                            "Content-Length: ${html.size}\r\n" +
-                            "Connection: close\r\n\r\n"
-                        out.write(header.toByteArray(Charsets.UTF_8))
-                        out.write(html)
-                        out.flush()
-                        LanServerRegistry.recordIncomingRequest(
-                            serviceId = LanServerRegistry.SERVICE_APK_SHARE,
-                            serviceLabel = "APK Share",
-                            clientIp = clientIp,
-                            method = method,
-                            path = path,
-                            statusCode = 200
-                        )
-                    }
-                }
+    private fun escapeHtml(input: String): String = buildString(input.length) {
+        for (ch in input) {
+            when (ch) {
+                '<' -> append("&lt;")
+                '>' -> append("&gt;")
+                '&' -> append("&amp;")
+                '"' -> append("&quot;")
+                '\'' -> append("&#39;")
+                else -> append(ch)
             }
         }
     }
 
     private fun stopServerOnly() {
-        running.set(false)
-        runCatching { serverSocket?.close() }
-        serverSocket = null
-        LanServerRegistry.registerServerStopped(applicationContext, LanServerRegistry.SERVICE_APK_SHARE)
+        runCatching { httpServer?.stop() }
+        httpServer = null
     }
 
     private fun stopServerAndSelf() {
@@ -204,7 +183,7 @@ class ApkLanShareService : Service() {
 
     override fun onDestroy() {
         stopServerOnly()
-        executor.shutdownNow()
+        serviceScope.cancel()
         super.onDestroy()
     }
 

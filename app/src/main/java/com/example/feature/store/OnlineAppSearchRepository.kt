@@ -9,6 +9,8 @@ import com.example.data.local.FDroidAppEntity
 import com.example.data.local.PreferencesRepository
 import com.example.data.local.SavedUserAppEntity
 import com.example.data.remote.GitHubApiService
+import com.example.data.remote.GitHubAssetDto
+import com.example.data.remote.GitHubReleaseDto
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -18,15 +20,20 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
 import retrofit2.HttpException
 import java.io.InputStreamReader
+import java.net.URLDecoder
+import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 
 enum class AppSource(val label: String) {
     GITHUB("GitHub"),
-    FDROID("F-Droid")
+    FDROID("F-Droid"),
+    IZZYONDROID("IzzyOnDroid")
 }
 
 @Immutable
@@ -39,11 +46,17 @@ data class OnlineSearchAppResult(
     val description: String,
     val iconUrl: String?,
     val latestVersion: String,
+    val versionCode: Long = 0L,
     val apkDownloadUrl: String,
     val apkFileName: String,
     val apkSizeBytes: Long,
     val expectedSha256: String?,
-    val stars: Int = 0
+    val stars: Int = 0,
+    val categories: List<String> = emptyList(),
+    val license: String = "",
+    val sourceUrl: String = "",
+    val screenshots: List<String> = emptyList(),
+    val releaseNotes: String = ""
 )
 
 @Immutable
@@ -68,10 +81,12 @@ class OnlineAppSearchRepository @Inject constructor(
 
     private val searchCache = ConcurrentHashMap<String, CachedEntry>()
     private val fdroidSyncMutex = Mutex()
+    private val izzySyncMutex = Mutex()
 
     suspend fun searchOnline(rawQuery: String, forceRefresh: Boolean = false): OnlineSearchResponse =
         withContext(Dispatchers.IO) {
-            val normalized = rawQuery.trim().lowercase()
+            val trimmedRaw = rawQuery.trim()
+            val normalized = trimmedRaw.lowercase()
             if (normalized.length < 2) return@withContext OnlineSearchResponse()
 
             val now = System.currentTimeMillis()
@@ -84,8 +99,8 @@ class OnlineAppSearchRepository @Inject constructor(
             }
 
             coroutineScope {
-                val gitHubDeferred = async { searchGitHubReposWithApk(normalized) }
-                val fdroidDeferred = async { searchFDroidIndex(normalized) }
+                val gitHubDeferred = async { searchGitHubReposWithApk(trimmedRaw) }
+                val fdroidDeferred = async { searchFDroidAndIzzy(normalized) }
 
                 val (ghResults, ghRateLimited, ghError) = gitHubDeferred.await()
                 val (fdResults, fdError) = fdroidDeferred.await()
@@ -95,9 +110,9 @@ class OnlineAppSearchRepository @Inject constructor(
                     merged.isNotEmpty() -> null
                     ghRateLimited && fdError != null ->
                         "GitHub rate limit reached and F-Droid index could not load. Add a personal GitHub token in Settings or retry."
-                    ghRateLimited -> null // surface via gitHubRateLimited banner
+                    ghRateLimited -> null
                     ghError != null && fdError != null ->
-                        "Could not reach GitHub or F-Droid. Check your internet connection and retry."
+                        "Could not reach GitHub, F-Droid, or IzzyOnDroid. Check your internet connection and retry."
                     else -> null
                 }
 
@@ -108,7 +123,6 @@ class OnlineAppSearchRepository @Inject constructor(
                     fromCache = false
                 )
 
-                // Cache successful or rate-limited responses for 10 minutes
                 if (combinedError == null) {
                     searchCache[normalized] = CachedEntry(response, System.currentTimeMillis())
                 }
@@ -116,16 +130,77 @@ class OnlineAppSearchRepository @Inject constructor(
             }
         }
 
+    suspend fun browseTopFossApps(limit: Int = 50): List<OnlineSearchAppResult> = withContext(Dispatchers.IO) {
+        coroutineScope {
+            async { ensureIzzyIndexFresh(force = false) }
+            async { ensureFDroidIndexFresh(force = false) }
+        }
+        runCatching { fdroidAppDao.getTopApps(limit) }
+            .getOrDefault(emptyList())
+            .map { it.toOnlineSearchResult() }
+    }
+
+    suspend fun browseFossCategory(category: String, limit: Int = 50): List<OnlineSearchAppResult> =
+        withContext(Dispatchers.IO) {
+            val mappedKeywords = mapPlayCategoryToFossKeywords(category)
+            val all = mutableListOf<FDroidAppEntity>()
+            mappedKeywords.forEach { kw ->
+                all += runCatching { fdroidAppDao.getByCategory(kw, limit) }.getOrDefault(emptyList())
+            }
+            all.distinctBy { it.packageName }
+                .take(limit)
+                .map { it.toOnlineSearchResult() }
+        }
+
+    suspend fun syncAllRepoIndexes(force: Boolean = false) = withContext(Dispatchers.IO) {
+        coroutineScope {
+            val fd = async { ensureFDroidIndexFresh(force = force) }
+            val iz = async { ensureIzzyIndexFresh(force = force) }
+            fd.await()
+            iz.await()
+        }
+    }
+
+    suspend fun findIndexedAppById(id: String): OnlineSearchAppResult? = withContext(Dispatchers.IO) {
+        when {
+            id.startsWith("fd:") -> {
+                val pkg = id.removePrefix("fd:")
+                fdroidAppDao.getByPackage(pkg)?.toOnlineSearchResult()
+                    ?: resolveFDroidPackageViaApi(pkg, pkg.substringAfterLast('.'), pkg, null)
+            }
+            id.startsWith("iz:") -> {
+                val pkg = id.removePrefix("iz:")
+                fdroidAppDao.getByPackage(pkg)?.toOnlineSearchResult()
+            }
+            id.startsWith("gh:") -> {
+                val slug = id.removePrefix("gh:")
+                parseGitHubRepoSlug(slug)?.let { (owner, repo) ->
+                    runCatching { resolveDirectGitHubRepo(owner, repo) }.getOrNull()
+                }
+            }
+            else -> null
+        }
+    }
+
     private data class GitHubSearchOutcome(
         val items: List<OnlineSearchAppResult>,
         val rateLimited: Boolean,
         val error: String?
     )
 
-    private suspend fun searchGitHubReposWithApk(query: String): GitHubSearchOutcome {
+    private suspend fun searchGitHubReposWithApk(rawQuery: String): GitHubSearchOutcome {
+        // 1. Direct owner/repo or https://github.com/owner/repo resolution first (bypass search rate limits)
+        parseGitHubRepoSlug(rawQuery)?.let { (owner, repoName) ->
+            val direct = resolveDirectGitHubRepo(owner, repoName)
+            if (direct != null) {
+                return GitHubSearchOutcome(listOf(direct), rateLimited = false, error = null)
+            }
+        }
+
+        // 2. General GitHub repository search
         return try {
             val searchResp = gitHubApiService.searchRepositories(
-                query = "$query android",
+                query = "$rawQuery android",
                 sort = "stars",
                 order = "desc",
                 perPage = 10
@@ -136,36 +211,15 @@ class OnlineAppSearchRepository @Inject constructor(
                     async {
                         val parts = repo.fullName.split("/")
                         if (parts.size != 2) return@async null
-                        try {
-                            val release = gitHubApiService.getLatestRelease(parts[0], parts[1])
-                            val apkAsset = VersionComparator.selectBestApkAsset(release.assets)
-                                ?: return@async null
-                            val tag = release.tagName.ifBlank { release.name ?: "Latest" }
-                            val sha = VersionComparator.extractSha256(release.body, apkAsset.name)
-                            OnlineSearchAppResult(
-                                id = "gh:${repo.fullName.lowercase()}",
-                                source = AppSource.GITHUB,
-                                name = repo.name.ifBlank { parts[1] },
-                                packageName = "github.${parts[0].lowercase()}.${parts[1].lowercase()}",
-                                repoOrPkg = repo.fullName,
-                                description = repo.description?.trim()?.take(140)
-                                    ?: "Open-source Android release from ${repo.fullName}",
-                                iconUrl = repo.owner?.avatarUrl,
-                                latestVersion = tag,
-                                apkDownloadUrl = apkAsset.browserDownloadUrl,
-                                apkFileName = apkAsset.name,
-                                apkSizeBytes = apkAsset.size,
-                                expectedSha256 = sha,
-                                stars = repo.stars
-                            )
-                        } catch (he: HttpException) {
-                            if (he.code() == 403 || he.code() == 429) {
-                                hitRateLimit = true
-                            }
-                            null
-                        } catch (_: Exception) {
-                            null
-                        }
+                        resolveDirectGitHubRepo(
+                            owner = parts[0],
+                            repoName = parts[1],
+                            displayName = repo.name,
+                            description = repo.description,
+                            avatarUrl = repo.owner?.avatarUrl,
+                            stars = repo.stars,
+                            onRateLimited = { hitRateLimit = true }
+                        )
                     }
                 }.awaitAll().filterNotNull()
             }
@@ -181,31 +235,203 @@ class OnlineAppSearchRepository @Inject constructor(
         }
     }
 
-    private suspend fun searchFDroidIndex(query: String): Pair<List<OnlineSearchAppResult>, String?> {
-        var syncError: String? = null
-        val syncResult = ensureFDroidIndexFresh()
-        if (syncResult.isFailure) {
-            syncError = syncResult.exceptionOrNull()?.localizedMessage ?: "F-Droid index sync failed"
+    private suspend fun resolveDirectGitHubRepo(
+        owner: String,
+        repoName: String,
+        displayName: String? = null,
+        description: String? = null,
+        avatarUrl: String? = null,
+        stars: Int = 0,
+        onRateLimited: (() -> Unit)? = null
+    ): OnlineSearchAppResult? {
+        val fullName = "$owner/$repoName"
+        val release: GitHubReleaseDto? = try {
+            gitHubApiService.getLatestRelease(owner, repoName)
+        } catch (he: HttpException) {
+            if (he.code() == 403 || he.code() == 429) {
+                onRateLimited?.invoke()
+                fetchLatestGitHubReleaseViaWeb(owner, repoName)
+            } else {
+                // Fallback to recent releases / web Atom if no explicit /latest tag exists (e.g. prerelease only)
+                runCatching {
+                    gitHubApiService.getRecentReleases(owner, repoName, perPage = 5)
+                        .firstOrNull { !it.draft && VersionComparator.selectBestApkAsset(it.assets) != null }
+                }.getOrNull() ?: fetchLatestGitHubReleaseViaWeb(owner, repoName)
+            }
+        } catch (_: Exception) {
+            fetchLatestGitHubReleaseViaWeb(owner, repoName)
         }
 
-        val matches = runCatching { fdroidAppDao.search(query, limit = 20) }.getOrDefault(emptyList())
-        val mapped = matches.map { app ->
-            OnlineSearchAppResult(
-                id = "fd:${app.packageName}",
-                source = AppSource.FDROID,
-                name = app.name,
-                packageName = app.packageName,
-                repoOrPkg = app.packageName,
-                description = app.summary.ifBlank { app.packageName },
-                iconUrl = app.iconUrl,
-                latestVersion = app.versionName,
-                apkDownloadUrl = app.apkUrl,
-                apkFileName = app.apkFileName,
-                apkSizeBytes = app.sizeBytes,
-                expectedSha256 = app.sha256
-            )
+        val resolvedRelease = release ?: return null
+        val apkAsset = VersionComparator.selectBestApkAsset(resolvedRelease.assets) ?: return null
+        val tag = resolvedRelease.tagName.ifBlank { resolvedRelease.name ?: "Latest" }
+        val sha = VersionComparator.extractSha256(resolvedRelease.body, apkAsset.name)
+        return OnlineSearchAppResult(
+            id = "gh:${fullName.lowercase()}",
+            source = AppSource.GITHUB,
+            name = displayName?.ifBlank { repoName } ?: repoName,
+            packageName = "github.${owner.lowercase()}.${repoName.lowercase()}",
+            repoOrPkg = fullName,
+            description = description?.trim()?.take(220)
+                ?: "Open-source Android release from $fullName",
+            iconUrl = avatarUrl ?: "https://github.com/$owner.png",
+            latestVersion = tag,
+            apkDownloadUrl = apkAsset.browserDownloadUrl,
+            apkFileName = apkAsset.name,
+            apkSizeBytes = apkAsset.size,
+            expectedSha256 = sha,
+            stars = stars,
+            categories = listOf("Open Source"),
+            license = "Open Source",
+            sourceUrl = "https://github.com/$fullName",
+            releaseNotes = resolvedRelease.body.orEmpty()
+        )
+    }
+
+    private suspend fun fetchLatestGitHubReleaseViaWeb(owner: String, repo: String): GitHubReleaseDto? {
+        return runCatching {
+            val atomUrl = "https://github.com/$owner/$repo/releases.atom"
+            val atomXml = gitHubApiService.getRawText(atomUrl).use { it.string() }
+            val linkRegex = Regex("""<link[^>]+href="([^"]+/releases/tag/([^"]+))"""")
+            val match = linkRegex.find(atomXml) ?: return@runCatching null
+            val htmlUrl = match.groupValues[1]
+            val rawTag = match.groupValues[2]
+            val decodedTag = runCatching { URLDecoder.decode(rawTag, "UTF-8") }.getOrDefault(rawTag)
+            val encodedTag = URLEncoder.encode(decodedTag, "UTF-8").replace("+", "%20")
+            val expandedHtml = gitHubApiService.getRawText(
+                "https://github.com/$owner/$repo/releases/expanded_assets/$encodedTag"
+            ).use { it.string() }
+            val anchorRegex = Regex("""<a[^>]+href=["']([^"']*/releases/download/[^"']+)["'][^>]*>""")
+            val sizeRegex = Regex("""(\d+(?:\.\d+)?)\s*(Bytes|KB|MB|GB)""", RegexOption.IGNORE_CASE)
+            val assets = anchorRegex.findAll(expandedHtml).mapNotNull { a ->
+                val href = a.groupValues[1]
+                val url = if (href.startsWith("http")) href else "https://github.com$href"
+                val rawFile = href.substringAfterLast("/").substringBefore("?")
+                val fileName = runCatching { URLDecoder.decode(rawFile, "UTF-8") }.getOrDefault(rawFile)
+                if (fileName.isBlank()) return@mapNotNull null
+                val lookAhead = expandedHtml.substring(a.range.last + 1, minOf(expandedHtml.length, a.range.last + 400))
+                val sizeBytes = sizeRegex.find(lookAhead)?.let { sm ->
+                    val v = sm.groupValues[1].toDoubleOrNull() ?: 0.0
+                    when (sm.groupValues[2].uppercase()) {
+                        "GB" -> (v * 1024 * 1024 * 1024).toLong()
+                        "MB" -> (v * 1024 * 1024).toLong()
+                        "KB" -> (v * 1024).toLong()
+                        else -> v.toLong()
+                    }
+                } ?: 0L
+                GitHubAssetDto(name = fileName, size = sizeBytes, browserDownloadUrl = url)
+            }.toList()
+            GitHubReleaseDto(tagName = decodedTag, htmlUrl = htmlUrl, assets = assets)
+        }.getOrNull()
+    }
+
+    private suspend fun searchFDroidAndIzzy(query: String): Pair<List<OnlineSearchAppResult>, String?> = coroutineScope {
+        val localDeferred = async {
+            ensureFDroidIndexFresh(force = false)
+            ensureIzzyIndexFresh(force = false)
+            runCatching { fdroidAppDao.search(query, limit = 30) }.getOrDefault(emptyList())
+                .map { it.toOnlineSearchResult() }
         }
-        return mapped to if (mapped.isEmpty()) syncError else null
+        val liveApiDeferred = async { searchFDroidLiveApi(query) }
+
+        val localResults = localDeferred.await()
+        val liveResults = liveApiDeferred.await()
+
+        val combined = (localResults + liveResults).distinctBy { it.packageName }
+        combined to null
+    }
+
+    private suspend fun searchFDroidLiveApi(query: String): List<OnlineSearchAppResult> {
+        return runCatching {
+            val encoded = URLEncoder.encode(query, "UTF-8")
+            val req = Request.Builder()
+                .url("https://search.f-droid.org/api/search_apps?q=$encoded")
+                .header("User-Agent", "A2Z-DroidHub-Android")
+                .build()
+            val jsonStr = okHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use ""
+                resp.body?.string().orEmpty()
+            }
+            if (jsonStr.isBlank()) return emptyList()
+            val appsArray = JSONObject(jsonStr).optJSONArray("apps") ?: return emptyList()
+
+            val items = mutableListOf<Triple<String, String, Pair<String, String?>>>()
+            val limit = minOf(appsArray.length(), 10)
+            for (i in 0 until limit) {
+                val obj = appsArray.optJSONObject(i) ?: continue
+                val pageUrl = obj.optString("url")
+                val pkg = pageUrl.trimEnd('/').substringAfterLast('/').trim()
+                if (pkg.isBlank() || !pkg.contains(".")) continue
+                val name = obj.optString("name").ifBlank { pkg }
+                val summary = obj.optString("summary")
+                val icon = obj.optString("icon").takeIf { it.isNotBlank() }
+                items += Triple(pkg, name, summary to icon)
+            }
+
+            coroutineScope {
+                items.map { (pkg, name, summaryIcon) ->
+                    async {
+                        // First check local Room cache (instant!)
+                        fdroidAppDao.getByPackage(pkg)?.let { cached ->
+                            return@async cached.toOnlineSearchResult()
+                        }
+                        // Fallback: F-Droid package API
+                        resolveFDroidPackageViaApi(
+                            pkg = pkg,
+                            fallbackName = name,
+                            fallbackSummary = summaryIcon.first,
+                            fallbackIcon = summaryIcon.second
+                        )
+                    }
+                }.awaitAll().filterNotNull()
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun resolveFDroidPackageViaApi(
+        pkg: String,
+        fallbackName: String,
+        fallbackSummary: String,
+        fallbackIcon: String?
+    ): OnlineSearchAppResult? {
+        return runCatching {
+            val req = Request.Builder()
+                .url("https://f-droid.org/api/v1/packages/$pkg")
+                .header("User-Agent", "A2Z-DroidHub-Android")
+                .build()
+            okHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val body = resp.body?.string().orEmpty()
+                if (body.isBlank()) return@use null
+                val root = JSONObject(body)
+                val packages = root.optJSONArray("packages") ?: return@use null
+                val firstPkg = packages.optJSONObject(0) ?: return@use null
+                val vName = firstPkg.optString("versionName")
+                    .ifBlank { root.optString("suggestedVersionName") }
+                    .ifBlank { "Latest" }
+                val vCode = firstPkg.optLong("versionCode", root.optLong("suggestedVersionCode", 0L))
+                if (vCode <= 0L) return@use null
+                val apkFileName = "${pkg}_${vCode}.apk"
+                OnlineSearchAppResult(
+                    id = "fd:$pkg",
+                    source = AppSource.FDROID,
+                    name = fallbackName,
+                    packageName = pkg,
+                    repoOrPkg = pkg,
+                    description = fallbackSummary.ifBlank { pkg },
+                    iconUrl = fallbackIcon ?: "$FDROID_REPO_BASE/icons/$pkg.png",
+                    latestVersion = vName,
+                    versionCode = vCode,
+                    apkDownloadUrl = "$FDROID_REPO_BASE/$apkFileName",
+                    apkFileName = apkFileName,
+                    apkSizeBytes = 0L,
+                    expectedSha256 = null,
+                    categories = listOf("F-Droid"),
+                    license = "FOSS",
+                    sourceUrl = "https://f-droid.org/packages/$pkg"
+                )
+            }
+        }.getOrNull()
     }
 
     /**
@@ -215,66 +441,111 @@ class OnlineAppSearchRepository @Inject constructor(
         fdroidSyncMutex.withLock {
             val now = System.currentTimeMillis()
             val lastSync = preferencesRepository.getSnapshot().fdroidIndexLastSyncMs
-            val cachedCount = fdroidAppDao.count()
+            val cachedCount = fdroidAppDao.countBySource(SOURCE_FDROID)
             if (!force && cachedCount > 0 && (now - lastSync) < FDROID_REFRESH_INTERVAL_MS) {
                 return@withLock Result.success(cachedCount)
             }
 
-            runCatching {
-                val request = Request.Builder()
-                    .url(FDROID_INDEX_V2_URL)
-                    .header("User-Agent", "A2Z-DroidHub-Android")
-                    .build()
-
-                val parsedApps = mutableListOf<FDroidAppEntity>()
-                val deviceAbis = Build.SUPPORTED_ABIS.map { it.lowercase() }
-
-                okHttpClient.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        throw IllegalStateException("F-Droid HTTP ${response.code}")
-                    }
-                    val body = response.body ?: throw IllegalStateException("Empty F-Droid index")
-                    JsonReader(InputStreamReader(body.byteStream(), Charsets.UTF_8)).use { reader ->
-                        reader.isLenient = true
-                        parseFDroidIndexV2Stream(reader, deviceAbis, parsedApps)
-                    }
-                }
-
-                if (parsedApps.isNotEmpty()) {
-                    fdroidAppDao.clearAll()
-                    parsedApps.chunked(250).forEach { batch ->
-                        fdroidAppDao.upsertAll(batch)
-                    }
+            syncRepoIndexV2(
+                indexUrl = FDROID_INDEX_V2_URL,
+                repoBaseUrl = FDROID_REPO_BASE,
+                sourceRepo = SOURCE_FDROID
+            ).onSuccess { count ->
+                if (count > 0) {
                     preferencesRepository.setFdroidIndexLastSyncMs(System.currentTimeMillis())
                 }
-                parsedApps.size
             }
         }
     }
 
     /**
-     * Refreshes latest version & APK download link for a user's saved app (GitHub or F-Droid).
+     * Streams IzzyOnDroid index-v2.json into Room every 24 hours (Obtainium, Seal, Mihon, Spotube, etc.).
+     */
+    suspend fun ensureIzzyIndexFresh(force: Boolean = false): Result<Int> = withContext(Dispatchers.IO) {
+        izzySyncMutex.withLock {
+            val now = System.currentTimeMillis()
+            val lastSync = preferencesRepository.getSnapshot().izzyIndexLastSyncMs
+            val cachedCount = fdroidAppDao.countBySource(SOURCE_IZZYONDROID)
+            if (!force && cachedCount > 0 && (now - lastSync) < FDROID_REFRESH_INTERVAL_MS) {
+                return@withLock Result.success(cachedCount)
+            }
+
+            syncRepoIndexV2(
+                indexUrl = IZZY_INDEX_V2_URL,
+                repoBaseUrl = IZZY_REPO_BASE,
+                sourceRepo = SOURCE_IZZYONDROID
+            ).onSuccess { count ->
+                if (count > 0) {
+                    preferencesRepository.setIzzyIndexLastSyncMs(System.currentTimeMillis())
+                }
+            }
+        }
+    }
+
+    private suspend fun syncRepoIndexV2(
+        indexUrl: String,
+        repoBaseUrl: String,
+        sourceRepo: String
+    ): Result<Int> = runCatching {
+        val request = Request.Builder()
+            .url(indexUrl)
+            .header("User-Agent", "A2Z-DroidHub-Android")
+            .build()
+
+        val parsedApps = mutableListOf<FDroidAppEntity>()
+        val deviceAbis = Build.SUPPORTED_ABIS.map { it.lowercase() }
+
+        okHttpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw IllegalStateException("$sourceRepo HTTP ${response.code}")
+            }
+            val body = response.body ?: throw IllegalStateException("Empty $sourceRepo index")
+            JsonReader(InputStreamReader(body.byteStream(), Charsets.UTF_8)).use { reader ->
+                reader.isLenient = true
+                parseFDroidIndexV2Stream(
+                    reader = reader,
+                    repoBaseUrl = repoBaseUrl,
+                    sourceRepo = sourceRepo,
+                    deviceAbis = deviceAbis,
+                    out = parsedApps
+                )
+            }
+        }
+
+        if (parsedApps.isNotEmpty()) {
+            fdroidAppDao.clearBySource(sourceRepo)
+            parsedApps.chunked(250).forEach { batch ->
+                fdroidAppDao.upsertAll(batch)
+            }
+        }
+        parsedApps.size
+    }
+
+    /**
+     * Refreshes latest version & APK download link for a user's saved app (GitHub, F-Droid, or IzzyOnDroid).
      */
     suspend fun refreshSavedApp(saved: SavedUserAppEntity): SavedUserAppEntity = withContext(Dispatchers.IO) {
         if (saved.source == AppSource.GITHUB.name) {
             val parts = saved.repoOrPkg.split("/")
             if (parts.size != 2) return@withContext saved
-            runCatching {
-                val release = gitHubApiService.getLatestRelease(parts[0], parts[1])
-                val apk = VersionComparator.selectBestApkAsset(release.assets) ?: return@withContext saved
-                val tag = release.tagName.ifBlank { release.name ?: saved.latestVersion }
-                val sha = VersionComparator.extractSha256(release.body, apk.name)
-                saved.copy(
-                    latestVersion = tag,
-                    apkDownloadUrl = apk.browserDownloadUrl,
-                    apkFileName = apk.name,
-                    apkSizeBytes = apk.size,
-                    expectedSha256 = sha ?: saved.expectedSha256,
-                    lastCheckedMs = System.currentTimeMillis()
-                )
-            }.getOrDefault(saved)
+            val resolved = runCatching {
+                resolveDirectGitHubRepo(parts[0], parts[1])
+            }.getOrNull() ?: return@withContext saved
+            saved.copy(
+                latestVersion = resolved.latestVersion,
+                apkDownloadUrl = resolved.apkDownloadUrl,
+                apkFileName = resolved.apkFileName,
+                apkSizeBytes = resolved.apkSizeBytes,
+                expectedSha256 = resolved.expectedSha256 ?: saved.expectedSha256,
+                iconUrl = resolved.iconUrl ?: saved.iconUrl,
+                lastCheckedMs = System.currentTimeMillis()
+            )
         } else {
-            ensureFDroidIndexFresh(force = false)
+            if (saved.source == AppSource.IZZYONDROID.name) {
+                ensureIzzyIndexFresh(force = false)
+            } else {
+                ensureFDroidIndexFresh(force = false)
+            }
             val fresh = fdroidAppDao.getByPackage(saved.repoOrPkg) ?: return@withContext saved
             saved.copy(
                 latestVersion = fresh.versionName,
@@ -290,272 +561,466 @@ class OnlineAppSearchRepository @Inject constructor(
 
     private fun mergeAndRank(
         gitHub: List<OnlineSearchAppResult>,
-        fdroid: List<OnlineSearchAppResult>,
+        fdroidAndIzzy: List<OnlineSearchAppResult>,
         query: String
     ): List<OnlineSearchAppResult> {
         val seenKeys = LinkedHashSet<String>()
         val combined = mutableListOf<OnlineSearchAppResult>()
-        // Interleave GitHub and F-Droid so both sources are immediately visible
-        val maxLen = maxOf(gitHub.size, fdroid.size)
+        val maxLen = maxOf(gitHub.size, fdroidAndIzzy.size)
         for (i in 0 until maxLen) {
-            if (i < fdroid.size) {
-                val item = fdroid[i]
-                val dedup = item.name.lowercase().replace(Regex("[^a-z0-9]"), "")
-                if (seenKeys.add("fd:$dedup")) combined.add(item)
+            if (i < fdroidAndIzzy.size) {
+                val item = fdroidAndIzzy[i]
+                val dedup = item.packageName.lowercase().ifBlank {
+                    item.name.lowercase().replace(Regex("[^a-z0-9]"), "")
+                }
+                if (seenKeys.add("pkg:$dedup")) combined.add(item)
             }
             if (i < gitHub.size) {
                 val item = gitHub[i]
-                val dedup = item.name.lowercase().replace(Regex("[^a-z0-9]"), "")
+                val dedup = item.repoOrPkg.lowercase().replace(Regex("[^a-z0-9]"), "")
                 if (seenKeys.add("gh:$dedup")) combined.add(item)
             }
         }
         return combined.sortedByDescending { item ->
             val nameLower = item.name.lowercase()
+            val pkgLower = item.packageName.lowercase()
+            val repoLower = item.repoOrPkg.lowercase()
             when {
-                nameLower == query -> 100
-                nameLower.startsWith(query) -> 70
-                nameLower.contains(query) -> 40
-                else -> 10
-            } + if (item.source == AppSource.FDROID) 5 else 0
-        }.take(25)
+                nameLower == query || repoLower == query || pkgLower == query -> 120
+                nameLower.startsWith(query) -> 80
+                nameLower.contains(query) || repoLower.contains(query) -> 50
+                else -> 15
+            } + when (item.source) {
+                AppSource.IZZYONDROID -> 6
+                AppSource.FDROID -> 5
+                AppSource.GITHUB -> 4
+            }
+        }.take(30)
     }
 
-    private fun parseFDroidIndexV2Stream(
-        reader: JsonReader,
-        deviceAbis: List<String>,
-        out: MutableList<FDroidAppEntity>
-    ) {
-        if (reader.peek() != JsonToken.BEGIN_OBJECT) return
-        reader.beginObject()
-        while (reader.hasNext()) {
-            val topKey = reader.nextName()
-            if (topKey == "packages" && reader.peek() == JsonToken.BEGIN_OBJECT) {
-                reader.beginObject()
-                while (reader.hasNext()) {
-                    val pkgName = reader.nextName()
-                    if (reader.peek() == JsonToken.BEGIN_OBJECT) {
-                        val parsed = parseSingleFDroidPackage(reader, pkgName, deviceAbis)
-                        if (parsed != null) out.add(parsed)
-                    } else {
-                        reader.skipValue()
-                    }
-                }
-                reader.endObject()
-            } else {
-                reader.skipValue()
+    private fun FDroidAppEntity.toOnlineSearchResult(): OnlineSearchAppResult {
+        val src = if (sourceRepo == SOURCE_IZZYONDROID) AppSource.IZZYONDROID else AppSource.FDROID
+        val idPrefix = if (src == AppSource.IZZYONDROID) "iz" else "fd"
+        val parsedShots = runCatching {
+            if (screenshotsJson.isBlank()) emptyList() else {
+                val arr = JSONArray(screenshotsJson)
+                List(arr.length()) { idx -> arr.optString(idx) }.filter { it.isNotBlank() }
             }
-        }
-        reader.endObject()
-    }
+        }.getOrDefault(emptyList())
 
-    private fun parseSingleFDroidPackage(
-        reader: JsonReader,
-        packageName: String,
-        deviceAbis: List<String>
-    ): FDroidAppEntity? {
-        var name = ""
-        var summary = ""
-        var iconRelPath: String? = null
-        var lastUpdated = 0L
-
-        var bestVersionCode = -1L
-        var bestVersionName = ""
-        var bestApkRelPath = ""
-        var bestSha256: String? = null
-        var bestSize = 0L
-        var bestAbiScore = -1
-
-        reader.beginObject()
-        while (reader.hasNext()) {
-            when (reader.nextName()) {
-                "metadata" -> {
-                    if (reader.peek() == JsonToken.BEGIN_OBJECT) {
-                        reader.beginObject()
-                        while (reader.hasNext()) {
-                            when (reader.nextName()) {
-                                "name" -> name = readLocalizedString(reader)
-                                "summary" -> summary = readLocalizedString(reader)
-                                "lastUpdated" -> lastUpdated = runCatching { reader.nextLong() }.getOrDefault(0L)
-                                "icon" -> iconRelPath = readLocalizedIconPath(reader)
-                                else -> reader.skipValue()
-                            }
-                        }
-                        reader.endObject()
-                    } else reader.skipValue()
-                }
-                "versions" -> {
-                    if (reader.peek() == JsonToken.BEGIN_OBJECT) {
-                        reader.beginObject()
-                        while (reader.hasNext()) {
-                            reader.nextName() // version hash key
-                            if (reader.peek() == JsonToken.BEGIN_OBJECT) {
-                                var relPath = ""
-                                var sha: String? = null
-                                var size = 0L
-                                var vName = ""
-                                var vCode = 0L
-                                val nativeCodes = mutableListOf<String>()
-
-                                reader.beginObject()
-                                while (reader.hasNext()) {
-                                    when (reader.nextName()) {
-                                        "file" -> {
-                                            if (reader.peek() == JsonToken.BEGIN_OBJECT) {
-                                                reader.beginObject()
-                                                while (reader.hasNext()) {
-                                                    when (reader.nextName()) {
-                                                        "name" -> relPath = reader.nextString()
-                                                        "sha256" -> sha = reader.nextString()
-                                                        "size" -> size = runCatching { reader.nextLong() }.getOrDefault(0L)
-                                                        else -> reader.skipValue()
-                                                    }
-                                                }
-                                                reader.endObject()
-                                            } else reader.skipValue()
-                                        }
-                                        "manifest" -> {
-                                            if (reader.peek() == JsonToken.BEGIN_OBJECT) {
-                                                reader.beginObject()
-                                                while (reader.hasNext()) {
-                                                    when (reader.nextName()) {
-                                                        "versionName" -> vName = runCatching { reader.nextString() }.getOrDefault("")
-                                                        "versionCode" -> vCode = runCatching { reader.nextLong() }.getOrDefault(0L)
-                                                        "nativecode" -> {
-                                                            if (reader.peek() == JsonToken.BEGIN_ARRAY) {
-                                                                reader.beginArray()
-                                                                while (reader.hasNext()) {
-                                                                    nativeCodes.add(reader.nextString().lowercase())
-                                                                }
-                                                                reader.endArray()
-                                                            } else reader.skipValue()
-                                                        }
-                                                        else -> reader.skipValue()
-                                                    }
-                                                }
-                                                reader.endObject()
-                                            } else reader.skipValue()
-                                        }
-                                        else -> reader.skipValue()
-                                    }
-                                }
-                                reader.endObject()
-
-                                if (relPath.endsWith(".apk", ignoreCase = true)) {
-                                    val abiScore = computeAbiScore(nativeCodes, deviceAbis)
-                                    val isBetter = vCode > bestVersionCode ||
-                                        (vCode == bestVersionCode && abiScore > bestAbiScore)
-                                    if (abiScore >= 0 && isBetter) {
-                                        bestVersionCode = vCode
-                                        bestVersionName = vName.ifBlank { vCode.toString() }
-                                        bestApkRelPath = relPath
-                                        bestSha256 = sha
-                                        bestSize = size
-                                        bestAbiScore = abiScore
-                                    }
-                                }
-                            } else reader.skipValue()
-                        }
-                        reader.endObject()
-                    } else reader.skipValue()
-                }
-                else -> reader.skipValue()
-            }
-        }
-        reader.endObject()
-
-        if (bestApkRelPath.isBlank()) return null
-        val cleanApkPath = bestApkRelPath.trimStart('/')
-        val fullApkUrl = "$FDROID_REPO_BASE/$cleanApkPath"
-        val fullIconUrl = iconRelPath?.trimStart('/')?.takeIf { it.isNotBlank() }?.let { "$FDROID_REPO_BASE/$it" }
-        val fileName = cleanApkPath.substringAfterLast('/').ifBlank { "$packageName.apk" }
-
-        return FDroidAppEntity(
+        return OnlineSearchAppResult(
+            id = "$idPrefix:$packageName",
+            source = src,
+            name = name,
             packageName = packageName,
-            name = name.ifBlank { packageName.substringAfterLast('.') },
-            summary = summary.take(160),
-            iconUrl = fullIconUrl,
-            versionName = bestVersionName,
-            versionCode = bestVersionCode,
-            apkUrl = fullApkUrl,
-            apkFileName = fileName,
-            sha256 = bestSha256,
-            sizeBytes = bestSize,
-            lastUpdatedMs = lastUpdated
+            repoOrPkg = packageName,
+            description = description.ifBlank { summary.ifBlank { packageName } },
+            iconUrl = iconUrl,
+            latestVersion = versionName,
+            versionCode = versionCode,
+            apkDownloadUrl = apkUrl,
+            apkFileName = apkFileName,
+            apkSizeBytes = sizeBytes,
+            expectedSha256 = sha256,
+            categories = categories.split(",").map { it.trim() }.filter { it.isNotEmpty() },
+            license = license,
+            sourceUrl = sourceUrl,
+            screenshots = parsedShots
         )
     }
 
-    private fun computeAbiScore(nativeCodes: List<String>, deviceAbis: List<String>): Int {
-        if (nativeCodes.isEmpty()) return 50 // universal / pure Java-Kotlin APK
-        deviceAbis.forEachIndexed { idx, abi ->
-            if (abi in nativeCodes) return 100 - idx * 10
-        }
-        return -1 // incompatible ABI
-    }
-
-    private fun readLocalizedString(reader: JsonReader): String {
-        if (reader.peek() == JsonToken.STRING) return reader.nextString()
-        if (reader.peek() != JsonToken.BEGIN_OBJECT) {
-            reader.skipValue()
-            return ""
-        }
-        var enUs: String? = null
-        var first: String? = null
-        reader.beginObject()
-        while (reader.hasNext()) {
-            val locale = reader.nextName()
-            if (reader.peek() == JsonToken.STRING) {
-                val value = reader.nextString()
-                if (first == null) first = value
-                if (locale.equals("en-US", ignoreCase = true) || locale.equals("en", ignoreCase = true)) {
-                    enUs = value
-                }
-            } else {
-                reader.skipValue()
-            }
-        }
-        reader.endObject()
-        return enUs ?: first.orEmpty()
-    }
-
-    private fun readLocalizedIconPath(reader: JsonReader): String? {
-        if (reader.peek() != JsonToken.BEGIN_OBJECT) {
-            reader.skipValue()
-            return null
-        }
-        var enIcon: String? = null
-        var firstIcon: String? = null
-        reader.beginObject()
-        while (reader.hasNext()) {
-            val locale = reader.nextName()
-            if (reader.peek() == JsonToken.BEGIN_OBJECT) {
-                var path: String? = null
-                reader.beginObject()
-                while (reader.hasNext()) {
-                    if (reader.nextName() == "name" && reader.peek() == JsonToken.STRING) {
-                        path = reader.nextString()
-                    } else {
-                        reader.skipValue()
-                    }
-                }
-                reader.endObject()
-                if (path != null) {
-                    if (firstIcon == null) firstIcon = path
-                    if (locale.equals("en-US", ignoreCase = true) || locale.equals("en", ignoreCase = true)) {
-                        enIcon = path
-                    }
-                }
-            } else {
-                reader.skipValue()
-            }
-        }
-        reader.endObject()
-        return enIcon ?: firstIcon
+    private fun mapPlayCategoryToFossKeywords(category: String): List<String> = when {
+        category.contains("Media", ignoreCase = true) -> listOf("Multimedia")
+        category.contains("Music", ignoreCase = true) -> listOf("Multimedia")
+        category.contains("Privacy", ignoreCase = true) -> listOf("Security", "Internet")
+        category.contains("Browser", ignoreCase = true) -> listOf("Internet")
+        category.contains("System", ignoreCase = true) -> listOf("System")
+        category.contains("Game", ignoreCase = true) -> listOf("Games")
+        category.contains("Reading", ignoreCase = true) -> listOf("Reading")
+        else -> listOf("System", "Connectivity", "Development", "Writing", "Navigation")
     }
 
     companion object {
-        private const val FDROID_REPO_BASE = "https://f-droid.org/repo"
+        const val SOURCE_FDROID = "FDROID"
+        const val SOURCE_IZZYONDROID = "IZZYONDROID"
+        const val FDROID_REPO_BASE = "https://f-droid.org/repo"
         private const val FDROID_INDEX_V2_URL = "https://f-droid.org/repo/index-v2.json"
+        const val IZZY_REPO_BASE = "https://apt.izzysoft.de/fdroid/repo"
+        private const val IZZY_INDEX_V2_URL = "https://apt.izzysoft.de/fdroid/repo/index-v2.json"
         private const val CACHE_TTL_MS = 10 * 60_000L // 10 minutes GitHub/online search cache
-        private const val FDROID_REFRESH_INTERVAL_MS = 24 * 60 * 60_000L // 24 hours F-Droid Room cache
+        private const val FDROID_REFRESH_INTERVAL_MS = 24 * 60 * 60_000L // 24 hours Room index cache
+
+        fun parseGitHubRepoSlug(rawInput: String): Pair<String, String>? {
+            val cleaned = rawInput.trim()
+                .removeSuffix("/")
+                .removeSuffix(".git")
+            val match = Regex(
+                """^(?:https?://)?(?:www\.)?github\.com/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)(?:/.*)?$|^([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)$""",
+                RegexOption.IGNORE_CASE
+            ).matchEntire(cleaned) ?: return null
+
+            val owner = match.groupValues[1].ifBlank { match.groupValues[3] }
+            val repo = match.groupValues[2].ifBlank { match.groupValues[4] }
+            if (owner.isBlank() || repo.isBlank()) return null
+            if (owner.equals("apps", ignoreCase = true) || owner.equals("topics", ignoreCase = true)) return null
+            return owner to repo
+        }
+
+        fun parseFDroidIndexV2Stream(
+            reader: JsonReader,
+            repoBaseUrl: String = FDROID_REPO_BASE,
+            sourceRepo: String = SOURCE_FDROID,
+            deviceAbis: List<String> = listOf("arm64-v8a", "armeabi-v7a"),
+            out: MutableList<FDroidAppEntity>
+        ) {
+            if (reader.peek() != JsonToken.BEGIN_OBJECT) return
+            reader.beginObject()
+            while (reader.hasNext()) {
+                val topKey = reader.nextName()
+                if (topKey == "packages" && reader.peek() == JsonToken.BEGIN_OBJECT) {
+                    reader.beginObject()
+                    while (reader.hasNext()) {
+                        val pkgName = reader.nextName()
+                        if (reader.peek() == JsonToken.BEGIN_OBJECT) {
+                            val parsed = parseSingleFDroidPackage(
+                                reader = reader,
+                                packageName = pkgName,
+                                repoBaseUrl = repoBaseUrl,
+                                sourceRepo = sourceRepo,
+                                deviceAbis = deviceAbis
+                            )
+                            if (parsed != null) out.add(parsed)
+                        } else {
+                            reader.skipValue()
+                        }
+                    }
+                    reader.endObject()
+                } else {
+                    reader.skipValue()
+                }
+            }
+            reader.endObject()
+        }
+
+        private fun parseSingleFDroidPackage(
+            reader: JsonReader,
+            packageName: String,
+            repoBaseUrl: String,
+            sourceRepo: String,
+            deviceAbis: List<String>
+        ): FDroidAppEntity? {
+            var name = ""
+            var summary = ""
+            var description = ""
+            var license = ""
+            var sourceCode = ""
+            var categoriesCsv = ""
+            var iconRelPath: String? = null
+            var screenshotRelPaths: List<String> = emptyList()
+            var lastUpdated = 0L
+
+            var bestVersionCode = -1L
+            var bestVersionName = ""
+            var bestApkRelPath = ""
+            var bestSha256: String? = null
+            var bestSize = 0L
+            var bestAbiScore = -1
+
+            reader.beginObject()
+            while (reader.hasNext()) {
+                when (reader.nextName()) {
+                    "metadata" -> {
+                        if (reader.peek() == JsonToken.BEGIN_OBJECT) {
+                            reader.beginObject()
+                            while (reader.hasNext()) {
+                                when (reader.nextName()) {
+                                    "name" -> name = readLocalizedString(reader)
+                                    "summary" -> summary = readLocalizedString(reader)
+                                    "description" -> description = readLocalizedString(reader)
+                                    "license" -> license = runCatching { reader.nextString() }.getOrDefault("")
+                                    "sourceCode" -> sourceCode = runCatching { reader.nextString() }.getOrDefault("")
+                                    "categories" -> categoriesCsv = readStringArray(reader).joinToString(",")
+                                    "lastUpdated" -> lastUpdated = runCatching { reader.nextLong() }.getOrDefault(0L)
+                                    "icon" -> iconRelPath = readLocalizedIconPath(reader)
+                                    "screenshots" -> screenshotRelPaths = readScreenshotsPaths(reader)
+                                    else -> reader.skipValue()
+                                }
+                            }
+                            reader.endObject()
+                        } else reader.skipValue()
+                    }
+                    "versions" -> {
+                        if (reader.peek() == JsonToken.BEGIN_OBJECT) {
+                            reader.beginObject()
+                            while (reader.hasNext()) {
+                                reader.nextName() // version hash key
+                                if (reader.peek() == JsonToken.BEGIN_OBJECT) {
+                                    var relPath = ""
+                                    var sha: String? = null
+                                    var size = 0L
+                                    var vName = ""
+                                    var vCode = 0L
+                                    val nativeCodes = mutableListOf<String>()
+
+                                    reader.beginObject()
+                                    while (reader.hasNext()) {
+                                        when (reader.nextName()) {
+                                            "file" -> {
+                                                if (reader.peek() == JsonToken.BEGIN_OBJECT) {
+                                                    reader.beginObject()
+                                                    while (reader.hasNext()) {
+                                                        when (reader.nextName()) {
+                                                            "name" -> relPath = reader.nextString()
+                                                            "sha256" -> sha = reader.nextString()
+                                                            "size" -> size = runCatching { reader.nextLong() }.getOrDefault(0L)
+                                                            else -> reader.skipValue()
+                                                        }
+                                                    }
+                                                    reader.endObject()
+                                                } else reader.skipValue()
+                                            }
+                                            "manifest" -> {
+                                                if (reader.peek() == JsonToken.BEGIN_OBJECT) {
+                                                    reader.beginObject()
+                                                    while (reader.hasNext()) {
+                                                        when (reader.nextName()) {
+                                                            "versionName" -> vName = runCatching { reader.nextString() }.getOrDefault("")
+                                                            "versionCode" -> vCode = runCatching { reader.nextLong() }.getOrDefault(0L)
+                                                            "nativecode" -> {
+                                                                if (reader.peek() == JsonToken.BEGIN_ARRAY) {
+                                                                    reader.beginArray()
+                                                                    while (reader.hasNext()) {
+                                                                        nativeCodes.add(reader.nextString().lowercase())
+                                                                    }
+                                                                    reader.endArray()
+                                                                } else reader.skipValue()
+                                                            }
+                                                            else -> reader.skipValue()
+                                                        }
+                                                    }
+                                                    reader.endObject()
+                                                } else reader.skipValue()
+                                            }
+                                            else -> reader.skipValue()
+                                        }
+                                    }
+                                    reader.endObject()
+
+                                    if (relPath.endsWith(".apk", ignoreCase = true)) {
+                                        val abiScore = computeAbiScore(nativeCodes, deviceAbis)
+                                        val isBetter = vCode > bestVersionCode ||
+                                            (vCode == bestVersionCode && abiScore > bestAbiScore)
+                                        if (abiScore >= 0 && isBetter) {
+                                            bestVersionCode = vCode
+                                            bestVersionName = vName.ifBlank { vCode.toString() }
+                                            bestApkRelPath = relPath
+                                            bestSha256 = sha
+                                            bestSize = size
+                                            bestAbiScore = abiScore
+                                        }
+                                    }
+                                } else reader.skipValue()
+                            }
+                            reader.endObject()
+                        } else reader.skipValue()
+                    }
+                    else -> reader.skipValue()
+                }
+            }
+            reader.endObject()
+
+            if (bestApkRelPath.isBlank()) return null
+            val cleanBase = repoBaseUrl.trimEnd('/')
+            val cleanApkPath = bestApkRelPath.trimStart('/')
+            val fullApkUrl = "$cleanBase/$cleanApkPath"
+            val fullIconUrl = iconRelPath?.trimStart('/')?.takeIf { it.isNotBlank() }?.let { "$cleanBase/$it" }
+            val fileName = cleanApkPath.substringAfterLast('/').ifBlank { "$packageName.apk" }
+            val fullScreenshotsJson = if (screenshotRelPaths.isEmpty()) {
+                ""
+            } else {
+                val arr = JSONArray()
+                screenshotRelPaths.take(6).forEach { rel ->
+                    val cleaned = rel.trimStart('/')
+                    if (cleaned.isNotBlank()) arr.put("$cleanBase/$cleaned")
+                }
+                arr.toString()
+            }
+
+            return FDroidAppEntity(
+                packageName = packageName,
+                name = name.ifBlank { packageName.substringAfterLast('.') },
+                summary = summary.take(180),
+                iconUrl = fullIconUrl,
+                versionName = bestVersionName,
+                versionCode = bestVersionCode,
+                apkUrl = fullApkUrl,
+                apkFileName = fileName,
+                sha256 = bestSha256,
+                sizeBytes = bestSize,
+                lastUpdatedMs = lastUpdated,
+                sourceRepo = sourceRepo,
+                categories = categoriesCsv,
+                license = license,
+                sourceUrl = sourceCode,
+                screenshotsJson = fullScreenshotsJson,
+                description = description.take(1800)
+            )
+        }
+
+        private fun computeAbiScore(nativeCodes: List<String>, deviceAbis: List<String>): Int {
+            if (nativeCodes.isEmpty()) return 50 // universal APK
+            deviceAbis.forEachIndexed { idx, abi ->
+                if (abi in nativeCodes) return 100 - idx * 10
+            }
+            return -1 // incompatible ABI
+        }
+
+        private fun readStringArray(reader: JsonReader): List<String> {
+            if (reader.peek() != JsonToken.BEGIN_ARRAY) {
+                reader.skipValue()
+                return emptyList()
+            }
+            val list = mutableListOf<String>()
+            reader.beginArray()
+            while (reader.hasNext()) {
+                if (reader.peek() == JsonToken.STRING) {
+                    list += reader.nextString()
+                } else {
+                    reader.skipValue()
+                }
+            }
+            reader.endArray()
+            return list
+        }
+
+        private fun readLocalizedString(reader: JsonReader): String {
+            if (reader.peek() == JsonToken.STRING) return reader.nextString()
+            if (reader.peek() != JsonToken.BEGIN_OBJECT) {
+                reader.skipValue()
+                return ""
+            }
+            var enUs: String? = null
+            var first: String? = null
+            reader.beginObject()
+            while (reader.hasNext()) {
+                val locale = reader.nextName()
+                if (reader.peek() == JsonToken.STRING) {
+                    val value = reader.nextString()
+                    if (first == null) first = value
+                    if (locale.equals("en-US", ignoreCase = true) || locale.equals("en", ignoreCase = true)) {
+                        enUs = value
+                    }
+                } else {
+                    reader.skipValue()
+                }
+            }
+            reader.endObject()
+            return enUs ?: first.orEmpty()
+        }
+
+        private fun readLocalizedIconPath(reader: JsonReader): String? {
+            if (reader.peek() != JsonToken.BEGIN_OBJECT) {
+                reader.skipValue()
+                return null
+            }
+            var enIcon: String? = null
+            var firstIcon: String? = null
+            reader.beginObject()
+            while (reader.hasNext()) {
+                val locale = reader.nextName()
+                if (reader.peek() == JsonToken.BEGIN_OBJECT) {
+                    var path: String? = null
+                    reader.beginObject()
+                    while (reader.hasNext()) {
+                        if (reader.nextName() == "name" && reader.peek() == JsonToken.STRING) {
+                            path = reader.nextString()
+                        } else {
+                            reader.skipValue()
+                        }
+                    }
+                    reader.endObject()
+                    if (path != null) {
+                        if (firstIcon == null) firstIcon = path
+                        if (locale.equals("en-US", ignoreCase = true) || locale.equals("en", ignoreCase = true)) {
+                            enIcon = path
+                        }
+                    }
+                } else {
+                    reader.skipValue()
+                }
+            }
+            reader.endObject()
+            return enIcon ?: firstIcon
+        }
+
+        private fun readScreenshotsPaths(reader: JsonReader): List<String> {
+            if (reader.peek() != JsonToken.BEGIN_OBJECT) {
+                reader.skipValue()
+                return emptyList()
+            }
+            var phoneShots = emptyList<String>()
+            var fallbackShots = emptyList<String>()
+            reader.beginObject()
+            while (reader.hasNext()) {
+                when (val form = reader.nextName()) {
+                    "phone", "sevenInch", "tenInch" -> {
+                        val shots = readLocalizedScreenshotList(reader)
+                        if (form == "phone" && shots.isNotEmpty()) {
+                            phoneShots = shots
+                        } else if (fallbackShots.isEmpty() && shots.isNotEmpty()) {
+                            fallbackShots = shots
+                        }
+                    }
+                    else -> reader.skipValue()
+                }
+            }
+            reader.endObject()
+            return phoneShots.ifEmpty { fallbackShots }
+        }
+
+        private fun readLocalizedScreenshotList(reader: JsonReader): List<String> {
+            if (reader.peek() != JsonToken.BEGIN_OBJECT) {
+                reader.skipValue()
+                return emptyList()
+            }
+            var enList: List<String>? = null
+            var firstList: List<String>? = null
+            reader.beginObject()
+            while (reader.hasNext()) {
+                val locale = reader.nextName()
+                if (reader.peek() == JsonToken.BEGIN_ARRAY) {
+                    val items = mutableListOf<String>()
+                    reader.beginArray()
+                    while (reader.hasNext()) {
+                        if (reader.peek() == JsonToken.BEGIN_OBJECT) {
+                            var path: String? = null
+                            reader.beginObject()
+                            while (reader.hasNext()) {
+                                if (reader.nextName() == "name" && reader.peek() == JsonToken.STRING) {
+                                    path = reader.nextString()
+                                } else {
+                                    reader.skipValue()
+                                }
+                            }
+                            reader.endObject()
+                            if (!path.isNullOrBlank()) items += path
+                        } else {
+                            reader.skipValue()
+                        }
+                    }
+                    reader.endArray()
+                    if (items.isNotEmpty()) {
+                        if (firstList == null) firstList = items
+                        if (locale.equals("en-US", ignoreCase = true) || locale.equals("en", ignoreCase = true)) {
+                            enList = items
+                        }
+                    }
+                } else {
+                    reader.skipValue()
+                }
+            }
+            reader.endObject()
+            return enList ?: firstList.orEmpty()
+        }
     }
 }

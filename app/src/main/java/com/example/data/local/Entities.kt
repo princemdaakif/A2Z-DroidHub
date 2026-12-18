@@ -160,7 +160,32 @@ data class FDroidAppEntity(
     val apkFileName: String,
     val sha256: String? = null,
     val sizeBytes: Long = 0L,
-    val lastUpdatedMs: Long = 0L
+    val lastUpdatedMs: Long = 0L,
+    val sourceRepo: String = "FDROID",
+    val categories: String = "",
+    val license: String = "",
+    val sourceUrl: String = "",
+    val screenshotsJson: String = "",
+    val description: String = ""
+)
+
+@Entity(tableName = "store_download_tasks")
+data class DownloadTaskEntity(
+    @PrimaryKey val appId: String,
+    val appName: String,
+    val packageName: String,
+    val versionName: String = "",
+    val versionCode: Long = 0L,
+    val apkUrl: String,
+    val apkFileName: String,
+    val expectedSha256: String? = null,
+    val partFilePath: String,
+    val finalFilePath: String,
+    val downloadedBytes: Long = 0L,
+    val totalBytes: Long = 0L,
+    val status: String = "DOWNLOADING",
+    val errorMessage: String? = null,
+    val updatedAtMs: Long = System.currentTimeMillis()
 )
 
 @Entity(tableName = "saved_user_apps")

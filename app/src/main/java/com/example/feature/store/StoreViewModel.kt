@@ -114,10 +114,23 @@ data class StoreUiState(
     val skipInstallScanPro: Boolean = false,
     val showMorphePostInstallDialog: Boolean = false,
     val lastUpdateCheckMs: Long = 0L,
-    val snackbarMessage: String? = null
+    val snackbarMessage: String? = null,
+    val fossDiscoveryApps: List<OnlineSearchAppResult> = emptyList(),
+    val categoryDiscoveryApps: List<OnlineSearchAppResult> = emptyList(),
+    val isLoadingFossCategory: Boolean = false,
+    val selectedDynamicDetail: DynamicAppDetailBundle? = null,
+    val isLoadingDynamicDetail: Boolean = false
 ) {
     val totalUpdatesCount: Int
         get() = updatesAvailable.size + savedUpdatesAvailable.size
+
+    val activeDownloadQueueCount: Int
+        get() = downloads.values.count {
+            it.phase == DownloadPhase.DOWNLOADING ||
+                it.phase == DownloadPhase.PAUSED ||
+                it.phase == DownloadPhase.VERIFYING ||
+                it.phase == DownloadPhase.INSTALLING
+        }
 
     fun findCatalogAppById(id: String): StoreAppItem? =
         allCatalogItems.firstOrNull { it.entity.id == id }
@@ -184,6 +197,10 @@ class StoreViewModel @Inject constructor(
     private val shownPlayProtectIds = mutableSetOf<String>()
     private var onlineSearchJob: Job? = null
     private var pendingUpdateAllJob: Job? = null
+    private var categoryJob: Job? = null
+    private val fossDiscoveryFlow = MutableStateFlow<List<OnlineSearchAppResult>>(emptyList())
+    private val categoryDiscoveryFlow = MutableStateFlow<Pair<List<OnlineSearchAppResult>, Boolean>>(emptyList<OnlineSearchAppResult>() to false)
+    private val dynamicDetailFlow = MutableStateFlow<Pair<DynamicAppDetailBundle?, Boolean>>(null to false)
 
     val updateCheckLogs: StateFlow<List<UpdateCheckLogEntity>> = storeRepository.observeUpdateCheckLogs()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -203,7 +220,8 @@ class StoreViewModel @Inject constructor(
         val query: String,
         val filter: String,
         val sortOption: StoreSortOption,
-        val online: OnlineSearchUiState
+        val online: OnlineSearchUiState,
+        val discoveryTriple: Triple<List<OnlineSearchAppResult>, Pair<List<OnlineSearchAppResult>, Boolean>, Pair<DynamicAppDetailBundle?, Boolean>>
     )
 
     val uiState: StateFlow<StoreUiState> = combine(
@@ -215,8 +233,16 @@ class StoreViewModel @Inject constructor(
         ) { cat, saved, lastCheck, microGPref ->
             CatalogStateBundle(cat, saved, lastCheck, microGPref)
         },
-        combine(queryFlow, filterFlow, sortOptionFlow, onlineSearchFlow) { q, f, s, online ->
-            QueryFilterSortBundle(q, f, s, online)
+        combine(
+            queryFlow,
+            filterFlow,
+            sortOptionFlow,
+            onlineSearchFlow,
+            combine(fossDiscoveryFlow, categoryDiscoveryFlow, dynamicDetailFlow) { foss, cat, dyn ->
+                Triple(foss, cat, dyn)
+            }
+        ) { q, f, s, online, discoveryTriple ->
+            QueryFilterSortBundle(q, f, s, online, discoveryTriple)
         },
         combine(
             distinctPhaseDownloadsFlow,
@@ -251,6 +277,9 @@ class StoreViewModel @Inject constructor(
         val filter = queryBundle.filter
         val sortOption = queryBundle.sortOption
         val onlineState = queryBundle.online
+        val fossDiscovery = queryBundle.discoveryTriple.first
+        val (catDiscovery, loadingCat) = queryBundle.discoveryTriple.second
+        val (dynDetail, loadingDynDetail) = queryBundle.discoveryTriple.third
 
         val downloads = downloadsBundle.downloads
         val skipInstallScan = downloadsBundle.skipInstallScan
@@ -372,7 +401,12 @@ class StoreViewModel @Inject constructor(
             skipInstallScanPro = skipInstallScan,
             showMorphePostInstallDialog = downloadsBundle.showMorphePostInstall,
             lastUpdateCheckMs = lastUpdateCheckMs,
-            snackbarMessage = meta.snackbar
+            snackbarMessage = meta.snackbar,
+            fossDiscoveryApps = fossDiscovery,
+            categoryDiscoveryApps = catDiscovery,
+            isLoadingFossCategory = loadingCat,
+            selectedDynamicDetail = dynDetail,
+            isLoadingDynamicDetail = loadingDynDetail
         )
     }.stateIn(
         scope = viewModelScope,
@@ -405,6 +439,16 @@ class StoreViewModel @Inject constructor(
             storeRepository.ensureCatalogSeeded()
             loadingFlow.value = false
             syncReleases(force = false, notifyIfUpdates = false)
+        }
+
+        // Load top F-Droid & IzzyOnDroid FOSS apps asynchronously for Play Store discovery
+        viewModelScope.launch {
+            val topFoss = runCatching { onlineSearchRepository.browseTopFossApps(limit = 45) }
+                .getOrDefault(emptyList())
+            if (topFoss.isNotEmpty()) {
+                storeRepository.registerOnlineApps(topFoss)
+                fossDiscoveryFlow.value = topFoss
+            }
         }
 
         // Immediately refresh UI rows & 2-step flow when an install succeeds or PACKAGE_ADDED fires
@@ -571,6 +615,7 @@ class StoreViewModel @Inject constructor(
         onlineSearchJob = viewModelScope.launch {
             onlineSearchFlow.value = onlineSearchFlow.value.copy(isSearching = true, errorMessage = null)
             val response = onlineSearchRepository.searchOnline(query, forceRefresh = forceRefresh)
+            storeRepository.registerOnlineApps(response.results)
             onlineSearchFlow.value = OnlineSearchUiState(
                 isSearching = false,
                 results = response.results,
@@ -578,6 +623,33 @@ class StoreViewModel @Inject constructor(
                 errorMessage = response.errorMessage,
                 fromCache = response.fromCache
             )
+        }
+    }
+
+    fun registerOnlineAppForDetail(app: OnlineSearchAppResult) {
+        storeRepository.registerOnlineApp(app)
+    }
+
+    fun loadDynamicDetail(appId: String) {
+        if (uiState.value.findCatalogAppById(appId) != null) {
+            dynamicDetailFlow.value = null to false
+            return
+        }
+        viewModelScope.launch {
+            dynamicDetailFlow.value = dynamicDetailFlow.value.first to true
+            val resolved = runCatching { storeRepository.resolveDynamicAppDetail(appId) }.getOrNull()
+            dynamicDetailFlow.value = resolved to false
+        }
+    }
+
+    fun loadFossCategory(categoryName: String) {
+        categoryJob?.cancel()
+        categoryJob = viewModelScope.launch {
+            categoryDiscoveryFlow.value = emptyList<OnlineSearchAppResult>() to true
+            val items = runCatching { onlineSearchRepository.browseFossCategory(categoryName, limit = 50) }
+                .getOrDefault(emptyList())
+            storeRepository.registerOnlineApps(items)
+            categoryDiscoveryFlow.value = items to false
         }
     }
 
@@ -815,7 +887,11 @@ class StoreViewModel @Inject constructor(
         installOnlineAppDirect(
             OnlineSearchAppResult(
                 id = item.entity.id,
-                source = if (item.entity.source == AppSource.FDROID.name) AppSource.FDROID else AppSource.GITHUB,
+                source = when (item.entity.source) {
+                    AppSource.FDROID.name -> AppSource.FDROID
+                    AppSource.IZZYONDROID.name -> AppSource.IZZYONDROID
+                    else -> AppSource.GITHUB
+                },
                 name = item.entity.name,
                 packageName = item.entity.packageName,
                 repoOrPkg = item.entity.repoOrPkg,
@@ -935,7 +1011,11 @@ class StoreViewModel @Inject constructor(
                 installOnlineAppDirect(
                     OnlineSearchAppResult(
                         id = saved.entity.id,
-                        source = if (saved.entity.source == AppSource.FDROID.name) AppSource.FDROID else AppSource.GITHUB,
+                        source = when (saved.entity.source) {
+                            AppSource.FDROID.name -> AppSource.FDROID
+                            AppSource.IZZYONDROID.name -> AppSource.IZZYONDROID
+                            else -> AppSource.GITHUB
+                        },
                         name = saved.entity.name,
                         packageName = saved.entity.packageName,
                         repoOrPkg = saved.entity.repoOrPkg,
@@ -966,7 +1046,11 @@ class StoreViewModel @Inject constructor(
 
     fun pauseDownload(appId: String) = downloadManager.pauseDownload(appId)
 
+    fun resumeDownload(appId: String) = downloadManager.resumeDownloadById(appId)
+
     fun cancelDownload(appId: String) = downloadManager.cancelDownload(appId)
+
+    fun clearFinishedDownloads() = downloadManager.clearFinishedDownloads()
 
     fun retryInstall(appId: String) = downloadManager.retryInstall(appId)
 

@@ -49,7 +49,9 @@ class EdgePanelService : Service() {
     @Inject lateinit var overlayHost: com.example.feature.tools.edgepanel.EdgePanelOverlayHost
 
     private val serviceScope = kotlinx.coroutines.CoroutineScope(
-        kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO
+        kotlinx.coroutines.SupervisorJob() +
+            kotlinx.coroutines.Dispatchers.IO +
+            kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> }
     )
 
     override fun onBind(intent: Intent?): IBinder? = null

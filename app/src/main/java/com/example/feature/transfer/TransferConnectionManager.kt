@@ -29,7 +29,6 @@ import com.example.BuildConfig
 import com.example.R
 import com.example.core.network.LanServerRegistry
 import dagger.hilt.android.qualifiers.ApplicationContext
-import fi.iki.elonen.NanoHTTPD
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -138,7 +137,7 @@ class TransferConnectionManager @Inject constructor(
     private val parallelStreams = 3
     private val preferredPort = 49158
     private val discoveryPort = 49159
-    private val nsdServiceType = "_a2zdrop._tcp."
+    private val nsdServiceType = "_a2ztransfer._tcp."
 
     private var serverSocket: ServerSocket? = null
     private var p2pManager: WifiP2pManager? = null
@@ -157,7 +156,7 @@ class TransferConnectionManager @Inject constructor(
     private var nsdDiscListener: NsdManager.DiscoveryListener? = null
     private var registeredNsdName: String? = null
     private val nsdResolveMutex = Mutex()
-    private var quickShareWebBridge: QuickShareHttpBridgeServer? = null
+    private var quickShareWebBridge: LocalShareHttpServer? = null
 
     val isPaused = AtomicBoolean(false)
     val isCancelled = AtomicBoolean(false)
@@ -213,10 +212,8 @@ class TransferConnectionManager @Inject constructor(
     ): Int {
         stopQuickShareWebBridge()
         return runCatching {
-            val port = LanServerRegistry.findAvailablePort(preferredPort = 8082)
-            val bridge = QuickShareHttpBridgeServer(
+            val bridge = createQuickShareLocalHttpServer(
                 context = context,
-                port = port,
                 role = role,
                 friendlyName = friendlyName,
                 pin4 = pin,
@@ -224,22 +221,15 @@ class TransferConnectionManager @Inject constructor(
                 saveDirProvider = saveDirProvider,
                 onFileReceived = onFileReceived
             )
-            bridge.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
+            val boundPort = bridge.start(preferredIp = resolveLocalIpv4())
             quickShareWebBridge = bridge
-            LanServerRegistry.registerServerStarted(
-                context = context,
-                serviceId = LanServerRegistry.SERVICE_QUICK_SHARE,
-                serviceLabel = "Quick Share over Wi-Fi",
-                port = bridge.listeningPort
-            )
-            bridge.listeningPort
+            boundPort
         }.getOrDefault(0)
     }
 
     fun stopQuickShareWebBridge() {
         runCatching { quickShareWebBridge?.stop() }
         quickShareWebBridge = null
-        LanServerRegistry.registerServerStopped(context, LanServerRegistry.SERVICE_QUICK_SHARE)
     }
 
     /**
@@ -534,7 +524,8 @@ class TransferConnectionManager @Inject constructor(
             val listener = object : NsdManager.DiscoveryListener {
                 override fun onDiscoveryStarted(regType: String) {}
                 override fun onServiceFound(serviceInfo: NsdServiceInfo) {
-                    if (!serviceInfo.serviceType.contains("_droidhub")) return
+                    val st = serviceInfo.serviceType.lowercase()
+                    if (!st.contains("_a2ztransfer") && !st.contains("_a2zdrop") && !st.contains("_droidhub")) return
                     if (serviceInfo.serviceName == registeredNsdName) return
                     scope.launch(Dispatchers.IO) {
                         nsdResolveMutex.withLock {
@@ -1394,108 +1385,29 @@ class TransferConnectionManager @Inject constructor(
     }
 }
 
-private class QuickShareHttpBridgeServer(
-    private val context: Context,
-    port: Int,
-    private val role: String,
-    private val friendlyName: String,
-    private val pin4: String,
-    private val itemsProvider: () -> List<TransferItemDescriptor>,
-    private val saveDirProvider: () -> File,
-    private val onFileReceived: (File) -> Unit
-) : NanoHTTPD("0.0.0.0", port) {
-
-    override fun serve(session: IHTTPSession): Response {
-        val uri = session.uri.orEmpty().ifBlank { "/" }
-        val methodName = session.method?.name ?: "GET"
-        val clientIp = session.remoteIpAddress
-
-        val response = when {
-            uri == "/health" -> newFixedLengthResponse(
-                Response.Status.OK,
-                "application/json; charset=utf-8",
-                LanServerRegistry.healthJsonResponse("Quick Share over Wi-Fi", listeningPort)
-            )
-            session.method == Method.GET && uri == "/" -> serveHomePage("")
-            session.method == Method.GET && uri == "/download" -> handleDownload(session)
-            session.method == Method.POST && uri == "/upload" -> handleUpload(session)
-            else -> newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "Not found")
-        }
-
-        LanServerRegistry.recordIncomingRequest(
-            serviceId = LanServerRegistry.SERVICE_QUICK_SHARE,
-            serviceLabel = "Quick Share over Wi-Fi",
-            clientIp = clientIp,
-            method = methodName,
-            path = uri,
-            statusCode = response.status?.requestStatus ?: 200
-        )
-        return response
-    }
-
-    private fun handleDownload(session: IHTTPSession): Response {
-        if (!role.equals("SENDER", ignoreCase = true)) {
-            return newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "Not sharing files right now")
-        }
-        val idx = session.parameters["idx"]?.firstOrNull()?.toIntOrNull()
-        val items = itemsProvider()
-        val item = idx?.let { items.getOrNull(it) }
-            ?: return newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "File not found")
-        val file = item.file
-        if (!file.exists() || !file.canRead()) {
-            return newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "File unavailable")
-        }
-        val ext = file.extension.lowercase()
-        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
-        val fis = FileInputStream(file)
-        val resp = newFixedLengthResponse(Response.Status.OK, mime, fis, file.length())
-        val safeHeaderName = file.name.replace("\"", "_")
-        resp.addHeader("Content-Disposition", "attachment; filename=\"$safeHeaderName\"")
-        resp.addHeader("Accept-Ranges", "bytes")
-        return resp
-    }
-
-    private fun handleUpload(session: IHTTPSession): Response {
-        val files = HashMap<String, String>()
-        val parseOk = runCatching {
-            session.parseBody(files)
-            true
-        }.getOrDefault(false)
-        if (!parseOk) {
-            return serveHomePage("Could not read uploaded file. Please try again.", isError = true)
-        }
-        val params = session.parameters
-        val enteredPin = params["pin"]?.firstOrNull()?.trim().orEmpty()
-        if (pin4.isNotBlank() && enteredPin != pin4) {
-            return serveHomePage("Incorrect 4-digit pairing PIN.", isError = true)
-        }
-        val tempPath = files["file"] ?: return serveHomePage("Please choose a file first.", isError = true)
-        val tempFile = File(tempPath)
-        if (!tempFile.exists() || tempFile.length() <= 0L) {
-            return serveHomePage("Uploaded file was empty.", isError = true)
-        }
-        val rawName = params["file"]?.firstOrNull()?.takeIf { it.isNotBlank() } ?: "quickshare_${System.currentTimeMillis()}"
-        val safeName = File(rawName.replace('\\', '/')).name
-            .replace(Regex("[^A-Za-z0-9._ -]"), "_")
-            .ifBlank { "file_${System.currentTimeMillis()}" }
-        val dir = saveDirProvider().apply { mkdirs() }
-        val target = TransferNetworkUtils.makeUniqueFile(dir, safeName)
-        val saved = runCatching {
-            tempFile.copyTo(target, overwrite = true)
-            MediaScannerConnection.scanFile(context, arrayOf(target.absolutePath), null, null)
-            true
-        }.getOrDefault(false)
-        runCatching { tempFile.delete() }
-
-        return if (saved) {
-            onFileReceived(target)
-            serveHomePage("Received \"${escapeHtml(target.name)}\"!")
-        } else {
-            serveHomePage("Could not save file on phone storage.", isError = true)
+private fun createQuickShareLocalHttpServer(
+    context: Context,
+    role: String,
+    friendlyName: String,
+    pin4: String,
+    itemsProvider: () -> List<TransferItemDescriptor>,
+    saveDirProvider: () -> File,
+    onFileReceived: (File) -> Unit
+): LocalShareHttpServer {
+    fun escapeHtml(input: String): String = buildString(input.length) {
+        for (ch in input) {
+            when (ch) {
+                '<' -> append("&lt;")
+                '>' -> append("&gt;")
+                '&' -> append("&amp;")
+                '"' -> append("&quot;")
+                '\'' -> append("&#39;")
+                else -> append(ch)
+            }
         }
     }
 
-    private fun serveHomePage(statusMessage: String, isError: Boolean = false): Response {
+    fun buildHomePageHtml(statusMessage: String, isError: Boolean = false, port: Int): String {
         val isSender = role.equals("SENDER", ignoreCase = true)
         val statusHtml = if (statusMessage.isNotBlank()) {
             val bg = if (isError) "rgba(251,113,133,0.14)" else "rgba(52,211,153,0.14)"
@@ -1518,7 +1430,7 @@ private class QuickShareHttpBridgeServer(
                         <div class="name">${escapeHtml(item.file.name)}</div>
                         <div class="sub">${escapeHtml(item.category)} · $sizeStr</div>
                       </div>
-                      <a class="btn" href="/download?idx=$idx">Download</a>
+                      <a class="btn" href="/download/$idx">Download</a>
                     </div>
                     """.trimIndent()
                 }.joinToString("\n")
@@ -1536,7 +1448,7 @@ private class QuickShareHttpBridgeServer(
             """.trimIndent()
         }
 
-        val html = """
+        return """
             <!DOCTYPE html>
             <html lang="en">
             <head>
@@ -1564,24 +1476,91 @@ private class QuickShareHttpBridgeServer(
                 <h1>Quick Share over Wi-Fi</h1>
                 $statusHtml
                 $bodySection
-                <div class="meta">Local LAN only · Bound to 0.0.0.0:${listeningPort}</div>
+                <div class="meta">Local LAN only · Bound to 0.0.0.0:$port</div>
               </div>
             </body>
             </html>
         """.trimIndent()
-        return newFixedLengthResponse(Response.Status.OK, "text/html; charset=utf-8", html)
     }
 
-    private fun escapeHtml(input: String): String = buildString(input.length) {
-        for (ch in input) {
-            when (ch) {
-                '<' -> append("&lt;")
-                '>' -> append("&gt;")
-                '&' -> append("&amp;")
-                '"' -> append("&quot;")
-                '\'' -> append("&#39;")
-                else -> append(ch)
+    var ref: LocalShareHttpServer? = null
+    val srv = LocalShareHttpServer(
+        context = context.applicationContext,
+        serviceId = LanServerRegistry.SERVICE_QUICK_SHARE,
+        serviceLabel = "Quick Share over Wi-Fi",
+        preferredPort = 8082,
+        handler = object : LocalHttpHandler {
+            override suspend fun handleGetOrHead(request: HttpRequestContext): LocalHttpResponse {
+                val port = ref?.listeningPort ?: 8082
+                return when {
+                    request.path == "/" -> LocalHttpResponse.Text(
+                        statusCode = 200,
+                        statusText = "OK",
+                        contentType = "text/html; charset=utf-8",
+                        body = buildHomePageHtml("", isError = false, port = port)
+                    )
+                    request.path == "/download" || request.path.startsWith("/download/") -> {
+                        if (!role.equals("SENDER", ignoreCase = true)) {
+                            return LocalHttpResponse.Text(404, "Not Found", "text/plain; charset=utf-8", "Not sharing files right now")
+                        }
+                        val pathIdx = request.path.removePrefix("/download").trim('/').toIntOrNull()
+                        val idx = pathIdx ?: request.queryParams["idx"]?.toIntOrNull()
+                        val item = idx?.let { itemsProvider().getOrNull(it) }
+                            ?: return LocalHttpResponse.Text(404, "Not Found", "text/plain; charset=utf-8", "File not found")
+                        LocalHttpResponse.FileStream(file = item.file, downloadName = item.file.name, asAttachment = true)
+                    }
+                    else -> LocalHttpResponse.Text(404, "Not Found", "text/plain; charset=utf-8", "Not found")
+                }
             }
+
+            override suspend fun handlePostUpload(
+                request: HttpRequestContext,
+                upload: MultipartUploadResult
+            ): LocalHttpResponse {
+                val port = ref?.listeningPort ?: 8082
+                val enteredPin = upload.fields["pin"]?.trim().orEmpty()
+                if (pin4.isNotBlank() && enteredPin != pin4) {
+                    return LocalHttpResponse.Text(
+                        body = buildHomePageHtml("Incorrect 4-digit pairing PIN.", isError = true, port = port)
+                    )
+                }
+                val tempFile = upload.tempFile
+                if (tempFile == null || !tempFile.exists() || tempFile.length() <= 0L) {
+                    return LocalHttpResponse.Text(
+                        body = buildHomePageHtml("Please choose a file first.", isError = true, port = port)
+                    )
+                }
+                val rawName = upload.originalFileName?.takeIf { it.isNotBlank() }
+                    ?: "quickshare_${System.currentTimeMillis()}"
+                val safeName = File(rawName.replace('\\', '/')).name
+                    .replace(Regex("[^A-Za-z0-9._ -]"), "_")
+                    .ifBlank { "file_${System.currentTimeMillis()}" }
+                val dir = saveDirProvider().apply { mkdirs() }
+                val target = TransferNetworkUtils.makeUniqueFile(dir, safeName)
+                val saved = runCatching {
+                    if (!tempFile.renameTo(target)) {
+                        tempFile.copyTo(target, overwrite = true)
+                    }
+                    MediaScannerConnection.scanFile(context, arrayOf(target.absolutePath), null, null)
+                    true
+                }.getOrDefault(false)
+
+                return if (saved) {
+                    onFileReceived(target)
+                    LocalHttpResponse.Text(
+                        body = buildHomePageHtml("Received \"${escapeHtml(target.name)}\"!", isError = false, port = port)
+                    )
+                } else {
+                    LocalHttpResponse.Text(
+                        body = buildHomePageHtml("Could not save file on phone storage.", isError = true, port = port)
+                    )
+                }
+            }
+        },
+        onSelfCheckResult = { passed, detail ->
+            LanServerRegistry.recordSelfCheckResult(LanServerRegistry.SERVICE_QUICK_SHARE, passed, detail)
         }
-    }
+    )
+    ref = srv
+    return srv
 }
