@@ -1,229 +1,110 @@
-name: Build and Release APK
-
+name: Build and Release Android APK
 on:
   push:
-    branches:
-      - main
+    branches: [main, master]
     paths-ignore:
       - '**.md'
-  release:
-    types: [published]
+      - 'docs/**'
+      - 'LICENSE'
   workflow_dispatch:
-    inputs:
-      version_tag:
-        description: 'Optional tag override (e.g. v2.2.0). Uses version.txt + run number if empty.'
-        required: false
-        default: ''
-
-concurrency:
-  group: build-release-${{ github.ref }}
-  cancel-in-progress: true
-
 permissions:
   contents: write
-
+concurrency:
+  group: release
+  cancel-in-progress: false
 jobs:
   build-and-release:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Cache persistent release signing keystore
-        uses: actions/cache@v4
-        with:
-          path: keystore/a2z-release.jks
-          key: a2z-droidhub-release-keystore-v1
-
-      - name: Resolve version from version.txt
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Check project files
         run: |
-          set -euo pipefail
-          BASE_VER=$(tr -d '\r\n ' < version.txt 2>/dev/null || echo "2.1.0")
-          if [ -z "$BASE_VER" ]; then
-            BASE_VER="2.1.0"
-          fi
-
-          if [ "${{ github.event_name }}" = "release" ] && [ -n "${{ github.event.release.tag_name }}" ]; then
-            RAW_TAG="${{ github.event.release.tag_name }}"
-          elif [ -n "${{ inputs.version_tag }}" ]; then
-            RAW_TAG="${{ inputs.version_tag }}"
-          else
-            RAW_TAG="v${BASE_VER}-build.${GITHUB_RUN_NUMBER}"
-          fi
-
-          case "$RAW_TAG" in
-            v*|V*) TAG="$RAW_TAG" ;;
-            *) TAG="v$RAW_TAG" ;;
-          esac
-
-          export TAG
-          eval "$(python3 - <<'PY'
-          import os, re
-          tag = os.environ["TAG"].strip()
-          m = re.match(r"^[vV]?(\d+)\.(\d+)(?:\.(\d+))?(?:-build\.(\d+))?$", tag)
-          if m:
-              major = int(m.group(1))
-              minor = min(max(int(m.group(2)), 0), 99)
-              patch = min(max(int(m.group(3) or 0), 0), 9)
-              build = min(max(int(m.group(4) or 0), 0), 9999)
-          else:
-              major, minor, patch, build = 2, 1, 0, int(os.environ.get("GITHUB_RUN_NUMBER", "0")) % 10000
-          code = major * 10000000 + minor * 100000 + patch * 10000 + build
-          vname = tag.lstrip("vV")
-          print(f'echo "VERSION_NAME={vname}" >> "$GITHUB_ENV"')
-          print(f'echo "VERSION_CODE={code}" >> "$GITHUB_ENV"')
-          print(f'echo "RELEASE_TAG={tag}" >> "$GITHUB_ENV"')
-          PY
-          )"
-
-          echo "Resolved release tag=$RELEASE_TAG versionName=$VERSION_NAME versionCode=$VERSION_CODE"
-
-      - name: Prepare signing keystore
+          ls -la
+          test -f gradlew || { echo "gradlew is missing in the repository root"; exit 1; }
+      - name: Version
+        id: ver
+        run: |
+          BASE="2.1.0"
+          if [ -f version.txt ]; then BASE=$(tr -d '[:space:]' < version.txt); fi
+          N=$(git rev-list --count HEAD)
+          echo "tag=v${BASE}-build.${N}" >> "$GITHUB_OUTPUT"
+      - name: Release notes
+        run: |
+          PREV=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)
+          if [ -n "$PREV" ]; then RANGE="$PREV..HEAD"; else RANGE="HEAD"; fi
+          git log "$RANGE" --no-merges --pretty=format:'%s' | grep -viE 'ai studio|aistudio|gemini' > subjects.txt || true
+          : > release-notes.md
+          section() {
+            items=$(grep -iE "$2" subjects.txt | sed -E 's/^[A-Za-z]+(\([^)]*\))?!?:[[:space:]]*//' | sed -E 's/^(.)/\U\1/' | sed 's/^/- /' || true)
+            if [ -n "$items" ]; then printf '## %s\n%s\n\n' "$1" "$items" >> release-notes.md; fi
+          }
+          section "New" '^feat(\(|:|!)'
+          section "Improved" '^(perf|refactor|style|ui|improve)(\(|:|!)'
+          section "Fixed" '^fix(\(|:|!)'
+          if [ ! -s release-notes.md ]; then printf '## Improved\n- Performance and stability improvements\n' > release-notes.md; fi
+      - name: Signing key
+        id: sign
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$GITHUB_WORKSPACE/release.keystore"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "### Signing secrets are missing. The app is built, but no release is published." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Build
+        env:
+          RELEASE_TAG: ${{ steps.ver.outputs.tag }}
+          KEYSTORE_FILE: ${{ github.workspace }}/release.keystore
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          set -euo pipefail
-          mkdir -p keystore
-          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
-            printf '%s' "$KEYSTORE_BASE64" | tr -d '\n\r ' | base64 -d > "$GITHUB_WORKSPACE/release.keystore"
-            echo "KEYSTORE_PATH=$GITHUB_WORKSPACE/release.keystore" >> "$GITHUB_ENV"
-          else
-            if [ "${{ github.event_name }}" = "release" ] && [ ! -s keystore/a2z-release.jks ]; then
-              echo "::error::Missing required signing secrets (KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_PASSWORD) for release event."
-              exit 1
-            fi
-            if [ ! -s keystore/a2z-release.jks ]; then
-              keytool -genkeypair -noprompt \
-                -keystore keystore/a2z-release.jks \
-                -storepass "a2zdroidhub" \
-                -alias "upload" \
-                -keypass "a2zdroidhub" \
-                -keyalg RSA -keysize 2048 -validity 10000 \
-                -dname "CN=A2Z DroidHub,O=princemdaakif,C=IN"
-            fi
-            echo "KEYSTORE_PATH=${{ github.workspace }}/keystore/a2z-release.jks" >> "$GITHUB_ENV"
-          fi
-
-          if [ ! -f debug.keystore ]; then
-            if [ -f debug.keystore.base64 ]; then
-              tr -d '\n\r ' < debug.keystore.base64 | base64 -d > debug.keystore
-            else
-              keytool -genkeypair -noprompt -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-            fi
-          fi
-
-      - name: Build Release APK
-        env:
-          KEYSTORE_PATH: ${{ env.KEYSTORE_PATH }}
-          STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD || 'a2zdroidhub' }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || 'a2zdroidhub' }}
-        run: |
-          set -euo pipefail
           chmod +x gradlew
-          ./gradlew assembleRelease \
-            -PVERSION_CODE="$VERSION_CODE" \
-            -PVERSION_NAME="$VERSION_NAME" \
-            --no-daemon --stacktrace 2>&1 | tee build.log
-
-      - name: Generate release notes, checksums & update.json
-        run: |
-          set -euo pipefail
-          mkdir -p out
-          RAW_APK=$(find app/build/outputs/apk/release -maxdepth 2 -type f -name "*.apk" | sort | head -n 1)
-          if [ -z "$RAW_APK" ] || [ ! -s "$RAW_APK" ]; then
-            echo "::error::Release APK missing after build."
-            exit 1
-          fi
-
-          APK_NAME="A2Z-DroidHub-v${VERSION_NAME}.apk"
-          cp "$RAW_APK" "out/${APK_NAME}"
-
-          chmod +x scripts/release-notes.sh
-          bash scripts/release-notes.sh > out/release-notes.md
-
-          (cd out && sha256sum "$APK_NAME" > SHA256SUMS.txt)
-          APK_SHA256=$(awk '{print $1}' out/SHA256SUMS.txt)
-          APK_BYTES=$(stat -c%s "out/${APK_NAME}")
-          PUBLISHED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
-
-          export APK_NAME APK_SHA256 APK_BYTES PUBLISHED_AT
-          python3 - <<'PY'
-          import json, os
-
-          repo = os.environ.get("GITHUB_REPOSITORY", "princemdaakif/A2Z-DroidHub")
-          tag = os.environ["RELEASE_TAG"]
-          version_name = os.environ["VERSION_NAME"]
-          version_code = int(os.environ["VERSION_CODE"])
-          apk_name = os.environ["APK_NAME"]
-          apk_bytes = int(os.environ["APK_BYTES"])
-          apk_sha = os.environ["APK_SHA256"]
-          published_at = os.environ["PUBLISHED_AT"]
-
-          with open("out/release-notes.md", "r", encoding="utf-8") as f:
-              notes = f.read().strip()
-
-          apk_url = f"https://github.com/{repo}/releases/download/{tag}/{apk_name}"
-          manifest = {
-              "versionCode": version_code,
-              "versionName": version_name,
-              "tagName": tag,
-              "title": f"A2Z DroidHub v{version_name}",
-              "changelog": notes,
-              "assetName": apk_name,
-              "apkUrl": apk_url,
-              "downloadUrl": apk_url,
-              "sizeBytes": apk_bytes,
-              "sha256": apk_sha,
-              "publishedAt": published_at
-          }
-          with open("out/update.json", "w", encoding="utf-8") as f:
-              f.write(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")
-          PY
-
-      - name: Show build errors on failure
+          set -o pipefail
+          ./gradlew assembleRelease --no-daemon --stacktrace 2>&1 | tee build.log
+      - name: Show errors in the run summary
         if: failure()
         run: |
-          echo "### Build Errors" >> "$GITHUB_STEP_SUMMARY"
           grep -E "^e: |error:|What went wrong|Execution failed" -A4 build.log | head -n 80 >> "$GITHUB_STEP_SUMMARY" || true
-
-      - name: Upload Build Artifacts
+      - name: Upload build log on failure
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: A2Z-DroidHub-${{ env.RELEASE_TAG }}
-          path: out/*
-
-      - name: Publish GitHub Release
-        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ env.RELEASE_TAG }}
-          name: A2Z DroidHub v${{ env.VERSION_NAME }}
-          body_path: out/release-notes.md
-          generate_release_notes: false
-          make_latest: true
-          files: |
-            out/A2Z-DroidHub-*.apk
-            out/SHA256SUMS.txt
-            out/update.json
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Attach assets to manual release
-        if: github.event_name == 'release'
+          name: build-log
+          path: build.log
+      - name: Collect and verify APKs
+        if: steps.sign.outputs.signed == 'true'
+        run: |
+          mkdir -p out
+          find . -path '*/build/outputs/apk/*' -name '*.apk' ! -name '*unsigned*' | while read -r f; do
+            case "$f" in
+              *lite*) cp "$f" out/A2Z-DroidHub-lite.apk ;;
+              *full*) cp "$f" out/A2Z-DroidHub-full.apk ;;
+              *) cp "$f" out/A2Z-DroidHub.apk ;;
+            esac
+          done
+          ls out | grep -q apk || { echo "No signed APK was produced"; exit 1; }
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n1)
+          for a in out/*.apk; do "$APKSIGNER" verify --print-certs "$a" | head -n 3; done
+          cd out && sha256sum *.apk > SHA256SUMS.txt
+      - name: Publish release
+        if: steps.sign.outputs.signed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.ver.outputs.tag }}
         run: |
-          gh release upload "${{ github.event.release.tag_name }}" out/A2Z-DroidHub-*.apk out/SHA256SUMS.txt out/update.json --clobber
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" out/* --clobber
+          else
+            gh release create "$TAG" out/* --target "$GITHUB_SHA" --title "A2Z DroidHub ${TAG#v}" --notes-file release-notes.md --latest
+          fi
