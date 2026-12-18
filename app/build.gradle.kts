@@ -65,10 +65,15 @@ android {
   // and updating Android apps in AI Studio.
   signingConfigs {
     create("release") {
-      storeFile = rootProject.file("keystore/a2z-release.jks")
-      storePassword = System.getenv("RELEASE_STORE_PASSWORD") ?: "A2ZDroidHubRelease2026!"
-      keyAlias = System.getenv("RELEASE_KEY_ALIAS") ?: "a2zrelease"
-      keyPassword = System.getenv("RELEASE_KEY_PASSWORD") ?: "A2ZDroidHubRelease2026!"
+      storeFile = rootProject.file(
+        providers.environmentVariable("RELEASE_STORE_FILE").orElse("keystore/a2z-release.jks").get()
+      )
+      storePassword = providers.environmentVariable("RELEASE_STORE_PASSWORD").orElse("A2ZDroidHubRelease2026!").get()
+      keyAlias = providers.environmentVariable("RELEASE_KEY_ALIAS").orElse("a2zrelease").get()
+      keyPassword = providers.environmentVariable("RELEASE_KEY_PASSWORD")
+        .orElse(providers.environmentVariable("RELEASE_STORE_PASSWORD"))
+        .orElse("A2ZDroidHubRelease2026!")
+        .get()
       enableV1Signing = true
       enableV2Signing = true
       enableV3Signing = true
@@ -90,7 +95,8 @@ android {
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
-      signingConfig = if (rootProject.file("keystore/a2z-release.jks").exists()) {
+      val releaseStorePath = providers.environmentVariable("RELEASE_STORE_FILE").orElse("keystore/a2z-release.jks").get()
+      signingConfig = if (rootProject.file(releaseStorePath).exists()) {
         signingConfigs.getByName("release")
       } else {
         signingConfigs.getByName("debugConfig")

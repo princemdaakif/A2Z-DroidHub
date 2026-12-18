@@ -46,7 +46,7 @@ jobs:
         uses: actions/cache@v5
         with:
           path: keystore/a2z-release.jks
-          key: a2z-droidhub-release-keystore-v1
+          key: a2z-droidhub-release-keystore-v3
 
       - name: Resolve version from version.txt
         id: resolve_version
@@ -150,46 +150,106 @@ jobs:
           SECRET_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD || secrets.KEY_PASSWORD }}
         run: |
           set -euo pipefail
+          STORE_FILE="keystore/a2z-release.jks"
           STORE_PASS=""
           KEY_ALIAS=""
           KEY_PASS=""
+          USING_SECRETS="false"
           mkdir -p keystore
 
-          if [ -n "${SECRET_KEYSTORE_B64:-}" ]; then
-            echo "Using permanent production keystore from GitHub Secrets."
-            printf '%s' "${SECRET_KEYSTORE_B64}" | tr -d '\n\r ' | base64 --decode > keystore/a2z-release.jks
-            STORE_PASS="${SECRET_STORE_PASSWORD:-A2ZDroidHubRelease2026!}"
-            KEY_ALIAS="${SECRET_KEY_ALIAS:-a2zrelease}"
-            KEY_PASS="${SECRET_KEY_PASSWORD:-${STORE_PASS}}"
-          else
-            if [ ! -s keystore/a2z-release.jks ]; then
-              echo "No cached keystore found; generating zero-setup persistent release keystore."
-              keytool -genkeypair -v -noprompt \
-                -keystore keystore/a2z-release.jks \
-                -storetype JKS \
-                -keyalg RSA -keysize 2048 -validity 10000 \
-                -alias a2zrelease \
-                -storepass "A2ZDroidHubRelease2026!" \
-                -keypass "A2ZDroidHubRelease2026!" \
-                -dname "CN=A2Z DroidHub, OU=Android, O=A2Z DroidHub, L=India, ST=TN, C=IN"
-            else
-              echo "Restored persistent release keystore from GitHub Actions cache."
+          strip_crlf() {
+            printf '%s' "${1:-}" | tr -d '\r\n'
+          }
+
+          validate_keystore() {
+            local ks="$1"
+            local sp="$2"
+            local alias="$3"
+            local kp="$4"
+            if [ ! -s "${ks}" ]; then
+              return 1
             fi
+            if ! keytool -list \
+              -keystore "${ks}" \
+              -storepass "${sp}" \
+              -alias "${alias}" >/dev/null 2>&1; then
+              return 2
+            fi
+            rm -f /tmp/verify.p12
+            if ! keytool -importkeystore -noprompt \
+              -srckeystore "${ks}" \
+              -srcstorepass "${sp}" \
+              -srcalias "${alias}" \
+              -srckeypass "${kp}" \
+              -destkeystore /tmp/verify.p12 \
+              -deststoretype PKCS12 \
+              -deststorepass "${sp}" \
+              -destkeypass "${kp}" >/dev/null 2>&1; then
+              rm -f /tmp/verify.p12
+              return 3
+            fi
+            rm -f /tmp/verify.p12
+            return 0
+          }
+
+          if [ -n "${SECRET_KEYSTORE_B64:-}" ]; then
+            USING_SECRETS="true"
+            echo "Using permanent production keystore from GitHub Secrets."
+            printf '%s' "${SECRET_KEYSTORE_B64}" | tr -d '\n\r ' | base64 --decode > "${STORE_FILE}"
+            CLEAN_STORE_PASS="$(strip_crlf "${SECRET_STORE_PASSWORD:-}")"
+            CLEAN_KEY_ALIAS="$(strip_crlf "${SECRET_KEY_ALIAS:-}")"
+            CLEAN_KEY_PASS="$(strip_crlf "${SECRET_KEY_PASSWORD:-}")"
+            STORE_PASS="${CLEAN_STORE_PASS:-A2ZDroidHubRelease2026!}"
+            KEY_ALIAS="${CLEAN_KEY_ALIAS:-a2zrelease}"
+            KEY_PASS="${CLEAN_KEY_PASS:-${STORE_PASS}}"
+
+            if ! validate_keystore "${STORE_FILE}" "${STORE_PASS}" "${KEY_ALIAS}" "${KEY_PASS}"; then
+              if ! keytool -list -keystore "${STORE_FILE}" -storepass "${STORE_PASS}" >/dev/null 2>&1; then
+                echo "::error::GitHub Secret KEYSTORE_PASSWORD (or RELEASE_STORE_PASSWORD) does not match KEYSTORE_BASE64."
+              elif ! keytool -list -keystore "${STORE_FILE}" -storepass "${STORE_PASS}" -alias "${KEY_ALIAS}" >/dev/null 2>&1; then
+                echo "::error::GitHub Secret KEY_ALIAS ('${KEY_ALIAS}') was not found inside KEYSTORE_BASE64."
+              else
+                echo "::error::GitHub Secret KEY_PASSWORD does not match private key '${KEY_ALIAS}' in KEYSTORE_BASE64."
+              fi
+              exit 1
+            fi
+          else
             STORE_PASS="A2ZDroidHubRelease2026!"
             KEY_ALIAS="a2zrelease"
             KEY_PASS="A2ZDroidHubRelease2026!"
+
+            if ! validate_keystore "${STORE_FILE}" "${STORE_PASS}" "${KEY_ALIAS}" "${KEY_PASS}"; then
+              if [ -e "${STORE_FILE}" ]; then
+                echo "Cached or existing ${STORE_FILE} failed validation; deleting and regenerating cleanly."
+              else
+                echo "No cached keystore found; generating zero-setup persistent PKCS12 release keystore."
+              fi
+              rm -f "${STORE_FILE}"
+              keytool -genkeypair -v -noprompt \
+                -keystore "${STORE_FILE}" \
+                -storetype PKCS12 \
+                -keyalg RSA -keysize 2048 -validity 10000 \
+                -alias "${KEY_ALIAS}" \
+                -storepass "${STORE_PASS}" \
+                -keypass "${KEY_PASS}" \
+                -dname "CN=A2Z DroidHub, OU=Android, O=A2Z DroidHub, L=India, ST=TN, C=IN"
+              validate_keystore "${STORE_FILE}" "${STORE_PASS}" "${KEY_ALIAS}" "${KEY_PASS}"
+            else
+              echo "Restored and pre-validated persistent release keystore from cache."
+            fi
           fi
 
           if [ -n "${GITHUB_ENV:-}" ]; then
             {
+              echo "RELEASE_STORE_FILE=${STORE_FILE}"
               echo "RELEASE_STORE_PASSWORD=${STORE_PASS}"
               echo "RELEASE_KEY_ALIAS=${KEY_ALIAS}"
               echo "RELEASE_KEY_PASSWORD=${KEY_PASS}"
             } >> "${GITHUB_ENV}"
           fi
 
-          test -s keystore/a2z-release.jks
-          echo "Verified keystore/a2z-release.jks exists and is non-empty."
+          test -s "${STORE_FILE}"
+          echo "Pre-validated ${STORE_FILE} (alias=${KEY_ALIAS}, from_secrets=${USING_SECRETS})."
 
           if [ ! -f debug.keystore ]; then
             if [ -f debug.keystore.base64 ]; then
@@ -258,7 +318,7 @@ jobs:
             echo "Running zipalign and re-signing APK..."
             "${ZIPALIGN}" -f -p 4 "${RAW_APK}" "${OUT_APK}"
             "${APKSIGNER}" sign \
-              --ks keystore/a2z-release.jks \
+              --ks "${RELEASE_STORE_FILE:-keystore/a2z-release.jks}" \
               --ks-key-alias "${RELEASE_KEY_ALIAS:-a2zrelease}" \
               --ks-pass "env:RELEASE_STORE_PASSWORD" \
               --key-pass "env:RELEASE_KEY_PASSWORD" \
