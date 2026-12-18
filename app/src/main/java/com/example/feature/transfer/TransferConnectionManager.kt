@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.media.MediaScannerConnection
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -22,10 +23,13 @@ import android.os.Handler
 import android.os.Looper
 import android.os.StatFs
 import android.provider.Settings
+import android.webkit.MimeTypeMap
 import androidx.core.app.NotificationCompat
 import com.example.BuildConfig
 import com.example.R
+import com.example.core.network.LanServerRegistry
 import dagger.hilt.android.qualifiers.ApplicationContext
+import fi.iki.elonen.NanoHTTPD
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -153,6 +157,7 @@ class TransferConnectionManager @Inject constructor(
     private var nsdDiscListener: NsdManager.DiscoveryListener? = null
     private var registeredNsdName: String? = null
     private val nsdResolveMutex = Mutex()
+    private var quickShareWebBridge: QuickShareHttpBridgeServer? = null
 
     val isPaused = AtomicBoolean(false)
     val isCancelled = AtomicBoolean(false)
@@ -173,6 +178,7 @@ class TransferConnectionManager @Inject constructor(
         isCancelled.set(true)
         stopBeacons()
         closeServer()
+        stopQuickShareWebBridge()
     }
 
     fun stopBeacons() {
@@ -190,6 +196,50 @@ class TransferConnectionManager @Inject constructor(
     fun closeServer() {
         runCatching { serverSocket?.close() }
         serverSocket = null
+        stopQuickShareWebBridge()
+    }
+
+    /**
+     * Starts an embedded HTTP web bridge bound to 0.0.0.0 in ports 8080..8099 so any phone or PC browser
+     * can open the Quick Share link directly, download shared files, or upload files to this device.
+     */
+    fun startQuickShareWebBridge(
+        role: String,
+        friendlyName: String,
+        pin: String,
+        itemsProvider: () -> List<TransferItemDescriptor>,
+        saveDirProvider: () -> File,
+        onFileReceived: (File) -> Unit = {}
+    ): Int {
+        stopQuickShareWebBridge()
+        return runCatching {
+            val port = LanServerRegistry.findAvailablePort(preferredPort = 8082)
+            val bridge = QuickShareHttpBridgeServer(
+                context = context,
+                port = port,
+                role = role,
+                friendlyName = friendlyName,
+                pin4 = pin,
+                itemsProvider = itemsProvider,
+                saveDirProvider = saveDirProvider,
+                onFileReceived = onFileReceived
+            )
+            bridge.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
+            quickShareWebBridge = bridge
+            LanServerRegistry.registerServerStarted(
+                context = context,
+                serviceId = LanServerRegistry.SERVICE_QUICK_SHARE,
+                serviceLabel = "Quick Share over Wi-Fi",
+                port = bridge.listeningPort
+            )
+            bridge.listeningPort
+        }.getOrDefault(0)
+    }
+
+    fun stopQuickShareWebBridge() {
+        runCatching { quickShareWebBridge?.stop() }
+        quickShareWebBridge = null
+        LanServerRegistry.registerServerStopped(context, LanServerRegistry.SERVICE_QUICK_SHARE)
     }
 
     /**
@@ -1313,43 +1363,19 @@ class TransferConnectionManager @Inject constructor(
     }
 
     /**
-     * Strictly resolves the device's reachable Wi-Fi / P2P / AP IPv4 address,
-     * ignoring cellular data (rmnet/ccmni) and VPN (tun) interfaces.
+     * Strictly resolves the device's reachable Wi-Fi / Hotspot / USB / P2P IPv4 address
+     * using the unified NetworkAddressResolver (never leaks cellular rmnet or VPN tun IPs).
      */
     fun resolveLocalIpv4(): String? = runCatching {
-        val pairs = mutableListOf<Pair<String, String>>()
-        NetworkInterface.getNetworkInterfaces()?.toList()
-            ?.filter { it.isUp && !it.isLoopback }
-            ?.forEach { nif ->
-                nif.inetAddresses.toList()
-                    .filterIsInstance<Inet4Address>()
-                    .filter { !it.isLoopbackAddress }
-                    .forEach { addr ->
-                        val ip = addr.hostAddress
-                        if (!ip.isNullOrBlank()) pairs += (nif.name.orEmpty() to ip)
-                    }
-            }
-        TransferNetworkUtils.selectBestLocalWifiIp(pairs)
+        LanServerRegistry.refreshNetworkSnapshot(context).preferred?.ipAddress
     }.getOrNull()
 
     private fun resolveP2pOrApIpv4(): String? = runCatching {
-        val pairs = mutableListOf<Pair<String, String>>()
-        NetworkInterface.getNetworkInterfaces()?.toList()
-            ?.filter { it.isUp && !it.isLoopback }
-            ?.filter { nif ->
-                val n = nif.name.orEmpty().lowercase()
-                n.startsWith("p2p") || n.startsWith("ap") || n.startsWith("swlan") || n.startsWith("softap")
-            }
-            ?.forEach { nif ->
-                nif.inetAddresses.toList()
-                    .filterIsInstance<Inet4Address>()
-                    .filter { !it.isLoopbackAddress }
-                    .forEach { addr ->
-                        val ip = addr.hostAddress
-                        if (!ip.isNullOrBlank()) pairs += (nif.name.orEmpty() to ip)
-                    }
-            }
-        TransferNetworkUtils.selectBestLocalWifiIp(pairs)
+        val entries = LanServerRegistry.refreshNetworkSnapshot(context).addresses
+        entries.firstOrNull {
+            val n = it.interfaceName.lowercase()
+            n.startsWith("p2p") || n.startsWith("ap") || n.startsWith("swlan") || n.startsWith("softap")
+        }?.ipAddress
     }.getOrNull()
 
     private fun resolveBroadcastAddresses(): List<InetAddress> {
@@ -1365,5 +1391,197 @@ class TransferConnectionManager @Inject constructor(
         }
         runCatching { out += InetAddress.getByName("255.255.255.255") }
         return out.distinct()
+    }
+}
+
+private class QuickShareHttpBridgeServer(
+    private val context: Context,
+    port: Int,
+    private val role: String,
+    private val friendlyName: String,
+    private val pin4: String,
+    private val itemsProvider: () -> List<TransferItemDescriptor>,
+    private val saveDirProvider: () -> File,
+    private val onFileReceived: (File) -> Unit
+) : NanoHTTPD("0.0.0.0", port) {
+
+    override fun serve(session: IHTTPSession): Response {
+        val uri = session.uri.orEmpty().ifBlank { "/" }
+        val methodName = session.method?.name ?: "GET"
+        val clientIp = session.remoteIpAddress
+
+        val response = when {
+            uri == "/health" -> newFixedLengthResponse(
+                Response.Status.OK,
+                "application/json; charset=utf-8",
+                LanServerRegistry.healthJsonResponse("Quick Share over Wi-Fi", listeningPort)
+            )
+            session.method == Method.GET && uri == "/" -> serveHomePage("")
+            session.method == Method.GET && uri == "/download" -> handleDownload(session)
+            session.method == Method.POST && uri == "/upload" -> handleUpload(session)
+            else -> newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "Not found")
+        }
+
+        LanServerRegistry.recordIncomingRequest(
+            serviceId = LanServerRegistry.SERVICE_QUICK_SHARE,
+            serviceLabel = "Quick Share over Wi-Fi",
+            clientIp = clientIp,
+            method = methodName,
+            path = uri,
+            statusCode = response.status?.requestStatus ?: 200
+        )
+        return response
+    }
+
+    private fun handleDownload(session: IHTTPSession): Response {
+        if (!role.equals("SENDER", ignoreCase = true)) {
+            return newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "Not sharing files right now")
+        }
+        val idx = session.parameters["idx"]?.firstOrNull()?.toIntOrNull()
+        val items = itemsProvider()
+        val item = idx?.let { items.getOrNull(it) }
+            ?: return newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "File not found")
+        val file = item.file
+        if (!file.exists() || !file.canRead()) {
+            return newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "File unavailable")
+        }
+        val ext = file.extension.lowercase()
+        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
+        val fis = FileInputStream(file)
+        val resp = newFixedLengthResponse(Response.Status.OK, mime, fis, file.length())
+        val safeHeaderName = file.name.replace("\"", "_")
+        resp.addHeader("Content-Disposition", "attachment; filename=\"$safeHeaderName\"")
+        resp.addHeader("Accept-Ranges", "bytes")
+        return resp
+    }
+
+    private fun handleUpload(session: IHTTPSession): Response {
+        val files = HashMap<String, String>()
+        val parseOk = runCatching {
+            session.parseBody(files)
+            true
+        }.getOrDefault(false)
+        if (!parseOk) {
+            return serveHomePage("Could not read uploaded file. Please try again.", isError = true)
+        }
+        val params = session.parameters
+        val enteredPin = params["pin"]?.firstOrNull()?.trim().orEmpty()
+        if (pin4.isNotBlank() && enteredPin != pin4) {
+            return serveHomePage("Incorrect 4-digit pairing PIN.", isError = true)
+        }
+        val tempPath = files["file"] ?: return serveHomePage("Please choose a file first.", isError = true)
+        val tempFile = File(tempPath)
+        if (!tempFile.exists() || tempFile.length() <= 0L) {
+            return serveHomePage("Uploaded file was empty.", isError = true)
+        }
+        val rawName = params["file"]?.firstOrNull()?.takeIf { it.isNotBlank() } ?: "quickshare_${System.currentTimeMillis()}"
+        val safeName = File(rawName.replace('\\', '/')).name
+            .replace(Regex("[^A-Za-z0-9._ -]"), "_")
+            .ifBlank { "file_${System.currentTimeMillis()}" }
+        val dir = saveDirProvider().apply { mkdirs() }
+        val target = TransferNetworkUtils.makeUniqueFile(dir, safeName)
+        val saved = runCatching {
+            tempFile.copyTo(target, overwrite = true)
+            MediaScannerConnection.scanFile(context, arrayOf(target.absolutePath), null, null)
+            true
+        }.getOrDefault(false)
+        runCatching { tempFile.delete() }
+
+        return if (saved) {
+            onFileReceived(target)
+            serveHomePage("Received \"${escapeHtml(target.name)}\"!")
+        } else {
+            serveHomePage("Could not save file on phone storage.", isError = true)
+        }
+    }
+
+    private fun serveHomePage(statusMessage: String, isError: Boolean = false): Response {
+        val isSender = role.equals("SENDER", ignoreCase = true)
+        val statusHtml = if (statusMessage.isNotBlank()) {
+            val bg = if (isError) "rgba(251,113,133,0.14)" else "rgba(52,211,153,0.14)"
+            val fg = if (isError) "#FB7185" else "#34D399"
+            val br = if (isError) "rgba(251,113,133,0.38)" else "rgba(52,211,153,0.38)"
+            """<div style="padding:12px 14px;border-radius:12px;margin-bottom:14px;background:$bg;color:$fg;border:1px solid $br;font-weight:600;">${escapeHtml(statusMessage)}</div>"""
+        } else ""
+
+        val bodySection = if (isSender) {
+            val items = itemsProvider()
+            val listHtml = if (items.isEmpty()) {
+                "<p style=\"color:#9CA3AF;\">Waiting for files to share…</p>"
+            } else {
+                items.mapIndexed { idx, item ->
+                    val sizeKb = (item.sizeBytes / 1024L).coerceAtLeast(1L)
+                    val sizeStr = if (sizeKb >= 1024L) String.format("%.1f MB", item.sizeBytes / (1024.0 * 1024.0)) else "$sizeKb KB"
+                    """
+                    <div class="row">
+                      <div>
+                        <div class="name">${escapeHtml(item.file.name)}</div>
+                        <div class="sub">${escapeHtml(item.category)} · $sizeStr</div>
+                      </div>
+                      <a class="btn" href="/download?idx=$idx">Download</a>
+                    </div>
+                    """.trimIndent()
+                }.joinToString("\n")
+            }
+            "<p>Files ready from <strong>${escapeHtml(friendlyName)}</strong> (tap Download on any item):</p>$listHtml"
+        } else {
+            """
+            <p>Send any file straight to <strong>${escapeHtml(friendlyName)}</strong> over local Wi-Fi.</p>
+            <form method="POST" action="/upload" enctype="multipart/form-data">
+              ${if (pin4.isNotBlank()) """<label for="pin">4-digit PIN (shown on phone)</label><input id="pin" name="pin" type="text" inputmode="numeric" maxlength="4" placeholder="$pin4" required />""" else ""}
+              <label for="file">Choose file</label>
+              <input id="file" name="file" type="file" required />
+              <button type="submit">Send to Phone</button>
+            </form>
+            """.trimIndent()
+        }
+
+        val html = """
+            <!DOCTYPE html>
+            <html lang="en">
+            <head>
+              <meta charset="utf-8" />
+              <meta name="viewport" content="width=device-width,initial-scale=1" />
+              <title>A2Z DroidHub — Quick Share</title>
+              <style>
+                :root{color-scheme:dark}
+                body{font-family:system-ui,-apple-system,sans-serif;background:#0B0C10;color:#F3F4F6;margin:0;padding:24px;display:flex;justify-content:center;}
+                .card{background:#14161D;border:1px solid #222634;max-width:520px;width:100%;border-radius:20px;padding:22px;}
+                h1{font-size:20px;margin:0 0 6px;}
+                p{font-size:14px;color:#9CA3AF;margin:0 0 16px;}
+                .row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px;border:1px solid #222634;border-radius:12px;margin-bottom:10px;background:#0B0C10;}
+                .name{font-size:14px;font-weight:600;word-break:break-word;}
+                .sub{font-size:12px;color:#9CA3AF;margin-top:2px;}
+                .btn{padding:8px 14px;border-radius:10px;background:#38BDF8;color:#0B0C10;font-weight:700;font-size:13px;text-decoration:none;white-space:nowrap;}
+                label{display:block;font-size:13px;font-weight:600;margin-bottom:6px;color:#D1D5DB;}
+                input[type="text"],input[type="file"]{width:100%;box-sizing:border-box;padding:12px;background:#0B0C10;color:#F3F4F6;border:1px solid #222634;border-radius:12px;margin-bottom:14px;font-size:15px;}
+                button{width:100%;padding:14px;border:none;border-radius:12px;background:#38BDF8;color:#0B0C10;font-size:16px;font-weight:700;cursor:pointer;}
+                .meta{font-size:12px;color:#6B7280;margin-top:14px;text-align:center;}
+              </style>
+            </head>
+            <body>
+              <div class="card">
+                <h1>Quick Share over Wi-Fi</h1>
+                $statusHtml
+                $bodySection
+                <div class="meta">Local LAN only · Bound to 0.0.0.0:${listeningPort}</div>
+              </div>
+            </body>
+            </html>
+        """.trimIndent()
+        return newFixedLengthResponse(Response.Status.OK, "text/html; charset=utf-8", html)
+    }
+
+    private fun escapeHtml(input: String): String = buildString(input.length) {
+        for (ch in input) {
+            when (ch) {
+                '<' -> append("&lt;")
+                '>' -> append("&gt;")
+                '&' -> append("&amp;")
+                '"' -> append("&quot;")
+                '\'' -> append("&#39;")
+                else -> append(ch)
+            }
+        }
     }
 }

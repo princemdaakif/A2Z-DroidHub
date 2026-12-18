@@ -139,8 +139,12 @@ data class UserSettings(
     val wallpaperAutoApplyTarget: String = "NONE", // NONE, HOME, LOCK, BOTH
     val wallpaperLastSyncMs: Long = 0L,
     val wallpaperLastDailyDate: String = "",
-    val wallpaperEnabledSourcesCsv: String = "WALLHAVEN,BING,OPENVERSE,WIKIMEDIA,NASA,PICSUM",
-    val wallpaperRecentSearchesCsv: String = ""
+    val wallpaperEnabledSourcesCsv: String = "BING,NASA,WALLHAVEN,PICSUM,WIKIMEDIA,GITHUB_CURATED",
+    val wallpaperRecentSearchesCsv: String = "",
+    val wallpaperAutoChangeHours: Int = 24, // 1, 6, 24
+    val wallpaperAutoChangeCategoriesCsv: String = "",
+    val wallpaperReportedIds: Set<String> = emptySet(),
+    val wallpaperGuardVersionCleaned: Int = 0
 ) {
     companion object {
         val DEFAULT_QUICK_ACCESS_IDS = listOf(
@@ -266,6 +270,10 @@ class PreferencesRepository @Inject constructor(
         val WP_LAST_DAILY_DATE = stringPreferencesKey("wp_last_daily_date")
         val WP_ENABLED_SOURCES_CSV = stringPreferencesKey("wp_enabled_sources_csv")
         val WP_RECENT_SEARCHES_CSV = stringPreferencesKey("wp_recent_searches_csv")
+        val WP_AUTO_CHANGE_HOURS = intPreferencesKey("wp_auto_change_hours")
+        val WP_AUTO_CHANGE_CATS_CSV = stringPreferencesKey("wp_auto_change_cats_csv")
+        val WP_REPORTED_IDS = stringSetPreferencesKey("wp_reported_ids")
+        val WP_GUARD_VERSION_CLEANED = intPreferencesKey("wp_guard_version_cleaned")
     }
 
     val settingsFlow: Flow<UserSettings> = context.settingsDataStore.data.map { prefs ->
@@ -381,8 +389,12 @@ class PreferencesRepository @Inject constructor(
             wallpaperLastDailyDate = prefs[Keys.WP_LAST_DAILY_DATE] ?: "",
             wallpaperEnabledSourcesCsv = prefs[Keys.WP_ENABLED_SOURCES_CSV]
                 ?.takeIf { it.isNotBlank() }
-                ?: "WALLHAVEN,BING,OPENVERSE,WIKIMEDIA,NASA,PICSUM",
-            wallpaperRecentSearchesCsv = prefs[Keys.WP_RECENT_SEARCHES_CSV] ?: ""
+                ?: "BING,NASA,WALLHAVEN,PICSUM,WIKIMEDIA,GITHUB_CURATED",
+            wallpaperRecentSearchesCsv = prefs[Keys.WP_RECENT_SEARCHES_CSV] ?: "",
+            wallpaperAutoChangeHours = (prefs[Keys.WP_AUTO_CHANGE_HOURS] ?: 24).takeIf { it in setOf(1, 6, 24) } ?: 24,
+            wallpaperAutoChangeCategoriesCsv = prefs[Keys.WP_AUTO_CHANGE_CATS_CSV] ?: "",
+            wallpaperReportedIds = prefs[Keys.WP_REPORTED_IDS] ?: emptySet(),
+            wallpaperGuardVersionCleaned = prefs[Keys.WP_GUARD_VERSION_CLEANED] ?: 0
         )
     }
 
@@ -533,7 +545,9 @@ class PreferencesRepository @Inject constructor(
         lastSyncMs: Long? = null,
         lastDailyDate: String? = null,
         enabledSourcesCsv: String? = null,
-        recentSearchesCsv: String? = null
+        recentSearchesCsv: String? = null,
+        autoChangeHours: Int? = null,
+        autoChangeCategoriesCsv: String? = null
     ) {
         context.settingsDataStore.edit { p ->
             dailySyncEnabled?.let { p[Keys.WP_DAILY_SYNC_ENABLED] = it }
@@ -546,6 +560,24 @@ class PreferencesRepository @Inject constructor(
             lastDailyDate?.let { p[Keys.WP_LAST_DAILY_DATE] = it }
             enabledSourcesCsv?.let { p[Keys.WP_ENABLED_SOURCES_CSV] = it }
             recentSearchesCsv?.let { p[Keys.WP_RECENT_SEARCHES_CSV] = it }
+            autoChangeHours?.let { h -> p[Keys.WP_AUTO_CHANGE_HOURS] = if (h in setOf(1, 6, 24)) h else 24 }
+            autoChangeCategoriesCsv?.let { p[Keys.WP_AUTO_CHANGE_CATS_CSV] = it }
+        }
+    }
+
+    suspend fun reportWallpaperId(wallpaperId: String) {
+        val clean = wallpaperId.trim()
+        if (clean.isEmpty()) return
+        context.settingsDataStore.edit { p ->
+            val current = (p[Keys.WP_REPORTED_IDS] ?: emptySet()).toMutableSet()
+            current += clean
+            p[Keys.WP_REPORTED_IDS] = current
+        }
+    }
+
+    suspend fun setWallpaperGuardVersionCleaned(version: Int) {
+        context.settingsDataStore.edit { p ->
+            p[Keys.WP_GUARD_VERSION_CLEANED] = version
         }
     }
     suspend fun clearToolHistory() {

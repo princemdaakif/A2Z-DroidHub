@@ -97,6 +97,11 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.core.flavor.FlavorFeatures
+import com.example.core.network.BatterySleepGuideDialog
+import com.example.core.network.ConnectionDoctorDialog
+import com.example.core.network.LanPermissionBanner
+import com.example.core.network.LanServerControlCard
+import com.example.core.network.LanServerRegistry
 import com.example.core.ui.DsIcon
 import com.example.core.ui.DsRadius
 import com.example.core.ui.DsSectionHeader
@@ -172,7 +177,14 @@ fun TransferScreen(
     val permLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
+        LanServerRegistry.refreshNetworkSnapshot(context)
         viewModel.recheckReadinessAndAdvanceIfReady()
+    }
+
+    val lanPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        LanServerRegistry.refreshNetworkSnapshot(context)
     }
 
     val cloneOptionalPermLauncher = rememberLauncherForActivityResult(
@@ -311,7 +323,12 @@ fun TransferScreen(
                     onOpenReceivedApps = { viewModel.openReceivedFromApps() },
                     onOpenDiagnostics = { viewModel.openDiagnostics() },
                     onContinueClone = { viewModel.continueSavedClone() },
-                    onDismissClone = { viewModel.dismissSavedClone() }
+                    onDismissClone = { viewModel.dismissSavedClone() },
+                    onRequestLanPerms = {
+                        val missing = LanServerRegistry.missingLanPermissions(context)
+                        if (missing.isNotEmpty()) lanPermLauncher.launch(missing.toTypedArray())
+                    },
+                    onShowSnackbar = viewModel::showStatusSnackbar
                 )
 
                 state.flow == TransferFlowType.HELP -> TransferHelpGuideScreen()
@@ -418,6 +435,7 @@ fun TransferScreen(
                         hasQrReady = state.qrBitmap != null,
                         qrBitmap = state.qrBitmap,
                         pairingCode = state.pairingCode6,
+                        quickShareWebPort = state.quickShareWebPort,
                         storageDestination = state.storageDestination,
                         availableStorageDestinations = state.availableStorageDestinations,
                         lastSaveDirDisplay = state.lastSaveDirDisplay,
@@ -435,7 +453,12 @@ fun TransferScreen(
                             enterCodeInput = ""
                             viewModel.toggleEnterCodeDialog(true)
                         },
-                        onCreateDirectLink = { viewModel.switchToDirectOfflineLink() }
+                        onCreateDirectLink = { viewModel.switchToDirectOfflineLink() },
+                        onShowSnackbar = viewModel::showStatusSnackbar,
+                        onRequestLanPermissions = {
+                            val missing = LanServerRegistry.missingLanPermissions(context)
+                            if (missing.isNotEmpty()) lanPermLauncher.launch(missing.toTypedArray())
+                        }
                     )
                 }
 
@@ -721,9 +744,16 @@ private fun TransferHomeContent(
     onOpenReceivedApps: () -> Unit,
     onOpenDiagnostics: () -> Unit,
     onContinueClone: () -> Unit,
-    onDismissClone: () -> Unit
+    onDismissClone: () -> Unit,
+    onRequestLanPerms: () -> Unit,
+    onShowSnackbar: (String) -> Unit
 ) {
     val context = LocalContext.current
+    var showHomeDoctorDialog by remember { mutableStateOf(false) }
+    var showHomeSleepGuide by remember { mutableStateOf(false) }
+    val missingLanPerms = remember(state.isQuickReceiveEnabled) {
+        LanServerRegistry.missingLanPermissions(context)
+    }
     LazyColumn(
         modifier = Modifier.fillMaxSize().testTag("transfer_home_list"),
         contentPadding = PaddingValues(DsSpace.lg),
@@ -854,6 +884,22 @@ private fun TransferHomeContent(
                             checked = state.isQuickReceiveEnabled,
                             onCheckedChange = onToggleQuickReceive,
                             modifier = Modifier.testTag("quick_receive_home_switch")
+                        )
+                    }
+
+                    if (missingLanPerms.isNotEmpty()) {
+                        LanPermissionBanner(
+                            missingPermissions = missingLanPerms,
+                            onRequestPermissions = onRequestLanPerms
+                        )
+                    }
+                    if (state.isQuickReceiveEnabled && state.quickShareWebPort > 0) {
+                        LanServerControlCard(
+                            serviceId = LanServerRegistry.SERVICE_QUICK_SHARE,
+                            serviceLabel = "Quick Share over Wi-Fi",
+                            activePort = state.quickShareWebPort,
+                            qrGenerator = { url -> TransferCrypto.generateQrBitmap(url) },
+                            onNotify = onShowSnackbar
                         )
                     }
                 }
@@ -1029,10 +1075,55 @@ private fun TransferHomeContent(
                     ) { Text("Easy Share") }
                 }
                 Spacer(Modifier.height(DsSpace.xs))
-                TextButton(
-                    onClick = onOpenDiagnostics,
-                    modifier = Modifier.fillMaxWidth().testTag("open_transfer_diagnostics_btn")
-                ) { Text("Connection Test (8 Checks) & Transfer Log") }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(DsSpace.sm)
+                ) {
+                    OutlinedButton(
+                        onClick = { showHomeDoctorDialog = true },
+                        modifier = Modifier.weight(1f).testTag("open_quick_share_doctor_btn")
+                    ) { Text("Connection Doctor") }
+                    TextButton(
+                        onClick = onOpenDiagnostics,
+                        modifier = Modifier.weight(1f).testTag("open_transfer_diagnostics_btn")
+                    ) { Text("Transfer Log") }
+                }
+            }
+        }
+        if (showHomeDoctorDialog) {
+            item(key = "home_doctor_dialog_host") {
+                ConnectionDoctorDialog(
+                    serviceId = LanServerRegistry.SERVICE_QUICK_SHARE,
+                    serviceLabel = "Quick Share over Wi-Fi",
+                    activePort = state.quickShareWebPort.takeIf { it > 0 } ?: 8082,
+                    selectedIp = state.localWifiIp.ifBlank { null },
+                    onDismiss = { showHomeDoctorDialog = false },
+                    onOpenSleepGuide = {
+                        showHomeDoctorDialog = false
+                        showHomeSleepGuide = true
+                    }
+                )
+            }
+        }
+        if (showHomeSleepGuide) {
+            item(key = "home_sleep_guide_host") {
+                BatterySleepGuideDialog(
+                    batteryExempt = LanServerRegistry.isBatteryOptimizationExempt(context),
+                    onRequestIgnoreBatteryOpt = {
+                        runCatching { context.startActivity(LanServerRegistry.buildBatteryOptimizationIntent(context)) }
+                    },
+                    onOpenAppInfo = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(
+                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    android.net.Uri.parse("package:${context.packageName}")
+                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }
+                    },
+                    onDismiss = { showHomeSleepGuide = false }
+                )
             }
         }
 

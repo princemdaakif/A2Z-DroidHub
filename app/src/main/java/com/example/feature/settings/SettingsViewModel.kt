@@ -535,6 +535,24 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun setSelfUpdateAutoCheckEnabled(enabled: Boolean) {
+        selfUpdateManager.setAutoCheckEnabled(enabled)
+        _statusMessage.value = if (enabled) {
+            "Automatic background update checks enabled"
+        } else {
+            "Automatic background update checks paused"
+        }
+    }
+
+    fun setSelfUpdateCheckIntervalHours(hours: Int) {
+        selfUpdateManager.setCheckIntervalHours(hours)
+        _statusMessage.value = "Update check schedule set to every ${hours}h"
+    }
+
+    fun previewSelfUpdateMessage() {
+        selfUpdateManager.previewUpdateMessage()
+    }
+
     fun openSelfUpdateMigrationAssistant() {
         selfUpdateManager.openMigrationAssistant()
     }

@@ -17,17 +17,22 @@ data class ParsedReleaseVersion(
 }
 
 /**
- * Shared semantic versioning logic used by Gradle (`buildSrc`), the in-app self-updater, and tests.
+ * Shared semantic versioning logic used by Gradle (`buildSrc`), GitHub CI, the in-app self-updater, and unit tests.
  *
- * Accepted tags (optional leading 'v'/'V' and optional '-full'/'-lite' suffix):
- * - MAJOR.MINOR (e.g. v1.0 -> 1.0.0)
- * - MAJOR.MINOR.PATCH (e.g. v1.0.42, v1.0.185, v2.1.0)
- * - Optional '-build.N' suffix (e.g. v1.0.42-build.3)
+ * Monotonic versionCode formula:
+ * `versionCode = MAJOR * 10_000_000 + MINOR * 100_000 + PATCH * 10_000 + N`
+ *
+ * Examples:
+ * - `v2.0.0` -> `20000000`
+ * - `v2.1.0-build.12` -> `20100012`
+ * - `v2.1.0-build.52` -> `20100052`
+ * - `v2.2.0` -> `20200000`
+ * - `v2.2.1-build.3` -> `20210003`
  */
 object ReleaseVersioning {
 
-    const val DEFAULT_VERSION_NAME = "1.0.0"
-    const val DEFAULT_VERSION_CODE = 1
+    const val DEFAULT_VERSION_NAME = "2.1.0"
+    const val DEFAULT_VERSION_CODE = 20_100_000
 
     private val TAG_REGEX = Regex(
         """^[vV]?(\d+)\.(\d+)(?:\.(\d+))?(?:-build\.(\d+))?$"""
@@ -62,19 +67,18 @@ object ReleaseVersioning {
     }
 
     fun computeVersionCode(major: Int, minor: Int, patch: Int, buildNumber: Int = 0): Int {
-        // Safe monotonic encoding supporting CI patch numbers > 99 (e.g., v1.0.250).
-        val boundedMinor = minor.coerceIn(0, 99)
-        val boundedPatch = patch.coerceIn(0, 9999)
-        val boundedBuild = buildNumber.coerceIn(0, 99)
-        return (major * 100_000_000L + boundedMinor * 1_000_000L + boundedPatch * 100L + boundedBuild)
+        val boundedMinor = minor.coerceIn(0, 99).toLong()
+        val boundedPatch = patch.coerceIn(0, 9).toLong()
+        val boundedBuild = buildNumber.coerceIn(0, 9_999).toLong()
+        return (major.toLong() * 10_000_000L + boundedMinor * 100_000L + boundedPatch * 10_000L + boundedBuild)
             .coerceIn(1L, Int.MAX_VALUE.toLong())
             .toInt()
     }
 
     fun parseTag(rawTag: String?): ParsedReleaseVersion {
         return parseTagOrNull(rawTag) ?: ParsedReleaseVersion(
-            major = 1,
-            minor = 0,
+            major = 2,
+            minor = 1,
             patch = 0,
             buildNumber = 0,
             versionName = DEFAULT_VERSION_NAME,
@@ -92,6 +96,9 @@ object ReleaseVersioning {
         val installed = parseInstalledVersionName(installedVersionName)
         return remote > installed
     }
+
+    fun fromVersionText(rawText: String?): ParsedReleaseVersion =
+        parseTag(rawText?.lineSequence()?.firstOrNull()?.trim())
 
     fun fromEnv(envTag: String? = System.getenv("RELEASE_TAG")): ParsedReleaseVersion =
         parseTag(envTag)

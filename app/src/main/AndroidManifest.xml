@@ -12,10 +12,16 @@
         android:name="android.permission.NEARBY_WIFI_DEVICES"
         android:usesPermissionFlags="neverForLocation"
         tools:targetApi="tiramisu" />
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
-    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
     <uses-permission android:name="android.permission.NFC" />
+
+    <!-- Strip unused permissions merged from transitive dependencies -->
+    <uses-permission android:name="com.google.android.gms.permission.AD_ID" tools:node="remove" />
+    <uses-permission android:name="android.permission.ACCESS_ADSERVICES_ATTRIBUTION" tools:node="remove" />
+    <uses-permission android:name="android.permission.ACCESS_ADSERVICES_AD_ID" tools:node="remove" />
+    <uses-permission android:name="android.permission.USE_FINGERPRINT" tools:node="remove" />
 
     <!-- Open-Source App Installer, APK Backup, App Manager & Self-Updater -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
@@ -124,9 +130,7 @@
 
     <application
         android:name=".DroidHubApplication"
-        android:allowBackup="true"
-        android:dataExtractionRules="@xml/data_extraction_rules"
-        android:fullBackupContent="@xml/backup_rules"
+        android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -283,6 +287,16 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Local Wi-Fi HTTP and FTP file server started by user" />
+        </service>
+
+        <!-- 2d. APK Share over Wi-Fi Foreground Service -->
+        <service
+            android:name=".feature.tools.apps.ApkLanShareService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Local Wi-Fi APK HTTP sharing server started by user" />
         </service>
 
         <!-- 3. Draggable Floating Live Stats Overlay Service (specialUse) -->
@@ -765,7 +779,7 @@
             android:multiprocess="false"
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
 
-        <!-- Disable default WorkManager initializer so HiltWorkerFactory is used -->
+        <!-- Disable default WorkManager initializer so HiltWorkerFactory is used; register deferred AppBootstrapInitializer -->
         <provider
             android:name="androidx.startup.InitializationProvider"
             android:authorities="${applicationId}.androidx-startup"
@@ -775,6 +789,9 @@
                 android:name="androidx.work.WorkManagerInitializer"
                 android:value="androidx.startup"
                 tools:node="remove" />
+            <meta-data
+                android:name="com.example.core.startup.AppBootstrapInitializer"
+                android:value="androidx.startup" />
         </provider>
 
         <!-- Temporary Default-SMS components for Phone Clone SMS/MMS restoration -->

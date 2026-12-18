@@ -4,8 +4,11 @@ import android.content.Context
 import android.content.pm.PackageInfo
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.os.Build
+import android.telephony.TelephonyManager
 import androidx.core.content.pm.PackageInfoCompat
+import com.example.core.network.LanServerRegistry
 import com.example.core.version.ReleaseVersioning
 import com.example.data.remote.GitHubReleaseDto
 import org.json.JSONArray
@@ -13,6 +16,7 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
 import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.ZipFile
 
 /**
@@ -58,6 +62,12 @@ object SelfUpdateVerifier {
     private val LEADING_BULLET_REGEX = Regex("""^[-*•+#>\d.)\s]+""")
     private val FIX_CLASSIFIER_REGEX = Regex(
         """(?i)^(?:fix|bug|hotfix|crash|resolve|patch|repair)\b|\b(?:fixed|fixes|bug|crash|glitch|clipping|truncat|error|issue|false\s+update|not\s+newer|mismatch|overlap|broken|fail|missing)\b"""
+    )
+    private val IMPROVED_CLASSIFIER_REGEX = Regex(
+        """(?i)^(?:perf|ui|ux|polish|refactor|optimiz|improv|speed|faster|enhanc|upgrad|clean|smooth)\b|\b(?:improved|improvement|faster|speed|optimized|optimization|smoother|cleaner|redesigned|rebuilt|polished|upgraded)\b"""
+    )
+    private val NEW_CLASSIFIER_REGEX = Regex(
+        """(?i)^(?:feat|feature|add|added|new|introduc|launch|support)\b|\b(?:added|new feature|introduced)\b"""
     )
     private val NOISE_COMMIT_REGEX = Regex(
         """(?i)^(?:merge\s+(?:pull\s+request|branch|remote)|bump\s+version|auto[- ]release|update\s+readme|initial\s+commit|wip\b|ci\s*:)"""
@@ -108,15 +118,13 @@ object SelfUpdateVerifier {
     }
 
     /**
-     * Infers the CI-compatible versionCode (`1000 + patch` for `1.0.x`) when only a tag/versionName is present
-     * on a `1.0.x` build, or standard `major * 1_000_000 + minor * 10_000 + patch` for `2.x+` tags.
+     * Infers the CI-compatible versionCode (`1000 + patch` for legacy `1.0.x`,
+     * or `MAJOR*10_000_000 + MINOR*100_000 + PATCH*10_000 + N` via [ReleaseVersioning] for `2.x+`).
      */
     fun inferCiCompatibleVersionCode(rawTagOrVersion: String?): Int {
         val parsed = ReleaseVersioning.parseTagOrNull(rawTagOrVersion) ?: return 0
         return when {
             parsed.major == 1 && parsed.minor == 0 && parsed.buildNumber == 0 -> 1000 + parsed.patch
-            parsed.buildNumber == 0 && parsed.major in 2..99 ->
-                parsed.major * 1_000_000 + parsed.minor * 10_000 + parsed.patch
             else -> parsed.versionCode
         }
     }
@@ -174,30 +182,35 @@ object SelfUpdateVerifier {
     }
 
     /**
-     * Splits raw release notes or explicit JSON arrays into clean, link-free
-     * ("What's New" list, "What's Fixed" list).
+     * Parses raw markdown/plaintext release notes or explicit arrays into clean, link-free grouped notes:
+     * (`whatsNew`, `whatsImproved`, `whatsFixed`, `otherChanges`), stripping PRs, URLs, and `@mentions`.
      */
-    fun extractWhatsNewAndFixed(
+    fun parseGroupedReleaseNotes(
         rawNotes: String?,
         explicitNew: List<String> = emptyList(),
-        explicitFixed: List<String> = emptyList()
-    ): Pair<List<String>, List<String>> {
-        val cleanExplicitNew = explicitNew
-            .map { sanitizeChangelogLine(it) }
-            .filter { it.isNotBlank() }
-            .distinct()
-        val cleanExplicitFixed = explicitFixed
-            .map { sanitizeChangelogLine(it) }
-            .filter { it.isNotBlank() }
-            .distinct()
+        explicitImproved: List<String> = emptyList(),
+        explicitFixed: List<String> = emptyList(),
+        explicitOther: List<String> = emptyList()
+    ): GroupedReleaseNotes {
+        val cleanExpNew = explicitNew.mapNotNull { sanitizeChangelogLine(it).takeIf(String::isNotBlank) }.distinct()
+        val cleanExpImp = explicitImproved.mapNotNull { sanitizeChangelogLine(it).takeIf(String::isNotBlank) }.distinct()
+        val cleanExpFix = explicitFixed.mapNotNull { sanitizeChangelogLine(it).takeIf(String::isNotBlank) }.distinct()
+        val cleanExpOther = explicitOther.mapNotNull { sanitizeChangelogLine(it).takeIf(String::isNotBlank) }.distinct()
 
-        if (cleanExplicitNew.isNotEmpty() || cleanExplicitFixed.isNotEmpty()) {
-            return cleanExplicitNew to cleanExplicitFixed
+        if (cleanExpNew.isNotEmpty() || cleanExpImp.isNotEmpty() || cleanExpFix.isNotEmpty() || cleanExpOther.isNotEmpty()) {
+            return GroupedReleaseNotes(
+                whatsNew = cleanExpNew,
+                whatsImproved = cleanExpImp,
+                whatsFixed = cleanExpFix,
+                otherChanges = cleanExpOther
+            )
         }
 
         val whatsNew = mutableListOf<String>()
+        val whatsImproved = mutableListOf<String>()
         val whatsFixed = mutableListOf<String>()
-        var currentSection = 0 // 0 = auto, 1 = new, 2 = fixed
+        val otherChanges = mutableListOf<String>()
+        var currentSection = 0 // 0=auto, 1=new, 2=improved, 3=fixed, 4=other
 
         rawNotes.orEmpty().lineSequence().forEach { rawLine ->
             val t = rawLine.trim()
@@ -205,53 +218,90 @@ object SelfUpdateVerifier {
             val headerNorm = t.lowercase().trim('#', '*', '-', ':', ' ')
             when {
                 headerNorm in setOf(
-                    "what's new", "whats new", "new features", "features", "added", "highlights", "upgrades"
-                ) -> {
+                    "new", "what's new", "whats new", "new features", "features", "added", "highlights"
+                ) || headerNorm.startsWith("what's new") || headerNorm.startsWith("whats new") -> {
                     currentSection = 1
                     return@forEach
                 }
                 headerNorm in setOf(
-                    "what's fixed", "whats fixed", "fixed", "bug fixes", "bugfixes", "fixes", "stability", "improvements & fixes"
-                ) -> {
+                    "improved", "improvements", "performance", "polish", "upgrades", "enhancements"
+                ) || headerNorm.startsWith("improved") -> {
                     currentSection = 2
                     return@forEach
                 }
-                headerNorm.startsWith("what's new") || headerNorm.startsWith("whats new") -> {
-                    currentSection = 1
+                headerNorm in setOf(
+                    "fixed", "what's fixed", "whats fixed", "bug fixes", "bugfixes", "fixes", "stability"
+                ) || headerNorm.startsWith("what's fixed") || headerNorm.startsWith("whats fixed") || headerNorm.startsWith("bug fix") -> {
+                    currentSection = 3
                     return@forEach
                 }
-                headerNorm.startsWith("what's fixed") || headerNorm.startsWith("whats fixed") || headerNorm.startsWith("bug fix") -> {
-                    currentSection = 2
+                headerNorm in setOf(
+                    "other", "other changes", "misc", "miscellaneous", "maintenance"
+                ) || headerNorm.startsWith("other change") -> {
+                    currentSection = 4
                     return@forEach
                 }
             }
 
-            val hadFixHint = Regex("""(?i)^[-*•\s]*(?:fix|bugfix|hotfix)(?:\([^)]*\))?!?\s*:""").containsMatchIn(t) ||
-                FIX_CLASSIFIER_REGEX.containsMatchIn(t)
+            val lowerLine = t.lowercase()
             val sanitized = sanitizeChangelogLine(t)
             if (sanitized.isBlank()) return@forEach
 
             when (currentSection) {
                 1 -> if (sanitized !in whatsNew) whatsNew += sanitized
-                2 -> if (sanitized !in whatsFixed) whatsFixed += sanitized
+                2 -> if (sanitized !in whatsImproved) whatsImproved += sanitized
+                3 -> if (sanitized !in whatsFixed) whatsFixed += sanitized
+                4 -> if (sanitized !in otherChanges) otherChanges += sanitized
                 else -> {
-                    if (hadFixHint || FIX_CLASSIFIER_REGEX.containsMatchIn(sanitized)) {
-                        if (sanitized !in whatsFixed) whatsFixed += sanitized
-                    } else {
-                        if (sanitized !in whatsNew) whatsNew += sanitized
+                    when {
+                        Regex("""(?i)^[-*•\s]*(?:fix|bugfix|hotfix)(?:\([^)]*\))?!?\s*:""").containsMatchIn(t) ||
+                            FIX_CLASSIFIER_REGEX.containsMatchIn(lowerLine) ||
+                            FIX_CLASSIFIER_REGEX.containsMatchIn(sanitized) ->
+                            if (sanitized !in whatsFixed) whatsFixed += sanitized
+                        Regex("""(?i)^[-*•\s]*(?:perf|ui|ux|refactor|style|polish)(?:\([^)]*\))?!?\s*:""").containsMatchIn(t) ||
+                            IMPROVED_CLASSIFIER_REGEX.containsMatchIn(lowerLine) ||
+                            IMPROVED_CLASSIFIER_REGEX.containsMatchIn(sanitized) ->
+                            if (sanitized !in whatsImproved) whatsImproved += sanitized
+                        Regex("""(?i)^[-*•\s]*(?:feat|feature)(?:\([^)]*\))?!?\s*:""").containsMatchIn(t) ||
+                            NEW_CLASSIFIER_REGEX.containsMatchIn(lowerLine) ->
+                            if (sanitized !in whatsNew) whatsNew += sanitized
+                        else ->
+                            if (sanitized !in otherChanges) otherChanges += sanitized
                     }
                 }
             }
         }
 
-        if (whatsNew.isEmpty() && whatsFixed.isEmpty()) {
-            whatsNew += "Added Live Screen Translate with Quick Settings tile and offline language packs"
-            whatsNew += "Upgraded Wallpaper Studio & Indian Price Tracker with dark obsidian Material 3 UI"
-            whatsFixed += "Fixed false self-update popup when already on the latest version"
-            whatsFixed += "Improved background stability, speed, and changelog formatting"
+        if (whatsNew.isEmpty() && whatsImproved.isEmpty() && whatsFixed.isEmpty() && otherChanges.isEmpty()) {
+            whatsNew += "Animated Material 3 update sheet with 3-group changelog"
+            whatsImproved += "Faster LAN file sharing, Connection Doctor, and Wallpaper Studio"
+            whatsFixed += "Improved update resume reliability and self-update version checks"
         }
 
-        return whatsNew.take(10) to whatsFixed.take(10)
+        return GroupedReleaseNotes(
+            whatsNew = whatsNew,
+            whatsImproved = whatsImproved,
+            whatsFixed = whatsFixed,
+            otherChanges = otherChanges
+        )
+    }
+
+    /**
+     * Legacy Pair helper preserved for existing callers & unit tests.
+     */
+    fun extractWhatsNewAndFixed(
+        rawNotes: String?,
+        explicitNew: List<String> = emptyList(),
+        explicitFixed: List<String> = emptyList()
+    ): Pair<List<String>, List<String>> {
+        val grouped = parseGroupedReleaseNotes(
+            rawNotes = rawNotes,
+            explicitNew = explicitNew,
+            explicitFixed = explicitFixed
+        )
+        val newPlusImproved = (grouped.whatsNew + grouped.whatsImproved + grouped.otherChanges).distinct().take(10)
+        val fixed = grouped.whatsFixed.take(10)
+        return newPlusImproved to fixed
     }
 
     /**
@@ -259,15 +309,17 @@ object SelfUpdateVerifier {
      */
     fun formatCleanReleaseNotes(whatsNew: List<String>, whatsFixed: List<String>): String = buildString {
         if (whatsNew.isNotEmpty()) {
-            appendLine("What's New:")
-            whatsNew.forEach { appendLine("• $it") }
+            appendLine("### New")
+            whatsNew.forEach { appendLine("- $it") }
         }
         if (whatsFixed.isNotEmpty()) {
             if (isNotEmpty()) appendLine()
-            appendLine("What's Fixed:")
-            whatsFixed.forEach { appendLine("• $it") }
+            appendLine("### Fixed")
+            whatsFixed.forEach { appendLine("- $it") }
         }
     }.trim()
+
+    fun formatCleanReleaseNotes(grouped: GroupedReleaseNotes): String = grouped.toMarkdown()
 
     /**
      * Parses the lightweight `update.json` manifest generated by CI (`releases/latest/download/update.json`).
@@ -299,13 +351,17 @@ object SelfUpdateVerifier {
             val rawNotes = obj.optString("changelog")
                 .ifBlank { obj.optString("releaseNotes") }
             val explicitNew = jsonArrayToStringList(obj.optJSONArray("whatsNew"))
+            val explicitImproved = jsonArrayToStringList(obj.optJSONArray("whatsImproved"))
             val explicitFixed = jsonArrayToStringList(obj.optJSONArray("whatsFixed"))
-            val (whatsNew, whatsFixed) = extractWhatsNewAndFixed(
+            val explicitOther = jsonArrayToStringList(obj.optJSONArray("otherChanges"))
+            val grouped = parseGroupedReleaseNotes(
                 rawNotes = rawNotes,
                 explicitNew = explicitNew,
-                explicitFixed = explicitFixed
+                explicitImproved = explicitImproved,
+                explicitFixed = explicitFixed,
+                explicitOther = explicitOther
             )
-            val cleanNotes = formatCleanReleaseNotes(whatsNew, whatsFixed)
+            val cleanNotes = grouped.toMarkdown()
 
             val releaseUrl = obj.optString("releaseUrl")
                 .ifBlank { "$RELEASES_WEB_URL/tag/${tag.ifBlank { "v$normalizedVName" }}" }
@@ -321,8 +377,10 @@ object SelfUpdateVerifier {
                 versionCode = vCode,
                 isPrerelease = obj.optBoolean("prerelease", false),
                 releaseNotes = cleanNotes,
-                whatsNew = whatsNew,
-                whatsFixed = whatsFixed,
+                whatsNew = grouped.whatsNew,
+                whatsImproved = grouped.whatsImproved,
+                whatsFixed = grouped.whatsFixed,
+                otherChanges = grouped.otherChanges,
                 releaseUrl = releaseUrl,
                 publishedAt = publishedAt,
                 assetName = assetName,
@@ -357,15 +415,19 @@ object SelfUpdateVerifier {
                         val vCode = item.optInt("versionCode", inferCiCompatibleVersionCode(vName))
                         val date = item.optString("date").ifBlank { item.optString("publishedAt") }.take(10)
                         val expNew = jsonArrayToStringList(item.optJSONArray("whatsNew"))
+                        val expImp = jsonArrayToStringList(item.optJSONArray("whatsImproved"))
                         val expFix = jsonArrayToStringList(item.optJSONArray("whatsFixed"))
+                        val expOther = jsonArrayToStringList(item.optJSONArray("otherChanges"))
                         val rawBody = item.optString("changelog").ifBlank { item.optString("releaseNotes") }
-                        val (wNew, wFix) = extractWhatsNewAndFixed(rawBody, expNew, expFix)
+                        val grouped = parseGroupedReleaseNotes(rawBody, expNew, expImp, expFix, expOther)
                         results += ReleaseChangelogEntry(
                             versionName = vName,
                             versionCode = vCode,
                             publishedAt = date,
-                            whatsNew = wNew,
-                            whatsFixed = wFix
+                            whatsNew = grouped.whatsNew,
+                            whatsImproved = grouped.whatsImproved,
+                            whatsFixed = grouped.whatsFixed,
+                            otherChanges = grouped.otherChanges
                         )
                     }
                 }
@@ -378,7 +440,9 @@ object SelfUpdateVerifier {
                             versionCode = topCandidate.versionCode,
                             publishedAt = topCandidate.publishedAt.take(10),
                             whatsNew = topCandidate.whatsNew,
-                            whatsFixed = topCandidate.whatsFixed
+                            whatsImproved = topCandidate.whatsImproved,
+                            whatsFixed = topCandidate.whatsFixed,
+                            otherChanges = topCandidate.otherChanges
                         )
                     )
                 }
@@ -391,13 +455,15 @@ object SelfUpdateVerifier {
                     if (vName.isBlank()) continue
                     val vCode = inferCiCompatibleVersionCode(vName)
                     val date = rel.optString("published_at").take(10)
-                    val (wNew, wFix) = extractWhatsNewAndFixed(rel.optString("body"))
+                    val grouped = parseGroupedReleaseNotes(rel.optString("body"))
                     results += ReleaseChangelogEntry(
                         versionName = vName,
                         versionCode = vCode,
                         publishedAt = date,
-                        whatsNew = wNew,
-                        whatsFixed = wFix
+                        whatsNew = grouped.whatsNew,
+                        whatsImproved = grouped.whatsImproved,
+                        whatsFixed = grouped.whatsFixed,
+                        otherChanges = grouped.otherChanges
                     )
                 }
             }
@@ -517,7 +583,7 @@ object SelfUpdateVerifier {
         targetFullFlavor: Boolean,
         allowSameVersion: Boolean = false
     ): SelfUpdateCandidate? {
-        val deviceAbis = Build.SUPPORTED_ABIS.map { it.lowercase() }
+        val deviceAbis = Build.SUPPORTED_ABIS?.map { it.lowercase() }.orEmpty()
 
         val candidates = releases.mapNotNull { release ->
             if (release.isPrerelease && !includeBeta) return@mapNotNull null
@@ -543,8 +609,8 @@ object SelfUpdateVerifier {
             }?.second ?: defaultChecksumsUrl(release.tagName)
 
             val expectedSha = extractSha256FromReleaseBody(release.body, chosen.first)
-            val (whatsNew, whatsFixed) = extractWhatsNewAndFixed(release.body)
-            val cleanNotes = formatCleanReleaseNotes(whatsNew, whatsFixed)
+            val grouped = parseGroupedReleaseNotes(release.body)
+            val cleanNotes = grouped.toMarkdown()
             val flavorLabel = if (chosen.first.lowercase().contains("lite")) "Lite" else "Release"
 
             val candidate = SelfUpdateCandidate(
@@ -554,8 +620,10 @@ object SelfUpdateVerifier {
                 versionCode = inferredCode,
                 isPrerelease = release.isPrerelease,
                 releaseNotes = cleanNotes,
-                whatsNew = whatsNew,
-                whatsFixed = whatsFixed,
+                whatsNew = grouped.whatsNew,
+                whatsImproved = grouped.whatsImproved,
+                whatsFixed = grouped.whatsFixed,
+                otherChanges = grouped.otherChanges,
                 releaseUrl = release.htmlUrl,
                 publishedAt = release.publishedAt,
                 assetName = chosen.first,
@@ -646,8 +714,8 @@ object SelfUpdateVerifier {
             .replace("&gt;", ">")
             .replace("&#39;", "'")
             .replace("&quot;", "\"")
-        val (whatsNew, whatsFixed) = extractWhatsNewAndFixed(plain)
-        return formatCleanReleaseNotes(whatsNew, whatsFixed)
+        val grouped = parseGroupedReleaseNotes(plain)
+        return grouped.toMarkdown()
     }
 
     fun expandedAssetsUrl(tag: String): String =
@@ -1083,5 +1151,82 @@ object SelfUpdateVerifier {
                 SelfUpdateFailureType.CORRUPTED_FILE
             else -> SelfUpdateFailureType.UNKNOWN
         }
+    }
+
+    data class ParsedContentRange(
+        val startByte: Long,
+        val endByte: Long,
+        val totalBytes: Long
+    )
+
+    private val CONTENT_RANGE_REGEX = Regex("""(?i)bytes\s+(\d+)-(\d+)/(\d+|\*)""")
+
+    fun parseContentRangeHeader(header: String?): ParsedContentRange? {
+        val m = CONTENT_RANGE_REGEX.find(header.orEmpty().trim()) ?: return null
+        val start = m.groupValues[1].toLongOrNull() ?: return null
+        val end = m.groupValues[2].toLongOrNull() ?: return null
+        val total = m.groupValues[3].toLongOrNull() ?: -1L
+        return ParsedContentRange(startByte = start, endByte = end, totalBytes = total)
+    }
+
+    fun computeDownloadEtaSeconds(
+        downloadedBytes: Long,
+        totalBytes: Long,
+        speedBytesPerSec: Long
+    ): Long {
+        if (totalBytes <= 0L || speedBytesPerSec <= 0L) return -1L
+        val remaining = (totalBytes - downloadedBytes).coerceAtLeast(0L)
+        if (remaining == 0L) return 0L
+        return (remaining / speedBytesPerSec).coerceAtLeast(1L)
+    }
+
+    fun shouldDeferAutomaticUpdate(context: Context): Boolean {
+        val inCall = runCatching {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            am?.mode == AudioManager.MODE_IN_CALL || am?.mode == AudioManager.MODE_IN_COMMUNICATION
+        }.getOrDefault(false)
+        if (inCall) return true
+
+        val telecomBusy = runCatching {
+            val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+            @Suppress("DEPRECATION")
+            val state = tm?.callState ?: TelephonyManager.CALL_STATE_IDLE
+            state != TelephonyManager.CALL_STATE_IDLE
+        }.getOrDefault(false)
+        if (telecomBusy) return true
+
+        val activeLanTransfer = LanServerRegistry.toolStatuses.value.values.any {
+            it.isRunning && it.hasDeviceConnected
+        }
+        if (activeLanTransfer) return true
+
+        return ActiveOperationGuard.hasActiveForegroundWork()
+    }
+}
+
+/**
+ * Lightweight atomic tracker for in-flight foreground operations (Wi-Fi transfers, video downloads,
+ * app installs) so automatic self-update prompts and downloads defer cleanly until finished.
+ */
+object ActiveOperationGuard {
+    private val activeTransfers = AtomicInteger(0)
+    private val activeDownloads = AtomicInteger(0)
+
+    fun setTransferActive(active: Boolean) {
+        if (active) activeTransfers.incrementAndGet()
+        else activeTransfers.updateAndGet { (it - 1).coerceAtLeast(0) }
+    }
+
+    fun setDownloadActive(active: Boolean) {
+        if (active) activeDownloads.incrementAndGet()
+        else activeDownloads.updateAndGet { (it - 1).coerceAtLeast(0) }
+    }
+
+    fun hasActiveForegroundWork(): Boolean =
+        activeTransfers.get() > 0 || activeDownloads.get() > 0
+
+    internal fun resetForTest() {
+        activeTransfers.set(0)
+        activeDownloads.set(0)
     }
 }

@@ -79,6 +79,7 @@ class EdgePanelOverlayHost @Inject constructor(
     private var handleView: View? = null
     private var panelView: View? = null
     private var torchEnabled = false
+    private val appIconCache = android.util.LruCache<String, android.graphics.drawable.Drawable>(48)
 
     private val fullscreenMonitor = object : Runnable {
         override fun run() {
@@ -374,7 +375,11 @@ class EdgePanelOverlayHost @Inject constructor(
                             }
                         }
                     }
-                    runCatching { context.packageManager.getApplicationIcon(app.packageName) }.getOrNull()?.let { icon ->
+                    val cachedIcon = appIconCache.get(app.packageName)
+                        ?: runCatching { context.packageManager.getApplicationIcon(app.packageName) }.getOrNull()?.also {
+                            appIconCache.put(app.packageName, it)
+                        }
+                    cachedIcon?.let { icon ->
                         cell.addView(ImageView(context).apply { setImageDrawable(icon); scaleType = ImageView.ScaleType.FIT_CENTER }, LinearLayout.LayoutParams(iconPx, iconPx))
                     }
                     cell.addView(TextView(context).apply {

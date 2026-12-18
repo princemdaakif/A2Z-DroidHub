@@ -105,6 +105,9 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.core.flavor.FlavorFeatures
+import com.example.core.network.LanPermissionBanner
+import com.example.core.network.LanServerControlCard
+import com.example.core.network.LanServerRegistry
 import com.example.core.ui.DsRadius
 import com.example.core.ui.DsSpace
 import com.example.core.ui.DsSurfaceCard
@@ -684,6 +687,7 @@ fun RadarDiscoveryScreen(
     hasQrReady: Boolean,
     qrBitmap: android.graphics.Bitmap? = null,
     pairingCode: String = "",
+    quickShareWebPort: Int = 0,
     storageDestination: StorageDestination = StorageDestination.INTERNAL,
     availableStorageDestinations: List<StorageRootInfo> = emptyList(),
     lastSaveDirDisplay: String = "Internal Storage/Download/A2Z-DroidHub",
@@ -693,8 +697,12 @@ fun RadarDiscoveryScreen(
     onShowCode: () -> Unit,
     onScanCode: () -> Unit,
     onEnterCode: () -> Unit,
-    onCreateDirectLink: () -> Unit
+    onCreateDirectLink: () -> Unit,
+    onShowSnackbar: (String) -> Unit = {},
+    onRequestLanPermissions: () -> Unit = {}
 ) {
+    val context = LocalContext.current
+    val missingLanPerms = remember(quickShareWebPort) { LanServerRegistry.missingLanPermissions(context) }
     var showRenameDialog by remember { mutableStateOf(false) }
     var renameInput by remember(friendlyName) { mutableStateOf(friendlyName) }
 
@@ -1090,6 +1098,27 @@ fun RadarDiscoveryScreen(
                         Text("Direct Wi-Fi", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
+            }
+        }
+
+        if (missingLanPerms.isNotEmpty()) {
+            item(key = "quick_share_lan_perm") {
+                LanPermissionBanner(
+                    missingPermissions = missingLanPerms,
+                    onRequestPermissions = onRequestLanPermissions
+                )
+            }
+        }
+
+        if (quickShareWebPort > 0) {
+            item(key = "quick_share_http_bridge_card") {
+                LanServerControlCard(
+                    serviceId = LanServerRegistry.SERVICE_QUICK_SHARE,
+                    serviceLabel = "Quick Share over Wi-Fi",
+                    activePort = quickShareWebPort,
+                    qrGenerator = { url -> TransferCrypto.generateQrBitmap(url) },
+                    onNotify = onShowSnackbar
+                )
             }
         }
     }

@@ -30,10 +30,12 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 import javax.inject.Inject
 import kotlin.math.abs
@@ -181,8 +183,7 @@ class HomeViewModel @Inject constructor(
             var tick = 0
             while (isActive) {
                 if (!screenActiveFlow.value && tick > 0) {
-                    delay(500L)
-                    continue
+                    screenActiveFlow.first { it }
                 }
                 val snap = collector.collectSnapshot()
                 val curState = _uiState.value
@@ -416,10 +417,12 @@ class HomeViewModel @Inject constructor(
 
     fun shareFullTextReport() {
         viewModelScope.launch {
-            val reports = _uiState.value.reports.ifEmpty {
-                detailedCollector.collectAll(_uiState.value.snapshot, batteryTracking.value)
+            val text = withContext(Dispatchers.Default) {
+                val reports = _uiState.value.reports.ifEmpty {
+                    detailedCollector.collectAll(_uiState.value.snapshot, batteryTracking.value)
+                }
+                detailedCollector.formatFullTextReport(reports)
             }
-            val text = detailedCollector.formatFullTextReport(reports)
             val send = Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
                 putExtra(Intent.EXTRA_SUBJECT, "A2Z DroidHub — Device Information Report")

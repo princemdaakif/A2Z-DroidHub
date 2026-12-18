@@ -15,6 +15,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.core.network.LanServerRegistry
 import fi.iki.elonen.NanoHTTPD
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,6 +37,7 @@ data class WebSenderApprovalRequest(
 data class WebReceiveServerState(
     val isRunning: Boolean = false,
     val url: String = "",
+    val port: Int = 0,
     val pin4: String = "",
     val maxFileSizeMb: Int = 1024,
     val receivedCount: Int = 0,
@@ -51,16 +53,35 @@ class LocalWebReceiveServer(
     private val saveDir: File,
     private val onRequestApproval: suspend (WebSenderApprovalRequest) -> Boolean,
     private val onFileSaved: (File) -> Unit
-) : NanoHTTPD(port) {
+) : NanoHTTPD("0.0.0.0", port) {
 
     private val approvedClientIps = ConcurrentHashMap<String, Boolean>()
 
     override fun serve(session: IHTTPSession): Response {
-        return when {
-            session.method == Method.GET && session.uri == "/" -> serveUploadPage("")
-            session.method == Method.POST && session.uri == "/upload" -> handleUpload(session)
+        val uri = session.uri.orEmpty().ifBlank { "/" }
+        val methodName = session.method?.name ?: "GET"
+        val clientIp = session.remoteIpAddress
+
+        val response = when {
+            uri == "/health" -> newFixedLengthResponse(
+                Response.Status.OK,
+                "application/json; charset=utf-8",
+                LanServerRegistry.healthJsonResponse("Receive from any device", listeningPort)
+            )
+            session.method == Method.GET && uri == "/" -> serveUploadPage("")
+            session.method == Method.POST && uri == "/upload" -> handleUpload(session)
             else -> newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "Not found")
         }
+
+        LanServerRegistry.recordIncomingRequest(
+            serviceId = LanServerRegistry.SERVICE_WEB_RECEIVE,
+            serviceLabel = "Receive from any device",
+            clientIp = clientIp,
+            method = methodName,
+            path = uri,
+            statusCode = response.status?.requestStatus ?: 200
+        )
+        return response
     }
 
     private fun handleUpload(session: IHTTPSession): Response {
@@ -150,9 +171,10 @@ class LocalWebReceiveServer(
     private fun serveUploadPage(statusMessage: String, isError: Boolean = false): Response {
         val maxMb = (maxSizeBytes / (1024 * 1024)).coerceAtLeast(1)
         val statusHtml = if (statusMessage.isNotBlank()) {
-            val bg = if (isError) "#fde8e8" else "#e6f4ea"
-            val fg = if (isError) "#b3261e" else "#137333"
-            """<div style="padding:12px 14px;border-radius:12px;margin-bottom:16px;background:$bg;color:$fg;font-weight:500;">${escapeHtml(statusMessage)}</div>"""
+            val bg = if (isError) "rgba(251,113,133,0.14)" else "rgba(52,211,153,0.14)"
+            val fg = if (isError) "#FB7185" else "#34D399"
+            val br = if (isError) "rgba(251,113,133,0.38)" else "rgba(52,211,153,0.38)"
+            """<div style="padding:12px 14px;border-radius:12px;margin-bottom:16px;background:$bg;color:$fg;border:1px solid $br;font-weight:600;">${escapeHtml(statusMessage)}</div>"""
         } else ""
 
         val html = """
@@ -163,14 +185,15 @@ class LocalWebReceiveServer(
               <meta name="viewport" content="width=device-width,initial-scale=1" />
               <title>A2Z DroidHub — Send to Phone</title>
               <style>
-                body{font-family:system-ui,-apple-system,sans-serif;background:#f4f6f9;color:#111827;margin:0;padding:24px;display:flex;justify-content:center;}
-                .card{background:#fff;max-width:440px;width:100%;border-radius:20px;padding:24px;box-shadow:0 6px 24px rgba(0,0,0,0.08);}
+                :root{color-scheme:dark}
+                body{font-family:system-ui,-apple-system,sans-serif;background:#0B0C10;color:#F3F4F6;margin:0;padding:24px;display:flex;justify-content:center;align-items:center;min-height:92vh;}
+                .card{background:#14161D;border:1px solid #222634;max-width:440px;width:100%;border-radius:20px;padding:24px;}
                 h1{font-size:20px;margin:0 0 6px;}
-                p{font-size:14px;color:#4b5563;margin:0 0 18px;}
-                label{display:block;font-size:13px;font-weight:600;margin-bottom:6px;}
-                input[type="text"],input[type="file"]{width:100%;box-sizing:border-box;padding:12px;border:1px solid #d1d5db;border-radius:12px;margin-bottom:14px;font-size:15px;}
-                button{width:100%;padding:14px;border:none;border-radius:12px;background:#1a73e8;color:#fff;font-size:16px;font-weight:600;cursor:pointer;}
-                .meta{font-size:12px;color:#6b7280;margin-top:14px;text-align:center;}
+                p{font-size:14px;color:#9CA3AF;margin:0 0 18px;}
+                label{display:block;font-size:13px;font-weight:600;margin-bottom:6px;color:#D1D5DB;}
+                input[type="text"],input[type="file"]{width:100%;box-sizing:border-box;padding:12px;background:#0B0C10;color:#F3F4F6;border:1px solid #222634;border-radius:12px;margin-bottom:14px;font-size:15px;}
+                button{width:100%;padding:14px;border:none;border-radius:12px;background:#38BDF8;color:#0B0C10;font-size:16px;font-weight:700;cursor:pointer;}
+                .meta{font-size:12px;color:#6B7280;margin-top:14px;text-align:center;}
               </style>
             </head>
             <body>
@@ -282,12 +305,17 @@ object WebReceiveServerController {
         hostIp: String,
         saveDir: File,
         maxFileSizeMb: Int = 1024,
-        port: Int = 8765
+        port: Int = LanServerRegistry.PORT_MIN
     ): Result<String> = runCatching {
         stop(context)
+        val snap = LanServerRegistry.refreshNetworkSnapshot(context)
+        val resolvedHost = snap.preferred?.ipAddress
+            ?: hostIp.takeIf { it.isNotBlank() }
+            ?: throw IllegalStateException("Connect to Wi-Fi, turn on Hotspot, or enable USB tethering first.")
+
         val pin = TransferCrypto.generateFourDigitCode()
-        val chosenPort = findAvailablePort(port)
-        val url = "http://$hostIp:$chosenPort"
+        val chosenPort = LanServerRegistry.findAvailablePort(port, LanServerRegistry.SAFE_HTTP_PORT_RANGE)
+        val url = "http://$resolvedHost:$chosenPort"
         val srv = LocalWebReceiveServer(
             context = context.applicationContext,
             port = chosenPort,
@@ -311,9 +339,17 @@ object WebReceiveServerController {
         )
         srv.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
         server = srv
+        LanServerRegistry.registerServerStarted(
+            context = context,
+            serviceId = LanServerRegistry.SERVICE_WEB_RECEIVE,
+            serviceLabel = "Receive from any device",
+            port = chosenPort,
+            preferredIp = resolvedHost
+        )
         _state.value = WebReceiveServerState(
             isRunning = true,
             url = url,
+            port = chosenPort,
             pin4 = pin,
             maxFileSizeMb = maxFileSizeMb,
             receivedCount = 0
@@ -333,15 +369,8 @@ object WebReceiveServerController {
         approvalDeferred = null
         runCatching { server?.stop() }
         server = null
+        LanServerRegistry.registerServerStopped(context, LanServerRegistry.SERVICE_WEB_RECEIVE)
         WebReceiveForegroundService.stop(context)
         _state.value = WebReceiveServerState(isRunning = false)
-    }
-
-    private fun findAvailablePort(preferred: Int): Int {
-        for (p in preferred..(preferred + 12)) {
-            val ok = runCatching { java.net.ServerSocket(p).use { true } }.getOrDefault(false)
-            if (ok) return p
-        }
-        return preferred
     }
 }

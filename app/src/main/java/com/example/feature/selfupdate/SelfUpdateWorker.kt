@@ -81,20 +81,21 @@ class SelfUpdateWorker @AssistedInject constructor(
         }
 
         /**
-         * Schedules twice-daily (every 12 hours) background update checks matching user mode and constraints.
-         * Cancels scheduled checks completely when mode is OFF.
+         * Schedules periodic background update checks (3h, 6h, or 12h) matching user toggle, mode, and constraints.
+         * Cancels scheduled checks completely when auto-check is off or mode is OFF.
          */
         fun syncSchedule(workManager: WorkManager, prefs: SelfUpdatePrefsSnapshot) {
             runCatching { workManager.cancelUniqueWork(LEGACY_UNIQUE_WORK_NAME) }
-            if (prefs.mode == SelfUpdateMode.OFF) {
+            if (!prefs.autoCheckEnabled || prefs.mode == SelfUpdateMode.OFF) {
                 workManager.cancelUniqueWork(UNIQUE_WORK_NAME)
                 return
             }
+            val intervalHours = if (prefs.checkIntervalHours in setOf(3, 6, 12)) prefs.checkIntervalHours.toLong() else 6L
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(if (prefs.wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
                 .setRequiresCharging(prefs.chargingOnly)
                 .build()
-            val req = PeriodicWorkRequestBuilder<SelfUpdateWorker>(12L, TimeUnit.HOURS)
+            val req = PeriodicWorkRequestBuilder<SelfUpdateWorker>(intervalHours, TimeUnit.HOURS)
                 .setConstraints(constraints)
                 .build()
             workManager.enqueueUniquePeriodicWork(

@@ -406,6 +406,7 @@ private fun DroidHubDashboardNavHost(
         com.example.feature.selfupdate.SelfUpdateDialogHost(
             selfUpdateManager = activeUpdateManager,
             migrationBackupManager = activeBackupManager,
+            reduceAnimations = reduceAnimations,
             onFeedbackMessage = { msg ->
                 android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
             }
@@ -481,11 +482,10 @@ private fun DroidHubDashboardNavHost(
                         launchSingleTop = true
                     }
                 }
-            } else if (snap.lastSeenWhatsNewVersionCode < BuildConfig.VERSION_CODE && pendingRoute.isNullOrBlank()) {
-                runCatching {
-                    navController.navigate("whats_new_v2") {
-                        launchSingleTop = true
-                    }
+            } else if (snap.lastSeenWhatsNewVersionCode < BuildConfig.VERSION_CODE) {
+                // One-time post-update "What's new in <version>" sheet is presented by SelfUpdateDialogHost.
+                withContext(Dispatchers.IO) {
+                    runCatching { preferencesRepository.markWhatsNewSeen(BuildConfig.VERSION_CODE) }
                 }
             }
         }
@@ -623,6 +623,7 @@ private fun DroidHubDashboardNavHost(
                     },
                     selfUpdateCandidate = if (selfUpdateUiState.hasAvailableUpdate) selfUpdateUiState.candidate else null,
                     selfUpdateStage = selfUpdateUiState.stage,
+                    selfUpdateSnoozed = selfUpdateUiState.isSnoozed,
                     onOpenSelfUpdate = {
                         scope.launch {
                             val mgr = selfUpdateManager ?: withContext(Dispatchers.IO) {
@@ -926,6 +927,27 @@ private fun DroidHubDashboardNavHost(
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                 com.example.feature.selfupdate.UpdateSelfTestScreen(
                     selfUpdateManager = resolvedMgr,
+                    onBack = { navController.popBackStack() },
+                    modifier = Modifier.widthIn(max = 760.dp).fillMaxSize()
+                )
+            }
+        }
+
+        composable("verify_app") {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                com.example.feature.settings.VerifyAppScreen(
+                    onBack = { navController.popBackStack() },
+                    onOpenSecurityHelp = {
+                        navController.navigate("security_help") { launchSingleTop = true }
+                    },
+                    modifier = Modifier.widthIn(max = 760.dp).fillMaxSize()
+                )
+            }
+        }
+
+        composable("security_help") {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                com.example.feature.settings.SecurityHelpScreen(
                     onBack = { navController.popBackStack() },
                     modifier = Modifier.widthIn(max = 760.dp).fillMaxSize()
                 )

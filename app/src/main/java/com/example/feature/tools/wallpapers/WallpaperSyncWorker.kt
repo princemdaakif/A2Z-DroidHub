@@ -39,15 +39,28 @@ class WallpaperSyncWorker @AssistedInject constructor(
             else -> WallpaperQualityFilter.ALL
         }
 
+        val chosenCategories = settings.wallpaperAutoChangeCategoriesCsv
+            .split(",")
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .mapNotNull { name ->
+                WallpaperCategory.browsableCategories.firstOrNull {
+                    it.name.equals(name, ignoreCase = true) ||
+                        it.displayName.equals(name, ignoreCase = true)
+                }
+            }
+        val targetCategory = chosenCategories.randomOrNull() ?: WallpaperCategory.ALL
+
         val outcome = apiProviders.fetchFeed(
-            category = WallpaperCategory.ALL,
+            category = targetCategory,
             feedMode = WallpaperFeedMode.DAILY_NEW,
             query = "",
             page = 1,
             qualityFilter = qualityFilter
         )
 
-        val fetched = outcome.items
+        val reported = settings.wallpaperReportedIds
+        val fetched = outcome.items.filter { !WallpaperSfwGuard.shouldPurgeCachedEntity(it, reported) }
         if (fetched.isNotEmpty()) {
             val existingById = wallpaperDao.getAllWallpapers().associateBy { it.id }
             val merged = fetched.map { fresh ->
@@ -69,15 +82,15 @@ class WallpaperSyncWorker @AssistedInject constructor(
             wallpaperDao.upsertAll(merged)
             preferencesRepository.setWallpaperSettings(lastSyncMs = System.currentTimeMillis())
 
-            val topSpotlight = merged.first()
+            val pick = merged.randomOrNull() ?: merged.first()
             if (settings.wallpaperDailyNotifEnabled) {
-                notificationManager.notifyDailyWallpaper(topSpotlight, merged.size)
+                notificationManager.notifyDailyWallpaper(pick, merged.size)
             }
 
             when (settings.wallpaperAutoApplyTarget) {
-                "HOME" -> wallpaperManagerHelper.applyWallpaper(topSpotlight, WallpaperTarget.HOME)
-                "LOCK" -> wallpaperManagerHelper.applyWallpaper(topSpotlight, WallpaperTarget.LOCK)
-                "BOTH" -> wallpaperManagerHelper.applyWallpaper(topSpotlight, WallpaperTarget.BOTH)
+                "HOME" -> wallpaperManagerHelper.applyWallpaper(pick, WallpaperTarget.HOME)
+                "LOCK" -> wallpaperManagerHelper.applyWallpaper(pick, WallpaperTarget.LOCK)
+                "BOTH" -> wallpaperManagerHelper.applyWallpaper(pick, WallpaperTarget.BOTH)
             }
         }
 
@@ -87,15 +100,24 @@ class WallpaperSyncWorker @AssistedInject constructor(
     companion object {
         const val WORK_NAME = "droidhub_wallpapers_daily_sync"
 
-        fun schedule(workManager: WorkManager, enabled: Boolean = true, wifiOnly: Boolean = false) {
+        fun schedule(
+            workManager: WorkManager,
+            enabled: Boolean = true,
+            wifiOnly: Boolean = false,
+            intervalHours: Int = 24
+        ) {
             if (!enabled) {
                 cancel(workManager)
                 return
             }
+            val safeHours = when (intervalHours) {
+                1, 6, 24 -> intervalHours.toLong()
+                else -> 24L
+            }
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
                 .build()
-            val req = PeriodicWorkRequestBuilder<WallpaperSyncWorker>(24L, TimeUnit.HOURS)
+            val req = PeriodicWorkRequestBuilder<WallpaperSyncWorker>(safeHours, TimeUnit.HOURS)
                 .setConstraints(constraints)
                 .build()
             workManager.enqueueUniquePeriodicWork(

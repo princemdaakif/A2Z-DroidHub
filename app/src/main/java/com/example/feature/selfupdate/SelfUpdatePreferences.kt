@@ -26,12 +26,17 @@ private val Context.selfUpdateDataStore: DataStore<Preferences> by preferencesDa
 @Immutable
 data class SelfUpdatePrefsSnapshot(
     val mode: SelfUpdateMode = SelfUpdateMode.DOWNLOAD_WIFI_ASK,
+    val autoCheckEnabled: Boolean = true,
+    val checkIntervalHours: Int = 6,
     val wifiOnly: Boolean = true,
     val chargingOnly: Boolean = false,
     val includeBeta: Boolean = false,
     val autoInstallViaShizuku: Boolean = false,
     val skippedVersionCode: Int = 0,
+    val snoozedVersionCode: Int = 0,
+    val snoozedUntilMs: Long = 0L,
     val lastCheckMs: Long = 0L,
+    val lastResumeCheckMs: Long = 0L,
     val etag: String = "",
     val cachedReleasesJson: String = "",
     val installLog: List<SelfUpdateInstallLogEntry> = emptyList(),
@@ -40,6 +45,7 @@ data class SelfUpdatePrefsSnapshot(
     val wasInUpdateScreen: Boolean = false,
     val pendingUpdatedVersionName: String = "",
     val pendingUpdatedReleaseNotes: String = "",
+    val lastSeenWhatsNewVersionCode: Int = 0,
     val readyVersionCode: Int = 0,
     val readyVersionName: String = "",
     val readyAssetName: String = "",
@@ -54,12 +60,17 @@ class SelfUpdatePreferences @Inject constructor(
 ) {
     private object Keys {
         val UPDATE_MODE = stringPreferencesKey("su_update_mode")
+        val AUTO_CHECK_ENABLED = booleanPreferencesKey("su_auto_check_enabled")
+        val CHECK_INTERVAL_HOURS = intPreferencesKey("su_check_interval_hours")
         val WIFI_ONLY = booleanPreferencesKey("su_wifi_only")
         val CHARGING_ONLY = booleanPreferencesKey("su_charging_only")
         val INCLUDE_BETA = booleanPreferencesKey("su_include_beta")
         val AUTO_INSTALL_SHIZUKU = booleanPreferencesKey("su_auto_install_shizuku")
         val SKIPPED_VERSION_CODE = intPreferencesKey("su_skipped_version_code")
+        val SNOOZED_VERSION_CODE = intPreferencesKey("su_snoozed_version_code")
+        val SNOOZED_UNTIL_MS = longPreferencesKey("su_snoozed_until_ms")
         val LAST_CHECK_MS = longPreferencesKey("su_last_check_ms")
+        val LAST_RESUME_CHECK_MS = longPreferencesKey("su_last_resume_check_ms")
         val ETAG = stringPreferencesKey("su_etag")
         val CACHED_RELEASES_JSON = stringPreferencesKey("su_cached_releases_json")
         val INSTALL_LOG_JSON = stringPreferencesKey("su_install_log_json")
@@ -68,6 +79,7 @@ class SelfUpdatePreferences @Inject constructor(
         val WAS_IN_UPDATE_SCREEN = booleanPreferencesKey("su_was_in_update_screen")
         val PENDING_UPDATED_VERSION = stringPreferencesKey("su_pending_updated_version")
         val PENDING_UPDATED_NOTES = stringPreferencesKey("su_pending_updated_notes")
+        val LAST_SEEN_WHATS_NEW_VERSION_CODE = intPreferencesKey("su_last_seen_whats_new_vc")
         val READY_VERSION_CODE = intPreferencesKey("su_ready_version_code")
         val READY_VERSION_NAME = stringPreferencesKey("su_ready_version_name")
         val READY_ASSET_NAME = stringPreferencesKey("su_ready_asset_name")
@@ -80,14 +92,22 @@ class SelfUpdatePreferences @Inject constructor(
         val mode = runCatching {
             SelfUpdateMode.valueOf(p[Keys.UPDATE_MODE] ?: SelfUpdateMode.DOWNLOAD_WIFI_ASK.name)
         }.getOrDefault(SelfUpdateMode.DOWNLOAD_WIFI_ASK)
+        val interval = (p[Keys.CHECK_INTERVAL_HOURS] ?: 6).let {
+            if (it in setOf(3, 6, 12)) it else 6
+        }
         SelfUpdatePrefsSnapshot(
             mode = mode,
+            autoCheckEnabled = p[Keys.AUTO_CHECK_ENABLED] ?: (mode != SelfUpdateMode.OFF),
+            checkIntervalHours = interval,
             wifiOnly = p[Keys.WIFI_ONLY] ?: true,
             chargingOnly = p[Keys.CHARGING_ONLY] ?: false,
             includeBeta = p[Keys.INCLUDE_BETA] ?: false,
             autoInstallViaShizuku = p[Keys.AUTO_INSTALL_SHIZUKU] ?: false,
             skippedVersionCode = p[Keys.SKIPPED_VERSION_CODE] ?: 0,
+            snoozedVersionCode = p[Keys.SNOOZED_VERSION_CODE] ?: 0,
+            snoozedUntilMs = p[Keys.SNOOZED_UNTIL_MS] ?: 0L,
             lastCheckMs = p[Keys.LAST_CHECK_MS] ?: 0L,
+            lastResumeCheckMs = p[Keys.LAST_RESUME_CHECK_MS] ?: 0L,
             etag = p[Keys.ETAG].orEmpty(),
             cachedReleasesJson = p[Keys.CACHED_RELEASES_JSON].orEmpty(),
             installLog = decodeLog(p[Keys.INSTALL_LOG_JSON]),
@@ -96,6 +116,7 @@ class SelfUpdatePreferences @Inject constructor(
             wasInUpdateScreen = p[Keys.WAS_IN_UPDATE_SCREEN] ?: false,
             pendingUpdatedVersionName = p[Keys.PENDING_UPDATED_VERSION].orEmpty(),
             pendingUpdatedReleaseNotes = p[Keys.PENDING_UPDATED_NOTES].orEmpty(),
+            lastSeenWhatsNewVersionCode = p[Keys.LAST_SEEN_WHATS_NEW_VERSION_CODE] ?: 0,
             readyVersionCode = p[Keys.READY_VERSION_CODE] ?: 0,
             readyVersionName = p[Keys.READY_VERSION_NAME].orEmpty(),
             readyAssetName = p[Keys.READY_ASSET_NAME].orEmpty(),
@@ -108,7 +129,30 @@ class SelfUpdatePreferences @Inject constructor(
     suspend fun getSnapshot(): SelfUpdatePrefsSnapshot = snapshotFlow.first()
 
     suspend fun setMode(mode: SelfUpdateMode) {
-        context.selfUpdateDataStore.edit { it[Keys.UPDATE_MODE] = mode.name }
+        context.selfUpdateDataStore.edit {
+            it[Keys.UPDATE_MODE] = mode.name
+            if (mode == SelfUpdateMode.OFF) {
+                it[Keys.AUTO_CHECK_ENABLED] = false
+            } else {
+                it[Keys.AUTO_CHECK_ENABLED] = true
+            }
+        }
+    }
+
+    suspend fun setAutoCheckEnabled(enabled: Boolean) {
+        context.selfUpdateDataStore.edit {
+            it[Keys.AUTO_CHECK_ENABLED] = enabled
+            if (!enabled) {
+                it[Keys.UPDATE_MODE] = SelfUpdateMode.OFF.name
+            } else if ((it[Keys.UPDATE_MODE] ?: SelfUpdateMode.OFF.name) == SelfUpdateMode.OFF.name) {
+                it[Keys.UPDATE_MODE] = SelfUpdateMode.DOWNLOAD_WIFI_ASK.name
+            }
+        }
+    }
+
+    suspend fun setCheckIntervalHours(hours: Int) {
+        val sanitized = if (hours in setOf(3, 6, 12)) hours else 6
+        context.selfUpdateDataStore.edit { it[Keys.CHECK_INTERVAL_HOURS] = sanitized }
     }
 
     suspend fun setWifiOnly(enabled: Boolean) {
@@ -131,6 +175,24 @@ class SelfUpdatePreferences @Inject constructor(
         context.selfUpdateDataStore.edit { it[Keys.SKIPPED_VERSION_CODE] = versionCode }
     }
 
+    suspend fun setSnooze(versionCode: Int, untilMs: Long) {
+        context.selfUpdateDataStore.edit {
+            it[Keys.SNOOZED_VERSION_CODE] = versionCode
+            it[Keys.SNOOZED_UNTIL_MS] = untilMs
+        }
+    }
+
+    suspend fun clearSnooze() {
+        context.selfUpdateDataStore.edit {
+            it.remove(Keys.SNOOZED_VERSION_CODE)
+            it.remove(Keys.SNOOZED_UNTIL_MS)
+        }
+    }
+
+    suspend fun saveResumeCheckMs(ms: Long) {
+        context.selfUpdateDataStore.edit { it[Keys.LAST_RESUME_CHECK_MS] = ms }
+    }
+
     suspend fun saveFetchCache(checkMs: Long, etag: String?, cachedJson: String?) {
         context.selfUpdateDataStore.edit { p ->
             p[Keys.LAST_CHECK_MS] = checkMs
@@ -147,7 +209,7 @@ class SelfUpdatePreferences @Inject constructor(
         context.selfUpdateDataStore.edit { p ->
             p[Keys.WAS_IN_UPDATE_SCREEN] = wasInUpdateScreen
             p[Keys.PENDING_UPDATED_VERSION] = versionName
-            p[Keys.PENDING_UPDATED_NOTES] = releaseNotes.take(1200)
+            p[Keys.PENDING_UPDATED_NOTES] = releaseNotes.take(4000)
         }
     }
 
@@ -161,8 +223,18 @@ class SelfUpdatePreferences @Inject constructor(
             p.remove(Keys.READY_APK_PATH)
             p.remove(Keys.READY_RELEASE_NOTES)
             p.remove(Keys.READY_RELEASE_URL)
+            p.remove(Keys.SNOOZED_VERSION_CODE)
+            p.remove(Keys.SNOOZED_UNTIL_MS)
         }
         return Triple(snap.wasInUpdateScreen, snap.pendingUpdatedVersionName, snap.pendingUpdatedReleaseNotes)
+    }
+
+    suspend fun markWhatsNewSeen(versionCode: Int) {
+        context.selfUpdateDataStore.edit { p ->
+            p[Keys.LAST_SEEN_WHATS_NEW_VERSION_CODE] = versionCode
+            p.remove(Keys.PENDING_UPDATED_VERSION)
+            p.remove(Keys.PENDING_UPDATED_NOTES)
+        }
     }
 
     suspend fun saveReadyDownloadedApk(candidate: SelfUpdateCandidate, apkPath: String) {
@@ -171,7 +243,7 @@ class SelfUpdatePreferences @Inject constructor(
             p[Keys.READY_VERSION_NAME] = candidate.versionName
             p[Keys.READY_ASSET_NAME] = candidate.assetName
             p[Keys.READY_APK_PATH] = apkPath
-            p[Keys.READY_RELEASE_NOTES] = candidate.releaseNotes.take(1200)
+            p[Keys.READY_RELEASE_NOTES] = candidate.releaseNotes.take(4000)
             p[Keys.READY_RELEASE_URL] = candidate.releaseUrl
         }
     }

@@ -53,6 +53,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
@@ -81,6 +82,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -95,6 +97,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
@@ -110,6 +113,7 @@ import com.example.data.local.WallpaperEntity
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
 
 private enum class LivePreviewMode(val label: String) {
     CLEAN("Clean"),
@@ -131,7 +135,9 @@ fun WallpaperViewerScreen(
     onClose: () -> Unit,
     onToggleFavorite: (WallpaperEntity) -> Unit,
     onDownload: (WallpaperEntity) -> Unit,
-    onApply: (WallpaperEntity, WallpaperTarget) -> Unit,
+    onApply: (WallpaperEntity, WallpaperTarget, WallpaperCropSpec?) -> Unit,
+    onReport: (WallpaperEntity) -> Unit,
+    onOpenCredits: () -> Unit,
     onShare: (WallpaperEntity) -> Unit,
     onCropAndSet: (WallpaperEntity) -> Unit,
     onOpenSimilar: (WallpaperEntity) -> Unit,
@@ -157,20 +163,21 @@ fun WallpaperViewerScreen(
     var previewMode by remember { mutableStateOf(LivePreviewMode.CLEAN) }
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
+    var viewportWidthPx by remember { mutableIntStateOf(0) }
+    var viewportHeightPx by remember { mutableIntStateOf(0) }
     var showApplySheet by remember { mutableStateOf(false) }
     var showInfoSheet by remember { mutableStateOf(false) }
     var showSimilarSheet by remember { mutableStateOf(false) }
     var showCollectionDialog by remember { mutableStateOf(false) }
+    var showReportConfirmDialog by remember { mutableStateOf(false) }
     val hdLoadingMap = remember { mutableStateMapOf<String, Boolean>() }
 
-    // Keep pager aligned if external selection jumps (e.g. picking from Similar Wallpapers)
     LaunchedEffect(targetIndex, safeList.size) {
         if (targetIndex in safeList.indices && pagerState.currentPage != targetIndex) {
             pagerState.scrollToPage(targetIndex)
         }
     }
 
-    // Notify ViewModel on swipe, reset zoom, and quietly preload adjacent thumbnails
     LaunchedEffect(pagerState.currentPage, safeList) {
         scale = 1f
         offset = Offset.Zero
@@ -178,7 +185,6 @@ fun WallpaperViewerScreen(
         if (active != null) {
             onPageChanged(active)
         }
-        // Quietly preload next 1-2 adjacent thumbnails + previous thumbnail for fluid 120Hz swiping
         listOf(pagerState.currentPage + 1, pagerState.currentPage + 2, pagerState.currentPage - 1)
             .filter { it in safeList.indices }
             .forEach { idx ->
@@ -204,12 +210,26 @@ fun WallpaperViewerScreen(
         label = "viewer_heart_scale"
     )
 
+    val hasCustomCrop = scale > 1.02f || abs(offset.x) > 8f || abs(offset.y) > 8f
+    val activeCropSpec: WallpaperCropSpec? = if (hasCustomCrop && viewportWidthPx > 0 && viewportHeightPx > 0) {
+        WallpaperCropSpec(
+            scale = scale,
+            panFractionX = offset.x / viewportWidthPx.toFloat(),
+            panFractionY = offset.y / viewportHeightPx.toFloat()
+        )
+    } else {
+        null
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(Color.Black)
+            .onSizeChanged { size ->
+                viewportWidthPx = size.width
+                viewportHeightPx = size.height
+            }
     ) {
-        // Edge-to-Edge Swipeable Pager (disables pager drag while zoomed so pan works cleanly)
         HorizontalPager(
             state = pagerState,
             userScrollEnabled = scale <= 1.02f,
@@ -285,14 +305,12 @@ fun WallpaperViewerScreen(
             }
         }
 
-        // Optional Live Home / Lock Preview Overlay
         when (previewMode) {
             LivePreviewMode.HOME -> HomeScreenMockupOverlay(Modifier.fillMaxSize())
             LivePreviewMode.LOCK -> LockScreenMockupOverlay(Modifier.fillMaxSize())
             LivePreviewMode.CLEAN -> Unit
         }
 
-        // Subtle Floating "Loading HD..." Pill (non-intrusive, disappears once crisp HD fades in)
         AnimatedVisibility(
             visible = isActiveHdLoading,
             enter = fadeIn(),
@@ -300,7 +318,7 @@ fun WallpaperViewerScreen(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .windowInsetsPadding(WindowInsets.statusBars)
-                .padding(top = 66.dp)
+                .padding(top = 70.dp)
         ) {
             Surface(
                 shape = CircleShape,
@@ -348,7 +366,6 @@ fun WallpaperViewerScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    // Back glass pill
                     Surface(
                         shape = CircleShape,
                         color = WpPalette.GlassDark,
@@ -356,19 +373,17 @@ fun WallpaperViewerScreen(
                     ) {
                         IconButton(
                             onClick = onClose,
-                            modifier = Modifier
-                                .size(44.dp)
-                                .testTag("viewer_back_btn")
+                            modifier = Modifier.testTag("viewer_back_btn")
                         ) {
                             Icon(
                                 Icons.AutoMirrored.Rounded.ArrowBack,
                                 contentDescription = "Close viewer",
-                                tint = Color.White
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
 
-                    // Resolution / Source glass pill
                     Surface(
                         shape = CircleShape,
                         color = WpPalette.GlassDark,
@@ -389,11 +404,7 @@ fun WallpaperViewerScreen(
                                 maxLines = 1,
                                 softWrap = false
                             )
-                            Text(
-                                text = "•",
-                                style = DsType.labelSmall,
-                                color = Color.White.copy(alpha = 0.5f)
-                            )
+                            Text("•", style = DsType.labelSmall, color = Color.White.copy(alpha = 0.5f))
                             Text(
                                 text = WallpaperParsingAndValidation.formatResolutionLabel(activeWallpaper.width, activeWallpaper.height),
                                 style = DsType.labelSmall.copy(fontWeight = DesignTokens.WeightStrong),
@@ -405,7 +416,6 @@ fun WallpaperViewerScreen(
                         }
                     }
 
-                    // Right action pills (Zoom Reset / Collection / Info)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (scale > 1.05f) {
                             Surface(
@@ -414,10 +424,14 @@ fun WallpaperViewerScreen(
                                 border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.14f))
                             ) {
                                 IconButton(
-                                    onClick = { scale = 1f; offset = Offset.Zero },
-                                    modifier = Modifier.size(44.dp)
+                                    onClick = { scale = 1f; offset = Offset.Zero }
                                 ) {
-                                    Icon(Icons.Rounded.RestartAlt, contentDescription = "Reset zoom", tint = Color.White)
+                                    Icon(
+                                        Icons.Rounded.RestartAlt,
+                                        contentDescription = "Reset zoom",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(20.dp)
+                                    )
                                 }
                             }
                         }
@@ -427,10 +441,25 @@ fun WallpaperViewerScreen(
                             border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.14f))
                         ) {
                             IconButton(
+                                onClick = { showReportConfirmDialog = true },
+                                modifier = Modifier.testTag("viewer_report_btn")
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Flag,
+                                    contentDescription = "Report this wallpaper",
+                                    tint = WpPalette.CoralErr,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = WpPalette.GlassDark,
+                            border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.14f))
+                        ) {
+                            IconButton(
                                 onClick = { showCollectionDialog = true },
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .testTag("viewer_collection_btn")
+                                modifier = Modifier.testTag("viewer_collection_btn")
                             ) {
                                 Icon(
                                     Icons.Rounded.BookmarkAdd,
@@ -447,13 +476,11 @@ fun WallpaperViewerScreen(
                         ) {
                             IconButton(
                                 onClick = { showInfoSheet = true },
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .testTag("viewer_info_btn")
+                                modifier = Modifier.testTag("viewer_info_btn")
                             ) {
                                 Icon(
                                     Icons.Rounded.Info,
-                                    contentDescription = "Wallpaper info",
+                                    contentDescription = "Wallpaper info & credit",
                                     tint = Color.White,
                                     modifier = Modifier.size(20.dp)
                                 )
@@ -462,7 +489,7 @@ fun WallpaperViewerScreen(
                     }
                 }
 
-                // Compact Live Preview Mode Strip
+                // Live Preview Mode Strip
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.Center,
@@ -503,7 +530,7 @@ fun WallpaperViewerScreen(
             }
         }
 
-        // Bottom Floating Glass Dock (Signature Zedge Controls + Similar Trigger)
+        // Bottom Floating Glass Dock
         AnimatedVisibility(
             visible = chromeVisible,
             enter = fadeIn(),
@@ -517,9 +544,30 @@ fun WallpaperViewerScreen(
                     .windowInsetsPadding(WindowInsets.navigationBars)
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Similar Wallpapers Drawer Pill
+                // Per-image Attribution & License Pill
+                Surface(
+                    shape = CircleShape,
+                    color = WpPalette.GlassDark,
+                    border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.14f)),
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable { showInfoSheet = true }
+                        .testTag("viewer_credit_pill")
+                ) {
+                    val creditText = activeWallpaper.author.ifBlank { "Public Archive" }
+                    val licenseText = activeWallpaper.licenseName.ifBlank { "Open License" }
+                    Text(
+                        text = "$creditText · $licenseText",
+                        style = DsType.labelSmall,
+                        color = Color.White.copy(alpha = 0.85f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                    )
+                }
+
                 if (similarWallpapers.isNotEmpty()) {
                     Surface(
                         shape = CircleShape,
@@ -566,12 +614,9 @@ fun WallpaperViewerScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        // 1. Favorite
                         IconButton(
                             onClick = { onToggleFavorite(activeWallpaper) },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("viewer_favorite_btn")
+                            modifier = Modifier.testTag("viewer_favorite_btn")
                         ) {
                             Icon(
                                 imageVector = if (activeWallpaper.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
@@ -583,14 +628,11 @@ fun WallpaperViewerScreen(
                             )
                         }
 
-                        // 2. Download HD with smooth progress ring + checkmark
                         val isDownloaded = !activeWallpaper.localFileUri.isNullOrBlank()
                         IconButton(
                             onClick = { onDownload(activeWallpaper) },
                             enabled = activeDownloadProgress == null,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("viewer_download_btn")
+                            modifier = Modifier.testTag("viewer_download_btn")
                         ) {
                             when {
                                 activeDownloadProgress != null -> {
@@ -628,7 +670,6 @@ fun WallpaperViewerScreen(
                             }
                         }
 
-                        // 3. Primary High-Contrast Set Wallpaper Pill
                         Button(
                             onClick = { showApplySheet = true },
                             enabled = !isApplying && !isPreparingAction,
@@ -655,7 +696,7 @@ fun WallpaperViewerScreen(
                                 Icon(Icons.Rounded.Wallpaper, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(7.dp))
                                 Text(
-                                    "Set Wallpaper",
+                                    if (hasCustomCrop) "Apply Crop" else "Set Wallpaper",
                                     style = DsType.label.copy(fontWeight = DesignTokens.WeightStrong),
                                     maxLines = 1,
                                     softWrap = false
@@ -663,13 +704,10 @@ fun WallpaperViewerScreen(
                             }
                         }
 
-                        // 4. Share HD via FileProvider
                         IconButton(
                             onClick = { onShare(activeWallpaper) },
                             enabled = !isPreparingAction,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("viewer_share_btn")
+                            modifier = Modifier.testTag("viewer_share_btn")
                         ) {
                             if (isPreparingAction) {
                                 CircularProgressIndicator(
@@ -692,7 +730,7 @@ fun WallpaperViewerScreen(
         }
     }
 
-    // Set Wallpaper Bottom Sheet (Home, Lock, Both, Adjust & Crop)
+    // Set Wallpaper Bottom Sheet (Home, Lock, Both with Live Pinch/Pan Crop Framing, + System Crop)
     if (showApplySheet) {
         ModalBottomSheet(
             onDismissRequest = { showApplySheet = false },
@@ -707,48 +745,52 @@ fun WallpaperViewerScreen(
             ) {
                 Text("Set Wallpaper", style = DsType.titleMedium, color = WpPalette.TextPrimary)
                 Text(
-                    "Scaled crisply to your display resolution",
+                    if (activeCropSpec != null) {
+                        "Using your current zoom (${String.format(Locale.US, "%.1fx", activeCropSpec.scale)}) & pan framing"
+                    } else {
+                        "Pinch or drag the wallpaper behind this sheet to crop, or apply centered"
+                    },
                     style = DsType.bodySecondary,
-                    color = WpPalette.TextSecondary
+                    color = if (activeCropSpec != null) WpPalette.Cyan else WpPalette.TextSecondary
                 )
                 ApplyOptionRow(
                     icon = Icons.Rounded.Home,
                     iconTint = WpPalette.IrisBright,
                     title = "Set Home Screen",
-                    subtitle = "Apply to your home launcher backdrop",
+                    subtitle = if (activeCropSpec != null) "Apply cropped framing to Home screen" else "Apply to your home launcher backdrop",
                     tag = "apply_home_btn",
                     onClick = {
                         showApplySheet = false
-                        onApply(activeWallpaper, WallpaperTarget.HOME)
+                        onApply(activeWallpaper, WallpaperTarget.HOME, activeCropSpec)
                     }
                 )
                 ApplyOptionRow(
                     icon = Icons.Rounded.Lock,
                     iconTint = WpPalette.Cyan,
                     title = "Set Lock Screen",
-                    subtitle = "Apply to your lock screen",
+                    subtitle = if (activeCropSpec != null) "Apply cropped framing to Lock screen" else "Apply to your lock screen",
                     tag = "apply_lock_btn",
                     onClick = {
                         showApplySheet = false
-                        onApply(activeWallpaper, WallpaperTarget.LOCK)
+                        onApply(activeWallpaper, WallpaperTarget.LOCK, activeCropSpec)
                     }
                 )
                 ApplyOptionRow(
                     icon = Icons.Rounded.Smartphone,
                     iconTint = WpPalette.EmeraldOk,
                     title = "Set Both",
-                    subtitle = "Apply uniformly to Home & Lock screens",
+                    subtitle = if (activeCropSpec != null) "Apply cropped framing to Home & Lock" else "Apply uniformly to Home & Lock screens",
                     tag = "apply_both_btn",
                     onClick = {
                         showApplySheet = false
-                        onApply(activeWallpaper, WallpaperTarget.BOTH)
+                        onApply(activeWallpaper, WallpaperTarget.BOTH, activeCropSpec)
                     }
                 )
                 ApplyOptionRow(
                     icon = Icons.Rounded.Crop,
                     iconTint = WpPalette.Gold4K,
-                    title = "Adjust & Crop",
-                    subtitle = "Fine-tune framing using system wallpaper tool",
+                    title = "System Adjust & Crop",
+                    subtitle = "Open Android's native cropper tool",
                     tag = "apply_crop_btn",
                     onClick = {
                         showApplySheet = false
@@ -760,7 +802,7 @@ fun WallpaperViewerScreen(
         }
     }
 
-    // Rich Info & Palette Bottom Sheet
+    // Rich Info, Credit, License & Report Bottom Sheet
     if (showInfoSheet) {
         val paletteColors = remember(activeWallpaper.id, activeWallpaper.tagsCsv) {
             WallpaperParsingAndValidation.extractPaletteColors(activeWallpaper)
@@ -803,7 +845,6 @@ fun WallpaperViewerScreen(
                     }
                 }
 
-                // Color Palette Swatches
                 if (paletteColors.isNotEmpty()) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Color Palette", style = DsType.label, color = WpPalette.TextSecondary)
@@ -838,7 +879,7 @@ fun WallpaperViewerScreen(
                 InfoRow("Aspect Ratio", aspectRatio)
                 InfoRow("File Size", WallpaperParsingAndValidation.formatFileSizeLabel(activeWallpaper.fileSizeBytes))
                 InfoRow("Source", activeWallpaper.sourceProvider)
-                InfoRow("Creator", activeWallpaper.author.ifBlank { "Community Contributor" })
+                InfoRow("Credit", activeWallpaper.author.ifBlank { "Public Contributor" })
                 InfoRow("License", activeWallpaper.licenseName.ifBlank { "Open License" })
 
                 FlowRow(
@@ -867,13 +908,66 @@ fun WallpaperViewerScreen(
                             Text("License", color = WpPalette.TextPrimary)
                         }
                     }
+                    OutlinedButton(
+                        onClick = {
+                            showInfoSheet = false
+                            onOpenCredits()
+                        },
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, WpPalette.Border)
+                    ) {
+                        Text("All Credits", color = WpPalette.Cyan)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            showInfoSheet = false
+                            showReportConfirmDialog = true
+                        },
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, WpPalette.CoralErr.copy(alpha = 0.55f))
+                    ) {
+                        Icon(Icons.Rounded.Flag, contentDescription = null, modifier = Modifier.size(15.dp), tint = WpPalette.CoralErr)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Report this wallpaper", color = WpPalette.CoralErr)
+                    }
                 }
                 Spacer(Modifier.height(10.dp))
             }
         }
     }
 
-    // Similar Wallpapers Bottom Drawer
+    if (showReportConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showReportConfirmDialog = false },
+            containerColor = WpPalette.Surface,
+            title = { Text("Report this wallpaper", color = WpPalette.TextPrimary) },
+            text = {
+                Text(
+                    "This will permanently hide \"${activeWallpaper.title}\" from your feeds, search results, and local cache on this device.",
+                    style = DsType.bodySecondary,
+                    color = WpPalette.TextSecondary
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showReportConfirmDialog = false
+                        onReport(activeWallpaper)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = WpPalette.CoralErr),
+                    modifier = Modifier.testTag("viewer_report_confirm_btn")
+                ) {
+                    Text("Hide Permanently", color = Color.White)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showReportConfirmDialog = false }) {
+                    Text("Cancel", color = WpPalette.TextSecondary)
+                }
+            }
+        )
+    }
+
     if (showSimilarSheet) {
         val simRows = remember(similarWallpapers) { similarWallpapers.chunked(3) }
         ModalBottomSheet(

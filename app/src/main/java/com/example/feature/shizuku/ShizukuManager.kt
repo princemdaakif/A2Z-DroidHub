@@ -115,7 +115,7 @@ object ShizukuManager {
                 Shizuku.addRequestPermissionResultListener(permissionResultListener)
                 listenersRegistered = true
             }.onFailure {
-                Log.w(TAG, "Shizuku listener init failed", it)
+                if (com.example.BuildConfig.DEBUG) Log.w(TAG, "Shizuku listener init failed", it)
             }
         }
         refreshStatus(context)

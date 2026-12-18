@@ -89,13 +89,13 @@ fun TutorialsScreen(
             TutorialEntry(
                 id = "wallpapers_hub",
                 title = "Wallpaper Studio (4K & AMOLED)",
-                badge = "Multi-Source",
-                summary = "Browse Daily New, Trending & 4K wallpapers across multiple photo APIs with automatic fallback, live Home/Lock preview & collections.",
+                badge = "Family-Safe",
+                summary = "Browse 14 family-friendly scenic, space, nature, minimal, dark AMOLED, and wildlife categories with crop & zoom and scheduled auto-change.",
                 steps = listOf(
                     "1. Open Wallpaper Studio from the main Dashboard or Customize category.",
-                    "2. Browse Discover, Categories (AMOLED, Nature, Cars, Bikes, Anime, Space, Minimal), or tap Surprise Me for a random high-res background.",
-                    "3. Tap any wallpaper to pinch-to-zoom, toggle Live Home/Lock Preview overlays, save to Pictures/A2Z DroidHub Wallpapers, or set directly as Home, Lock, or Both.",
-                    "4. Configure daily automatic updates, push notifications, Fast Load / Low Data Mode, and free keyless sources (Wallhaven, Bing Daily, Openverse, Wikimedia Commons, NASA, Picsum) in Wallpaper Settings."
+                    "2. Browse Discover, 14 curated Categories (Nature, Mountains, Space, Dark and AMOLED, Minimal, etc.), or tap Surprise Me for a random background.",
+                    "3. Tap any wallpaper to zoom & crop before applying to Home, Lock, or Both, save to Pictures/DroidHub/Wallpapers, or report an unwanted image.",
+                    "4. Configure WorkManager auto-change (Hourly, Every 6 hours, Daily), Wi-Fi only, Credits, Offline Mode, and keyless sources (Bing Daily, NASA, Wallhaven, Lorem Picsum, Wikimedia Commons, GitHub JSON) in Settings."
                 ),
                 targetRoute = "tool/wallpapers_hub"
             ),

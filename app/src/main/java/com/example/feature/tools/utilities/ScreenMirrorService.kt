@@ -21,6 +21,7 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.R
+import com.example.core.network.LanServerRegistry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -39,7 +40,7 @@ import java.util.concurrent.atomic.AtomicReference
 /**
  * Local Wi-Fi Screen Mirror service (foregroundServiceType="mediaProjection").
  * Captures frames via MediaProjection + VirtualDisplay and serves an MJPEG stream
- * at http://<phone-ip>:8088 for any browser on the same Wi-Fi network.
+ * bound to 0.0.0.0 on ports 8080–8099 (trying 8088 first) for any browser on the same Wi-Fi.
  */
 class ScreenMirrorService : Service() {
 
@@ -60,7 +61,7 @@ class ScreenMirrorService : Service() {
         }
 
         createChannel()
-        val notif = buildNotification()
+        val notif = buildNotification(PREFERRED_PORT)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
         } else {
@@ -140,49 +141,100 @@ class ScreenMirrorService : Service() {
         serverJob?.cancel()
         serverJob = scope.launch {
             runCatching {
-                val ss = ServerSocket(PORT).also { serverSocket = it }
+                val (ss, boundPort) = LanServerRegistry.openBoundServerSocket(PREFERRED_PORT)
+                serverSocket = ss
+                _activePort.value = boundPort
+                LanServerRegistry.registerServerStarted(
+                    context = applicationContext,
+                    serviceId = LanServerRegistry.SERVICE_SCREEN_MIRROR,
+                    serviceLabel = "Screen Mirror",
+                    port = boundPort
+                )
+                updateNotification(boundPort)
                 while (isActive && !ss.isClosed) {
                     val client = ss.accept()
-                    launch { handleClient(client) }
+                    launch { handleClient(client, boundPort) }
                 }
+            }.onFailure {
+                stopMirroring()
             }
         }
     }
 
-    private suspend fun handleClient(socket: Socket) {
+    private suspend fun handleClient(socket: Socket, port: Int) {
         runCatching {
             socket.use { s ->
+                val clientIp = s.inetAddress?.hostAddress
                 val reqLine = s.getInputStream().bufferedReader().readLine().orEmpty()
+                val parts = reqLine.split(" ")
+                val method = parts.getOrNull(0).orEmpty().ifBlank { "GET" }
+                val path = parts.getOrNull(1).orEmpty().ifBlank { "/" }
                 val out = s.getOutputStream()
-                if (reqLine.contains("GET /stream")) {
-                    val header = buildString {
-                        append("HTTP/1.1 200 OK\r\n")
-                        append("Content-Type: multipart/x-mixed-replace; boundary=frame\r\n")
-                        append("Cache-Control: no-cache\r\n\r\n")
+
+                when {
+                    path.startsWith("/health") -> {
+                        val json = LanServerRegistry.healthJsonResponse("Screen Mirror", port).toByteArray(Charsets.UTF_8)
+                        val resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: ${json.size}\r\nConnection: close\r\n\r\n"
+                        out.write(resp.toByteArray(Charsets.UTF_8))
+                        out.write(json)
+                        out.flush()
+                        LanServerRegistry.recordIncomingRequest(
+                            serviceId = LanServerRegistry.SERVICE_SCREEN_MIRROR,
+                            serviceLabel = "Screen Mirror",
+                            clientIp = clientIp,
+                            method = method,
+                            path = path,
+                            statusCode = 200
+                        )
                     }
-                    out.write(header.toByteArray())
-                    out.flush()
-                    while (_isMirroring.value && !s.isClosed) {
-                        val frame = latestJpeg.get()
-                        if (frame != null) {
-                            val part = "--frame\r\nContent-Type: image/jpeg\r\nContent-Length: ${frame.size}\r\n\r\n"
-                            out.write(part.toByteArray())
-                            out.write(frame)
-                            out.write("\r\n".toByteArray())
-                            out.flush()
+                    path.startsWith("/stream") -> {
+                        LanServerRegistry.recordIncomingRequest(
+                            serviceId = LanServerRegistry.SERVICE_SCREEN_MIRROR,
+                            serviceLabel = "Screen Mirror",
+                            clientIp = clientIp,
+                            method = method,
+                            path = path,
+                            statusCode = 200
+                        )
+                        val header = buildString {
+                            append("HTTP/1.1 200 OK\r\n")
+                            append("Content-Type: multipart/x-mixed-replace; boundary=frame\r\n")
+                            append("Cache-Control: no-cache\r\n\r\n")
                         }
-                        delay(80L) // ~12 fps smooth local MJPEG preview
+                        out.write(header.toByteArray(Charsets.UTF_8))
+                        out.flush()
+                        while (_isMirroring.value && !s.isClosed) {
+                            val frame = latestJpeg.get()
+                            if (frame != null) {
+                                val part = "--frame\r\nContent-Type: image/jpeg\r\nContent-Length: ${frame.size}\r\n\r\n"
+                                out.write(part.toByteArray(Charsets.UTF_8))
+                                out.write(frame)
+                                out.write("\r\n".toByteArray(Charsets.UTF_8))
+                                out.flush()
+                            }
+                            delay(80L)
+                        }
                     }
-                } else {
-                    val html = """
-                        <!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
-                        <title>A2Z DroidHub Mirror</title>
-                        <style>body{margin:0;background:#0F1417;display:flex;align-items:center;justify-content:center;height:100vh}img{max-width:100%;max-height:100vh;border-radius:12px}</style>
-                        </head><body><img src="/stream" alt="Screen Mirror"/></body></html>
-                    """.trimIndent()
-                    val resp = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: ${html.toByteArray().size}\r\n\r\n$html"
-                    out.write(resp.toByteArray())
-                    out.flush()
+                    else -> {
+                        LanServerRegistry.recordIncomingRequest(
+                            serviceId = LanServerRegistry.SERVICE_SCREEN_MIRROR,
+                            serviceLabel = "Screen Mirror",
+                            clientIp = clientIp,
+                            method = method,
+                            path = path,
+                            statusCode = 200
+                        )
+                        val html = """
+                            <!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+                            <title>A2Z DroidHub Mirror</title>
+                            <style>body{margin:0;background:#0B0C10;display:flex;align-items:center;justify-content:center;height:100vh}img{max-width:100%;max-height:100vh;border-radius:12px}</style>
+                            </head><body><img src="/stream" alt="Screen Mirror"/></body></html>
+                        """.trimIndent().toByteArray(Charsets.UTF_8)
+                        val resp = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${html.size}\r\nConnection: close\r\n\r\n"
+                        out.write(resp.toByteArray(Charsets.UTF_8))
+                        out.write(html)
+                        out.flush()
+                    }
                 }
             }
         }
@@ -190,8 +242,11 @@ class ScreenMirrorService : Service() {
 
     private fun stopMirroring() {
         _isMirroring.value = false
+        _activePort.value = 0
         serverJob?.cancel()
         runCatching { serverSocket?.close() }
+        serverSocket = null
+        LanServerRegistry.registerServerStopped(applicationContext, LanServerRegistry.SERVICE_SCREEN_MIRROR)
         runCatching { virtualDisplay?.release() }
         runCatching { imageReader?.close() }
         runCatching { projection?.stop() }
@@ -201,8 +256,10 @@ class ScreenMirrorService : Service() {
 
     override fun onDestroy() {
         _isMirroring.value = false
+        _activePort.value = 0
         serverJob?.cancel()
         runCatching { serverSocket?.close() }
+        LanServerRegistry.registerServerStopped(applicationContext, LanServerRegistry.SERVICE_SCREEN_MIRROR)
         runCatching { virtualDisplay?.release() }
         runCatching { imageReader?.close() }
         runCatching { projection?.stop() }
@@ -217,7 +274,7 @@ class ScreenMirrorService : Service() {
         )
     }
 
-    private fun buildNotification(): Notification {
+    private fun buildNotification(port: Int): Notification {
         val stopPending = PendingIntent.getService(
             this,
             302,
@@ -227,14 +284,21 @@ class ScreenMirrorService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_droidhub)
             .setContentTitle("Screen Mirror active")
-            .setContentText("Streaming to local Wi-Fi browser on port $PORT")
+            .setContentText("Streaming to local Wi-Fi browser on port $port")
             .setOngoing(true)
             .addAction(0, "Stop", stopPending)
             .build()
     }
 
+    private fun updateNotification(port: Int) {
+        runCatching {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.notify(NOTIF_ID, buildNotification(port))
+        }
+    }
+
     companion object {
-        const val PORT = 8088
+        const val PREFERRED_PORT = 8088
         private const val CHANNEL_ID = "a2z_screen_mirror_channel"
         private const val NOTIF_ID = 7206
         private const val ACTION_STOP = "com.example.mirror.STOP"
@@ -243,6 +307,9 @@ class ScreenMirrorService : Service() {
 
         private val _isMirroring = MutableStateFlow(false)
         val isMirroring: StateFlow<Boolean> = _isMirroring
+
+        private val _activePort = MutableStateFlow(0)
+        val activePort: StateFlow<Int> = _activePort
 
         fun start(context: Context, resultCode: Int, data: Intent) {
             runCatching {

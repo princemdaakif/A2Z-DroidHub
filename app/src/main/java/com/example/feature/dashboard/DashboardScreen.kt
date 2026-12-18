@@ -7,6 +7,11 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -69,6 +74,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -92,6 +98,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.ui.AppSymbols
 import com.example.core.ui.CleanEmptyState
@@ -142,6 +151,7 @@ fun DashboardScreen(
     onDismissRestorePrompt: () -> Unit = {},
     selfUpdateCandidate: com.example.feature.selfupdate.SelfUpdateCandidate? = null,
     selfUpdateStage: com.example.feature.selfupdate.SelfUpdateStage = com.example.feature.selfupdate.SelfUpdateStage.IDLE,
+    selfUpdateSnoozed: Boolean = false,
     onOpenSelfUpdate: () -> Unit = {},
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
@@ -152,6 +162,7 @@ fun DashboardScreen(
     val shizukuStatus by ShizukuManager.status.collectAsStateWithLifecycle()
     val rootEnv by RootManager.envState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val snap = state.snapshot
     val cached = state.cachedSummary
@@ -163,6 +174,22 @@ fun DashboardScreen(
     var explainerCollapsed by rememberSaveable { mutableStateOf(false) }
     var showCompareModesSheet by remember { mutableStateOf(false) }
     var isRecheckingRoot by remember { mutableStateOf(false) }
+
+    DisposableEffect(lifecycleOwner) {
+        viewModel.setDashboardActive(true)
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> viewModel.setDashboardActive(true)
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> viewModel.setDashboardActive(false)
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            viewModel.setDashboardActive(false)
+        }
+    }
 
     LaunchedEffect(Unit) {
         ShizukuManager.refreshStatus(context)
@@ -513,24 +540,24 @@ fun DashboardScreen(
                     }
                 }
             } else {
-                // Self-Update Alert Banner (only when an update is available)
-                if (selfUpdateCandidate != null) {
-                    item(key = "home_self_update_banner") {
-                        CompactBannerCard(
-                            icon = Icons.Rounded.SystemUpdate,
-                            accent = ObsidianPalette.CatApps,
-                            title = "Update v${selfUpdateCandidate.versionName} available",
-                            subtitle = when (selfUpdateStage) {
-                                com.example.feature.selfupdate.SelfUpdateStage.DOWNLOADING -> "Downloading update package..."
-                                com.example.feature.selfupdate.SelfUpdateStage.VERIFYING -> "Verifying APK integrity..."
-                                com.example.feature.selfupdate.SelfUpdateStage.READY_TO_INSTALL -> "Ready to install update"
-                                else -> "Tap to download and install the latest A2Z DroidHub release"
-                            },
-                            actionLabel = "Update",
-                            onAction = onOpenSelfUpdate,
-                            onDismiss = null,
-                            modifier = Modifier.testTag("dashboard_self_update_card")
-                        )
+                // Animated Self-Update Alert Banner (visible when an update is available, including when snoozed)
+                item(key = "home_self_update_banner") {
+                    AnimatedVisibility(
+                        visible = selfUpdateCandidate != null,
+                        enter = if (reduceAnimations) fadeIn(tween(0)) else fadeIn(tween(220)) + expandVertically(),
+                        exit = if (reduceAnimations) fadeOut(tween(0)) else fadeOut(tween(180)) + shrinkVertically()
+                    ) {
+                        val available = selfUpdateCandidate
+                        if (available != null) {
+                            com.example.feature.selfupdate.DashboardUpdateBanner(
+                                candidate = available,
+                                stage = selfUpdateStage,
+                                isSnoozed = selfUpdateSnoozed,
+                                reduceAnimations = reduceAnimations,
+                                onClick = onOpenSelfUpdate,
+                                modifier = Modifier.testTag("dashboard_self_update_card")
+                            )
+                        }
                     }
                 }
 

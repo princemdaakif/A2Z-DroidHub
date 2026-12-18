@@ -592,68 +592,73 @@ class DownloaderViewModel @Inject constructor(
         maxPctMap[item.id] = 0f
         val job = viewModelScope.launch(Dispatchers.IO) {
             parallelLimiter.withPermit {
-                downloadDao.updateStatus(item.id, "DOWNLOADING", null)
-                DownloadForegroundService.update(context, item.title, "Starting download...", 0)
-                var lastProgressTime = System.currentTimeMillis()
+                com.example.feature.selfupdate.ActiveOperationGuard.setDownloadActive(true)
+                try {
+                    downloadDao.updateStatus(item.id, "DOWNLOADING", null)
+                    DownloadForegroundService.update(context, item.title, "Starting download...", 0)
+                    var lastProgressTime = System.currentTimeMillis()
 
-                val res = engine.downloadToMediaStore(
-                    processId = item.id,
-                    url = item.sourceUrl,
-                    mediaType = item.mediaType,
-                    formatSelector = item.resolvedMediaUrl.ifBlank { "best" },
-                    extension = ext,
-                    includeSubtitles = includeSubs,
-                    useAlternateClient = useAlternateClient,
-                    onProgress = { pct, line ->
-                        // Keep progress bar strictly monotonic across DASH video+audio passes
-                        val prevMax = maxPctMap[item.id] ?: 0f
-                        val smoothPct = pct.coerceAtLeast(prevMax).coerceIn(0f, 99.5f)
-                        maxPctMap[item.id] = smoothPct
-                        val estTotal = item.totalBytes.coerceAtLeast(100L)
-                        val downloaded = (estTotal * (smoothPct / 100f)).toLong()
-                        parseDownloadTelemetry(item.id, line)
-                        val now = System.currentTimeMillis()
-                        if (now - lastProgressTime > 450 || pct >= 100f) {
-                            lastProgressTime = now
-                            viewModelScope.launch {
-                                downloadDao.updateProgress(item.id, downloaded, estTotal, 0L, "DOWNLOADING")
+                    val res = engine.downloadToMediaStore(
+                        processId = item.id,
+                        url = item.sourceUrl,
+                        mediaType = item.mediaType,
+                        formatSelector = item.resolvedMediaUrl.ifBlank { "best" },
+                        extension = ext,
+                        includeSubtitles = includeSubs,
+                        useAlternateClient = useAlternateClient,
+                        onProgress = { pct, line ->
+                            // Keep progress bar strictly monotonic across DASH video+audio passes
+                            val prevMax = maxPctMap[item.id] ?: 0f
+                            val smoothPct = pct.coerceAtLeast(prevMax).coerceIn(0f, 99.5f)
+                            maxPctMap[item.id] = smoothPct
+                            val estTotal = item.totalBytes.coerceAtLeast(100L)
+                            val downloaded = (estTotal * (smoothPct / 100f)).toLong()
+                            parseDownloadTelemetry(item.id, line)
+                            val now = System.currentTimeMillis()
+                            if (now - lastProgressTime > 450 || pct >= 100f) {
+                                lastProgressTime = now
+                                viewModelScope.launch {
+                                    downloadDao.updateProgress(item.id, downloaded, estTotal, 0L, "DOWNLOADING")
+                                }
+                                val spd = speedMap[item.id] ?: ""
+                                val eta = etaMap[item.id] ?: ""
+                                val detail = listOfNotNull(spd.takeIf { it.isNotBlank() }, eta.takeIf { it.isNotBlank() }).joinToString(" · ")
+                                DownloadForegroundService.update(
+                                    context,
+                                    item.title,
+                                    if (detail.isNotBlank()) "${smoothPct.toInt()}% · $detail" else "${smoothPct.toInt()}% downloading",
+                                    smoothPct.toInt()
+                                )
                             }
-                            val spd = speedMap[item.id] ?: ""
-                            val eta = etaMap[item.id] ?: ""
-                            val detail = listOfNotNull(spd.takeIf { it.isNotBlank() }, eta.takeIf { it.isNotBlank() }).joinToString(" · ")
-                            DownloadForegroundService.update(
-                                context,
-                                item.title,
-                                if (detail.isNotBlank()) "${smoothPct.toInt()}% · $detail" else "${smoothPct.toInt()}% downloading",
-                                smoothPct.toInt()
-                            )
                         }
-                    }
-                )
-                res.onSuccess { (file, uriStr) ->
-                    speedMap.remove(item.id)
-                    etaMap.remove(item.id)
-                    maxPctMap.remove(item.id)
-                    downloadDao.markCompleted(item.id, file.absolutePath, uriStr, file.length())
-                    DownloadForegroundService.update(context, item.title, "Saved (${formatBytes(file.length())})", 100)
-                }.onFailure { err ->
-                    speedMap.remove(item.id)
-                    etaMap.remove(item.id)
-                    maxPctMap.remove(item.id)
-                    val realErr = buildRealErrorText(err)
-                    val classified = MediaPlatformDetector.classifyError(realErr, item.sourceUrl)
-                    val isNetwork = classified.kind == DownloaderErrorKind.NETWORK
-                    if (classified.kind == DownloaderErrorKind.ENGINE_UPDATE_NEEDED) {
-                        _uiState.update { it.copy(showSiteChangedPrompt = true) }
-                    }
-                    downloadDao.updateStatus(
-                        item.id,
-                        if (isNetwork) "WAITING_NETWORK" else "FAILED",
-                        classified.headline
                     )
+                    res.onSuccess { (file, uriStr) ->
+                        speedMap.remove(item.id)
+                        etaMap.remove(item.id)
+                        maxPctMap.remove(item.id)
+                        downloadDao.markCompleted(item.id, file.absolutePath, uriStr, file.length())
+                        DownloadForegroundService.update(context, item.title, "Saved (${formatBytes(file.length())})", 100)
+                    }.onFailure { err ->
+                        speedMap.remove(item.id)
+                        etaMap.remove(item.id)
+                        maxPctMap.remove(item.id)
+                        val realErr = buildRealErrorText(err)
+                        val classified = MediaPlatformDetector.classifyError(realErr, item.sourceUrl)
+                        val isNetwork = classified.kind == DownloaderErrorKind.NETWORK
+                        if (classified.kind == DownloaderErrorKind.ENGINE_UPDATE_NEEDED) {
+                            _uiState.update { it.copy(showSiteChangedPrompt = true) }
+                        }
+                        downloadDao.updateStatus(
+                            item.id,
+                            if (isNetwork) "WAITING_NETWORK" else "FAILED",
+                            classified.headline
+                        )
+                    }
+                    activeJobs.remove(item.id)
+                    if (activeJobs.isEmpty()) DownloadForegroundService.stop(context)
+                } finally {
+                    com.example.feature.selfupdate.ActiveOperationGuard.setDownloadActive(false)
                 }
-                activeJobs.remove(item.id)
-                if (activeJobs.isEmpty()) DownloadForegroundService.stop(context)
             }
         }
         activeJobs[item.id] = job

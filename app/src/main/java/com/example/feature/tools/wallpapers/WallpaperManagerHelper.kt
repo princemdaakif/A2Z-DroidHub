@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Rect
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
@@ -32,6 +33,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 @Singleton
 class WallpaperManagerHelper @Inject constructor(
@@ -47,14 +49,14 @@ class WallpaperManagerHelper @Inject constructor(
     val downloadProgress: StateFlow<Map<String, Float>> = _downloadProgress.asStateFlow()
 
     companion object {
-        const val GALLERY_RELATIVE_PATH = "Pictures/A2Z-DroidHub/Wallpapers"
-        private const val SUBFOLDER_PATH = "A2Z-DroidHub/Wallpapers"
+        const val GALLERY_RELATIVE_PATH = "Pictures/DroidHub/Wallpapers"
+        private const val SUBFOLDER_PATH = "DroidHub/Wallpapers"
         private const val PROGRESS_EMIT_INTERVAL_MS = 32L
     }
 
     /**
-     * Downloads original HD/4K wallpaper via a `.part` temp file with smooth monotonic progress,
-     * then atomically commits into MediaStore under `Pictures/A2Z-DroidHub/Wallpapers`.
+     * Downloads original HD/4K wallpaper via a `.part` temp file with smooth progress,
+     * then saves into MediaStore under `Pictures/DroidHub/Wallpapers`.
      */
     suspend fun downloadWallpaper(wallpaper: WallpaperEntity): Result<Uri> = withContext(Dispatchers.IO) {
         val tempDir = File(context.cacheDir, "wp_downloads").apply { if (!exists()) mkdirs() }
@@ -83,7 +85,7 @@ class WallpaperManagerHelper @Inject constructor(
                 .trim('_')
                 .take(28)
                 .ifBlank { "Wallpaper" }
-            val fileName = "A2Z_${safeTitle}_${safeId.take(10)}.$ext"
+            val fileName = "DroidHub_${safeTitle}_${safeId.take(10)}.$ext"
 
             val savedUri: Uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val values = ContentValues().apply {
@@ -151,15 +153,21 @@ class WallpaperManagerHelper @Inject constructor(
     }
 
     /**
-     * Applies wallpaper cleanly scaled to the device screen resolution to prevent OOM crashes.
+     * Applies wallpaper cleanly scaled (and optionally zoomed/panned cropped) to the device screen resolution.
      */
     suspend fun applyWallpaper(
         wallpaper: WallpaperEntity,
-        target: WallpaperTarget
+        target: WallpaperTarget,
+        cropSpec: WallpaperCropSpec? = null
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
-            val bitmap = loadSafeScreenScaledBitmap(wallpaper)
+            val baseBitmap = loadSafeScreenScaledBitmap(wallpaper)
                 ?: error("Unable to load wallpaper image")
+            val finalBitmap = if (cropSpec != null) {
+                applyInteractiveCrop(baseBitmap, cropSpec)
+            } else {
+                baseBitmap
+            }
             try {
                 val wm = WallpaperManager.getInstance(context)
                 val flags = when (target) {
@@ -167,9 +175,10 @@ class WallpaperManagerHelper @Inject constructor(
                     WallpaperTarget.LOCK -> WallpaperManager.FLAG_LOCK
                     WallpaperTarget.BOTH -> WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK
                 }
-                wm.setBitmap(bitmap, null, true, flags)
+                wm.setBitmap(finalBitmap, null, true, flags)
             } finally {
-                if (!bitmap.isRecycled) bitmap.recycle()
+                if (finalBitmap !== baseBitmap && !baseBitmap.isRecycled) baseBitmap.recycle()
+                if (!finalBitmap.isRecycled) finalBitmap.recycle()
             }
 
             val event = when (target) {
@@ -192,6 +201,45 @@ class WallpaperManagerHelper @Inject constructor(
         }
     }
 
+    private fun applyInteractiveCrop(source: Bitmap, cropSpec: WallpaperCropSpec): Bitmap {
+        val dm = context.resources.displayMetrics
+        val targetAspect = (dm.widthPixels.coerceAtLeast(720).toFloat() / dm.heightPixels.coerceAtLeast(1280).toFloat())
+            .coerceIn(0.35f, 1.8f)
+        val bmpW = source.width
+        val bmpH = source.height
+        val zoom = cropSpec.scale.coerceIn(1f, 4f)
+
+        // Base center-crop fitting device aspect ratio
+        val srcAspect = bmpW.toFloat() / bmpH.toFloat()
+        val baseCropW: Float
+        val baseCropH: Float
+        if (srcAspect > targetAspect) {
+            baseCropH = bmpH.toFloat()
+            baseCropW = baseCropH * targetAspect
+        } else {
+            baseCropW = bmpW.toFloat()
+            baseCropH = baseCropW / targetAspect
+        }
+
+        val cropW = (baseCropW / zoom).coerceIn(100f, bmpW.toFloat())
+        val cropH = (baseCropH / zoom).coerceIn(100f, bmpH.toFloat())
+
+        val maxShiftX = ((bmpW - cropW) / 2f).coerceAtLeast(0f)
+        val maxShiftY = ((bmpH - cropH) / 2f).coerceAtLeast(0f)
+
+        val centerX = (bmpW / 2f) - (cropSpec.panFractionX.coerceIn(-1f, 1f) * maxShiftX)
+        val centerY = (bmpH / 2f) - (cropSpec.panFractionY.coerceIn(-1f, 1f) * maxShiftY)
+
+        val left = (centerX - cropW / 2f).roundToInt().coerceIn(0, (bmpW - cropW.roundToInt()).coerceAtLeast(0))
+        val top = (centerY - cropH / 2f).roundToInt().coerceIn(0, (bmpH - cropH.roundToInt()).coerceAtLeast(0))
+        val w = cropW.roundToInt().coerceIn(1, bmpW - left)
+        val h = cropH.roundToInt().coerceIn(1, bmpH - top)
+
+        val rect = Rect(left, top, left + w, top + h)
+        if (rect.width() == bmpW && rect.height() == bmpH) return source
+        return Bitmap.createBitmap(source, rect.left, rect.top, rect.width(), rect.height())
+    }
+
     /**
      * Prepares a FileProvider content:// URI for Sharing or System Crop & Set without storage permissions.
      */
@@ -201,7 +249,6 @@ class WallpaperManagerHelper @Inject constructor(
                 val shareDir = File(context.cacheDir, "shared_wallpapers").apply { if (!exists()) mkdirs() }
                 val safeId = wallpaper.id.replace(Regex("[^A-Za-z0-9_-]+"), "_").take(24)
 
-                // Reuse cached shareable file if present
                 val existing = shareDir.listFiles()?.firstOrNull {
                     it.name.startsWith("wp_${safeId}.") && it.length() > 1024L
                 }
@@ -211,7 +258,6 @@ class WallpaperManagerHelper @Inject constructor(
                     return@runCatching uri to mime
                 }
 
-                // Copy from already downloaded local MediaStore / file URI if available
                 val localUriStr = wallpaper.localFileUri
                 if (!localUriStr.isNullOrBlank()) {
                     val copied = runCatching {
@@ -234,7 +280,6 @@ class WallpaperManagerHelper @Inject constructor(
                     }
                 }
 
-                // Otherwise download HD file into temp `.part` then rename atomically
                 val candidateUrl = selectReachableUrl(wallpaper)
                     ?: error("Wallpaper image unreachable")
                 val partFile = File(shareDir, "wp_${safeId}.part")
@@ -319,24 +364,6 @@ class WallpaperManagerHelper @Inject constructor(
         wallpaperId: String?,
         fallbackMime: String
     ): Pair<String, String> {
-        if (url.startsWith("android.resource://")) {
-            val uri = Uri.parse(url)
-            val contentType = fallbackMime.ifBlank { "image/jpeg" }
-            val ext = extFromMime(contentType)
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                FileOutputStream(partFile).use { out ->
-                    val buf = ByteArray(32 * 1024)
-                    while (true) {
-                        val read = input.read(buf)
-                        if (read == -1) break
-                        out.write(buf, 0, read)
-                    }
-                    out.flush()
-                }
-            } ?: error("Bundled wallpaper stream unavailable")
-            if (wallpaperId != null) updateProgress(wallpaperId, 0.90f)
-            return contentType to ext
-        }
         val req = Request.Builder()
             .url(url)
             .header("User-Agent", WallpaperNetworkAndImageCache.USER_AGENT)
@@ -419,13 +446,6 @@ class WallpaperManagerHelper @Inject constructor(
         }
 
         val url = selectReachableUrl(wallpaper) ?: return null
-        if (url.startsWith("android.resource://")) {
-            return runCatching {
-                context.contentResolver.openInputStream(Uri.parse(url))?.use { stream ->
-                    decodeScreenScaledFromBytes(stream.readBytes())
-                }
-            }.getOrNull()
-        }
         val req = Request.Builder()
             .url(url)
             .header("User-Agent", WallpaperNetworkAndImageCache.USER_AGENT)
@@ -456,7 +476,6 @@ class WallpaperManagerHelper @Inject constructor(
         }
         val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return null
 
-        // If still oversized beyond targetLongEdge, scale down smoothly so WallpaperManager never OOMs
         val decodedLong = max(decoded.width, decoded.height)
         if (decodedLong <= targetLongEdge) return decoded
         val scale = targetLongEdge.toFloat() / decodedLong.toFloat()

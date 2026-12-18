@@ -302,19 +302,50 @@ fun WebReceiveSubScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     val serverState by WebReceiveServerController.state.collectAsStateWithLifecycle()
+    val netSnap by com.example.core.network.LanServerRegistry.networkSnapshot.collectAsStateWithLifecycle()
     var maxMb by remember { mutableIntStateOf(1024) }
     var statusError by remember { mutableStateOf<String?>(null) }
+    var permRev by remember { mutableIntStateOf(0) }
 
-    val qrBmp = remember(serverState.url) {
-        if (serverState.url.isNotBlank()) TransferCrypto.generateQrBitmap(serverState.url, 480) else null
+    val missingPerms = remember(permRev) {
+        com.example.core.network.LanServerRegistry.missingLanPermissions(context)
     }
+    val permLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        permRev++
+        com.example.core.network.LanServerRegistry.refreshNetworkSnapshot(context)
+    }
+
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                permRev++
+                com.example.core.network.LanServerRegistry.refreshNetworkSnapshot(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val effectiveIp = netSnap.preferred?.ipAddress ?: localWifiIp
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(DsSpace.lg),
         verticalArrangement = Arrangement.spacedBy(DsSpace.md)
     ) {
+        if (missingPerms.isNotEmpty()) {
+            item {
+                com.example.core.network.LanPermissionBanner(
+                    missingPermissions = missingPerms,
+                    onRequestPermissions = { permLauncher.launch(missingPerms.toTypedArray()) }
+                )
+            }
+        }
+
         item {
             DsSurfaceCard(modifier = Modifier.fillMaxWidth()) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -343,7 +374,10 @@ fun WebReceiveSubScreen(
                 if (!serverState.isRunning) {
                     Button(
                         onClick = {
-                            if (localWifiIp.isBlank()) {
+                            if (missingPerms.isNotEmpty()) {
+                                permLauncher.launch(missingPerms.toTypedArray())
+                            }
+                            if (effectiveIp.isBlank()) {
                                 statusError = "Connect to Wi-Fi or turn on Hotspot first."
                             } else {
                                 statusError = null
@@ -351,7 +385,7 @@ fun WebReceiveSubScreen(
                                     Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
                                     "DroidHub_Received"
                                 )
-                                WebReceiveServerController.start(context, localWifiIp, saveDir, maxMb)
+                                WebReceiveServerController.start(context, effectiveIp, saveDir, maxMb)
                                     .onFailure { statusError = it.message }
                             }
                         },
@@ -381,26 +415,22 @@ fun WebReceiveSubScreen(
 
         if (serverState.isRunning) {
             item {
+                com.example.core.network.LanServerControlCard(
+                    serviceId = com.example.core.network.LanServerRegistry.SERVICE_WEB_RECEIVE,
+                    serviceLabel = "Receive from any device",
+                    activePort = serverState.port,
+                    qrGenerator = { url -> TransferCrypto.generateQrBitmap(url, 480) },
+                    onNotify = { statusError = it }
+                )
+            }
+
+            item {
                 DsSurfaceCard(modifier = Modifier.fillMaxWidth()) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                        qrBmp?.let { bmp ->
-                            Image(
-                                bitmap = bmp.asImageBitmap(),
-                                contentDescription = "Web Receive QR code",
-                                modifier = Modifier.size(196.dp)
-                            )
-                            Spacer(Modifier.height(DsSpace.sm))
-                        }
-                        Text(
-                            serverState.url,
-                            style = DsType.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
                         Text(
                             "4-Digit PIN: ${serverState.pin4}",
                             style = DsType.titleSmall,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.Bold
                         )
                         if (serverState.receivedCount > 0) {
                             Spacer(Modifier.height(DsSpace.xs))

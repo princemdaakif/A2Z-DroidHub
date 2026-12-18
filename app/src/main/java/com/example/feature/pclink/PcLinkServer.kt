@@ -121,6 +121,7 @@ data class PcLinkState(
     val httpPort: Int = 0,
     val ftpEnabled: Boolean = false,
     val ftpUrl: String = "",
+    val ftpPort: Int = 2121,
     val pinLockEnabled: Boolean = true,
     val pin4: String = "",
     val hostIp: String = "",
@@ -137,41 +138,73 @@ class PcLinkHttpServer(
     private val pin4: String,
     private val requirePin: Boolean = true,
     private val onActivity: (String) -> Unit
-) : NanoHTTPD(port) {
+) : NanoHTTPD("0.0.0.0", port) {
 
     override fun serve(session: IHTTPSession): Response {
-        val uri = session.uri.orEmpty()
-        if (requirePin) {
-            val cookiePin = session.cookies.read("droidhub_pin")
-            val queryPin = session.parameters["pin"]?.firstOrNull()?.trim()
+        val uri = session.uri.orEmpty().ifBlank { "/" }
+        val methodName = session.method?.name ?: "GET"
+        val clientIp = session.remoteIpAddress
 
-            if (uri == "/login" && session.method == Method.POST) {
-                val files = HashMap<String, String>()
-                runCatching { session.parseBody(files) }
-                val submittedPin = session.parameters["pin"]?.firstOrNull()?.trim().orEmpty()
-                return if (submittedPin == pin4) {
-                    session.cookies.set("droidhub_pin", pin4, 1)
-                    redirect("/")
-                } else {
-                    serveLoginPage("Incorrect 4-digit PIN.")
+        // Health probe used by Connection Doctor (always responds 200 OK without PIN gate)
+        if (uri == "/health") {
+            com.example.core.network.LanServerRegistry.recordIncomingRequest(
+                serviceId = com.example.core.network.LanServerRegistry.SERVICE_PC_LINK,
+                serviceLabel = "PC Link",
+                clientIp = clientIp,
+                method = methodName,
+                path = uri,
+                statusCode = 200
+            )
+            return newFixedLengthResponse(
+                Response.Status.OK,
+                "application/json; charset=utf-8",
+                com.example.core.network.LanServerRegistry.healthJsonResponse("PC Link", listeningPort)
+            )
+        }
+
+        val response = run {
+            if (requirePin) {
+                val cookiePin = session.cookies.read("droidhub_pin")
+                val queryPin = session.parameters["pin"]?.firstOrNull()?.trim()
+
+                if (uri == "/login" && session.method == Method.POST) {
+                    val files = HashMap<String, String>()
+                    runCatching { session.parseBody(files) }
+                    val submittedPin = session.parameters["pin"]?.firstOrNull()?.trim().orEmpty()
+                    return@run if (submittedPin == pin4) {
+                        session.cookies.set("droidhub_pin", pin4, 1)
+                        redirect("/")
+                    } else {
+                        serveLoginPage("Incorrect 4-digit PIN.")
+                    }
                 }
+
+                if (cookiePin != pin4 && queryPin != pin4) return@run serveLoginPage("")
+                if (queryPin == pin4) session.cookies.set("droidhub_pin", pin4, 1)
             }
 
-            if (cookiePin != pin4 && queryPin != pin4) return serveLoginPage("")
-            if (queryPin == pin4) session.cookies.set("droidhub_pin", pin4, 1)
+            when {
+                uri == "/logout" && requirePin -> {
+                    session.cookies.delete("droidhub_pin")
+                    serveLoginPage("Signed out.")
+                }
+                uri == "/download" && session.method == Method.GET -> handleDownload(session)
+                uri == "/upload" && session.method == Method.POST -> handleUpload(session)
+                uri == "/mkdir" && session.method == Method.POST -> handleMkdir(session)
+                uri == "/delete" && session.method == Method.POST -> handleDelete(session)
+                else -> handleBrowse(session)
+            }
         }
 
-        return when {
-            uri == "/logout" && requirePin -> {
-                session.cookies.delete("droidhub_pin")
-                serveLoginPage("Signed out.")
-            }
-            uri == "/download" && session.method == Method.GET -> handleDownload(session)
-            uri == "/upload" && session.method == Method.POST -> handleUpload(session)
-            uri == "/mkdir" && session.method == Method.POST -> handleMkdir(session)
-            uri == "/delete" && session.method == Method.POST -> handleDelete(session)
-            else -> handleBrowse(session)
-        }
+        com.example.core.network.LanServerRegistry.recordIncomingRequest(
+            serviceId = com.example.core.network.LanServerRegistry.SERVICE_PC_LINK,
+            serviceLabel = "PC Link",
+            clientIp = clientIp,
+            method = methodName,
+            path = uri,
+            statusCode = response.status?.requestStatus ?: 200
+        )
+        return response
     }
 
     private fun resolveTarget(rawRelPath: String?): File {
@@ -386,7 +419,10 @@ class LocalFtpServer(
 
     fun start() {
         if (!running.compareAndSet(false, true)) return
-        val ss = ServerSocket(port)
+        val ss = ServerSocket().apply {
+            reuseAddress = true
+            bind(java.net.InetSocketAddress(java.net.InetAddress.getByName("0.0.0.0"), port), 50)
+        }
         serverSocket = ss
         executor.execute {
             while (running.get()) {
@@ -742,7 +778,6 @@ object PcLinkController {
             )
             val svcResult = PcLinkForegroundService.startWithServer(context.applicationContext, enableFtp, enablePin)
             svcResult.onFailure { svcErr ->
-                // If FGS start is blocked on restricted OEMs, try starting safely on background thread anyway
                 ioScope.launch {
                     val fallback = startServerInternal(context.applicationContext, enableFtp, enablePin)
                     fallback.onFailure { err ->
@@ -768,15 +803,18 @@ object PcLinkController {
         enableFtp: Boolean,
         enablePin: Boolean = true
     ): Result<PcLinkState> = runCatching {
-        stopServersOnly()
-        val hostIp = resolveLocalWifiIp() ?: throw IllegalStateException("Connect to Wi-Fi or turn on Hotspot first.")
+        stopServersOnly(context)
+        val resolver = com.example.core.network.LanServerRegistry.getOrCreateResolver(context)
+        val snap = resolver.refresh()
+        val hostIp = snap.preferred?.ipAddress
+            ?: throw IllegalStateException("Connect to Wi-Fi, turn on Hotspot, or plug in USB tethering first.")
         val rootDir = resolveStorageRoot(context)
         val pin = TransferCrypto.generateFourDigitCode()
 
         var startedHttp: PcLinkHttpServer? = null
         var boundHttpPort = -1
         var lastBindError: Throwable? = null
-        for (candidatePort in 8080..8090) {
+        for (candidatePort in com.example.core.network.LanServerRegistry.SAFE_HTTP_PORT_RANGE) {
             if (!isPortAvailable(candidatePort)) continue
             val server = PcLinkHttpServer(context.applicationContext, candidatePort, rootDir, pin, requirePin = enablePin) { msg ->
                 _state.value = _state.value.copy(
@@ -796,17 +834,26 @@ object PcLinkController {
                 runCatching { server.stop() }
             }
         }
-        if (startedHttp == null || boundHttpPort !in 8080..8090) {
+        if (startedHttp == null || boundHttpPort !in com.example.core.network.LanServerRegistry.SAFE_HTTP_PORT_RANGE) {
             throw IllegalStateException(
-                "Could not bind PC Link web server on ports 8080–8090${lastBindError?.message?.let { ": $it" } ?: "."}"
+                "Could not bind PC Link web server on ports 8080–8099${lastBindError?.message?.let { ": $it" } ?: "."}"
             )
         }
         httpServer = startedHttp
 
+        com.example.core.network.LanServerRegistry.registerServerStarted(
+            context = context,
+            serviceId = com.example.core.network.LanServerRegistry.SERVICE_PC_LINK,
+            serviceLabel = "PC Link",
+            port = boundHttpPort,
+            preferredIp = hostIp
+        )
+
         var ftpUrl = ""
+        var boundFtpPort = 2121
         if (enableFtp) {
-            val ftpPort = findAvailableFtpPort()
-            val ftp = LocalFtpServer(context.applicationContext, hostIp, ftpPort, rootDir, pin) { msg ->
+            boundFtpPort = findAvailableFtpPort()
+            val ftp = LocalFtpServer(context.applicationContext, hostIp, boundFtpPort, rootDir, pin) { msg ->
                 _state.value = _state.value.copy(
                     transferEventsCount = _state.value.transferEventsCount + 1,
                     lastActivity = msg
@@ -814,7 +861,7 @@ object PcLinkController {
             }
             ftp.start()
             ftpServer = ftp
-            ftpUrl = "ftp://$hostIp:$ftpPort"
+            ftpUrl = "ftp://$hostIp:$boundFtpPort"
         }
 
         val httpUrl = "http://$hostIp:$boundHttpPort"
@@ -825,6 +872,7 @@ object PcLinkController {
             httpPort = boundHttpPort,
             ftpEnabled = enableFtp,
             ftpUrl = ftpUrl,
+            ftpPort = boundFtpPort,
             pinLockEnabled = enablePin,
             pin4 = pin,
             hostIp = hostIp,
@@ -833,7 +881,7 @@ object PcLinkController {
             _state.value = it
         }
     }.onFailure { err ->
-        stopServersOnly()
+        stopServersOnly(context)
         _state.value = _state.value.copy(
             isRunning = false,
             isStarting = false,
@@ -854,25 +902,35 @@ object PcLinkController {
         ioScope.launch {
             runCatching { ftpServer?.stop() }
             ftpServer = null
-            if (enable && cur.hostIp.isNotBlank()) {
-                runCatching {
-                    val rootDir = File(cur.rootPath).takeIf { it.exists() } ?: resolveStorageRoot(context)
-                    val ftpPort = findAvailableFtpPort()
-                    val ftp = LocalFtpServer(context.applicationContext, cur.hostIp, ftpPort, rootDir, cur.pin4) { msg ->
+            if (enable) {
+                val activeIp = com.example.core.network.LanServerRegistry.toolStatuses.value[
+                    com.example.core.network.LanServerRegistry.SERVICE_PC_LINK
+                ]?.selectedIp?.ifBlank { cur.hostIp } ?: cur.hostIp
+                if (activeIp.isNotBlank()) {
+                    runCatching {
+                        val rootDir = File(cur.rootPath).takeIf { it.exists() } ?: resolveStorageRoot(context)
+                        val ftpPort = findAvailableFtpPort()
+                        val ftp = LocalFtpServer(context.applicationContext, activeIp, ftpPort, rootDir, cur.pin4) { msg ->
+                            _state.value = _state.value.copy(
+                                transferEventsCount = _state.value.transferEventsCount + 1,
+                                lastActivity = msg
+                            )
+                        }
+                        ftp.start()
+                        ftpServer = ftp
                         _state.value = _state.value.copy(
-                            transferEventsCount = _state.value.transferEventsCount + 1,
-                            lastActivity = msg
+                            ftpEnabled = true,
+                            ftpPort = ftpPort,
+                            ftpUrl = "ftp://$activeIp:$ftpPort",
+                            errorMessage = null
+                        )
+                    }.onFailure { err ->
+                        _state.value = _state.value.copy(
+                            ftpEnabled = false,
+                            ftpUrl = "",
+                            errorMessage = err.message ?: err.javaClass.simpleName
                         )
                     }
-                    ftp.start()
-                    ftpServer = ftp
-                    _state.value = _state.value.copy(ftpEnabled = true, ftpUrl = "ftp://${cur.hostIp}:$ftpPort", errorMessage = null)
-                }.onFailure { err ->
-                    _state.value = _state.value.copy(
-                        ftpEnabled = false,
-                        ftpUrl = "",
-                        errorMessage = err.message ?: err.javaClass.simpleName
-                    )
                 }
             } else {
                 _state.value = _state.value.copy(ftpEnabled = false, ftpUrl = "")
@@ -881,16 +939,20 @@ object PcLinkController {
     }
 
     fun stop(context: Context) {
-        stopServersOnly()
+        stopServersOnly(context)
         PcLinkForegroundService.stop(context)
         _state.value = PcLinkState(isRunning = false, isStarting = false, ftpEnabled = _state.value.ftpEnabled)
     }
 
-    private fun stopServersOnly() {
+    private fun stopServersOnly(context: Context) {
         runCatching { httpServer?.stop() }
         runCatching { ftpServer?.stop() }
         httpServer = null
         ftpServer = null
+        com.example.core.network.LanServerRegistry.registerServerStopped(
+            context,
+            com.example.core.network.LanServerRegistry.SERVICE_PC_LINK
+        )
     }
 
     private fun resolveStorageRoot(context: Context): File =
@@ -898,25 +960,14 @@ object PcLinkController {
             ?: context.getExternalFilesDir(null)
             ?: context.filesDir
 
-    private fun resolveLocalWifiIp(): String? {
-        val pairs = mutableListOf<Pair<String, String>>()
-        runCatching {
-            val interfaces = NetworkInterface.getNetworkInterfaces() ?: return@runCatching
-            while (interfaces.hasMoreElements()) {
-                val nif = interfaces.nextElement()
-                if (!nif.isUp || nif.isLoopback) continue
-                val addrs = nif.inetAddresses
-                while (addrs.hasMoreElements()) {
-                    val addr = addrs.nextElement()
-                    if (addr is Inet4Address && !addr.isLoopbackAddress) addr.hostAddress?.let { pairs += nif.name to it }
-                }
-            }
-        }
-        return TransferNetworkUtils.selectBestLocalWifiIp(pairs)
-    }
-
     private fun isPortAvailable(port: Int): Boolean =
-        runCatching { ServerSocket(port).use { true } }.getOrDefault(false)
+        runCatching {
+            ServerSocket().use { ss ->
+                ss.reuseAddress = true
+                ss.bind(java.net.InetSocketAddress(java.net.InetAddress.getByName("0.0.0.0"), port), 1)
+                true
+            }
+        }.getOrDefault(false)
 
     private fun findAvailableFtpPort(): Int {
         for (p in 2121..2131) {
@@ -931,15 +982,19 @@ fun PcLinkScreen(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val state by PcLinkController.state.collectAsStateWithLifecycle()
+    val lanStatuses by com.example.core.network.LanServerRegistry.toolStatuses.collectAsStateWithLifecycle()
+    val lanStatus = lanStatuses[com.example.core.network.LanServerRegistry.SERVICE_PC_LINK]
     var wantFtp by remember(state.ftpEnabled) { mutableStateOf(state.ftpEnabled) }
     var wantPinLock by remember(state.pinLockEnabled) { mutableStateOf(state.pinLockEnabled) }
     var copiedLabel by remember { mutableStateOf<String?>(null) }
     var storagePermRevision by remember { mutableIntStateOf(0) }
+    var ftpGuideTab by remember { mutableIntStateOf(0) }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 storagePermRevision++
+                com.example.core.network.LanServerRegistry.refreshNetworkSnapshot(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -952,14 +1007,25 @@ fun PcLinkScreen(modifier: Modifier = Modifier) {
         storagePermRevision++
     }
 
+    val lanPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        storagePermRevision++
+        com.example.core.network.LanServerRegistry.refreshNetworkSnapshot(context)
+    }
+
     val hasStorageAccess = remember(storagePermRevision) {
         PcLinkController.hasStorageAccess(context)
     }
-    val qrBitmap = remember(state.httpUrl, state.pin4, state.pinLockEnabled) {
-        if (state.httpUrl.isNotBlank()) {
-            val qrUrl = if (state.pinLockEnabled) "${state.httpUrl}/?pin=${state.pin4}" else state.httpUrl
-            TransferCrypto.generateQrBitmap(qrUrl, 480)
-        } else null
+    val missingLanPerms = remember(storagePermRevision) {
+        com.example.core.network.LanServerRegistry.missingLanPermissions(context)
+    }
+
+    val activeIpForFtp = lanStatus?.selectedIp?.ifBlank { state.hostIp } ?: state.hostIp
+    val effectiveFtpUrl = if (state.ftpEnabled && activeIpForFtp.isNotBlank()) {
+        "ftp://$activeIpForFtp:${state.ftpPort}"
+    } else {
+        state.ftpUrl
     }
 
     fun copyText(label: String, value: String) {
@@ -994,6 +1060,7 @@ fun PcLinkScreen(modifier: Modifier = Modifier) {
     val obsidianBorder = com.example.feature.dashboard.ObsidianPalette.Border
     val cyan = com.example.feature.dashboard.ObsidianPalette.CatTransfer
     val emerald = com.example.feature.dashboard.ObsidianPalette.CatBattery
+    val amber = Color(0xFFFBBF24)
 
     LazyColumn(
         modifier = modifier
@@ -1028,7 +1095,7 @@ fun PcLinkScreen(modifier: Modifier = Modifier) {
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            "Open your phone folders in any PC, Mac, or phone browser to download and upload files wirelessly.",
+                            "Open your phone folders in any PC, Mac, or phone browser using http:// (recommended), or connect via an FTP app.",
                             style = DsType.bodySmall,
                             color = com.example.feature.dashboard.ObsidianPalette.TextSecondary
                         )
@@ -1037,13 +1104,24 @@ fun PcLinkScreen(modifier: Modifier = Modifier) {
             }
         }
 
+        if (missingLanPerms.isNotEmpty()) {
+            item {
+                com.example.core.network.LanPermissionBanner(
+                    missingPermissions = missingLanPerms,
+                    onRequestPermissions = {
+                        lanPermLauncher.launch(missingLanPerms.toTypedArray())
+                    }
+                )
+            }
+        }
+
         if (!hasStorageAccess) {
             item {
-                androidx.compose.material3.Surface(
+                Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = obsidianCard,
-                    border = androidx.compose.foundation.BorderStroke(1.dp, com.example.feature.dashboard.ObsidianPalette.CatStorage.copy(alpha = 0.35f))
+                    border = BorderStroke(1.dp, com.example.feature.dashboard.ObsidianPalette.CatStorage.copy(alpha = 0.35f))
                 ) {
                     Row(
                         modifier = Modifier.padding(14.dp),
@@ -1081,11 +1159,11 @@ fun PcLinkScreen(modifier: Modifier = Modifier) {
         }
 
         item {
-            androidx.compose.material3.Surface(
+            Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(18.dp),
                 color = obsidianCard,
-                border = androidx.compose.foundation.BorderStroke(1.dp, obsidianBorder)
+                border = BorderStroke(1.dp, obsidianBorder)
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
@@ -1120,12 +1198,12 @@ fun PcLinkScreen(modifier: Modifier = Modifier) {
                     ) {
                         Column(Modifier.weight(1f)) {
                             Text(
-                                "FTP Server Mode (Port 2121)",
+                                "Also start FTP Server (Port 2121)",
                                 style = DsType.titleSmall,
                                 color = com.example.feature.dashboard.ObsidianPalette.TextPrimary
                             )
                             Text(
-                                "Drag-and-drop in Windows Explorer, Finder, or FileZilla.",
+                                "Optional for Windows Explorer / FileZilla. Modern browsers cannot open ftp:// links — keep using HTTP above for browsers.",
                                 style = DsType.bodySmall,
                                 color = com.example.feature.dashboard.ObsidianPalette.TextSecondary
                             )
@@ -1141,6 +1219,9 @@ fun PcLinkScreen(modifier: Modifier = Modifier) {
                             enabled = !state.isStarting,
                             onClick = {
                                 try {
+                                    if (missingLanPerms.isNotEmpty()) {
+                                        lanPermLauncher.launch(missingLanPerms.toTypedArray())
+                                    }
                                     if (!hasStorageAccess && Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
                                         requestRequiredStoragePermission()
                                     }
@@ -1194,87 +1275,137 @@ fun PcLinkScreen(modifier: Modifier = Modifier) {
 
         if (state.isRunning) {
             item {
-                androidx.compose.material3.Surface(
+                com.example.core.network.LanServerControlCard(
+                    serviceId = com.example.core.network.LanServerRegistry.SERVICE_PC_LINK,
+                    serviceLabel = "PC Link HTTP",
+                    activePort = state.httpPort,
+                    qrGenerator = { url -> TransferCrypto.generateQrBitmap(url, 480) },
+                    extraUrlSuffix = if (state.pinLockEnabled) "/?pin=${state.pin4}" else "",
+                    onNotify = { copiedLabel = it }
+                )
+            }
+
+            item {
+                Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = obsidianCard,
-                    border = androidx.compose.foundation.BorderStroke(1.dp, emerald.copy(alpha = 0.4f))
+                    border = BorderStroke(1.dp, obsidianBorder)
                 ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            "LIVE ON LOCAL WI-FI",
-                            style = DsType.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = emerald
-                        )
-                        qrBitmap?.let { bmp ->
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = Color.White
-                            ) {
-                                Image(
-                                    bitmap = bmp.asImageBitmap(),
-                                    contentDescription = "PC Link QR",
-                                    modifier = Modifier
-                                        .size(196.dp)
-                                        .padding(10.dp)
-                                )
-                            }
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                state.httpUrl,
-                                style = DsType.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = cyan
-                            )
-                            IconButton(
-                                onClick = { copyText("Web URL", state.httpUrl) },
-                                modifier = Modifier.testTag("pclink_copy_url_btn")
-                            ) {
-                                Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy Web URL", tint = cyan)
-                            }
-                        }
-                        Text(
-                            if (state.pinLockEnabled) "4-Digit PIN: ${state.pin4} · Port ${state.httpPort}"
-                            else "PIN Lock Off · Port ${state.httpPort}",
+                            if (state.pinLockEnabled) "Browser Unlock PIN: ${state.pin4}"
+                            else "PIN Lock Disabled (open access on your Wi-Fi)",
                             style = DsType.titleSmall,
+                            fontWeight = FontWeight.Bold,
                             color = com.example.feature.dashboard.ObsidianPalette.TextPrimary
                         )
-                        if (state.ftpEnabled && state.ftpUrl.isNotBlank()) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.FolderShared, contentDescription = null, modifier = Modifier.size(18.dp), tint = emerald)
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    state.ftpUrl,
-                                    style = DsType.bodyMedium,
-                                    color = com.example.feature.dashboard.ObsidianPalette.TextPrimary
-                                )
-                                IconButton(onClick = { copyText("FTP URL", state.ftpUrl) }) {
-                                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy FTP URL", tint = emerald)
-                                }
-                            }
-                            Text(
-                                "FTP User: droidhub · Pass: ${state.pin4}",
-                                style = DsType.bodySmall,
-                                color = com.example.feature.dashboard.ObsidianPalette.TextSecondary
-                            )
-                        }
                         if (state.lastActivity.isNotBlank()) {
                             Text(
-                                "Last: ${state.lastActivity} (${state.transferEventsCount})",
+                                "Last file action: ${state.lastActivity} (${state.transferEventsCount})",
                                 style = DsType.bodySmall,
                                 color = emerald
                             )
                         }
                         copiedLabel?.let {
                             Text(it, style = DsType.labelSmall, color = cyan)
+                        }
+                    }
+                }
+            }
+
+            if (state.ftpEnabled && effectiveFtpUrl.isNotBlank()) {
+                item {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp),
+                        color = obsidianCard,
+                        border = BorderStroke(1.dp, emerald.copy(alpha = 0.45f))
+                    ) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.FolderShared, contentDescription = null, modifier = Modifier.size(20.dp), tint = emerald)
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    "FTP Server Active",
+                                    style = DsType.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = emerald
+                                )
+                            }
+
+                            // Mandatory warning: browsers dropped ftp://
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = amber.copy(alpha = 0.12f),
+                                border = BorderStroke(1.dp, amber.copy(alpha = 0.4f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    "Modern browsers (Chrome, Edge, Safari) removed ftp:// support and cannot open FTP links. Use the HTTP web link above for browsers, or connect with one of these FTP apps:",
+                                    style = DsType.bodySmall,
+                                    color = com.example.feature.dashboard.ObsidianPalette.TextPrimary,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(effectiveFtpUrl, style = DsType.titleSmall, color = cyan, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        "Host: $activeIpForFtp · Port: ${state.ftpPort} · User: droidhub · Pass: ${state.pin4}",
+                                        style = DsType.bodySmall,
+                                        color = com.example.feature.dashboard.ObsidianPalette.TextSecondary
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { copyText("FTP URL", effectiveFtpUrl) },
+                                    modifier = Modifier.testTag("pclink_copy_ftp_url_btn")
+                                ) {
+                                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy FTP URL", tint = emerald)
+                                }
+                            }
+
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf("Windows Explorer", "FileZilla", "Android App").forEachIndexed { idx, label ->
+                                    androidx.compose.material3.FilterChip(
+                                        selected = ftpGuideTab == idx,
+                                        onClick = { ftpGuideTab = idx },
+                                        label = { Text(label, style = DsType.labelSmall) }
+                                    )
+                                }
+                            }
+
+                            val guideLines = when (ftpGuideTab) {
+                                0 -> listOf(
+                                    "1. Open Windows File Explorer (Win + E) — NOT Chrome or Edge.",
+                                    "2. Click the top folder address bar, paste $effectiveFtpUrl, press Enter.",
+                                    "3. Sign in with Username: droidhub and Password: ${state.pin4}."
+                                )
+                                1 -> listOf(
+                                    "1. Open FileZilla Client on Windows, Mac, or Linux.",
+                                    "2. Enter Host: $activeIpForFtp, Port: ${state.ftpPort}, Username: droidhub, Password: ${state.pin4}.",
+                                    "3. Click Quickconnect (Passive mode enabled automatically)."
+                                )
+                                else -> listOf(
+                                    "1. Open Solid Explorer, Material Files, or Cx File Explorer on Android.",
+                                    "2. Tap + → Network Storage → FTP.",
+                                    "3. Enter Host: $activeIpForFtp, Port: ${state.ftpPort}, Username: droidhub, Password: ${state.pin4}."
+                                )
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                guideLines.forEach { line ->
+                                    Text(
+                                        line,
+                                        style = DsType.bodySmall,
+                                        color = com.example.feature.dashboard.ObsidianPalette.TextSecondary
+                                    )
+                                }
+                            }
                         }
                     }
                 }

@@ -64,6 +64,7 @@ data class LanShareState(
     val isRunning: Boolean = false,
     val appName: String = "",
     val url: String = "",
+    val port: Int = 0,
     val downloadsServed: Int = 0,
     val error: String? = null
 )
@@ -90,11 +91,7 @@ class AppsExtendedViewModel @Inject constructor(
     val usageLimits: StateFlow<List<AppUsageLimitEntity>> = appUsageLimitDao.observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    private val _lanShare = MutableStateFlow(LanShareState())
-    val lanShare: StateFlow<LanShareState> = _lanShare.asStateFlow()
-
-    private var serverSocket: ServerSocket? = null
-    private var serverJob: Job? = null
+    val lanShare: StateFlow<LanShareState> = ApkLanShareController.state
 
     fun loadUserApps() {
         viewModelScope.launch {
@@ -180,98 +177,20 @@ class AppsExtendedViewModel @Inject constructor(
     }
 
     fun startApkLanShare(app: InstalledAppRecord) {
-        stopApkLanShare()
         val apkFile = File(app.sourceApkPath)
         if (!apkFile.exists() || !apkFile.canRead()) {
-            _lanShare.value = LanShareState(error = "Cannot read APK for ${app.name}")
+            ApkLanShareController.reportError("Cannot read APK for ${app.name}")
             return
         }
-        val ip = findLocalIpv4()
-        if (ip == null) {
-            _lanShare.value = LanShareState(error = "Connect to Wi-Fi or hotspot first to share over LAN.")
+        val snap = com.example.core.network.LanServerRegistry.refreshNetworkSnapshot(context)
+        if (snap.preferred == null) {
+            ApkLanShareController.reportError("Connect to Wi-Fi, turn on Hotspot, or plug in USB tethering first.")
             return
         }
-        serverJob = viewModelScope.launch(Dispatchers.IO) {
-            runCatching {
-                val ss = ServerSocket(0)
-                serverSocket = ss
-                val port = ss.localPort
-                val baseUrl = "http://$ip:$port/"
-                val safeName = app.name.replace(Regex("[^A-Za-z0-9._-]"), "_") + ".apk"
-                _lanShare.value = LanShareState(isRunning = true, appName = app.name, url = baseUrl)
-
-                while (isActive && !ss.isClosed) {
-                    val client = runCatching { ss.accept() }.getOrNull() ?: break
-                    launch(Dispatchers.IO) {
-                        client.use { sock ->
-                            val reader = BufferedReader(InputStreamReader(sock.getInputStream()))
-                            val reqLine = reader.readLine().orEmpty()
-                            val out = sock.getOutputStream()
-                            if (reqLine.startsWith("GET /download")) {
-                                val header = "HTTP/1.1 200 OK\r\n" +
-                                    "Content-Type: application/vnd.android.package-archive\r\n" +
-                                    "Content-Disposition: attachment; filename=\"$safeName\"\r\n" +
-                                    "Content-Length: ${apkFile.length()}\r\n" +
-                                    "Connection: close\r\n\r\n"
-                                out.write(header.toByteArray())
-                                apkFile.inputStream().use { it.copyTo(out) }
-                                out.flush()
-                                _lanShare.value = _lanShare.value.copy(downloadsServed = _lanShare.value.downloadsServed + 1)
-                            } else {
-                                val sizeLabel = "%.1f MB".format(apkFile.length() / (1024.0 * 1024.0))
-                                val html = """
-                                    <!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-                                    <title>${app.name} - A2Z DroidHub</title>
-                                    <style>:root{color-scheme:dark}body{font-family:system-ui,-apple-system,sans-serif;background:#0B0C10;color:#F3F4F6;min-height:92vh;display:flex;align-items:center;justify-content:center;margin:0;padding:18px}
-                                    .card{background:#14161D;border:1px solid #222634;border-radius:20px;padding:28px 22px;max-width:420px;width:100%;text-align:center}
-                                    .badge{display:inline-block;padding:4px 10px;border-radius:999px;background:rgba(56,189,248,0.14);color:#38BDF8;font-size:12px;font-weight:700;margin-bottom:10px}
-                                    h2{margin:6px 0 4px;font-size:22px}.meta{color:#9CA3AF;font-size:14px;margin-bottom:22px}
-                                    a.btn{display:block;padding:14px 24px;background:#38BDF8;color:#0B0C10;text-decoration:none;border-radius:14px;font-weight:700;font-size:15px}
-                                    .foot{color:#6B7280;font-size:12px;margin-top:20px}</style></head>
-                                    <body><div class="card"><div class="badge">APK WI-FI SHARE</div><h2>${app.name}</h2>
-                                    <div class="meta">Version ${app.versionName} · $sizeLabel</div>
-                                    <a class="btn" href="/download">Download APK</a>
-                                    <div class="foot">Direct local Wi-Fi transfer via A2Z DroidHub · No app needed</div></div></body></html>
-                                """.trimIndent().toByteArray()
-                                val header = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${html.size}\r\nConnection: close\r\n\r\n"
-                                out.write(header.toByteArray())
-                                out.write(html)
-                                out.flush()
-                            }
-                        }
-                    }
-                }
-            }.onFailure { err ->
-                _lanShare.value = LanShareState(error = err.localizedMessage ?: "LAN share error")
-            }
-        }
+        ApkLanShareService.start(context, app)
     }
 
     fun stopApkLanShare() {
-        serverJob?.cancel()
-        serverJob = null
-        runCatching { serverSocket?.close() }
-        serverSocket = null
-        _lanShare.value = LanShareState()
+        ApkLanShareService.stop(context)
     }
-
-    override fun onCleared() {
-        stopApkLanShare()
-        super.onCleared()
-    }
-
-    private fun findLocalIpv4(): String? = runCatching {
-        val pairs = mutableListOf<Pair<String, String>>()
-        NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
-            .filter { it.isUp && !it.isLoopback }
-            .forEach { nif ->
-                nif.inetAddresses.toList()
-                    .filterIsInstance<Inet4Address>()
-                    .filter { !it.isLoopbackAddress }
-                    .forEach { addr ->
-                        addr.hostAddress?.let { pairs += (nif.name.orEmpty() to it) }
-                    }
-            }
-        com.example.feature.transfer.TransferNetworkUtils.selectBestLocalWifiIp(pairs)
-    }.getOrNull()
 }

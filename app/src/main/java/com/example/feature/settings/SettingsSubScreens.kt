@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -44,6 +45,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -943,6 +945,34 @@ internal fun SettingsCategorySubScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(DsRadius.shapeSm)
+                                .clickable { onOpenToolRoute("verify_app") }
+                                .padding(vertical = DsSpace.sm)
+                                .testTag("settings_verify_app_row"),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Verify this app", style = DsType.body)
+                            Icon(Icons.Rounded.ChevronRight, contentDescription = null, modifier = Modifier.size(DsIcon.size))
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(DsRadius.shapeSm)
+                                .clickable { onOpenToolRoute("security_help") }
+                                .padding(vertical = DsSpace.sm)
+                                .testTag("settings_security_help_row"),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Security warning help", style = DsType.body)
+                            Icon(Icons.Rounded.ChevronRight, contentDescription = null, modifier = Modifier.size(DsIcon.size))
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(DsRadius.shapeSm)
                                 .clickable { onOpenToolRoute("self_update_test") }
                                 .padding(vertical = DsSpace.sm)
                                 .testTag("settings_update_test_row"),
@@ -1096,6 +1126,37 @@ internal fun SettingsCategorySubScreen(
                         Spacer(Modifier.height(DsSpace.md))
 
                         SettingsSwitchRow(
+                            title = "Auto-check for updates",
+                            subtitle = "Automatically check GitHub releases on app resume and schedule",
+                            checked = selfUpdateState.autoCheckEnabled,
+                            onCheckedChange = viewModel::setSelfUpdateAutoCheckEnabled,
+                            modifier = Modifier.testTag("settings_self_update_auto_check_switch")
+                        )
+                        if (selfUpdateState.autoCheckEnabled) {
+                            Spacer(Modifier.height(DsSpace.xs))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(DsSpace.sm),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Check every",
+                                    style = DsType.bodySecondary,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                listOf(3, 6, 12).forEach { hrs ->
+                                    FilterChip(
+                                        selected = selfUpdateState.checkIntervalHours == hrs,
+                                        onClick = { viewModel.setSelfUpdateCheckIntervalHours(hrs) },
+                                        label = { Text("${hrs}h") },
+                                        modifier = Modifier.testTag("settings_self_update_interval_${hrs}h")
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(DsSpace.sm))
+                        SettingsSwitchRow(
                             title = "Wi-Fi only",
                             subtitle = "Only check and download updates on Wi-Fi",
                             checked = selfUpdateState.wifiOnly,
@@ -1122,6 +1183,19 @@ internal fun SettingsCategorySubScreen(
                         Spacer(Modifier.height(DsSpace.md))
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                         Spacer(Modifier.height(DsSpace.md))
+
+                        OutlinedButton(
+                            onClick = { viewModel.previewSelfUpdateMessage() },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("settings_self_update_preview_btn")
+                        ) {
+                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Preview update message")
+                        }
+                        Spacer(Modifier.height(DsSpace.sm))
 
                         Row(horizontalArrangement = Arrangement.spacedBy(DsSpace.sm)) {
                             OutlinedButton(

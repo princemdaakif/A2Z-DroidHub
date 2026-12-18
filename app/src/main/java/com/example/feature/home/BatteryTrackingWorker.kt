@@ -169,6 +169,10 @@ class BatteryTrackingWorker @AssistedInject constructor(
             )
         }
 
+        fun cancelPeriodic(workManager: WorkManager) {
+            workManager.cancelUniqueWork(WORK_NAME)
+        }
+
         fun triggerImmediate(context: Context) {
             runCatching {
                 val req = OneTimeWorkRequestBuilder<BatteryTrackingWorker>().build()

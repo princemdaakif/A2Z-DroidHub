@@ -142,6 +142,8 @@ private val SETTINGS_SEARCH_INDEX = listOf(
     SettingIndexEntry("Update test (signing cert, installer source, silent update)", "update test diagnostics signature sha256 installer source log", SettingsCategory.ABOUT_COMMUNITY),
     SettingIndexEntry("Migration backup & restore (Signing key)", "export import json key migration restore backup", SettingsCategory.ABOUT_COMMUNITY),
     SettingIndexEntry("App version, installer source & open-source licenses", "build info credits installer last updated", SettingsCategory.ABOUT_COMMUNITY),
+    SettingIndexEntry("Verify this app", "verify apk sha256 signing certificate github release checksums", SettingsCategory.ABOUT_COMMUNITY),
+    SettingIndexEntry("Security warning help", "virustotal false positive play protect report apk sha256", SettingsCategory.ABOUT_COMMUNITY),
     SettingIndexEntry("What's new in 2.1", "changelog features release notes v2", SettingsCategory.ABOUT_COMMUNITY),
     SettingIndexEntry("Last crash report", "crash error stack trace log copy", SettingsCategory.ABOUT_COMMUNITY),
     SettingIndexEntry("WhatsApp Community", "group support feedback", SettingsCategory.ABOUT_COMMUNITY),

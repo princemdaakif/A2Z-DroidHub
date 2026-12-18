@@ -107,6 +107,7 @@ class LocalAdBlockVpnService : VpnService() {
     }
 
     private fun startVpnTunnel() {
+        isRunning.value = true
         loopJob?.cancel()
         loopJob = scope.launch {
             val settings = preferencesRepository.getSnapshot()
@@ -257,6 +258,7 @@ class LocalAdBlockVpnService : VpnService() {
     }
 
     private fun stopVpn() {
+        isRunning.value = false
         loopJob?.cancel()
         runCatching { vpnInterface?.close() }
         vpnInterface = null
@@ -265,6 +267,7 @@ class LocalAdBlockVpnService : VpnService() {
     }
 
     override fun onDestroy() {
+        isRunning.value = false
         loopJob?.cancel()
         runCatching { vpnInterface?.close() }
         scope.cancel()
@@ -287,6 +290,7 @@ class LocalAdBlockVpnService : VpnService() {
             .build()
 
     companion object {
+        val isRunning = kotlinx.coroutines.flow.MutableStateFlow(false)
         private const val CHANNEL_ID = "a2z_local_vpn_channel"
         private const val NOTIF_ID = 7205
         private const val ACTION_STOP = "com.example.vpn.STOP"

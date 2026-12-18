@@ -89,6 +89,7 @@ import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
 import com.example.core.ui.DsCard
 import com.example.core.ui.DsColors
@@ -234,17 +235,20 @@ private fun ChargerComparisonTab(viewModel: HardwareDiagnosticsViewModel) {
     var sampleCount by remember { mutableIntStateOf(0) }
     var isSampling by remember { mutableStateOf(false) }
 
-    LaunchedEffect(isSampling) {
-        while (true) {
-            val next = viewModel.readChargerMetrics()
-            reading = next
-            if (isSampling) {
-                if (next.watts > peakWatts) peakWatts = next.watts
-                if (next.currentMa > peakMa) peakMa = next.currentMa
-                sumWatts += next.watts
-                sampleCount++
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    LaunchedEffect(isSampling, lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            while (true) {
+                val next = viewModel.readChargerMetrics()
+                reading = next
+                if (isSampling) {
+                    if (next.watts > peakWatts) peakWatts = next.watts
+                    if (next.currentMa > peakMa) peakMa = next.currentMa
+                    sumWatts += next.watts
+                    sampleCount++
+                }
+                delay(1000L)
             }
-            delay(1000L)
         }
     }
 

@@ -158,11 +158,52 @@ class SelfUpdateManager @Inject constructor(
         scope.launch {
             val (installedName, installedCode) = getInstalledVersionInfo()
             purgeOutdatedCachedApks(installedCode, installedName)
+            var whatsNewEvaluated = false
             selfUpdatePreferences.snapshotFlow.collectLatest { snap ->
                 val history = buildReleaseHistory(snap.cachedReleasesJson, installedName, installedCode)
+                if (!whatsNewEvaluated) {
+                    whatsNewEvaluated = true
+                    if (snap.lastSeenWhatsNewVersionCode == 0 && snap.pendingUpdatedVersionName.isBlank()) {
+                        selfUpdatePreferences.markWhatsNewSeen(installedCode)
+                    } else if (snap.pendingUpdatedVersionName.isNotBlank() ||
+                        (snap.lastSeenWhatsNewVersionCode in 1 until installedCode)
+                    ) {
+                        val rawNotes = snap.pendingUpdatedReleaseNotes.ifBlank {
+                            history.firstOrNull {
+                                SelfUpdateVerifier.normalizeVersionName(it.versionName)
+                                    .equals(SelfUpdateVerifier.normalizeVersionName(installedName), ignoreCase = true)
+                            }?.let {
+                                SelfUpdateVerifier.formatCleanReleaseNotes(
+                                    GroupedReleaseNotes(
+                                        whatsNew = it.whatsNew,
+                                        whatsImproved = it.whatsImproved,
+                                        whatsFixed = it.whatsFixed,
+                                        otherChanges = it.otherChanges
+                                    )
+                                )
+                            }.orEmpty()
+                        }
+                        val grouped = SelfUpdateVerifier.parseGroupedReleaseNotes(rawNotes)
+                        _uiState.update { cur ->
+                            cur.copy(
+                                showWhatsNewSheet = true,
+                                postUpdateVersionName = snap.pendingUpdatedVersionName.ifBlank { installedName },
+                                postUpdateReleaseNotes = grouped.toMarkdown(),
+                                postUpdateWhatsNew = grouped.whatsNew,
+                                postUpdateWhatsImproved = grouped.whatsImproved,
+                                postUpdateWhatsFixed = grouped.whatsFixed,
+                                postUpdateOtherChanges = grouped.otherChanges
+                            )
+                        }
+                    }
+                }
+                val nowMs = System.currentTimeMillis()
+                val snoozedNow = snap.snoozedVersionCode > 0 && nowMs < snap.snoozedUntilMs
                 _uiState.update { cur ->
                     cur.copy(
                         mode = snap.mode,
+                        autoCheckEnabled = snap.autoCheckEnabled,
+                        checkIntervalHours = snap.checkIntervalHours,
                         wifiOnly = snap.wifiOnly,
                         chargingOnly = snap.chargingOnly,
                         includeBeta = snap.includeBeta,
@@ -171,6 +212,7 @@ class SelfUpdateManager @Inject constructor(
                         installedVersionCode = installedCode,
                         lastCheckedMs = snap.lastCheckMs,
                         skippedVersionCode = snap.skippedVersionCode,
+                        isSnoozed = snoozedNow && cur.candidate?.versionCode == snap.snoozedVersionCode,
                         installLog = snap.installLog,
                         releaseHistory = history
                     )
@@ -185,14 +227,16 @@ class SelfUpdateManager @Inject constructor(
         installedCode: Int
     ): List<ReleaseChangelogEntry> {
         val fromJson = SelfUpdateVerifier.parseReleaseHistoryFromJson(cachedJson)
-        val cleanInstalled = SelfUpdateVerifier.normalizeVersionName(installedName).ifBlank { "1.0.12" }
-        val (defaultNew, defaultFixed) = SelfUpdateVerifier.extractWhatsNewAndFixed(null)
+        val cleanInstalled = SelfUpdateVerifier.normalizeVersionName(installedName).ifBlank { "2.1.0" }
+        val grouped = SelfUpdateVerifier.parseGroupedReleaseNotes(null)
         val currentEntry = ReleaseChangelogEntry(
             versionName = cleanInstalled,
             versionCode = installedCode,
             publishedAt = "Installed",
-            whatsNew = defaultNew,
-            whatsFixed = defaultFixed
+            whatsNew = grouped.whatsNew,
+            whatsImproved = grouped.whatsImproved,
+            whatsFixed = grouped.whatsFixed,
+            otherChanges = grouped.otherChanges
         )
         return if (fromJson.isEmpty()) {
             listOf(currentEntry)
@@ -257,8 +301,8 @@ class SelfUpdateManager @Inject constructor(
     }
 
     /**
-     * Auto-checks for updates on every app open using rate-limit-free `update.json` (zero API limit),
-     * and automatically displays the Changelog + Update dialog when a newer release is available.
+     * Auto-checks for updates on foreground resume using rate-limit-free `update.json` (zero API limit),
+     * debounced to at most once every 1 hour, respecting user toggle, 24h snooze, and active transfers/calls.
      */
     suspend fun checkOnAppOpen(force: Boolean = false): SelfUpdateCandidate? = withContext(Dispatchers.IO) {
         val appPrefs = runCatching { preferencesRepository.getSnapshot() }.getOrNull()
@@ -266,13 +310,23 @@ class SelfUpdateManager @Inject constructor(
         if (!isOnline()) return@withContext null
 
         val snap = selfUpdatePreferences.getSnapshot()
-        if (snap.mode == SelfUpdateMode.OFF) return@withContext null
+        if (!force && (!snap.autoCheckEnabled || snap.mode == SelfUpdateMode.OFF)) {
+            return@withContext null
+        }
+        if (!force && SelfUpdateVerifier.shouldDeferAutomaticUpdate(context)) {
+            return@withContext null
+        }
 
+        val nowWall = System.currentTimeMillis()
         val nowElapsed = SystemClock.elapsedRealtime()
-        if (!force && lastAppOpenCheckElapsedMs > 0L && (nowElapsed - lastAppOpenCheckElapsedMs) < APP_OPEN_DEBOUNCE_MS) {
+        if (!force &&
+            ((snap.lastResumeCheckMs > 0L && (nowWall - snap.lastResumeCheckMs) < APP_RESUME_DEBOUNCE_MS) ||
+                (lastAppOpenCheckElapsedMs > 0L && (nowElapsed - lastAppOpenCheckElapsedMs) < APP_RESUME_DEBOUNCE_MS))
+        ) {
             return@withContext _uiState.value.candidate
         }
         lastAppOpenCheckElapsedMs = nowElapsed
+        selfUpdatePreferences.saveResumeCheckMs(nowWall)
 
         // Restore any already-downloaded verified APK first
         restoreCachedCandidateSilently(snap)
@@ -288,12 +342,22 @@ class SelfUpdateManager @Inject constructor(
             return@withContext null
         }
 
-        val shouldAutoShowDialog = candidate.versionCode != dismissedSessionVersionCode &&
+        val isSnoozedForCandidate = candidate.versionCode == snap.snoozedVersionCode &&
+            System.currentTimeMillis() < snap.snoozedUntilMs
+
+        val shouldAutoShowDialog = !isSnoozedForCandidate &&
+            !SelfUpdateVerifier.shouldDeferAutomaticUpdate(context) &&
+            candidate.versionCode != dismissedSessionVersionCode &&
             _uiState.value.stage != SelfUpdateStage.DOWNLOADING &&
             _uiState.value.stage != SelfUpdateStage.INSTALLING
 
-        if (shouldAutoShowDialog) {
-            _uiState.update { it.copy(showUpdateDialog = true) }
+        if (shouldAutoShowDialog || isSnoozedForCandidate) {
+            _uiState.update {
+                it.copy(
+                    isSnoozed = isSnoozedForCandidate,
+                    showUpdateDialog = if (shouldAutoShowDialog) true else it.showUpdateDialog
+                )
+            }
         }
 
         // If user already downloaded & verified this exact version in cache, mark READY_TO_INSTALL
@@ -305,6 +369,7 @@ class SelfUpdateManager @Inject constructor(
                 it.copy(
                     stage = SelfUpdateStage.READY_TO_INSTALL,
                     candidate = candidate,
+                    isSnoozed = isSnoozedForCandidate,
                     cachedApkPath = existingReady.absolutePath,
                     failureType = SelfUpdateFailureType.NONE,
                     statusMessage = "Update v${candidate.versionName} verified and ready to install.",
@@ -341,16 +406,18 @@ class SelfUpdateManager @Inject constructor(
                 selfUpdatePreferences.clearReadyDownloadedApk()
                 return
             }
-            val (whatsNew, whatsFixed) = SelfUpdateVerifier.extractWhatsNewAndFixed(snap.readyReleaseNotes)
+            val grouped = SelfUpdateVerifier.parseGroupedReleaseNotes(snap.readyReleaseNotes)
             val candidate = SelfUpdateCandidate(
                 tagName = "v$readyNormName",
                 releaseName = "A2Z DroidHub v$readyNormName",
                 versionName = readyNormName,
                 versionCode = snap.readyVersionCode,
                 isPrerelease = false,
-                releaseNotes = SelfUpdateVerifier.formatCleanReleaseNotes(whatsNew, whatsFixed),
-                whatsNew = whatsNew,
-                whatsFixed = whatsFixed,
+                releaseNotes = grouped.toMarkdown(),
+                whatsNew = grouped.whatsNew,
+                whatsImproved = grouped.whatsImproved,
+                whatsFixed = grouped.whatsFixed,
+                otherChanges = grouped.otherChanges,
                 releaseUrl = snap.readyReleaseUrl.ifBlank { SelfUpdateVerifier.RELEASES_WEB_URL },
                 publishedAt = "",
                 assetName = snap.readyAssetName.ifBlank { readyFile.name },
@@ -359,13 +426,17 @@ class SelfUpdateManager @Inject constructor(
                 checksumsUrl = null,
                 flavorLabel = "Release"
             )
+            val isSnoozed = candidate.versionCode == snap.snoozedVersionCode &&
+                System.currentTimeMillis() < snap.snoozedUntilMs
             _uiState.update {
-                if (it.candidate == null) {
+                if (it.candidate == null || it.candidate.isPreview) {
                     it.copy(
                         stage = SelfUpdateStage.READY_TO_INSTALL,
                         candidate = candidate,
+                        isSnoozed = isSnoozed,
                         cachedApkPath = readyFile.absolutePath,
                         verification = report,
+                        failureType = SelfUpdateFailureType.NONE,
                         statusMessage = "Update v${candidate.versionName} verified and ready to install."
                     )
                 } else it
@@ -386,9 +457,14 @@ class SelfUpdateManager @Inject constructor(
             val appPrefs = runCatching { preferencesRepository.getSnapshot() }.getOrNull()
             if (appPrefs?.offlineModeEnabled == true) return@withContext BackgroundUpdateOutcome.Skipped
             if (!isOnline()) return@withContext BackgroundUpdateOutcome.Skipped
+            if (SelfUpdateVerifier.shouldDeferAutomaticUpdate(context)) {
+                return@withContext BackgroundUpdateOutcome.Skipped
+            }
 
             val snap = selfUpdatePreferences.getSnapshot()
-            if (snap.mode == SelfUpdateMode.OFF) return@withContext BackgroundUpdateOutcome.Skipped
+            if (!snap.autoCheckEnabled || snap.mode == SelfUpdateMode.OFF) {
+                return@withContext BackgroundUpdateOutcome.Skipped
+            }
             if (!meetsNetworkAndPowerConstraints(snap.wifiOnly, snap.chargingOnly)) {
                 return@withContext BackgroundUpdateOutcome.Skipped
             }
@@ -404,6 +480,10 @@ class SelfUpdateManager @Inject constructor(
             }
 
             if (snap.mode == SelfUpdateMode.NOTIFY_ONLY) {
+                return@withContext BackgroundUpdateOutcome.NotifyOnlyAvailable(candidate)
+            }
+
+            if (SelfUpdateVerifier.shouldDeferAutomaticUpdate(context)) {
                 return@withContext BackgroundUpdateOutcome.NotifyOnlyAvailable(candidate)
             }
 
@@ -496,16 +576,18 @@ class SelfUpdateManager @Inject constructor(
                 runCatching { readyFile.delete() }
             }
             if (report.allPassed) {
-                val (whatsNew, whatsFixed) = SelfUpdateVerifier.extractWhatsNewAndFixed(snap.readyReleaseNotes)
+                val grouped = SelfUpdateVerifier.parseGroupedReleaseNotes(snap.readyReleaseNotes)
                 val readyCandidate = SelfUpdateCandidate(
                     tagName = "v${SelfUpdateVerifier.normalizeVersionName(snap.readyVersionName)}",
                     releaseName = "A2Z DroidHub v${SelfUpdateVerifier.normalizeVersionName(snap.readyVersionName)}",
                     versionName = SelfUpdateVerifier.normalizeVersionName(snap.readyVersionName),
                     versionCode = snap.readyVersionCode,
                     isPrerelease = false,
-                    releaseNotes = SelfUpdateVerifier.formatCleanReleaseNotes(whatsNew, whatsFixed),
-                    whatsNew = whatsNew,
-                    whatsFixed = whatsFixed,
+                    releaseNotes = grouped.toMarkdown(),
+                    whatsNew = grouped.whatsNew,
+                    whatsImproved = grouped.whatsImproved,
+                    whatsFixed = grouped.whatsFixed,
+                    otherChanges = grouped.otherChanges,
                     releaseUrl = snap.readyReleaseUrl.ifBlank { SelfUpdateVerifier.RELEASES_WEB_URL },
                     publishedAt = "",
                     assetName = snap.readyAssetName.ifBlank { readyFile.name },
@@ -518,6 +600,7 @@ class SelfUpdateManager @Inject constructor(
                     it.copy(
                         stage = SelfUpdateStage.READY_TO_INSTALL,
                         candidate = readyCandidate,
+                        isSnoozed = false,
                         cachedApkPath = readyFile.absolutePath,
                         verification = report,
                         failureType = SelfUpdateFailureType.NONE,
@@ -675,8 +758,8 @@ class SelfUpdateManager @Inject constructor(
                     cachedJson = null
                 )
 
-                val (whatsNew, whatsFixed) = SelfUpdateVerifier.extractWhatsNewAndFixed(changelog)
-                val cleanChangelog = SelfUpdateVerifier.formatCleanReleaseNotes(whatsNew, whatsFixed)
+                val grouped = SelfUpdateVerifier.parseGroupedReleaseNotes(changelog)
+                val cleanChangelog = grouped.toMarkdown()
                 val ciCompatibleCode = SelfUpdateVerifier.inferCiCompatibleVersionCode(parsedVer.versionName)
 
                 SelfUpdateCandidate(
@@ -686,8 +769,10 @@ class SelfUpdateManager @Inject constructor(
                     versionCode = ciCompatibleCode,
                     isPrerelease = tag.contains("-", ignoreCase = true),
                     releaseNotes = cleanChangelog,
-                    whatsNew = whatsNew,
-                    whatsFixed = whatsFixed,
+                    whatsNew = grouped.whatsNew,
+                    whatsImproved = grouped.whatsImproved,
+                    whatsFixed = grouped.whatsFixed,
+                    otherChanges = grouped.otherChanges,
                     releaseUrl = finalUrl,
                     publishedAt = "",
                     assetName = assetName,
@@ -907,13 +992,14 @@ class SelfUpdateManager @Inject constructor(
         activeDownloadCall = null
         activeDownloadJob?.cancel()
         activeDownloadJob = null
-        cleanUpdatesCache(keepLatestApk = false)
+        cleanUpdatesCache(keepLatestApk = false, keepMatchingPartName = null)
         _uiState.update {
             it.copy(
                 stage = if (it.candidate != null) SelfUpdateStage.UPDATE_AVAILABLE else SelfUpdateStage.IDLE,
                 downloadProgress = 0f,
                 downloadedBytes = 0L,
                 downloadSpeedBytesPerSec = 0L,
+                etaSeconds = -1L,
                 statusMessage = "Download cancelled."
             )
         }
@@ -922,6 +1008,10 @@ class SelfUpdateManager @Inject constructor(
     fun downloadAndVerifySelected(allowSameVersion: Boolean = _uiState.value.isSwitchingToLite) {
         val candidate = _uiState.value.candidate ?: return
         activeDownloadJob?.cancel()
+        if (candidate.isPreview) {
+            runPreviewUpdateAnimation(candidate)
+            return
+        }
         activeDownloadJob = scope.launch {
             val existingPath = _uiState.value.cachedApkPath
             if (existingPath != null && File(existingPath).exists() && _uiState.value.verification?.allPassed == true) {
@@ -941,10 +1031,65 @@ class SelfUpdateManager @Inject constructor(
                     failureType = SelfUpdateFailureType.NONE,
                     downloadProgress = 1f,
                     downloadSpeedBytesPerSec = 0L,
+                    etaSeconds = 0L,
                     statusMessage = "Verified and ready to install."
                 )
             }
             triggerPreferredInstall(fromUserScreen = true)
+        }
+    }
+
+    private fun runPreviewUpdateAnimation(previewCandidate: SelfUpdateCandidate) {
+        activeDownloadJob = scope.launch {
+            val total = previewCandidate.assetSizeBytes.coerceAtLeast(18_400_000L)
+            _uiState.update {
+                it.copy(
+                    stage = SelfUpdateStage.DOWNLOADING,
+                    downloadProgress = 0f,
+                    downloadedBytes = 0L,
+                    totalBytes = total,
+                    downloadSpeedBytesPerSec = 6_400_000L,
+                    etaSeconds = 3L,
+                    statusMessage = "Preview: downloading ${previewCandidate.assetName}..."
+                )
+            }
+            val steps = 12
+            for (step in 1..steps) {
+                kotlinx.coroutines.delay(90L)
+                val frac = step / steps.toFloat()
+                val dl = (total * frac).toLong()
+                val eta = SelfUpdateVerifier.computeDownloadEtaSeconds(dl, total, 6_400_000L)
+                _uiState.update {
+                    it.copy(
+                        downloadProgress = frac,
+                        downloadedBytes = dl,
+                        downloadSpeedBytesPerSec = 6_400_000L,
+                        etaSeconds = eta
+                    )
+                }
+            }
+            _uiState.update {
+                it.copy(
+                    stage = SelfUpdateStage.VERIFYING,
+                    downloadProgress = 1f,
+                    etaSeconds = 0L,
+                    statusMessage = "Preview: verifying SHA-256 & signing certificate..."
+                )
+            }
+            kotlinx.coroutines.delay(450L)
+            _uiState.update {
+                it.copy(
+                    stage = SelfUpdateStage.INSTALLING,
+                    statusMessage = "Preview: launching Android Package Installer..."
+                )
+            }
+            kotlinx.coroutines.delay(450L)
+            _uiState.update {
+                it.copy(
+                    stage = SelfUpdateStage.SUCCEEDED,
+                    statusMessage = "Preview complete! No actual package was downloaded or modified."
+                )
+            }
         }
     }
 
@@ -963,11 +1108,17 @@ class SelfUpdateManager @Inject constructor(
         return dir
     }
 
-    private fun cleanUpdatesCache(keepLatestApk: Boolean) {
+    private fun cleanUpdatesCache(
+        keepLatestApk: Boolean,
+        keepMatchingPartName: String? = null
+    ) {
         runCatching {
             val cacheUpdates = getUpdatesCacheDir()
             cacheUpdates.listFiles()?.forEach { file ->
-                if (!keepLatestApk || file.name != LATEST_APK_FILE_NAME) {
+                val keepApk = keepLatestApk && file.name == LATEST_APK_FILE_NAME
+                val keepPart = !keepMatchingPartName.isNullOrBlank() &&
+                    (file.name == keepMatchingPartName || file.name == "$keepMatchingPartName.meta")
+                if (!keepApk && !keepPart) {
                     runCatching { file.delete() }
                 }
             }
@@ -982,21 +1133,48 @@ class SelfUpdateManager @Inject constructor(
         candidate: SelfUpdateCandidate,
         allowSameVersion: Boolean
     ): Pair<File, SelfUpdateVerificationReport>? = withContext(Dispatchers.IO) {
-        cleanUpdatesCache(keepLatestApk = false)
         val updatesDir = getUpdatesCacheDir()
         val apkFile = File(updatesDir, LATEST_APK_FILE_NAME)
-        val tmpFile = File(updatesDir, "$LATEST_APK_FILE_NAME.part")
+        val partFileName = "update-v${candidate.versionCode}.apk.part"
+        val tmpFile = File(updatesDir, partFileName)
+        val metaFile = File(updatesDir, "$partFileName.meta")
+        val expectedMeta = "${candidate.versionCode}|${candidate.assetDownloadUrl}"
+
+        val canResume = tmpFile.isFile &&
+            tmpFile.length() > 0L &&
+            metaFile.isFile &&
+            runCatching { metaFile.readText().trim() == expectedMeta }.getOrDefault(false)
+
+        if (!canResume) {
+            runCatching { tmpFile.delete() }
+            runCatching { metaFile.delete() }
+            cleanUpdatesCache(keepLatestApk = false, keepMatchingPartName = null)
+        } else {
+            cleanUpdatesCache(keepLatestApk = false, keepMatchingPartName = partFileName)
+        }
+
+        val existingOffset = if (canResume) tmpFile.length() else 0L
+        val initProgress = if (existingOffset > 0L && candidate.assetSizeBytes > 0L) {
+            (existingOffset.toFloat() / candidate.assetSizeBytes.toFloat()).coerceIn(0f, 0.99f)
+        } else {
+            0f
+        }
 
         _uiState.update {
             it.copy(
                 stage = SelfUpdateStage.DOWNLOADING,
-                downloadProgress = 0f,
-                downloadedBytes = 0L,
+                downloadProgress = initProgress,
+                downloadedBytes = existingOffset,
                 totalBytes = candidate.assetSizeBytes,
                 downloadSpeedBytesPerSec = 0L,
+                etaSeconds = -1L,
                 verification = null,
                 failureType = SelfUpdateFailureType.NONE,
-                statusMessage = "Downloading ${candidate.assetName}..."
+                statusMessage = if (existingOffset > 0L) {
+                    "Resuming ${candidate.assetName}..."
+                } else {
+                    "Downloading ${candidate.assetName}..."
+                }
             )
         }
 
@@ -1016,68 +1194,112 @@ class SelfUpdateManager @Inject constructor(
             }
 
         val downloadResult = runCatching {
-            val req = Request.Builder()
-                .url(candidate.assetDownloadUrl)
-                .header("User-Agent", "A2Z-DroidHub/${com.example.BuildConfig.VERSION_NAME}")
-                .build()
-            val call = okHttpClient.newCall(req)
-            activeDownloadCall = call
-            call.execute().use { resp ->
-                if (!resp.isSuccessful) {
-                    error("HTTP ${resp.code} downloading ${candidate.assetName}")
+            // If exact expected size is already present in .apk.part, proceed straight to verification.
+            if (candidate.assetSizeBytes > 0L && existingOffset == candidate.assetSizeBytes) {
+                runCatching { metaFile.delete() }
+                if (apkFile.exists()) apkFile.delete()
+                if (!tmpFile.renameTo(apkFile)) {
+                    tmpFile.copyTo(apkFile, overwrite = true)
+                    tmpFile.delete()
                 }
-                val contentType = resp.header("Content-Type").orEmpty().lowercase()
-                if (contentType.contains("text/html") || contentType.contains("application/json")) {
-                    error("Unexpected response content type ($contentType) instead of APK binary")
+                return@runCatching
+            }
+
+            fun executeDownloadRequest(resumeFromByte: Long) {
+                val reqBuilder = Request.Builder()
+                    .url(candidate.assetDownloadUrl)
+                    .header("User-Agent", "A2Z-DroidHub/${com.example.BuildConfig.VERSION_NAME}")
+                if (resumeFromByte > 0L) {
+                    reqBuilder.header("Range", "bytes=$resumeFromByte-")
                 }
-                val body = resp.body ?: error("Empty APK response body")
-                val total = body.contentLength().takeIf { it > 0L } ?: candidate.assetSizeBytes
-                var downloaded = 0L
-                var lastEmitTime = SystemClock.elapsedRealtime()
-                var lastEmitBytes = 0L
-                var smoothSpeed = 0L
+                val call = okHttpClient.newCall(reqBuilder.build())
+                activeDownloadCall = call
+                call.execute().use { resp ->
+                    if (resp.code == 416 && resumeFromByte > 0L) {
+                        // Server range out of bounds -> clear .part and retry full GET once
+                        runCatching { tmpFile.delete() }
+                        runCatching { metaFile.delete() }
+                        executeDownloadRequest(resumeFromByte = 0L)
+                        return@use
+                    }
+                    if (!resp.isSuccessful) {
+                        error("HTTP ${resp.code} downloading ${candidate.assetName}")
+                    }
+                    val contentType = resp.header("Content-Type").orEmpty().lowercase()
+                    if (contentType.contains("text/html") || contentType.contains("application/json")) {
+                        error("Unexpected response content type ($contentType) instead of APK binary")
+                    }
+                    val body = resp.body ?: error("Empty APK response body")
+                    val isPartial = resp.code == 206 && resumeFromByte > 0L
+                    val contentRange = if (isPartial) {
+                        SelfUpdateVerifier.parseContentRangeHeader(resp.header("Content-Range"))
+                    } else null
+                    val appendMode = isPartial && (contentRange == null || contentRange.startByte == resumeFromByte)
 
-                body.byteStream().use { input ->
-                    FileOutputStream(tmpFile).use { output ->
-                        val buf = ByteArray(32 * 1024)
-                        var read: Int
-                        while (input.read(buf).also { read = it } != -1) {
-                            if (!coroutineContext.isActive) {
-                                throw CancellationException("Download cancelled")
-                            }
-                            output.write(buf, 0, read)
-                            downloaded += read
+                    var downloaded = if (appendMode) resumeFromByte else 0L
+                    val bodyLen = body.contentLength().takeIf { it > 0L } ?: 0L
+                    val total = when {
+                        contentRange != null && contentRange.totalBytes > 0L -> contentRange.totalBytes
+                        appendMode && bodyLen > 0L -> resumeFromByte + bodyLen
+                        bodyLen > 0L -> bodyLen
+                        else -> candidate.assetSizeBytes
+                    }
+                    if (!appendMode && tmpFile.exists()) {
+                        runCatching { tmpFile.delete() }
+                    }
+                    runCatching { metaFile.writeText(expectedMeta) }
 
-                            val now = SystemClock.elapsedRealtime()
-                            val elapsedMs = now - lastEmitTime
-                            if (elapsedMs >= 120L || downloaded == total) {
-                                val deltaBytes = (downloaded - lastEmitBytes).coerceAtLeast(0L)
-                                val instSpeed = if (elapsedMs > 0L) (deltaBytes * 1000L) / elapsedMs else 0L
-                                smoothSpeed = if (smoothSpeed == 0L) instSpeed else (smoothSpeed * 6 + instSpeed * 4) / 10
-                                val pct = if (total > 0L) (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
-                                _uiState.update { st ->
-                                    st.copy(
-                                        downloadProgress = maxOf(st.downloadProgress, pct),
-                                        downloadedBytes = downloaded,
-                                        totalBytes = total,
-                                        downloadSpeedBytesPerSec = smoothSpeed
-                                    )
+                    var lastEmitTime = SystemClock.elapsedRealtime()
+                    var lastEmitBytes = downloaded
+                    var smoothSpeed = 0L
+
+                    body.byteStream().use { input ->
+                        FileOutputStream(tmpFile, appendMode).use { output ->
+                            val buf = ByteArray(32 * 1024)
+                            var read: Int
+                            while (input.read(buf).also { read = it } != -1) {
+                                if (!coroutineContext.isActive) {
+                                    throw CancellationException("Download cancelled")
                                 }
-                                lastEmitTime = now
-                                lastEmitBytes = downloaded
+                                output.write(buf, 0, read)
+                                downloaded += read
+
+                                val now = SystemClock.elapsedRealtime()
+                                val elapsedMs = now - lastEmitTime
+                                if (elapsedMs >= 120L || (total > 0L && downloaded == total)) {
+                                    val deltaBytes = (downloaded - lastEmitBytes).coerceAtLeast(0L)
+                                    val instSpeed = if (elapsedMs > 0L) (deltaBytes * 1000L) / elapsedMs else 0L
+                                    smoothSpeed = if (smoothSpeed == 0L) instSpeed else (smoothSpeed * 6 + instSpeed * 4) / 10
+                                    val pct = if (total > 0L) (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+                                    val etaSec = SelfUpdateVerifier.computeDownloadEtaSeconds(downloaded, total, smoothSpeed)
+                                    _uiState.update { st ->
+                                        st.copy(
+                                            downloadProgress = maxOf(st.downloadProgress, pct),
+                                            downloadedBytes = downloaded,
+                                            totalBytes = total,
+                                            downloadSpeedBytesPerSec = smoothSpeed,
+                                            etaSeconds = etaSec
+                                        )
+                                    }
+                                    lastEmitTime = now
+                                    lastEmitBytes = downloaded
+                                }
                             }
+                            output.flush()
+                            runCatching { output.fd.sync() }
                         }
-                        output.flush()
-                        runCatching { output.fd.sync() }
+                    }
+                    if (downloaded <= 1024L || (total > 0L && downloaded != total)) {
+                        error("Incomplete APK download ($downloaded of $total bytes)")
                     }
                 }
-                if (downloaded <= 1024L || (total > 0L && downloaded != total)) {
-                    error("Incomplete APK download ($downloaded of $total bytes)")
-                }
             }
+
+            executeDownloadRequest(resumeFromByte = existingOffset)
             activeDownloadCall = null
 
-            // Atomic rename from .part to final APK
+            // Atomic rename from .apk.part to final APK
+            runCatching { metaFile.delete() }
             if (apkFile.exists()) apkFile.delete()
             if (!tmpFile.renameTo(apkFile)) {
                 tmpFile.copyTo(apkFile, overwrite = true)
@@ -1091,12 +1313,11 @@ class SelfUpdateManager @Inject constructor(
         activeDownloadCall = null
 
         if (downloadResult.isFailure) {
-            runCatching { tmpFile.delete() }
             val err = downloadResult.exceptionOrNull()
             if (err is CancellationException || !coroutineContext.isActive) {
                 return@withContext null
             }
-            val msg = "Download failed: ${err?.message ?: "Connection error"}"
+            val msg = "Download paused/failed: ${err?.message ?: "Connection error"}. Tap Retry to resume."
             selfUpdatePreferences.appendLog(
                 SelfUpdateInstallLogEntry(
                     timestampMs = System.currentTimeMillis(),
@@ -1111,6 +1332,7 @@ class SelfUpdateManager @Inject constructor(
                 it.copy(
                     stage = SelfUpdateStage.FAILED,
                     downloadSpeedBytesPerSec = 0L,
+                    etaSeconds = -1L,
                     failureType = SelfUpdateFailureType.NETWORK_OR_RATE_LIMIT,
                     statusMessage = msg
                 )
@@ -1123,6 +1345,7 @@ class SelfUpdateManager @Inject constructor(
                 stage = SelfUpdateStage.VERIFYING,
                 downloadProgress = 1f,
                 downloadSpeedBytesPerSec = 0L,
+                etaSeconds = 0L,
                 cachedApkPath = apkFile.absolutePath,
                 statusMessage = "Verifying APK size, archive package ID, SHA-256 & signature..."
             )
@@ -1138,6 +1361,8 @@ class SelfUpdateManager @Inject constructor(
 
         if (!report.allPassed) {
             runCatching { apkFile.delete() }
+            runCatching { tmpFile.delete() }
+            runCatching { metaFile.delete() }
             selfUpdatePreferences.appendLog(
                 SelfUpdateInstallLogEntry(
                     timestampMs = System.currentTimeMillis(),
@@ -1682,6 +1907,20 @@ class SelfUpdateManager @Inject constructor(
         }
     }
 
+    fun setAutoCheckEnabled(enabled: Boolean) {
+        scope.launch {
+            selfUpdatePreferences.setAutoCheckEnabled(enabled)
+            resyncWorkerSchedule()
+        }
+    }
+
+    fun setCheckIntervalHours(hours: Int) {
+        scope.launch {
+            selfUpdatePreferences.setCheckIntervalHours(hours)
+            resyncWorkerSchedule()
+        }
+    }
+
     fun setWifiOnly(enabled: Boolean) {
         scope.launch {
             selfUpdatePreferences.setWifiOnly(enabled)
@@ -1719,7 +1958,7 @@ class SelfUpdateManager @Inject constructor(
         val currentCandidate = _uiState.value.candidate
         val (installedName, installedCode) = getInstalledVersionInfo()
         if (currentCandidate != null &&
-            SelfUpdateVerifier.isCandidateNewer(currentCandidate, installedCode, installedName)
+            (currentCandidate.isPreview || SelfUpdateVerifier.isCandidateNewer(currentCandidate, installedCode, installedName))
         ) {
             _uiState.update { it.copy(showUpdateDialog = true) }
         } else {
@@ -1727,26 +1966,136 @@ class SelfUpdateManager @Inject constructor(
         }
     }
 
+    fun previewUpdateMessage() {
+        val (installedName, installedCode) = getInstalledVersionInfo()
+        val parsed = ReleaseVersioning.parseInstalledVersionName(installedName)
+        val nextVer = "${parsed.major}.${parsed.minor}.${parsed.patch}-build.${parsed.buildNumber + 1}"
+        val previewCandidate = SelfUpdateCandidate(
+            tagName = "v$nextVer",
+            releaseName = "A2Z DroidHub v$nextVer",
+            versionName = nextVer,
+            versionCode = installedCode + 1,
+            isPrerelease = false,
+            releaseNotes = """
+                ### New
+                - Animated Material 3 update bottom sheet with staggered release notes
+                - One-time "What's new" highlight sheet shown automatically after updating
+                - 3/6/12 hour background update schedule toggle in Settings
+                ### Improved
+                - Unified LAN IP discovery with Connection Doctor and QR code chooser
+                - Keyless Wallpaper Studio with instant local scoring and clean layout
+                - Resumable APK download via HTTP Range with speed and ETA indicator
+                ### Fixed
+                - Eliminated duplicate update prompts during phone calls or active transfers
+                - Preserved release signing across push builds for seamless updates
+            """.trimIndent(),
+            whatsNew = listOf(
+                "Animated Material 3 update bottom sheet with staggered release notes",
+                "One-time \"What's new\" highlight sheet shown automatically after updating",
+                "3/6/12 hour background update schedule toggle in Settings"
+            ),
+            whatsImproved = listOf(
+                "Unified LAN IP discovery with Connection Doctor and QR code chooser",
+                "Keyless Wallpaper Studio with instant local scoring and clean layout",
+                "Resumable APK download via HTTP Range with speed and ETA indicator"
+            ),
+            whatsFixed = listOf(
+                "Eliminated duplicate update prompts during phone calls or active transfers",
+                "Preserved release signing across push builds for seamless updates"
+            ),
+            releaseUrl = SelfUpdateVerifier.RELEASES_WEB_URL,
+            publishedAt = DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date()),
+            assetName = "A2Z-DroidHub-v$nextVer.apk",
+            assetDownloadUrl = SelfUpdateVerifier.LATEST_APK_DIRECT_URL,
+            assetSizeBytes = 24_800_000L,
+            flavorLabel = "Preview",
+            isPreview = true
+        )
+        _uiState.update {
+            it.copy(
+                stage = SelfUpdateStage.UPDATE_AVAILABLE,
+                candidate = previewCandidate,
+                isSnoozed = false,
+                downloadProgress = 0f,
+                downloadedBytes = 0L,
+                totalBytes = previewCandidate.assetSizeBytes,
+                downloadSpeedBytesPerSec = 0L,
+                etaSeconds = -1L,
+                failureType = SelfUpdateFailureType.NONE,
+                showUpdateDialog = true
+            )
+        }
+    }
+
     fun dismissDialog() {
-        _uiState.value.candidate?.versionCode?.let { vc ->
+        val current = _uiState.value.candidate
+        if (current?.isPreview == true) {
+            _uiState.update {
+                it.copy(
+                    showUpdateDialog = false,
+                    candidate = null,
+                    stage = SelfUpdateStage.IDLE,
+                    downloadProgress = 0f,
+                    etaSeconds = -1L
+                )
+            }
+            return
+        }
+        current?.versionCode?.let { vc ->
             if (vc > 0) dismissedSessionVersionCode = vc
         }
         _uiState.update { it.copy(showUpdateDialog = false) }
     }
 
     fun remindLater() {
-        _uiState.value.candidate?.versionCode?.let { vc ->
-            if (vc > 0) dismissedSessionVersionCode = vc
+        val current = _uiState.value.candidate
+        if (current?.isPreview == true) {
+            dismissDialog()
+            return
         }
-        _uiState.update { it.copy(showUpdateDialog = false) }
+        val vc = current?.versionCode ?: 0
+        if (vc > 0) {
+            dismissedSessionVersionCode = vc
+            val untilMs = System.currentTimeMillis() + SNOOZE_24_HOURS_MS
+            scope.launch {
+                selfUpdatePreferences.setSnooze(vc, untilMs)
+            }
+        }
+        _uiState.update {
+            it.copy(
+                showUpdateDialog = false,
+                isSnoozed = vc > 0
+            )
+        }
     }
 
     fun skipCurrentVersion() {
-        val vc = _uiState.value.candidate?.versionCode ?: return
+        val current = _uiState.value.candidate
+        if (current?.isPreview == true) {
+            dismissDialog()
+            return
+        }
+        val vc = current?.versionCode ?: return
         dismissedSessionVersionCode = vc
         scope.launch {
             selfUpdatePreferences.setSkippedVersionCode(vc)
-            _uiState.update { it.copy(showUpdateDialog = false, candidate = null, stage = SelfUpdateStage.IDLE) }
+            selfUpdatePreferences.clearSnooze()
+            _uiState.update {
+                it.copy(
+                    showUpdateDialog = false,
+                    candidate = null,
+                    isSnoozed = false,
+                    stage = SelfUpdateStage.IDLE
+                )
+            }
+        }
+    }
+
+    fun dismissWhatsNewSheet() {
+        val (_, installedCode) = getInstalledVersionInfo()
+        _uiState.update { it.copy(showWhatsNewSheet = false) }
+        scope.launch {
+            selfUpdatePreferences.markWhatsNewSeen(installedCode)
         }
     }
 
@@ -1787,7 +2136,8 @@ class SelfUpdateManager @Inject constructor(
     fun openSystemUninstall(): Boolean = migrationBackupManager.openSystemUninstallScreen()
 
     companion object {
-        private const val APP_OPEN_DEBOUNCE_MS = 15_000L
+        private const val APP_RESUME_DEBOUNCE_MS = 60L * 60L * 1000L
+        private const val SNOOZE_24_HOURS_MS = 24L * 60L * 60L * 1000L
         private const val LATEST_APK_FILE_NAME = "A2Z-DroidHub-latest.apk"
         const val ACTION_SELF_UPDATE_INSTALL_STATUS = "com.deviceinfo.aakif.SELF_UPDATE_INSTALL_STATUS"
     }

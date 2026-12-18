@@ -23,6 +23,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,6 +36,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.example.core.flavor.FlavorFeatures
 import com.example.core.ui.DsCard
 import com.example.core.ui.DsColors
@@ -43,7 +47,10 @@ import com.example.core.ui.SubtleStatusChip
 import com.example.feature.shizuku.ShizukuManager
 import com.example.feature.shizuku.ShizukuStatus
 import com.example.feature.store.PlayProtectBlockedSheet
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
+@Immutable
 private data class PermissionCenterItem(
     val title: String,
     val description: String,
@@ -53,6 +60,56 @@ private data class PermissionCenterItem(
     val onAction: () -> Unit
 )
 
+@Immutable
+private data class PermissionCenterSnapshot(
+    val shizukuStatus: ShizukuStatus = ShizukuStatus.NOT_RUNNING,
+    val canInstall: Boolean = false,
+    val canOverlay: Boolean = false,
+    val canWriteSettings: Boolean = false,
+    val notifGranted: Boolean = false,
+    val cameraGranted: Boolean = false,
+    val contactsGranted: Boolean = false,
+    val mediaGranted: Boolean = false,
+    val usageGranted: Boolean = false
+)
+
+private fun readPermissionCenterSnapshot(context: android.content.Context): PermissionCenterSnapshot {
+    val shizukuStatus = ShizukuManager.refreshStatus(context)
+    val canInstall = runCatching { context.packageManager.canRequestPackageInstalls() }.getOrDefault(false)
+    val canOverlay = Settings.canDrawOverlays(context)
+    val canWriteSettings = Settings.System.canWrite(context)
+    val notifGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+    val cameraGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+    val contactsGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
+    val mediaGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED
+    } else {
+        ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+    }
+    val usageGranted = runCatching {
+        val appOps = context.getSystemService(android.content.Context.APP_OPS_SERVICE) as android.app.AppOpsManager
+        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            appOps.unsafeCheckOpNoThrow(android.app.AppOpsManager.OPSTR_GET_USAGE_STATS, android.os.Process.myUid(), context.packageName)
+        } else {
+            @Suppress("DEPRECATION")
+            appOps.checkOpNoThrow(android.app.AppOpsManager.OPSTR_GET_USAGE_STATS, android.os.Process.myUid(), context.packageName)
+        }
+        mode == android.app.AppOpsManager.MODE_ALLOWED
+    }.getOrDefault(false)
+    return PermissionCenterSnapshot(
+        shizukuStatus = shizukuStatus,
+        canInstall = canInstall,
+        canOverlay = canOverlay,
+        canWriteSettings = canWriteSettings,
+        notifGranted = notifGranted,
+        cameraGranted = cameraGranted,
+        contactsGranted = contactsGranted,
+        mediaGranted = mediaGranted,
+        usageGranted = usageGranted
+    )
+}
+
 @Composable
 fun PermissionCenterScreen(
     onOpenToolRoute: (String) -> Unit,
@@ -60,168 +117,161 @@ fun PermissionCenterScreen(
 ) {
     val context = LocalContext.current
     var showPlayProtectHelp by remember { mutableStateOf(false) }
-    var shizukuStatus by remember { mutableStateOf(ShizukuManager.refreshStatus(context)) }
+    var permSnap by remember { mutableStateOf(PermissionCenterSnapshot()) }
+    var refreshTrigger by remember { mutableStateOf(0) }
 
-    val canInstall = remember(shizukuStatus) { context.packageManager.canRequestPackageInstalls() }
-    val canOverlay = remember(shizukuStatus) { Settings.canDrawOverlays(context) }
-    val canWriteSettings = remember(shizukuStatus) { Settings.System.canWrite(context) }
-    val notifGranted = remember(shizukuStatus) {
-        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+    LaunchedEffect(refreshTrigger) {
+        permSnap = withContext(Dispatchers.Default) { readPermissionCenterSnapshot(context) }
     }
-    val cameraGranted = remember(shizukuStatus) {
-        ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        refreshTrigger++
     }
 
-    val coreItems = listOf(
-        PermissionCenterItem(
-            title = "Shizuku (Pro Tools Engine)",
-            description = "Needed only when opening Pro tools (Component Blocker, Advanced Installer, Doze & Standby, Wakeup Inspector, Background Job Manager, Auto Charge Turn-off).",
-            isGranted = shizukuStatus == ShizukuStatus.READY,
-            badge = "PRO",
-            actionLabel = when (shizukuStatus) {
-                ShizukuStatus.READY -> "Ready"
-                ShizukuStatus.PERMISSION_REQUIRED -> "Authorize"
-                else -> "Setup Shizuku"
-            },
-            onAction = {
-                if (shizukuStatus == ShizukuStatus.PERMISSION_REQUIRED) {
-                    ShizukuManager.requestPermission()
-                    shizukuStatus = ShizukuManager.refreshStatus(context)
-                } else {
-                    onOpenToolRoute("tool/shizuku_pro_tools")
+    val shizukuStatus = permSnap.shizukuStatus
+    val canInstall = permSnap.canInstall
+    val canOverlay = permSnap.canOverlay
+    val canWriteSettings = permSnap.canWriteSettings
+    val notifGranted = permSnap.notifGranted
+    val cameraGranted = permSnap.cameraGranted
+
+    val coreItems = remember(permSnap) {
+        listOf(
+            PermissionCenterItem(
+                title = "Shizuku (Pro Tools Engine)",
+                description = "Needed only when opening Pro tools (Component Blocker, Advanced Installer, Doze & Standby, Wakeup Inspector, Background Job Manager, Auto Charge Turn-off).",
+                isGranted = shizukuStatus == ShizukuStatus.READY,
+                badge = "PRO",
+                actionLabel = when (shizukuStatus) {
+                    ShizukuStatus.READY -> "Ready"
+                    ShizukuStatus.PERMISSION_REQUIRED -> "Authorize"
+                    else -> "Setup Shizuku"
+                },
+                onAction = {
+                    if (shizukuStatus == ShizukuStatus.PERMISSION_REQUIRED) {
+                        ShizukuManager.requestPermission()
+                        refreshTrigger++
+                    } else {
+                        onOpenToolRoute("tool/shizuku_pro_tools")
+                    }
                 }
-            }
-        ),
-        PermissionCenterItem(
-            title = "Install Unknown Apps (Self-Updater & App Store)",
-            description = "Required for A2Z DroidHub self-updates, App Catalog updates, and Split APK Installer.",
-            isGranted = canInstall,
-            onAction = {
-                runCatching {
-                    context.startActivity(
-                        Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    )
-                }
-            }
-        ),
-        PermissionCenterItem(
-            title = "Notifications",
-            description = "Used for Download progress, daily Self-Update & Price alerts, Edge Panel controls, and 10-minute Play Protect restore reminders.",
-            isGranted = notifGranted,
-            onAction = {
-                runCatching {
-                    context.startActivity(
-                        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                            .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    )
-                }
-            }
-        ),
-        PermissionCenterItem(
-            title = "Display Over Other Apps (Edge Panel & Floating Tools)",
-            description = "Used only when you enable the Edge Panel sidebar, Floating Calculator/Notes/Timer, Live Overlay, or Screen Filters. No Accessibility service is ever used.",
-            isGranted = canOverlay,
-            badge = "Offline",
-            actionLabel = if (canOverlay) "Open Edge Panel" else "Allow overlay",
-            onAction = {
-                if (canOverlay) {
-                    onOpenToolRoute("tool/edge_panel")
-                } else {
+            ),
+            PermissionCenterItem(
+                title = "Install Unknown Apps (Self-Updater & App Store)",
+                description = "Required for A2Z DroidHub self-updates, App Catalog updates, and Split APK Installer.",
+                isGranted = canInstall,
+                onAction = {
                     runCatching {
                         context.startActivity(
-                            Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
+                            Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
                                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         )
                     }
                 }
-            }
-        ),
-        PermissionCenterItem(
-            title = "Contacts & Phone (Optional · Edge Panel Favorites)",
-            description = "Optional only when picking up to 8 Favorite Contacts in Edge Panel. Without Call permission, tapping dials via system dialer.",
-            isGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED,
-            actionLabel = "App info",
-            onAction = {
-                runCatching {
-                    context.startActivity(
-                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    )
+            ),
+            PermissionCenterItem(
+                title = "Notifications",
+                description = "Used for Download progress, daily Self-Update & Price alerts, Edge Panel controls, and 10-minute Play Protect restore reminders.",
+                isGranted = notifGranted,
+                onAction = {
+                    runCatching {
+                        context.startActivity(
+                            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    }
                 }
-            }
-        ),
-        PermissionCenterItem(
-            title = "Modify System Settings",
-            description = "Used by Automation brightness and Display refresh/timeout tweaks.",
-            isGranted = canWriteSettings,
-            onAction = {
-                runCatching {
-                    context.startActivity(
-                        Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:${context.packageName}"))
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    )
+            ),
+            PermissionCenterItem(
+                title = "Display Over Other Apps (Edge Panel & Floating Tools)",
+                description = "Used only when you enable the Edge Panel sidebar, Floating Calculator/Notes/Timer, Live Overlay, or Screen Filters. No Accessibility service is ever used.",
+                isGranted = canOverlay,
+                badge = "Offline",
+                actionLabel = if (canOverlay) "Open Edge Panel" else "Allow overlay",
+                onAction = {
+                    if (canOverlay) {
+                        onOpenToolRoute("tool/edge_panel")
+                    } else {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }
+                    }
                 }
-            }
-        ),
-        PermissionCenterItem(
-            title = "Camera (Scanner & PDF Tools)",
-            description = "Used only when scanning paper documents, ID cards, or QR codes offline.",
-            isGranted = cameraGranted,
-            actionLabel = if (cameraGranted) "Allowed" else "App info",
-            onAction = {
-                runCatching {
-                    context.startActivity(
-                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    )
+            ),
+            PermissionCenterItem(
+                title = "Contacts & Phone (Optional · Edge Panel Favorites)",
+                description = "Optional only when picking up to 8 Favorite Contacts in Edge Panel. Without Call permission, tapping dials via system dialer.",
+                isGranted = permSnap.contactsGranted,
+                actionLabel = "App info",
+                onAction = {
+                    runCatching {
+                        context.startActivity(
+                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    }
                 }
-            }
-        ),
-        PermissionCenterItem(
-            title = "Media Permissions & Photo Picker (Storage Cleaner & PDF)",
-            description = "Storage Cleaner requests normal media permissions only after rationale to scan large/duplicate/WhatsApp files, and uses MediaStore Trash (7 days). Scanner uses the zero-permission Photo Picker for image import.",
-            isGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED
-            } else {
-                ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
-            },
-            badge = "Private",
-            actionLabel = "Open Cleaner",
-            onAction = { onOpenToolRoute("tool/junk_cleaner") }
-        ),
-        PermissionCenterItem(
-            title = "Usage Access (Cleaner Apps Size & Edge Panel Auto-Hide)",
-            description = "Optional permission to inspect per-app cache sizes in Storage Cleaner, view Screen Time, or auto-hide the Edge Panel handle inside fullscreen games.",
-            isGranted = runCatching {
-                val appOps = context.getSystemService(android.content.Context.APP_OPS_SERVICE) as android.app.AppOpsManager
-                val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    appOps.unsafeCheckOpNoThrow(android.app.AppOpsManager.OPSTR_GET_USAGE_STATS, android.os.Process.myUid(), context.packageName)
-                } else {
-                    @Suppress("DEPRECATION")
-                    appOps.checkOpNoThrow(android.app.AppOpsManager.OPSTR_GET_USAGE_STATS, android.os.Process.myUid(), context.packageName)
+            ),
+            PermissionCenterItem(
+                title = "Modify System Settings",
+                description = "Used by Automation brightness and Display refresh/timeout tweaks.",
+                isGranted = canWriteSettings,
+                onAction = {
+                    runCatching {
+                        context.startActivity(
+                            Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:${context.packageName}"))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    }
                 }
-                mode == android.app.AppOpsManager.MODE_ALLOWED
-            }.getOrDefault(false),
-            actionLabel = "Grant Usage",
-            onAction = {
-                runCatching {
-                    context.startActivity(
-                        Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    )
+            ),
+            PermissionCenterItem(
+                title = "Camera (Scanner & PDF Tools)",
+                description = "Used only when scanning paper documents, ID cards, or QR codes offline.",
+                isGranted = cameraGranted,
+                actionLabel = if (cameraGranted) "Allowed" else "App info",
+                onAction = {
+                    runCatching {
+                        context.startActivity(
+                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    }
                 }
-            }
-        ),
-        PermissionCenterItem(
-            title = "Price Alerts & Battery Optimization",
-            description = "Notifications allow Price Drop & daily Self-Update alerts; disabling battery optimization keeps Edge Panel and background checks reliable on Xiaomi/Vivo/Realme/Samsung.",
-            isGranted = notifGranted,
-            actionLabel = "Open Edge Guide",
-            onAction = { onOpenToolRoute("tool/edge_panel") }
+            ),
+            PermissionCenterItem(
+                title = "Media Permissions & Photo Picker (Storage Cleaner & PDF)",
+                description = "Storage Cleaner requests normal media permissions only after rationale to scan large/duplicate/WhatsApp files, and uses MediaStore Trash (7 days). Scanner uses the zero-permission Photo Picker for image import.",
+                isGranted = permSnap.mediaGranted,
+                badge = "Private",
+                actionLabel = "Open Cleaner",
+                onAction = { onOpenToolRoute("tool/junk_cleaner") }
+            ),
+            PermissionCenterItem(
+                title = "Usage Access (Cleaner Apps Size & Edge Panel Auto-Hide)",
+                description = "Optional permission to inspect per-app cache sizes in Storage Cleaner, view Screen Time, or auto-hide the Edge Panel handle inside fullscreen games.",
+                isGranted = permSnap.usageGranted,
+                actionLabel = "Grant Usage",
+                onAction = {
+                    runCatching {
+                        context.startActivity(
+                            Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    }
+                }
+            ),
+            PermissionCenterItem(
+                title = "Price Alerts & Battery Optimization",
+                description = "Notifications allow Price Drop & daily Self-Update alerts; disabling battery optimization keeps Edge Panel and background checks reliable on Xiaomi/Vivo/Realme/Samsung.",
+                isGranted = notifGranted,
+                actionLabel = "Open Edge Guide",
+                onAction = { onOpenToolRoute("tool/edge_panel") }
+            )
         )
-    )
+    }
 
     val proToolsRegistryList = listOf(
         Triple("Debloater", "Community UAD list, presets & user-0 removal with JSON restore", "tool/shizuku_debloater"),

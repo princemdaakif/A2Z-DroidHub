@@ -110,6 +110,10 @@ class PriceTrackerWorker @AssistedInject constructor(
             schedule(WorkManager.getInstance(context), intervalMinutes, wifiOnly)
         }
 
+        fun cancel(workManager: WorkManager) {
+            workManager.cancelUniqueWork(UNIQUE_PERIODIC_WORK)
+        }
+
         fun runNow(context: Context) {
             val request = OneTimeWorkRequestBuilder<PriceTrackerWorker>()
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())

@@ -14,16 +14,21 @@ android {
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
+    val versionFileText = rootProject.file("version.txt").takeIf { it.exists() }?.readText()?.trim().orEmpty()
     val propVersionCode = (project.findProperty("VERSION_CODE")?.toString() ?: System.getenv("VERSION_CODE"))?.toIntOrNull()
     val propVersionName = (project.findProperty("VERSION_NAME")?.toString() ?: System.getenv("VERSION_NAME"))?.takeIf { it.isNotBlank() }
-    val parsedTag = System.getenv("RELEASE_TAG")?.takeIf { it.isNotBlank() }?.let {
-      com.example.core.version.ReleaseVersioning.parseTagOrNull(it)
-    }
+    val parsedTag = (
+      System.getenv("RELEASE_TAG")?.takeIf { it.isNotBlank() }
+        ?: propVersionName
+        ?: versionFileText.takeIf { it.isNotBlank() }
+      )?.let {
+        com.example.core.version.ReleaseVersioning.parseTagOrNull(it)
+      }
     applicationId = "com.deviceinfo.yfrxwb"
     minSdk = 28
     targetSdk = 36
-    versionCode = propVersionCode ?: parsedTag?.versionCode ?: 1000
-    versionName = propVersionName ?: parsedTag?.versionName ?: "1.0.0"
+    versionCode = propVersionCode ?: parsedTag?.versionCode ?: 20100000
+    versionName = propVersionName ?: parsedTag?.versionName ?: versionFileText.ifBlank { "2.1.0" }
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     ndk {
@@ -79,8 +84,8 @@ android {
     release {
       isDebuggable = false
       isCrunchPngs = false
-      isMinifyEnabled = false
-      isShrinkResources = false
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
@@ -155,7 +160,6 @@ dependencies {
   implementation(libs.zxing.core)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
-  implementation(libs.logging.interceptor)
   implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)
   implementation(libs.retrofit)
@@ -171,11 +175,13 @@ dependencies {
   implementation(libs.mlkit.text.recognition.devanagari)
   implementation(libs.mlkit.translate)
   implementation(libs.mlkit.language.id)
+  implementation(libs.mlkit.face.detection)
   implementation(libs.tesseract4android)
   implementation(libs.pdfbox.android)
-  implementation(libs.vico.compose)
-  implementation(libs.vico.compose.m3)
-  implementation(libs.vico.core)
+  // Unused chart library commented out to keep APK compact
+  // implementation(libs.vico.compose)
+  // implementation(libs.vico.compose.m3)
+  // implementation(libs.vico.core)
   implementation(libs.androidx.exifinterface)
   implementation(libs.androidx.documentfile)
   implementation(libs.androidx.metrics.performance)
@@ -221,9 +227,18 @@ tasks.register("copyDebugApkToRoot") {
 tasks.register("copyReleaseApkToRoot") {
   dependsOn("assembleRelease")
   val srcApk = layout.buildDirectory.file("outputs/apk/release/app-release.apk")
-  val destApk = rootProject.layout.projectDirectory.file("app-release.apk")
+  val destApk = rootProject.layout.projectDirectory.file("A2Z-DroidHub-release.apk")
+  val destZip = rootProject.layout.projectDirectory.file("A2Z-DroidHub-release.zip")
   doLast {
-    srcApk.get().asFile.takeIf { it.exists() }?.copyTo(destApk.asFile, overwrite = true)
+    val src = srcApk.get().asFile
+    if (src.exists()) {
+      src.copyTo(destApk.asFile, overwrite = true)
+      ZipOutputStream(BufferedOutputStream(destZip.asFile.outputStream())).use { zos ->
+        zos.putNextEntry(ZipEntry("A2Z-DroidHub-release.apk"))
+        src.inputStream().use { input -> input.copyTo(zos) }
+        zos.closeEntry()
+      }
+    }
   }
 }
 

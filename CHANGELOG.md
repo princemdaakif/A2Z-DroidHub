@@ -1,5 +1,17 @@
 # Changelog
 
+## v2.1.0 — Family-Safe Wallpaper Studio, Unified LAN Networking & Animated In-App Self-Updater
+
+### Highlights
+- **Every-Push Automated Releases & Shared Versioning (`version.txt`, `.github/workflows/build-apk.yml`, `scripts/release-notes.sh`)**:
+  - Consolidated workflows into a single `build-apk.yml` triggered on every push to `main`, computing `versionCode = MAJOR*10000000 + MINOR*100000 + PATCH*10000 + N` and publishing signed APKs, `SHA256SUMS.txt`, `update.json`, and grouped release notes (`feat:` -> New, `perf:`/`ui:` -> Improved, `fix:` -> Fixed).
+- **Animated In-App Update Bottom Sheet & What's New**:
+  - Added Material 3 `ModalBottomSheet` update experience with grouped 3-section notes (`New`, `Improved`, `Fixed`), staggered item reveals, inline `Download -> Verify -> Install` progress morphing, HTTP `Range` `.apk.part` resume, 24h `"Later"` snooze banner, active call/transfer deferral, and one-time `"What's new in <version>"` sheet after updates.
+- **Family-Friendly Keyless Wallpaper Studio**:
+  - Rebuilt around 14 family-safe categories, 6 keyless public sources (Bing `en-IN`, NASA + `/asset`, Wallhaven general/SFW `-girl -woman -women -anime -manga -hentai -nsfw -nude`, Lorem Picsum, Wikimedia Commons with strict artist/license filtering, optional GitHub JSON), locked-ON offline ML Kit face hiding, interactive pinch/pan crop before apply, and `"Report this wallpaper"`.
+- **Unified LAN Networking & Connection Doctor (`LanServerManager`, `NetworkAddressResolver`)**:
+  - All local wireless servers (`PC Link`, `FTP Server`, `Quick Share`, `APK Share`, `Screen Mirror`) bind `0.0.0.0` on ports `8080–8099`, prioritize active Wi-Fi/Hotspot interfaces, show QR codes with `http://` links, and include a live 6-check Connection Doctor + automatic Wi-Fi reconnect refresh.
+
 ## v2.2.0 — Automatic In-Place Self-Updater, Full Offline PDF Toolkit & Consolidated Release CI
 
 ### Highlights
@@ -10,8 +22,6 @@
   - Added **Settings > About > Update test** screen (`UpdateSelfTestScreen`) showing installed `versionCode`, cert SHA-256, latest release, installer source, silent-update eligibility, last 10 install logs, and one-tap **Copy**.
 - **Full Offline PDF Toolkit (18+ Tools)**:
   - Upgraded Scanner & PDF Tools into a grouped 100% offline **PDF Toolkit**: Organize (Merge, Split, Rotate, Delete, Reorder, Insert images), Convert to PDF (JPG, Text with 10 fonts, CSV/Excel `.csv`/`.xlsx`/`.xls`, Word `.docx`, PPT `.pptx`), Convert from PDF (PDF to JPG with DPI, PDF to Word `.docx`, PDF to PPT `.pptx`, PDF to Excel `.xlsx`), Optimize & Secure (Compress Low/Med/High, Protect, Unlock, Watermark text/image), Resize JPG, Scan, ID Card, Sign, OCR, Share/Open-With support, PDF Tools widget shortcuts, and built-in offline Self-Test.
-- **Consolidated GitHub Actions Release Workflow**:
-  - Removed duplicate `build-apk.yml` and kept a single `.github/workflows/release.yml` (triggers on published releases and `workflow_dispatch`, JDK 17, `setup-gradle@v4`, strict 4-secret check on releases, failure report artifact upload, `gh release upload` with zero repo commits).
 
 ## v2.1.0 — Full v2.1 UI Upgrade, App Store (Open Source), Shared Release Versioning & Edge Panel v2
 

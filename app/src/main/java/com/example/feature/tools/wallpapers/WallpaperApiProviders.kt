@@ -4,6 +4,8 @@ import android.content.Context
 import coil.ImageLoader
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import coil.request.CachePolicy
+import coil.request.ImageRequest
 import com.example.data.local.PreferencesRepository
 import com.example.data.local.WallpaperEntity
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -18,6 +20,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.net.URLEncoder
+import java.util.ArrayDeque
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -32,15 +35,55 @@ data class WallpaperFetchOutcome(
 )
 
 /**
+ * Sliding-window client-side rate limiter capping Wallhaven API calls to <= 45 requests / 60s.
+ */
+class WallhavenRateLimiter(
+    private val maxRequestsPerMinute: Int = 45,
+    private val windowMs: Long = 60_000L,
+    private val clockMs: () -> Long = { System.currentTimeMillis() }
+) {
+    private val timestamps = ArrayDeque<Long>()
+
+    @Synchronized
+    fun tryAcquire(): Boolean {
+        val now = clockMs()
+        pruneOld(now)
+        if (timestamps.size >= maxRequestsPerMinute) return false
+        timestamps.addLast(now)
+        return true
+    }
+
+    @Synchronized
+    fun remainingInWindow(): Int {
+        pruneOld(clockMs())
+        return (maxRequestsPerMinute - timestamps.size).coerceAtLeast(0)
+    }
+
+    @Synchronized
+    fun millisUntilNextSlot(): Long {
+        val now = clockMs()
+        pruneOld(now)
+        if (timestamps.size < maxRequestsPerMinute) return 0L
+        val oldest = timestamps.peekFirst() ?: return 0L
+        return ((oldest + windowMs) - now).coerceAtLeast(0L)
+    }
+
+    private fun pruneOld(now: Long) {
+        val cutoff = now - windowMs
+        while (timestamps.isNotEmpty() && timestamps.peekFirst() <= cutoff) {
+            timestamps.removeFirst()
+        }
+    }
+}
+
+/**
  * Shared low-bandwidth optimized OkHttp & Coil ImageLoader for Wallpaper Studio:
- * - User-Agent: A2Z-DroidHub/1.0 (Android)
- * - Accept: image/webp, image/jpeg
- * - Dispatcher: maxRequestsPerHost = 3, maxRequests = 6 (ultra-fast on slow networks)
  * - 150 MB persistent disk cache + 25% memory cache + hardware bitmaps enabled
+ * - Max 3 requests per host, 6 total requests for smooth 120Hz scrolling
  */
 object WallpaperNetworkAndImageCache {
-    const val USER_AGENT = "A2Z-DroidHub/1.0 (Android)"
-    private const val IMAGE_ACCEPT = "image/webp,image/jpeg,image/*;q=0.8"
+    const val USER_AGENT = "A2Z-DroidHub/2.1 (Android)"
+    private const val IMAGE_ACCEPT = "image/webp,image/jpeg,image/png,*/*;q=0.8"
     private const val DISK_CACHE_BYTES = 150L * 1024L * 1024L // 150 MB
 
     @Volatile
@@ -146,9 +189,11 @@ object WallpaperNetworkAndImageCache {
 class WallpaperApiProviders @Inject constructor(
     @ApplicationContext private val context: Context,
     baseOkHttpClient: OkHttpClient,
-    private val preferencesRepository: PreferencesRepository
+    private val preferencesRepository: PreferencesRepository,
+    private val faceFilter: WallpaperFaceFilter
 ) {
     private val httpClient: OkHttpClient = WallpaperNetworkAndImageCache.getHttpClient(baseOkHttpClient)
+    val wallhavenRateLimiter = WallhavenRateLimiter(maxRequestsPerMinute = 45)
 
     private val healthMap = ConcurrentHashMap<WallpaperSourceId, SourceHealthStatus>().apply {
         WallpaperSourceId.entries.forEach { src ->
@@ -156,13 +201,23 @@ class WallpaperApiProviders @Inject constructor(
         }
     }
 
-    fun getHealthSnapshot(enabledSources: Set<WallpaperSourceId> = WallpaperSourceId.entries.toSet()): List<SourceHealthStatus> =
-        WallpaperSourceId.entries.map { src ->
+    /**
+     * Returns source health statuses, auto-hiding unhealthy/404 optional sources (such as 404 GitHub JSON)
+     * so Settings and UI chips stay clean and honest.
+     */
+    fun getHealthSnapshot(
+        enabledSources: Set<WallpaperSourceId> = WallpaperSourceId.entries.toSet(),
+        includeHidden: Boolean = false
+    ): List<SourceHealthStatus> =
+        WallpaperSourceId.entries.mapNotNull { src ->
             val current = healthMap[src] ?: SourceHealthStatus(source = src)
+            if (!includeHidden && current.autoHidden) {
+                return@mapNotNull null
+            }
             if (src !in enabledSources) {
-                current.copy(state = SourceState.DISABLED, message = "Disabled in Settings")
+                current.copy(state = SourceState.DISABLED, message = "Paused in Settings")
             } else if (current.state == SourceState.DISABLED) {
-                current.copy(state = SourceState.READY, message = "Free · No API key required")
+                current.copy(state = SourceState.READY, message = "Free · Keyless public source")
             } else {
                 current
             }
@@ -180,10 +235,12 @@ class WallpaperApiProviders @Inject constructor(
     fun invalidateStaleFeedCacheIfNeeded() {
         runCatching {
             val cacheDir = WallpaperNetworkAndImageCache.getFeedCacheDir(context)
-            val marker = File(cacheDir, "sfw_guard_v${WallpaperSfwGuard.GUARD_VERSION}.flag")
+            val marker = File(cacheDir, "family_guard_v${WallpaperSfwGuard.GUARD_VERSION}.flag")
             if (!marker.exists()) {
                 cacheDir.listFiles()?.forEach { f ->
-                    if (f.name.startsWith("feed_") && f.name.endsWith(".json")) {
+                    if ((f.name.startsWith("feed_") && f.name.endsWith(".json")) ||
+                        f.name.startsWith("sfw_guard_v")
+                    ) {
                         f.delete()
                     }
                 }
@@ -233,9 +290,28 @@ class WallpaperApiProviders @Inject constructor(
     }
 
     /**
-     * Fetches dedicated Daily Spotlight carousel wallpapers:
-     * - Wallhaven `sorting=toplist&topRange=1d&purity=100` (auto-fallback to `3d` or `1w`)
-     * - Merged with Bing Daily Wallpaper Archive for fresh daily spotlight picks
+     * Prefetches lightweight grid thumbnails into Coil memory+disk cache ahead of scroll.
+     */
+    fun prefetchThumbnails(items: List<WallpaperEntity>, maxCount: Int = 10) {
+        if (items.isEmpty()) return
+        val loader = WallpaperNetworkAndImageCache.getImageLoader(context)
+        items.take(maxCount).forEach { wp ->
+            if (WallpaperParsingAndValidation.isValidImageUrl(wp.thumbUrl)) {
+                val req = ImageRequest.Builder(context)
+                    .data(wp.thumbUrl)
+                    .size(360, 640)
+                    .allowHardware(true)
+                    .memoryCachePolicy(CachePolicy.ENABLED)
+                    .diskCachePolicy(CachePolicy.ENABLED)
+                    .build()
+                loader.enqueue(req)
+            }
+        }
+    }
+
+    /**
+     * Fetches Daily Featured Spotlight combining Bing Daily (`mkt=en-IN`), NASA, Wallhaven SFW General,
+     * and optional GitHub curated JSON.
      */
     suspend fun fetchDailyTrendingCarousel(
         lowDataMode: Boolean = true,
@@ -244,22 +320,25 @@ class WallpaperApiProviders @Inject constructor(
         invalidateStaleFeedCacheIfNeeded()
         val snap = runCatching { preferencesRepository.getSnapshot() }.getOrNull()
         val enabled = parseEnabledSources(snap?.wallpaperEnabledSourcesCsv.orEmpty())
+        val reportedIds = snap?.wallpaperReportedIds ?: emptySet()
         val items = mutableListOf<WallpaperEntity>()
-
-        // Include 100% SFW curated portrait Male Anime showcase in Spotlight mix
-        items += WallpaperSfwGuard.curatedMaleAnimeWallpapers(context.packageName).take(2)
 
         coroutineScope {
             val bingDef = async {
                 if (WallpaperSourceId.BING in enabled) {
-                    fetchBingDaily(WallpaperCategory.ALL, WallpaperFeedMode.TRENDING, page = 1).getOrNull().orEmpty().take(5)
+                    fetchBingDaily(WallpaperCategory.ALL, WallpaperFeedMode.TRENDING, page = 1).getOrNull().orEmpty().take(8)
+                } else emptyList()
+            }
+            val githubDef = async {
+                if (WallpaperSourceId.GITHUB_CURATED in enabled) {
+                    fetchGitHubCurated(WallpaperCategory.ALL, WallpaperFeedMode.TRENDING).getOrNull().orEmpty().take(6)
                 } else emptyList()
             }
             val whDef = async {
                 if (WallpaperSourceId.WALLHAVEN in enabled) {
                     fetchWallhavenWithTopRangeFallback(
                         rawQuery = "",
-                        category = WallpaperCategory.ALL,
+                        category = WallpaperCategory.NATURE,
                         page = 1,
                         qualityFilter = qualityFilter,
                         orientationFilter = WallpaperOrientationFilter.PORTRAIT,
@@ -267,34 +346,44 @@ class WallpaperApiProviders @Inject constructor(
                     ).take(8)
                 } else emptyList()
             }
-            items += whDef.await()
+            val nasaDef = async {
+                if (WallpaperSourceId.NASA in enabled) {
+                    fetchNasa(termIndex = 0, category = WallpaperCategory.SPACE, feedMode = WallpaperFeedMode.TRENDING, page = 1)
+                        .getOrNull().orEmpty().take(4)
+                } else emptyList()
+            }
             items += bingDef.await()
+            items += githubDef.await()
+            items += whDef.await()
+            items += nasaDef.await()
         }
 
         if (items.size < 6 && WallpaperSourceId.WIKIMEDIA in enabled) {
-            fetchWikimedia("nature mountain dark landscape", WallpaperCategory.NATURE, WallpaperFeedMode.TRENDING, 1)
+            fetchWikimedia("", WallpaperCategory.MOUNTAINS, WallpaperFeedMode.TRENDING, 1)
                 .getOrNull()
                 ?.let { items += it.take(6) }
         }
 
         if (items.size < 4 && WallpaperSourceId.PICSUM in enabled) {
-            fetchPicsum(WallpaperCategory.ALL, WallpaperFeedMode.TRENDING, 1, lowDataMode)
+            fetchPicsum(WallpaperCategory.ALL, WallpaperFeedMode.TRENDING, 1)
                 .getOrNull()
-                ?.let { items += it }
+                ?.let { items += it.take(6) }
         }
 
-        val deduplicated = WallpaperParsingAndValidation.deduplicateWallpapers(items)
-            .filter { WallpaperSfwGuard.isSafeWallpaper(it) }
+        val cleanCandidates = WallpaperParsingAndValidation.deduplicateWallpapers(items)
+            .filter { !WallpaperSfwGuard.shouldPurgeCachedEntity(it, reportedIds) }
+        val faceFiltered = faceFilter.filterOutFaces(cleanCandidates)
             .map { it.copy(isTrending = true, isDailyNew = true) }
-        if (deduplicated.isNotEmpty()) {
-            writeLocalFeedCache(WallpaperCategory.ALL, WallpaperFeedMode.TRENDING, "__daily_carousel__", deduplicated)
+
+        if (faceFiltered.isNotEmpty()) {
+            writeLocalFeedCache(WallpaperCategory.ALL, WallpaperFeedMode.TRENDING, "__daily_carousel__", faceFiltered)
+            prefetchThumbnails(faceFiltered, maxCount = 8)
         }
-        deduplicated
+        faceFiltered
     }
 
     /**
-     * Parallel live search across Wallhaven + Openverse + NASA (400ms debounced from ViewModel),
-     * strictly sanitized and enforcing Male Anime Only redirects.
+     * Live search strictly constrained by family-safe allowlist across NASA, Wallhaven, Wikimedia Commons, and GitHub Curated.
      */
     suspend fun searchLiveParallel(
         query: String,
@@ -308,34 +397,28 @@ class WallpaperApiProviders @Inject constructor(
         val cleanQuery = sanitized.cleanQuery
         val snap = runCatching { preferencesRepository.getSnapshot() }.getOrNull()
         val enabled = parseEnabledSources(snap?.wallpaperEnabledSourcesCsv.orEmpty())
+        val reportedIds = snap?.wallpaperReportedIds ?: emptySet()
 
         if (cleanQuery.isBlank()) {
             return@withContext WallpaperFetchOutcome(
                 items = emptyList(),
                 activeSource = null,
                 healthSnapshot = getHealthSnapshot(enabled),
-                note = if (sanitized.wasFiltered) WallpaperSfwGuard.FILTER_APPLIED_NOTICE else "Enter safe search keywords"
+                note = if (sanitized.wasFiltered) WallpaperSfwGuard.UNSUPPORTED_SEARCH_NOTICE else "Enter a safe category or theme"
             )
         }
 
-        val perPage = if (lowDataMode) 12 else 18
-        val targetCat = if (sanitized.isAnimeQuery) WallpaperCategory.ANIME else WallpaperCategory.ALL
-        val curatedAnimeMatches = if (sanitized.isAnimeQuery || WallpaperSfwGuard.CURATED_TRENDING_TAGS.any { it.equals(cleanQuery, ignoreCase = true) }) {
-            val tokens = cleanQuery.lowercase(Locale.ROOT).split(Regex("\\s+")).filter { it.isNotBlank() }
-            val allCurated = WallpaperSfwGuard.curatedMaleAnimeWallpapers(context.packageName)
-            val matched = allCurated.filter { wp ->
-                val text = "${wp.title} ${wp.tagsCsv}".lowercase(Locale.ROOT)
-                tokens.any { it in text }
-            }
-            matched.ifEmpty { allCurated }
-        } else emptyList()
+        val matchedCategory = WallpaperCategory.browsableCategories.firstOrNull { cat ->
+            cat.displayName.equals(cleanQuery, ignoreCase = true) ||
+                cleanQuery.lowercase(Locale.ROOT) in cat.searchQuery.lowercase(Locale.ROOT)
+        } ?: WallpaperCategory.ALL
 
-        val (whRes, ovRes, nasaRes) = coroutineScope {
+        val (whRes, nasaRes, wmRes) = coroutineScope {
             val whDeferred = async {
                 if (WallpaperSourceId.WALLHAVEN in enabled) {
                     fetchWallhaven(
                         rawQuery = cleanQuery,
-                        category = targetCat,
+                        category = matchedCategory,
                         feedMode = WallpaperFeedMode.TRENDING,
                         page = page,
                         qualityFilter = qualityFilter,
@@ -344,32 +427,41 @@ class WallpaperApiProviders @Inject constructor(
                     )
                 } else Result.success(emptyList())
             }
-            val ovDeferred = async {
-                if (WallpaperSourceId.OPENVERSE in enabled && !sanitized.isAnimeQuery) {
-                    fetchOpenverse(cleanQuery, targetCat, WallpaperFeedMode.TRENDING, page, perPage)
-                } else Result.success(emptyList())
-            }
             val nasaDeferred = async {
-                if (WallpaperSourceId.NASA in enabled && !sanitized.isAnimeQuery) {
-                    fetchNasa(cleanQuery, targetCat, WallpaperFeedMode.TRENDING, page)
+                if (WallpaperSourceId.NASA in enabled && (
+                        cleanQuery.contains("space", true) ||
+                            cleanQuery.contains("nebula", true) ||
+                            cleanQuery.contains("galaxy", true) ||
+                            cleanQuery.contains("stars", true) ||
+                            cleanQuery.contains("moon", true) ||
+                            cleanQuery.contains("mars", true) ||
+                            cleanQuery.contains("earth", true) ||
+                            cleanQuery.contains("planet", true)
+                        )
+                ) {
+                    fetchNasaWithQuery(cleanQuery, matchedCategory, WallpaperFeedMode.TRENDING, page)
                 } else Result.success(emptyList())
             }
-            Triple(whDeferred.await(), ovDeferred.await(), nasaDeferred.await())
+            val wmDeferred = async {
+                if (WallpaperSourceId.WIKIMEDIA in enabled) {
+                    fetchWikimedia(cleanQuery, matchedCategory, WallpaperFeedMode.TRENDING, page)
+                } else Result.success(emptyList())
+            }
+            Triple(whDeferred.await(), nasaDeferred.await(), wmDeferred.await())
         }
 
         val combined = mutableListOf<WallpaperEntity>()
-        combined += curatedAnimeMatches
         val used = mutableListOf<WallpaperSourceId>()
         val now = System.currentTimeMillis()
 
         listOf(
             WallpaperSourceId.WALLHAVEN to whRes,
-            WallpaperSourceId.OPENVERSE to ovRes,
-            WallpaperSourceId.NASA to nasaRes
+            WallpaperSourceId.NASA to nasaRes,
+            WallpaperSourceId.WIKIMEDIA to wmRes
         ).forEach { (src, res) ->
             if (res.isSuccess) {
                 val filtered = res.getOrDefault(emptyList()).filter {
-                    WallpaperSfwGuard.isSafeWallpaper(it) &&
+                    !WallpaperSfwGuard.shouldPurgeCachedEntity(it, reportedIds) &&
                         WallpaperParsingAndValidation.matchesQualityFilter(it, qualityFilter) &&
                         WallpaperParsingAndValidation.matchesOrientation(it.width, it.height, orientationFilter)
                 }
@@ -380,40 +472,31 @@ class WallpaperApiProviders @Inject constructor(
                         source = src,
                         state = SourceState.OK,
                         itemCount = filtered.size,
-                        message = "Loaded ${filtered.size} SFW results",
+                        message = "Loaded ${filtered.size} filtered results",
                         lastCheckedMs = now
                     )
                 }
             }
         }
 
-        if (combined.isEmpty() && WallpaperSourceId.WIKIMEDIA in enabled && !sanitized.isAnimeQuery) {
-            fetchWikimedia(cleanQuery, targetCat, WallpaperFeedMode.TRENDING, page).getOrNull()?.let { wm ->
-                val safeWm = wm.filter { WallpaperSfwGuard.isSafeWallpaper(it) }
-                if (safeWm.isNotEmpty()) {
-                    combined += safeWm
-                    used += WallpaperSourceId.WIKIMEDIA
-                }
-            }
-        }
-
-        val deduplicated = WallpaperParsingAndValidation.deduplicateWallpapers(combined)
-            .filter { WallpaperSfwGuard.isSafeWallpaper(it) }
-        if (page == 1 && deduplicated.isNotEmpty()) {
-            writeLocalFeedCache(targetCat, WallpaperFeedMode.TRENDING, cleanQuery, deduplicated)
+        val dedup = WallpaperParsingAndValidation.deduplicateWallpapers(combined)
+        val faceFiltered = faceFilter.filterOutFaces(dedup)
+        if (page == 1 && faceFiltered.isNotEmpty()) {
+            writeLocalFeedCache(matchedCategory, WallpaperFeedMode.TRENDING, cleanQuery, faceFiltered)
+            prefetchThumbnails(faceFiltered, maxCount = 8)
         }
 
         val note = when {
             sanitized.wasFiltered -> WallpaperSfwGuard.FILTER_APPLIED_NOTICE
-            deduplicated.isNotEmpty() -> {
-                val names = used.distinct().joinToString(" + ") { it.displayName }.ifBlank { "Curated SFW Studio" }
-                "Found ${deduplicated.size} SFW via $names"
+            faceFiltered.isNotEmpty() -> {
+                val names = used.distinct().joinToString(" + ") { it.displayName }
+                "Found ${faceFiltered.size} via $names"
             }
-            else -> "No SFW results for \"$cleanQuery\" across active sources"
+            else -> "No matching family-safe results for \"$cleanQuery\""
         }
 
         WallpaperFetchOutcome(
-            items = deduplicated,
+            items = faceFiltered,
             activeSource = used.firstOrNull(),
             healthSnapshot = getHealthSnapshot(enabled),
             note = note
@@ -426,12 +509,13 @@ class WallpaperApiProviders @Inject constructor(
         query: String,
         page: Int,
         qualityFilter: WallpaperQualityFilter = WallpaperQualityFilter.ALL,
-        orientationFilter: WallpaperOrientationFilter = WallpaperOrientationFilter.ALL
+        orientationFilter: WallpaperOrientationFilter = WallpaperOrientationFilter.PORTRAIT
     ): WallpaperFetchOutcome = withContext(Dispatchers.IO) {
         invalidateStaleFeedCacheIfNeeded()
         val snap = runCatching { preferencesRepository.getSnapshot() }.getOrNull()
         val lowDataMode = snap?.wallpaperLowDataMode ?: true
         val enabledSources = parseEnabledSources(snap?.wallpaperEnabledSourcesCsv.orEmpty())
+        val reportedIds = snap?.wallpaperReportedIds ?: emptySet()
 
         if (query.isNotBlank()) {
             return@withContext searchLiveParallel(
@@ -447,35 +531,24 @@ class WallpaperApiProviders @Inject constructor(
         val collected = mutableListOf<WallpaperEntity>()
         val usedSources = mutableListOf<WallpaperSourceId>()
         val now = System.currentTimeMillis()
-        val targetCount = if (lowDataMode) 14 else 20
-
-        // Always include safe, verified Male Anime portraits on page 1 for ALL and Male Anime
-        if (page == 1 && (category == WallpaperCategory.ALL || category == WallpaperCategory.ANIME)) {
-            collected += WallpaperSfwGuard.curatedMaleAnimeWallpapers(context.packageName, now)
-        }
+        val targetCount = if (lowDataMode) 16 else 24
 
         val providerOrder = buildList {
-            add(WallpaperSourceId.WALLHAVEN)
-            if (category == WallpaperCategory.ANIME) {
-                // Keep Male Anime strictly to curated + Wallhaven/Openverse male-anime queries (never random landscape stock)
-                add(WallpaperSourceId.OPENVERSE)
-            } else {
-                if (category == WallpaperCategory.ALL || category == WallpaperCategory.NATURE ||
-                    feedMode == WallpaperFeedMode.TRENDING || feedMode == WallpaperFeedMode.DAILY_NEW
-                ) {
-                    add(WallpaperSourceId.BING)
-                }
-                if (category == WallpaperCategory.SPACE || category == WallpaperCategory.AMOLED) {
-                    add(WallpaperSourceId.NASA)
-                }
-                add(WallpaperSourceId.OPENVERSE)
-                add(WallpaperSourceId.WIKIMEDIA)
-                if (category != WallpaperCategory.SPACE && category != WallpaperCategory.AMOLED) {
-                    add(WallpaperSourceId.NASA)
-                }
-                add(WallpaperSourceId.PICSUM)
+            if (page == 1 && (category == WallpaperCategory.ALL || category == WallpaperCategory.NATURE)) {
+                add(WallpaperSourceId.BING)
             }
-        }.filter { it in enabledSources }
+            if (page == 1) {
+                add(WallpaperSourceId.GITHUB_CURATED)
+            }
+            if (category == WallpaperCategory.SPACE || category == WallpaperCategory.DARK_AND_AMOLED || category == WallpaperCategory.ALL) {
+                add(WallpaperSourceId.NASA)
+            }
+            add(WallpaperSourceId.WALLHAVEN)
+            add(WallpaperSourceId.WIKIMEDIA)
+            add(WallpaperSourceId.PICSUM)
+        }.distinct().filter { src ->
+            src in enabledSources && (healthMap[src]?.autoHidden != true)
+        }
 
         for (source in providerOrder) {
             val currentHealth = healthMap[source]
@@ -483,6 +556,14 @@ class WallpaperApiProviders @Inject constructor(
                 continue
             }
             val result = when (source) {
+                WallpaperSourceId.BING -> fetchBingDaily(category, feedMode, page)
+                WallpaperSourceId.GITHUB_CURATED -> fetchGitHubCurated(category, feedMode)
+                WallpaperSourceId.NASA -> fetchNasa(
+                    termIndex = page - 1,
+                    category = category,
+                    feedMode = feedMode,
+                    page = page
+                )
                 WallpaperSourceId.WALLHAVEN -> {
                     if (feedMode == WallpaperFeedMode.TRENDING) {
                         Result.success(
@@ -507,22 +588,14 @@ class WallpaperApiProviders @Inject constructor(
                         )
                     }
                 }
-                WallpaperSourceId.BING -> fetchBingDaily(category, feedMode, page)
-                WallpaperSourceId.OPENVERSE -> fetchOpenverse(effectiveQuery, category, feedMode, page, if (lowDataMode) 12 else 16)
                 WallpaperSourceId.WIKIMEDIA -> fetchWikimedia(effectiveQuery, category, feedMode, page)
-                WallpaperSourceId.NASA -> fetchNasa(
-                    query = if (category == WallpaperCategory.SPACE || category == WallpaperCategory.AMOLED) "nebula galaxy deep space" else effectiveQuery,
-                    category = category,
-                    feedMode = feedMode,
-                    page = page
-                )
-                WallpaperSourceId.PICSUM -> fetchPicsum(category, feedMode, page, lowDataMode)
+                WallpaperSourceId.PICSUM -> fetchPicsum(category, feedMode, page)
             }
 
             if (result.isSuccess) {
                 val rawItems = result.getOrDefault(emptyList())
                     .filter {
-                        WallpaperSfwGuard.isSafeWallpaper(it) &&
+                        !WallpaperSfwGuard.shouldPurgeCachedEntity(it, reportedIds) &&
                             WallpaperParsingAndValidation.matchesQualityFilter(it, qualityFilter) &&
                             WallpaperParsingAndValidation.matchesOrientation(it.width, it.height, orientationFilter)
                     }
@@ -533,44 +606,33 @@ class WallpaperApiProviders @Inject constructor(
                         source = source,
                         state = SourceState.OK,
                         itemCount = rawItems.size,
-                        message = "Active · ${rawItems.size} SFW loaded",
-                        lastCheckedMs = now
-                    )
-                } else {
-                    healthMap[source] = SourceHealthStatus(
-                        source = source,
-                        state = SourceState.OK,
-                        itemCount = 0,
-                        message = "0 matching on page $page; cascading",
-                        lastCheckedMs = now
+                        message = "Active · ${rawItems.size} loaded",
+                        lastCheckedMs = now,
+                        autoHidden = false
                     )
                 }
             }
 
-            val shouldAlsoMergeBing = page == 1 &&
-                category == WallpaperCategory.ALL &&
-                (feedMode == WallpaperFeedMode.TRENDING || feedMode == WallpaperFeedMode.DAILY_NEW) &&
-                WallpaperSourceId.BING in enabledSources &&
-                WallpaperSourceId.BING !in usedSources
-            if (!shouldAlsoMergeBing && collected.size >= targetCount) break
+            if (collected.size >= targetCount) break
         }
 
         val deduplicated = WallpaperParsingAndValidation.deduplicateWallpapers(collected)
-            .filter { WallpaperSfwGuard.isSafeWallpaper(it) }
-        if (page == 1 && deduplicated.isNotEmpty()) {
-            writeLocalFeedCache(category, feedMode, "", deduplicated)
+        val faceFiltered = faceFilter.filterOutFaces(deduplicated)
+        if (page == 1 && faceFiltered.isNotEmpty()) {
+            writeLocalFeedCache(category, feedMode, "", faceFiltered)
+            prefetchThumbnails(faceFiltered, maxCount = 10)
         }
 
         val note = when {
-            deduplicated.isNotEmpty() -> {
-                val names = usedSources.distinct().joinToString(" · ") { it.displayName }.ifBlank { "Curated SFW Studio" }
-                if (lowDataMode) "$names · Fast SFW" else "$names · HD SFW"
+            faceFiltered.isNotEmpty() -> {
+                val names = usedSources.distinct().joinToString(" · ") { it.displayName }
+                if (lowDataMode) "$names · Fast Safe" else "$names · HD Safe"
             }
-            else -> "Showing cached SFW wallpapers · tap Refresh"
+            else -> "Showing cached safe wallpapers · tap Refresh"
         }
 
         WallpaperFetchOutcome(
-            items = deduplicated,
+            items = faceFiltered,
             activeSource = usedSources.firstOrNull(),
             healthSnapshot = getHealthSnapshot(enabledSources),
             note = note
@@ -595,12 +657,6 @@ class WallpaperApiProviders @Inject constructor(
     suspend fun validateImageUrlReachable(url: String): Pair<Boolean, String?> = withContext(Dispatchers.IO) {
         if (!WallpaperParsingAndValidation.isValidImageUrl(url)) {
             return@withContext false to null
-        }
-        if (url.startsWith("android.resource://")) {
-            val ok = runCatching {
-                context.contentResolver.openInputStream(android.net.Uri.parse(url))?.use { true } ?: false
-            }.getOrDefault(false)
-            return@withContext ok to (if (ok) "image/jpeg" else null)
         }
         val parsed = url.toHttpUrlOrNull() ?: return@withContext false to null
         val headReq = Request.Builder()
@@ -657,10 +713,9 @@ class WallpaperApiProviders @Inject constructor(
             if (res.isSuccess) {
                 accumulated += res.getOrDefault(emptyList())
                 val dedup = WallpaperParsingAndValidation.deduplicateWallpapers(accumulated)
-                if (dedup.size >= 10) {
-                    return dedup
-                }
+                if (dedup.size >= 10) return dedup
             }
+            if (healthMap[WallpaperSourceId.WALLHAVEN]?.state == SourceState.RATE_LIMITED) break
         }
         return WallpaperParsingAndValidation.deduplicateWallpapers(accumulated)
     }
@@ -675,10 +730,20 @@ class WallpaperApiProviders @Inject constructor(
         lowDataMode: Boolean,
         explicitTopRange: String? = null
     ): Result<List<WallpaperEntity>> {
-        val sanitized = WallpaperSfwGuard.sanitizeUserQuery(rawQuery)
-        val isMaleAnime = category == WallpaperCategory.ANIME || sanitized.isAnimeQuery
-        val primaryQuery = WallpaperSfwGuard.buildWallhavenQuery(sanitized.cleanQuery, category)
+        if (!wallhavenRateLimiter.tryAcquire()) {
+            val waitSec = ((wallhavenRateLimiter.millisUntilNextSlot() + 999L) / 1000L).coerceAtLeast(1L)
+            healthMap[WallpaperSourceId.WALLHAVEN] = SourceHealthStatus(
+                source = WallpaperSourceId.WALLHAVEN,
+                state = SourceState.RATE_LIMITED,
+                message = "Client limit <=45 req/min · wait ${waitSec}s",
+                lastCheckedMs = System.currentTimeMillis(),
+                cooldownUntilMs = System.currentTimeMillis() + waitSec * 1000L
+            )
+            return Result.success(emptyList())
+        }
 
+        val sanitized = WallpaperSfwGuard.sanitizeUserQuery(rawQuery)
+        val primaryQuery = WallpaperSfwGuard.buildWallhavenQuery(sanitized.cleanQuery, category)
         val primaryUrl = buildWallhavenSearchUrl(
             qText = primaryQuery,
             category = category,
@@ -687,103 +752,16 @@ class WallpaperApiProviders @Inject constructor(
             qualityFilter = qualityFilter,
             orientationFilter = orientationFilter,
             rawQueryBlank = sanitized.cleanQuery.isBlank(),
-            explicitTopRange = explicitTopRange,
-            ratiosOverride = null
+            explicitTopRange = explicitTopRange
         )
-        val primary = executeGet(WallpaperSourceId.WALLHAVEN, primaryUrl) { body ->
+        return executeGet(WallpaperSourceId.WALLHAVEN, primaryUrl) { body ->
             WallpaperParsingAndValidation.parseWallhavenSearchJson(
                 rawJson = body,
                 category = category,
                 feedMode = feedMode,
-                lowDataMode = lowDataMode,
-                isMaleAnimeQuery = isMaleAnime
+                lowDataMode = lowDataMode
             )
         }
-        if (primary.isSuccess && primary.getOrDefault(emptyList()).isNotEmpty()) {
-            return primary
-        }
-
-        // For Male Anime, if strict multi-tag AND returned 0 items, cascade across strict male-anime fallbacks (never dropping +anime +male/+boy/+warrior or negative exclusions)
-        if (primary.isSuccess && isMaleAnime) {
-            for (fallbackQ in WallpaperSfwGuard.MALE_ANIME_FALLBACK_QUERIES) {
-                val url = buildWallhavenSearchUrl(
-                    qText = fallbackQ,
-                    category = WallpaperCategory.ANIME,
-                    feedMode = feedMode,
-                    page = page,
-                    qualityFilter = qualityFilter,
-                    orientationFilter = orientationFilter,
-                    rawQueryBlank = true,
-                    explicitTopRange = explicitTopRange,
-                    ratiosOverride = if (orientationFilter == WallpaperOrientationFilter.LANDSCAPE) "landscape" else "portrait"
-                )
-                val res = executeGet(WallpaperSourceId.WALLHAVEN, url) { body ->
-                    WallpaperParsingAndValidation.parseWallhavenSearchJson(
-                        rawJson = body,
-                        category = WallpaperCategory.ANIME,
-                        feedMode = feedMode,
-                        lowDataMode = lowDataMode,
-                        isMaleAnimeQuery = true
-                    )
-                }
-                if (res.isSuccess && res.getOrDefault(emptyList()).isNotEmpty()) {
-                    return res
-                }
-            }
-            return primary
-        }
-
-        // Fallback 1: broader portrait ratio if strict phone ratios returned 0 items
-        if (primary.isSuccess && orientationFilter != WallpaperOrientationFilter.LANDSCAPE) {
-            val portraitUrl = buildWallhavenSearchUrl(
-                qText = primaryQuery,
-                category = category,
-                feedMode = feedMode,
-                page = page,
-                qualityFilter = WallpaperQualityFilter.ALL,
-                orientationFilter = orientationFilter,
-                rawQueryBlank = sanitized.cleanQuery.isBlank(),
-                explicitTopRange = explicitTopRange,
-                ratiosOverride = "portrait"
-            )
-            val second = executeGet(WallpaperSourceId.WALLHAVEN, portraitUrl) { body ->
-                WallpaperParsingAndValidation.parseWallhavenSearchJson(
-                    rawJson = body,
-                    category = category,
-                    feedMode = feedMode,
-                    lowDataMode = lowDataMode,
-                    isMaleAnimeQuery = isMaleAnime
-                )
-            }
-            if (second.isSuccess && second.getOrDefault(emptyList()).isNotEmpty()) {
-                return second
-            }
-        }
-
-        // Fallback 2: unrestricted aspect for narrow safe search terms (purity=100 + negative tags remain locked)
-        if (primary.isSuccess) {
-            val fallbackUrl = buildWallhavenSearchUrl(
-                qText = primaryQuery,
-                category = category,
-                feedMode = feedMode,
-                page = page,
-                qualityFilter = WallpaperQualityFilter.ALL,
-                orientationFilter = WallpaperOrientationFilter.ALL,
-                rawQueryBlank = sanitized.cleanQuery.isBlank(),
-                explicitTopRange = explicitTopRange,
-                ratiosOverride = ""
-            )
-            return executeGet(WallpaperSourceId.WALLHAVEN, fallbackUrl) { body ->
-                WallpaperParsingAndValidation.parseWallhavenSearchJson(
-                    rawJson = body,
-                    category = category,
-                    feedMode = feedMode,
-                    lowDataMode = lowDataMode,
-                    isMaleAnimeQuery = isMaleAnime
-                )
-            }
-        }
-        return primary
     }
 
     private fun fetchBingDaily(
@@ -792,29 +770,65 @@ class WallpaperApiProviders @Inject constructor(
         page: Int
     ): Result<List<WallpaperEntity>> {
         val idx = ((page - 1).coerceIn(0, 1)) * 8
-        val url = "https://www.bing.com/HPImageArchive.aspx?format=js&idx=$idx&n=8&mkt=en-US"
+        val url = "https://www.bing.com/HPImageArchive.aspx?format=js&idx=$idx&n=8&mkt=en-IN"
         return executeGet(WallpaperSourceId.BING, url) { body ->
             WallpaperParsingAndValidation.parseBingDailyJson(body, category, feedMode)
         }
     }
 
-    private fun fetchOpenverse(
-        query: String,
+    private fun fetchNasa(
+        termIndex: Int,
         category: WallpaperCategory,
         feedMode: WallpaperFeedMode,
-        page: Int,
-        pageSize: Int = 16
+        page: Int
     ): Result<List<WallpaperEntity>> {
-        val safeQuery = WallpaperSfwGuard.buildGeneralApiSearchQuery(
-            rawQuery = query.ifBlank { "nature minimal dark" },
-            category = category,
-            includeNegativeFlags = true
-        )
-        val encoded = URLEncoder.encode(safeQuery, "UTF-8")
-        val url = "https://api.openverse.org/v1/images/?q=$encoded&aspect_ratio=tall&mature=false&page_size=$pageSize&page=$page&format=json"
-        return executeGet(WallpaperSourceId.OPENVERSE, url) { body ->
-            WallpaperParsingAndValidation.parseOpenverseSearchJson(body, category, feedMode)
+        val searchTerm = NASA_CURATED_TERMS[termIndex.mod(NASA_CURATED_TERMS.size)]
+        return fetchNasaWithQuery(searchTerm, category, feedMode, page)
+    }
+
+    private fun fetchNasaWithQuery(
+        term: String,
+        category: WallpaperCategory,
+        feedMode: WallpaperFeedMode,
+        page: Int
+    ): Result<List<WallpaperEntity>> {
+        val encoded = URLEncoder.encode(term.ifBlank { "nebula" }, "UTF-8")
+        val url = "https://images-api.nasa.gov/search?media_type=image&q=$encoded&page=$page&page_size=14"
+        return executeGet(WallpaperSourceId.NASA, url) { body ->
+            val previewList = WallpaperParsingAndValidation.parseNasaSearchJson(body, category, feedMode)
+            val resolvedMap = mutableMapOf<String, String>()
+            // Resolve full-res asset href via /asset/<nasa_id> for top items
+            previewList.take(6).forEach { entity ->
+                val nasaId = entity.id.removePrefix("nasa_")
+                resolveNasaFullAssetUrl(nasaId)?.let { fullHref ->
+                    resolvedMap[nasaId] = fullHref
+                }
+            }
+            WallpaperParsingAndValidation.parseNasaSearchJson(
+                rawJson = body,
+                category = category,
+                feedMode = feedMode,
+                resolvedFullUrlsByNasaId = resolvedMap
+            )
         }
+    }
+
+    private fun resolveNasaFullAssetUrl(nasaId: String): String? {
+        if (nasaId.isBlank()) return null
+        val encoded = URLEncoder.encode(nasaId, "UTF-8")
+        val assetUrl = "https://images-api.nasa.gov/asset/$encoded"
+        val req = Request.Builder()
+            .url(assetUrl)
+            .header("User-Agent", WallpaperNetworkAndImageCache.USER_AGENT)
+            .header("Accept", "application/json")
+            .build()
+        return runCatching {
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val body = resp.body?.string().orEmpty()
+                WallpaperParsingAndValidation.extractBestNasaAssetUrl(body)
+            }
+        }.getOrNull()
     }
 
     private fun fetchWikimedia(
@@ -823,98 +837,62 @@ class WallpaperApiProviders @Inject constructor(
         feedMode: WallpaperFeedMode,
         page: Int
     ): Result<List<WallpaperEntity>> {
-        val safeQuery = WallpaperSfwGuard.buildGeneralApiSearchQuery(
-            rawQuery = query,
-            category = category,
-            includeNegativeFlags = true
-        )
-        val encoded = URLEncoder.encode("filetype:bitmap $safeQuery", "UTF-8")
         val offset = ((page - 1).coerceAtLeast(0)) * 16
-        val url = "https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=$encoded&gsrlimit=16&gsroffset=$offset&prop=imageinfo&iiprop=url|size|mime|extmetadata&iiurlwidth=480&format=json"
+        val url = if (query.isBlank()) {
+            val featuredCat = when (category) {
+                WallpaperCategory.ANIMALS_AND_WILDLIFE -> "Category:Featured_pictures_of_animals"
+                WallpaperCategory.FLOWERS -> "Category:Featured_pictures_of_flowers"
+                WallpaperCategory.SPACE -> "Category:Featured_pictures_of_astronomy"
+                WallpaperCategory.SKY_AND_CLOUDS -> "Category:Featured_pictures_of_skies"
+                WallpaperCategory.MOUNTAINS -> "Category:Featured_pictures_of_mountains"
+                WallpaperCategory.OCEAN_AND_BEACHES -> "Category:Featured_pictures_of_seascapes"
+                WallpaperCategory.CITIES_AND_ARCHITECTURE -> "Category:Featured_pictures_of_architecture"
+                else -> WIKIMEDIA_FEATURED_CATEGORIES[(page - 1).mod(WIKIMEDIA_FEATURED_CATEGORIES.size)]
+            }
+            val encodedCat = URLEncoder.encode(featuredCat, "UTF-8")
+            "https://commons.wikimedia.org/w/api.php?action=query&generator=categorymembers&gcmtitle=$encodedCat&gcmnamespace=6&gcmtype=file&gcmlimit=16&prop=imageinfo&iiprop=url|size|mime|extmetadata&iiurlwidth=480&format=json"
+        } else {
+            val safeQuery = WallpaperSfwGuard.buildGeneralApiSearchQuery(
+                rawQuery = query,
+                category = category,
+                includeNegativeFlags = false
+            )
+            val encoded = URLEncoder.encode("filetype:bitmap $safeQuery", "UTF-8")
+            "https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=$encoded&gsrlimit=16&gsroffset=$offset&prop=imageinfo&iiprop=url|size|mime|extmetadata&iiurlwidth=480&format=json"
+        }
         return executeGet(WallpaperSourceId.WIKIMEDIA, url) { body ->
             WallpaperParsingAndValidation.parseWikimediaSearchJson(body, category, feedMode)
-        }
-    }
-
-    companion object {
-        /**
-         * Builds the strict SFW Wallhaven API URL (`purity=100`, locked category bits, and negative keywords).
-         */
-        fun buildWallhavenSearchUrl(
-            qText: String,
-            category: WallpaperCategory,
-            feedMode: WallpaperFeedMode,
-            page: Int,
-            qualityFilter: WallpaperQualityFilter = WallpaperQualityFilter.ALL,
-            orientationFilter: WallpaperOrientationFilter = WallpaperOrientationFilter.PORTRAIT,
-            rawQueryBlank: Boolean = true,
-            explicitTopRange: String? = null,
-            ratiosOverride: String? = null
-        ): String {
-            val enforcedQ = qText.trim().ifBlank { WallpaperSfwGuard.STRICT_NEGATIVE_QUERY_CLAUSE }
-            val qParam = "&q=${URLEncoder.encode(enforcedQ, "UTF-8")}"
-            val sorting = when (feedMode) {
-                WallpaperFeedMode.TRENDING -> "toplist"
-                WallpaperFeedMode.DAILY_NEW -> "date_added"
-                WallpaperFeedMode.POPULAR -> "favorites"
-                WallpaperFeedMode.LATEST -> "date_added"
-            }
-            val topRange = when {
-                explicitTopRange != null && sorting == "toplist" -> "&topRange=$explicitTopRange"
-                feedMode == WallpaperFeedMode.TRENDING -> "&topRange=1d"
-                feedMode == WallpaperFeedMode.POPULAR -> "&topRange=1M"
-                else -> ""
-            }
-            val ratiosValue = ratiosOverride ?: when (orientationFilter) {
-                WallpaperOrientationFilter.LANDSCAPE -> "landscape"
-                else -> "9x16,9x19,10x16"
-            }
-            val ratiosParam = if (ratiosValue.isNotBlank()) "&ratios=$ratiosValue" else ""
-            val atleast = when (qualityFilter) {
-                WallpaperQualityFilter.UHD_4K -> if (orientationFilter == WallpaperOrientationFilter.LANDSCAPE) "&atleast=3840x2160" else "&atleast=2160x3840"
-                WallpaperQualityFilter.QHD_2K -> if (orientationFilter == WallpaperOrientationFilter.LANDSCAPE) "&atleast=2560x1440" else "&atleast=1440x2560"
-                WallpaperQualityFilter.FULL_HD -> if (orientationFilter == WallpaperOrientationFilter.LANDSCAPE) "&atleast=1920x1080" else "&atleast=1080x1920"
-                else -> ""
-            }
-            val colorParam = if (category.wallhavenColors.isNotBlank() && rawQueryBlank) {
-                "&colors=${category.wallhavenColors}"
-            } else ""
-            val hasAnimeQueryIntent = WallpaperSfwGuard.sanitizeUserQuery(enforcedQ).isAnimeQuery
-            val catsParam = if (category == WallpaperCategory.ANIME || hasAnimeQueryIntent) "010" else "100"
-
-            return "https://wallhaven.cc/api/v1/search?categories=$catsParam&purity=100&sorting=$sorting$topRange$ratiosParam$atleast$colorParam$qParam&page=$page"
-        }
-    }
-
-    private fun fetchNasa(
-        query: String,
-        category: WallpaperCategory,
-        feedMode: WallpaperFeedMode,
-        page: Int
-    ): Result<List<WallpaperEntity>> {
-        val encoded = URLEncoder.encode(query.ifBlank { "nebula galaxy" }, "UTF-8")
-        val url = "https://images-api.nasa.gov/search?media_type=image&q=$encoded&page=$page&page_size=16"
-        return executeGet(WallpaperSourceId.NASA, url) { body ->
-            WallpaperParsingAndValidation.parseNasaSearchJson(body, category, feedMode)
         }
     }
 
     private fun fetchPicsum(
         category: WallpaperCategory,
         feedMode: WallpaperFeedMode,
-        page: Int,
-        lowDataMode: Boolean
+        page: Int
     ): Result<List<WallpaperEntity>> {
-        val limit = if (lowDataMode) 12 else 16
-        val url = "https://picsum.photos/v2/list?page=$page&limit=$limit"
+        val url = "https://picsum.photos/v2/list?page=$page&limit=30"
         return executeGet(WallpaperSourceId.PICSUM, url) { body ->
             WallpaperParsingAndValidation.parsePicsumListJson(body, category, feedMode)
+        }
+    }
+
+    private fun fetchGitHubCurated(
+        category: WallpaperCategory,
+        feedMode: WallpaperFeedMode
+    ): Result<List<WallpaperEntity>> {
+        return executeGet(
+            source = WallpaperSourceId.GITHUB_CURATED,
+            url = GITHUB_CURATED_JSON_URL,
+            hideOn404 = true
+        ) { body ->
+            WallpaperParsingAndValidation.parseGitHubCuratedJson(body, category, feedMode)
         }
     }
 
     private fun <T> executeGet(
         source: WallpaperSourceId,
         url: String,
+        hideOn404: Boolean = false,
         headers: Map<String, String> = emptyMap(),
         parser: (String) -> T
     ): Result<T> {
@@ -938,13 +916,25 @@ class WallpaperApiProviders @Inject constructor(
                     )
                     error("HTTP 429 rate limited")
                 }
+                if (resp.code == 404 && hideOn404) {
+                    healthMap[source] = SourceHealthStatus(
+                        source = source,
+                        state = SourceState.HIDDEN_UNAVAILABLE,
+                        message = "Not published (404 · auto-hidden)",
+                        lastCheckedMs = now,
+                        cooldownUntilMs = now + 3_600_000L,
+                        autoHidden = true
+                    )
+                    error("HTTP 404 optional source hidden")
+                }
                 if (!resp.isSuccessful) {
                     healthMap[source] = SourceHealthStatus(
                         source = source,
                         state = SourceState.ERROR,
                         message = "HTTP ${resp.code} unavailable",
                         lastCheckedMs = now,
-                        cooldownUntilMs = now + 20_000L
+                        cooldownUntilMs = now + 30_000L,
+                        autoHidden = hideOn404
                     )
                     error("HTTP ${resp.code}")
                 }
@@ -954,15 +944,86 @@ class WallpaperApiProviders @Inject constructor(
             }
         }.onFailure { err ->
             val prev = healthMap[source]
-            if (prev?.state != SourceState.RATE_LIMITED) {
+            if (prev?.state != SourceState.RATE_LIMITED && prev?.state != SourceState.HIDDEN_UNAVAILABLE) {
                 healthMap[source] = SourceHealthStatus(
                     source = source,
-                    state = SourceState.ERROR,
+                    state = if (hideOn404) SourceState.HIDDEN_UNAVAILABLE else SourceState.ERROR,
                     message = err.message?.take(60) ?: "Connection failed",
                     lastCheckedMs = now,
-                    cooldownUntilMs = now + 15_000L
+                    cooldownUntilMs = now + 20_000L,
+                    autoHidden = hideOn404
                 )
             }
+        }
+    }
+
+    companion object {
+        val NASA_CURATED_TERMS = listOf(
+            "nebula", "galaxy", "earth", "moon", "mars", "planets", "stars"
+        )
+
+        val WIKIMEDIA_FEATURED_CATEGORIES = listOf(
+            "Category:Featured_pictures_of_landscapes",
+            "Category:Featured_pictures_of_mountains",
+            "Category:Featured_pictures_of_animals",
+            "Category:Featured_pictures_of_flowers",
+            "Category:Featured_pictures_of_astronomy"
+        )
+
+        const val GITHUB_CURATED_JSON_URL =
+            "https://raw.githubusercontent.com/princemdaakif/A2Z-DroidHub/main/wallpapers.json"
+
+        /**
+         * Builds the strict General-only SFW Wallhaven API URL:
+         * `categories=100&purity=100&ratios=portrait&atleast=1080x1920`
+         * and always appends `-girl -woman -women -anime -manga -hentai -nsfw -nude`.
+         */
+        fun buildWallhavenSearchUrl(
+            qText: String,
+            category: WallpaperCategory,
+            feedMode: WallpaperFeedMode,
+            page: Int,
+            qualityFilter: WallpaperQualityFilter = WallpaperQualityFilter.ALL,
+            orientationFilter: WallpaperOrientationFilter = WallpaperOrientationFilter.PORTRAIT,
+            rawQueryBlank: Boolean = true,
+            explicitTopRange: String? = null
+        ): String {
+            val baseWords = qText.trim()
+            val enforcedQ = if (baseWords.contains("-girl") && baseWords.contains("-nude")) {
+                baseWords
+            } else {
+                listOf(baseWords, WallpaperSfwGuard.WALLHAVEN_NEGATIVE_CLAUSE)
+                    .filter { it.isNotBlank() }
+                    .joinToString(" ")
+            }
+            val qParam = "&q=${URLEncoder.encode(enforcedQ, "UTF-8")}"
+            val sorting = when (feedMode) {
+                WallpaperFeedMode.TRENDING -> "toplist"
+                WallpaperFeedMode.DAILY_NEW -> "date_added"
+                WallpaperFeedMode.POPULAR -> "favorites"
+                WallpaperFeedMode.LATEST -> "date_added"
+            }
+            val topRange = when {
+                explicitTopRange != null && sorting == "toplist" -> "&topRange=$explicitTopRange"
+                feedMode == WallpaperFeedMode.TRENDING -> "&topRange=1d"
+                feedMode == WallpaperFeedMode.POPULAR -> "&topRange=1M"
+                else -> ""
+            }
+            val ratiosParam = when (orientationFilter) {
+                WallpaperOrientationFilter.LANDSCAPE -> "&ratios=landscape"
+                else -> "&ratios=portrait"
+            }
+            val atleast = when (qualityFilter) {
+                WallpaperQualityFilter.UHD_4K -> "&atleast=2160x3840"
+                WallpaperQualityFilter.QHD_2K -> "&atleast=1440x2560"
+                else -> "&atleast=1080x1920"
+            }
+            val colorParam = if (category.wallhavenColors.isNotBlank() && rawQueryBlank) {
+                "&colors=${category.wallhavenColors}"
+            } else ""
+
+            // Strictly locked categories=100 (General only) and purity=100 (SFW only)
+            return "https://wallhaven.cc/api/v1/search?categories=100&purity=100&sorting=$sorting$topRange$ratiosParam$atleast$colorParam$qParam&page=$page"
         }
     }
 }

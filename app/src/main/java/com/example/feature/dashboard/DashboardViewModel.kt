@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
@@ -105,6 +106,7 @@ class DashboardViewModel @Inject constructor(
 
     private val bgExceptionHandler = CoroutineExceptionHandler { _, _ -> }
 
+    private val dashboardActiveFlow = MutableStateFlow(true)
     private val snapshotFlow = MutableStateFlow(DeviceDashboardSnapshot())
     private val loadedFlow = MutableStateFlow(false)
     private val searchQueryFlow = MutableStateFlow("")
@@ -127,6 +129,8 @@ class DashboardViewModel @Inject constructor(
         SettingSearchItem("battery_alerts", "Battery alerts", "Charge level reminder and high temperature alert", route = "settings?category=BATTERY_DEVICE"),
         SettingSearchItem("backup_settings", "Backup & restore settings", "Export or import A2Z DroidHub settings as JSON", route = "settings?category=STORAGE_DATA"),
         SettingSearchItem("storage_cache", "Download location & cache", "Manage APK downloads folder and clear cache", route = "settings?category=STORAGE_DATA"),
+        SettingSearchItem("verify_app", "Verify this app", "Check APK SHA-256, signing certificate & GitHub release checksums", route = "verify_app"),
+        SettingSearchItem("security_help", "Security warning help", "Check APK on VirusTotal & report false positives", route = "security_help"),
         SettingSearchItem("whats_new_v2", "What's new in 2.1", "View the DroidHub highlights and updates", route = "whats_new_v2"),
         SettingSearchItem("about_community", "About & Community", "Check for App Updates, licenses and developer profile", route = "settings?category=ABOUT_COMMUNITY")
     )
@@ -270,6 +274,7 @@ class DashboardViewModel @Inject constructor(
             delay(250L)
             var cachedOnce = false
             while (isActive) {
+                dashboardActiveFlow.first { it }
                 val live = runCatching { collector.collectSnapshot() }.getOrNull()
                 if (live != null) {
                     snapshotFlow.value = live
@@ -282,6 +287,10 @@ class DashboardViewModel @Inject constructor(
                 delay(2_500L)
             }
         }
+    }
+
+    fun setDashboardActive(active: Boolean) {
+        dashboardActiveFlow.value = active
     }
 
     fun onSearchQueryChange(query: String) {

@@ -65,7 +65,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.example.feature.automation.AutoGlassPalette
 import com.example.feature.automation.GlassAppPickerDialog
 import com.example.feature.automation.GlassSectionCard
@@ -316,27 +319,30 @@ private fun LivePingMonitorUi(
     context: Context
 ) {
     val canOverlay = Settings.canDrawOverlays(context)
-    // Run live in-screen probe while user views this screen even before floating badge is toggled
-    LaunchedEffect(state.pingHost) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    // Run live in-screen probe only while lifecycle is STARTED
+    LaunchedEffect(state.pingHost, lifecycleOwner) {
         val recent = ArrayDeque<Int>(20)
         var sent = 0
         var lost = 0
-        while (true) {
-            val rtt = GamingToolsActions.measureTcpPingMs(state.pingHost)
-            sent++
-            if (rtt < 0) lost++
-            if (recent.size >= 20) recent.removeFirst()
-            recent.addLast(if (rtt < 0) 0 else rtt)
-            val copy = recent.toList()
-            GamingToolsPrefs.updateTelemetry {
-                it.copy(
-                    pingMs = rtt,
-                    packetLossPct = (lost * 100) / sent,
-                    jitterMs = GamingToolsActions.computeJitter(copy),
-                    pingHistory = copy
-                )
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                val rtt = GamingToolsActions.measureTcpPingMs(state.pingHost)
+                sent++
+                if (rtt < 0) lost++
+                if (recent.size >= 20) recent.removeFirst()
+                recent.addLast(if (rtt < 0) 0 else rtt)
+                val copy = recent.toList()
+                GamingToolsPrefs.updateTelemetry {
+                    it.copy(
+                        pingMs = rtt,
+                        packetLossPct = (lost * 100) / sent,
+                        jitterMs = GamingToolsActions.computeJitter(copy),
+                        pingHistory = copy
+                    )
+                }
+                delay(2_000L)
             }
-            delay(2_000L)
         }
     }
 
@@ -408,11 +414,14 @@ private fun ThermalOverheatGuardUi(
     telemetry: GamingLiveTelemetry,
     context: Context
 ) {
-    LaunchedEffect(Unit) {
-        while (true) {
-            val t = GamingToolsActions.readBatteryTempC(context)
-            GamingToolsPrefs.updateTelemetry { it.copy(batteryTempC = t) }
-            delay(2_000L)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                val t = GamingToolsActions.readBatteryTempC(context)
+                GamingToolsPrefs.updateTelemetry { it.copy(batteryTempC = t) }
+                delay(2_000L)
+            }
         }
     }
     val temp = telemetry.batteryTempC

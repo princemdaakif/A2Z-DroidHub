@@ -16,13 +16,17 @@
 -keep class dagger.hilt.** { *; }
 -keep class javax.inject.** { *; }
 
-# Keep Retrofit & OkHttp annotations
--keepattributes Signature, InnerClasses, EnclosingMethod, RuntimeVisibleAnnotations, RuntimeVisibleParameterAnnotations
+# Keep Retrofit, OkHttp, LineNumbers & Reflection attributes
+-keepattributes SourceFile,LineNumberTable,Signature,InnerClasses,EnclosingMethod,RuntimeVisibleAnnotations,RuntimeVisibleParameterAnnotations
 
 # Keep WorkManager workers instantiated via HiltWorkerFactory
 -keep class * extends androidx.work.CoroutineWorker {
     public <init>(...);
 }
+
+# Keep AndroidX App Startup Initializers
+-keep class * extends androidx.startup.Initializer { *; }
+-keep class com.example.core.startup.** { *; }
 
 # Keep Glance widgets
 -keep class com.example.feature.home.widget.** { *; }
@@ -30,9 +34,12 @@
 # Keep AndroidX ProfileInstaller
 -keep class androidx.profileinstaller.** { *; }
 
-# Keep ML Kit Barcode Scanning, Text Recognition (OCR) & CameraX
+# Keep ML Kit Barcode Scanning, Text Recognition (OCR), Language ID, Translate & Document Scanner
 -keep class com.google.mlkit.vision.barcode.** { *; }
 -keep class com.google.mlkit.vision.text.** { *; }
+-keep class com.google.mlkit.vision.documentscanner.** { *; }
+-keep class com.google.mlkit.vision.face.** { *; }
+-keep class com.google.mlkit.nl.** { *; }
 -dontwarn com.google.mlkit.**
 
 # Keep Media3 Transformer & Effects
@@ -145,4 +152,34 @@
 -keep class com.example.feature.gaming.** { *; }
 -keep class * extends android.service.quicksettings.TileService { *; }
 -keep class * extends android.service.notification.NotificationListenerService { *; }
+
+# Keep ONNX Runtime, LiteRT/TFLite & MediaPipe
+-keep class ai.onnxruntime.** { *; }
+-dontwarn ai.onnxruntime.**
+-keep class org.tensorflow.lite.** { *; }
+-dontwarn org.tensorflow.lite.**
+-keep class com.google.mediapipe.** { *; }
+-dontwarn com.google.mediapipe.**
+
+# Keep WireGuard Go/Android tunnel & LibSU root shell
+-keep class com.wireguard.** { *; }
+-dontwarn com.wireguard.**
+-keep class com.topjohnwu.superuser.** { *; }
+-dontwarn com.topjohnwu.superuser.**
+
+# Keep Tesseract4Android & Leptonica JNI bindings
+-keep class cz.adaptech.tesseract4android.** { *; }
+-keep class com.googlecode.tesseract.android.** { *; }
+-keep class com.googlecode.leptonica.android.** { *; }
+-dontwarn cz.adaptech.tesseract4android.**
+-dontwarn com.googlecode.**
+
+# Strip verbose/debug/info/warn Log calls in release builds
+-assumenosideeffects class android.util.Log {
+    public static boolean isLoggable(java.lang.String, int);
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
+    public static int w(...);
+}
 

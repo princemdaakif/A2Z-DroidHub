@@ -122,6 +122,8 @@ class AutomationScheduler @Inject constructor(
         } else {
             AutomationMonitorService.stop(context)
         }
+        (context.applicationContext as? com.example.DroidHubApplication)
+            ?.syncAutomationDynamicReceiver(enabledRules.isNotEmpty())
     }
 
     private fun scheduleNextAlarm(

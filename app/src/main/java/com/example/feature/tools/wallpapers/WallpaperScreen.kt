@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -40,6 +41,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -48,9 +50,11 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Wallpaper
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -68,11 +72,14 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -86,6 +93,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.TextUnitType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -119,6 +128,8 @@ fun WallpaperScreen(
 
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
+    var showSourcesFilteredDialog by remember { mutableStateOf(false) }
+    var showCreditsSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(initialWallpaperId) {
         if (!initialWallpaperId.isNullOrBlank()) {
@@ -136,19 +147,16 @@ fun WallpaperScreen(
     val cachedByCategory = remember(allWallpapers) {
         allWallpapers.groupingBy { it.category }.eachCount()
     }
-    val categoryPreviewThumbs = remember(allWallpapers, ui.brokenWallpaperIds, context) {
+    val categoryPreviewThumbs = remember(allWallpapers, ui.brokenWallpaperIds) {
         val map = mutableMapOf<WallpaperCategory, String>()
         WallpaperCategory.browsableCategories.forEach { cat ->
-            if (cat == WallpaperCategory.ANIME) {
-                // Strictly lock Male Anime category card artwork to curated male anime illustration
-                map[cat] = cat.resolvedFallbackThumbUrl(context.packageName)
-            } else {
-                val match = allWallpapers.firstOrNull {
-                    it.id !in ui.brokenWallpaperIds &&
-                        WallpaperSfwGuard.isSafeWallpaper(it) &&
-                        WallpaperCategory.matchesEntity(cat, it.category)
-                }
-                if (match != null) map[cat] = match.thumbUrl
+            val match = allWallpapers.firstOrNull {
+                it.id !in ui.brokenWallpaperIds &&
+                    WallpaperSfwGuard.isSafeWallpaper(it) &&
+                    WallpaperCategory.matchesEntity(cat, it.category)
+            }
+            if (match != null) {
+                map[cat] = match.thumbUrl
             }
         }
         map
@@ -179,7 +187,9 @@ fun WallpaperScreen(
                 onClose = viewModel::closeViewer,
                 onToggleFavorite = viewModel::toggleFavorite,
                 onDownload = viewModel::downloadWallpaper,
-                onApply = viewModel::applyWallpaper,
+                onApply = { wp, target, crop -> viewModel.applyWallpaper(wp, target, crop) },
+                onReport = viewModel::reportWallpaper,
+                onOpenCredits = { showCreditsSheet = true },
                 onShare = { wp ->
                     viewModel.prepareShareIntent(wp) { intent ->
                         runCatching { context.startActivity(intent) }
@@ -197,11 +207,8 @@ fun WallpaperScreen(
                 onAssignCollection = { wp, cid -> viewModel.assignToCollection(wp, cid) },
                 modifier = modifier.fillMaxSize()
             )
-            return@WallpaperDarkTheme
-        }
-
-        // 2. Live Search Screen Overlay (400ms debounced + Recent + Male-Focused Trending Tags + SFW Guard)
-        if (ui.isSearchOverlayOpen) {
+        } else if (ui.isSearchOverlayOpen) {
+            // 2. Live Search Screen Overlay (Allowlisted Family-Safe Keywords Only)
             WallpaperSearchScreen(
                 query = ui.searchQuery,
                 filterNotice = ui.searchFilterNotice,
@@ -215,15 +222,13 @@ fun WallpaperScreen(
                 onOpenWallpaper = { wp -> viewModel.openWallpaper(wp, ui.searchResults) },
                 onToggleFavorite = viewModel::toggleFavorite,
                 onMarkBroken = viewModel::markWallpaperBroken,
+                onOpenFilterDialog = { showSourcesFilteredDialog = true },
                 onClose = viewModel::closeSearchOverlay,
                 modifier = modifier.fillMaxSize()
             )
-            return@WallpaperDarkTheme
-        }
-
-        // 3. Dedicated Zedge Infinite-Scroll Category Detail Screen
-        val activeCategory = ui.activeCategoryDetail
-        if (activeCategory != null) {
+        } else if (ui.activeCategoryDetail != null) {
+            val activeCategory = ui.activeCategoryDetail!!
+            // 3. Dedicated Zedge Infinite-Scroll Category Detail Screen
             WallpaperCategoryDetailScreen(
                 category = activeCategory,
                 sort = ui.categoryDetailSort,
@@ -235,237 +240,293 @@ fun WallpaperScreen(
                 onToggleFavorite = viewModel::toggleFavorite,
                 onMarkBroken = viewModel::markWallpaperBroken,
                 onLoadMore = viewModel::loadMoreCategoryDetail,
+                onOpenFilterDialog = { showSourcesFilteredDialog = true },
                 onBack = viewModel::closeCategoryDetail,
                 modifier = modifier.fillMaxSize()
             )
-            return@WallpaperDarkTheme
-        }
+        } else {
+            BackHandler(enabled = ui.activeTab != WallpaperSubTab.DISCOVER) {
+                viewModel.selectTab(WallpaperSubTab.DISCOVER)
+            }
 
-        BackHandler(enabled = ui.activeTab != WallpaperSubTab.DISCOVER) {
-            viewModel.selectTab(WallpaperSubTab.DISCOVER)
-        }
-
-        // 4. Main Streamlined 4-Tab Zedge Obsidian Hub
-        Scaffold(
-            modifier = modifier
-                .fillMaxSize()
-                .background(WpPalette.Background),
-            containerColor = WpPalette.Background,
-            snackbarHost = { SnackbarHost(snackbarHostState) },
-            topBar = {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(WpPalette.Background)
-                        .windowInsetsPadding(WindowInsets.statusBars)
-                ) {
-                    // Compact Flagship Header with Emerald SFW • SAFE Badge
-                    Row(
+            // 4. Main Streamlined 4-Tab Family-Safe Obsidian Hub
+            Scaffold(
+                modifier = modifier
+                    .fillMaxSize()
+                    .background(WpPalette.Background),
+                containerColor = WpPalette.Background,
+                snackbarHost = { SnackbarHost(snackbarHostState) },
+                topBar = {
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 4.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                            .background(WpPalette.Background)
+                            .windowInsetsPadding(WindowInsets.statusBars)
                     ) {
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            IconButton(
-                                onClick = onBack,
-                                modifier = Modifier.testTag("wp_top_back_btn")
-                            ) {
-                                Icon(
-                                    Icons.AutoMirrored.Rounded.ArrowBack,
-                                    contentDescription = "Back",
-                                    tint = WpPalette.TextPrimary
-                                )
-                            }
-                            Text(
-                                text = "Wallpaper Studio",
-                                style = DsType.titleLarge.copy(fontSize = androidx.compose.ui.unit.TextUnit(17f, androidx.compose.ui.unit.TextUnitType.Sp)),
-                                color = WpPalette.TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            WpSfwSafeBadge(modifier = Modifier.testTag("wp_sfw_safe_badge"))
-                        }
-
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(
-                                onClick = viewModel::pickRandomWallpaper,
-                                modifier = Modifier.testTag("wp_random_btn")
-                            ) {
-                                Icon(
-                                    Icons.Rounded.Shuffle,
-                                    contentDescription = "Shuffle random wallpaper",
-                                    tint = WpPalette.Cyan
-                                )
-                            }
-                            IconButton(
-                                onClick = { viewModel.refreshFeed(resetPage = true) },
-                                modifier = Modifier.testTag("wp_refresh_btn")
-                            ) {
-                                Icon(
-                                    Icons.Rounded.Refresh,
-                                    contentDescription = "Refresh wallpapers",
-                                    tint = WpPalette.TextPrimary
-                                )
-                            }
-                        }
-                    }
-
-                    // Sleek Pill Search Bar + Contextual Security Status Banner (Discover & Categories)
-                    if (ui.activeTab == WallpaperSubTab.DISCOVER || ui.activeTab == WallpaperSubTab.CATEGORIES) {
-                        Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 4.dp)
-                                .height(46.dp)
-                                .clip(CircleShape)
-                                .clickable { viewModel.openSearchOverlay() }
-                                .testTag("wp_search_pill_trigger"),
-                            shape = CircleShape,
-                            color = WpPalette.Surface,
-                            border = BorderStroke(1.dp, WpPalette.Border)
+                                .padding(start = 4.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Row(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(horizontal = 16.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.weight(1f)
                             ) {
-                                Icon(
-                                    Icons.Rounded.Search,
-                                    contentDescription = "Search",
-                                    tint = WpPalette.TextSecondary,
-                                    modifier = Modifier.size(19.dp)
-                                )
+                                IconButton(
+                                    onClick = onBack,
+                                    modifier = Modifier.testTag("wp_top_back_btn")
+                                ) {
+                                    Icon(
+                                        Icons.AutoMirrored.Rounded.ArrowBack,
+                                        contentDescription = "Back",
+                                        tint = WpPalette.TextPrimary
+                                    )
+                                }
                                 Text(
-                                    text = "Search AMOLED, cars, male anime, nature...",
-                                    style = DsType.bodySecondary,
-                                    color = WpPalette.TextSecondary,
+                                    text = "Wallpaper Studio",
+                                    style = DsType.titleLarge.copy(
+                                        fontSize = TextUnit(17f, TextUnitType.Sp)
+                                    ),
+                                    color = WpPalette.TextPrimary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
+                                    modifier = Modifier.weight(1f, fill = false)
                                 )
+                                Spacer(Modifier.width(4.dp))
+                                WpFamilySafeBadge(
+                                    onClick = { showSourcesFilteredDialog = true },
+                                    modifier = Modifier.testTag("wp_family_safe_badge")
+                                )
+                            }
+
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = viewModel::pickRandomWallpaper,
+                                    modifier = Modifier.testTag("wp_random_btn")
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Shuffle,
+                                        contentDescription = "Shuffle random wallpaper",
+                                        tint = WpPalette.Cyan
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { viewModel.refreshFeed(resetPage = true) },
+                                    modifier = Modifier.testTag("wp_refresh_btn")
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Refresh,
+                                        contentDescription = "Refresh wallpapers",
+                                        tint = WpPalette.TextPrimary
+                                    )
+                                }
                             }
                         }
 
-                        WpSfwSecurityStatusBanner(
-                            modifier = Modifier
-                                .padding(horizontal = 16.dp, vertical = 4.dp)
-                                .testTag("wp_sfw_status_banner")
-                        )
-                        Spacer(Modifier.height(2.dp))
-                    }
+                        if (ui.activeTab == WallpaperSubTab.DISCOVER || ui.activeTab == WallpaperSubTab.CATEGORIES) {
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                                    .height(48.dp)
+                                    .clip(CircleShape)
+                                    .clickable { viewModel.openSearchOverlay() }
+                                    .testTag("wp_search_pill_trigger"),
+                                shape = CircleShape,
+                                color = WpPalette.Surface,
+                                border = BorderStroke(1.dp, WpPalette.Border)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(horizontal = 16.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Search,
+                                        contentDescription = "Search",
+                                        tint = WpPalette.TextSecondary,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                    Text(
+                                        text = "Search Mountains, Space, Forests, Minimal...",
+                                        style = DsType.bodySecondary,
+                                        color = WpPalette.TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
 
-                    if (ui.isLoading) {
-                        LinearProgressIndicator(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(2.dp),
-                            color = WpPalette.IrisBright,
-                            trackColor = WpPalette.SurfaceHigh
-                        )
-                    } else {
-                        HorizontalDivider(thickness = 0.5.dp, color = WpPalette.BorderSubtle)
-                    }
-                }
-            },
-            bottomBar = {
-                Column(modifier = Modifier.background(WpPalette.SurfaceLow)) {
-                    HorizontalDivider(thickness = 0.5.dp, color = WpPalette.Border)
-                    NavigationBar(
-                        containerColor = WpPalette.SurfaceLow,
-                        tonalElevation = 0.dp,
-                        modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)
-                    ) {
-                        val navItems = listOf(
-                            Triple(WallpaperSubTab.DISCOVER, "Discover", Icons.Rounded.Explore),
-                            Triple(WallpaperSubTab.CATEGORIES, "Categories", Icons.Rounded.GridView),
-                            Triple(WallpaperSubTab.COLLECTIONS, "Saved", Icons.Rounded.Favorite),
-                            Triple(WallpaperSubTab.SETTINGS, "Settings", Icons.Rounded.Tune)
-                        )
-                        navItems.forEach { (tab, label, icon) ->
-                            val selected = ui.activeTab == tab
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { viewModel.selectTab(tab) },
-                                icon = { Icon(icon, contentDescription = label) },
-                                label = { Text(label, maxLines = 1, softWrap = false) },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = WpPalette.IrisBright,
-                                    selectedTextColor = WpPalette.TextPrimary,
-                                    indicatorColor = WpPalette.IrisContainer,
-                                    unselectedIconColor = WpPalette.TextSecondary,
-                                    unselectedTextColor = WpPalette.TextSecondary
-                                ),
-                                modifier = Modifier.testTag("wp_nav_${tab.name.lowercase()}")
+                            if (settings.offlineModeEnabled) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = WpPalette.CyanContainer.copy(alpha = 0.45f),
+                                    border = BorderStroke(0.75.dp, WpPalette.Cyan.copy(alpha = 0.4f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                                        .testTag("wp_offline_banner")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.CloudOff,
+                                            contentDescription = null,
+                                            tint = WpPalette.Cyan,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Text(
+                                            text = "Offline Mode active · browsing local Favorites, Downloads & cached picks",
+                                            style = DsType.labelSmall,
+                                            color = WpPalette.OnCyanContainer,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            } else {
+                                WpFamilySafeBanner(
+                                    onClick = { showSourcesFilteredDialog = true },
+                                    modifier = Modifier
+                                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                                        .testTag("wp_family_safe_banner")
+                                )
+                            }
+                            Spacer(Modifier.height(2.dp))
+                        }
+
+                        if (ui.isLoading) {
+                            LinearProgressIndicator(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(2.dp),
+                                color = WpPalette.IrisBright,
+                                trackColor = WpPalette.SurfaceHigh
                             )
+                        } else {
+                            HorizontalDivider(thickness = 0.5.dp, color = WpPalette.BorderSubtle)
+                        }
+                    }
+                },
+                bottomBar = {
+                    Column(modifier = Modifier.background(WpPalette.SurfaceLow)) {
+                        HorizontalDivider(thickness = 0.5.dp, color = WpPalette.Border)
+                        NavigationBar(
+                            containerColor = WpPalette.SurfaceLow,
+                            tonalElevation = 0.dp,
+                            modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)
+                        ) {
+                            val navItems = listOf(
+                                Triple(WallpaperSubTab.DISCOVER, "Discover", Icons.Rounded.Explore),
+                                Triple(WallpaperSubTab.CATEGORIES, "Categories", Icons.Rounded.GridView),
+                                Triple(WallpaperSubTab.COLLECTIONS, "Saved", Icons.Rounded.Favorite),
+                                Triple(WallpaperSubTab.SETTINGS, "Settings", Icons.Rounded.Tune)
+                            )
+                            navItems.forEach { (tab, label, icon) ->
+                                val selected = ui.activeTab == tab
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = { viewModel.selectTab(tab) },
+                                    icon = { Icon(icon, contentDescription = label) },
+                                    label = { Text(label, maxLines = 1, softWrap = false) },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = WpPalette.IrisBright,
+                                        selectedTextColor = WpPalette.TextPrimary,
+                                        indicatorColor = WpPalette.IrisContainer,
+                                        unselectedIconColor = WpPalette.TextSecondary,
+                                        unselectedTextColor = WpPalette.TextSecondary
+                                    ),
+                                    modifier = Modifier.testTag("wp_nav_${tab.name.lowercase()}")
+                                )
+                            }
                         }
                     }
                 }
-            }
-        ) { innerPadding ->
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-            ) {
-                when (ui.activeTab) {
-                    WallpaperSubTab.DISCOVER -> DiscoverGalleryTab(
-                        ui = ui,
-                        wallpapers = feedWallpapers,
-                        onSelectFeedMode = viewModel::selectFeedMode,
-                        onSelectCategory = { cat -> viewModel.selectCategory(cat, switchToDiscover = false) },
-                        onSearchTag = { tag -> viewModel.submitSearch(tag) },
-                        onOpenWallpaper = { wp, list -> viewModel.openWallpaper(wp, list) },
-                        onToggleFavorite = viewModel::toggleFavorite,
-                        onMarkBroken = viewModel::markWallpaperBroken,
-                        onLoadMore = { viewModel.refreshFeed(resetPage = false) },
-                        onRetry = { viewModel.refreshFeed(resetPage = true) }
-                    )
+            ) { innerPadding ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                ) {
+                    when (ui.activeTab) {
+                        WallpaperSubTab.DISCOVER -> DiscoverGalleryTab(
+                            ui = ui,
+                            wallpapers = feedWallpapers,
+                            onSelectFeedMode = viewModel::selectFeedMode,
+                            onSelectCategory = { cat -> viewModel.selectCategory(cat, switchToDiscover = false) },
+                            onSearchTag = { tag -> viewModel.submitSearch(tag) },
+                            onOpenWallpaper = { wp, list -> viewModel.openWallpaper(wp, list) },
+                            onToggleFavorite = viewModel::toggleFavorite,
+                            onMarkBroken = viewModel::markWallpaperBroken,
+                            onLoadMore = { viewModel.refreshFeed(resetPage = false) },
+                            onRetry = { viewModel.refreshFeed(resetPage = true) }
+                        )
 
-                    WallpaperSubTab.CATEGORIES -> WallpaperCategoriesTab(
-                        cachedByCategory = cachedByCategory,
-                        categoryPreviewThumbs = categoryPreviewThumbs,
-                        onOpenCategoryDetail = viewModel::openCategoryDetail
-                    )
+                        WallpaperSubTab.CATEGORIES -> WallpaperCategoriesTab(
+                            cachedByCategory = cachedByCategory,
+                            categoryPreviewThumbs = categoryPreviewThumbs,
+                            onOpenCategoryDetail = viewModel::openCategoryDetail
+                        )
 
-                    WallpaperSubTab.COLLECTIONS, WallpaperSubTab.HISTORY -> WallpaperSavedTab(
-                        activeSection = ui.savedSectionTab,
-                        favorites = favorites,
-                        collections = collections,
-                        downloaded = downloaded,
-                        recentlyViewed = recentlyViewed,
-                        historyEvents = historyEvents,
-                        onSelectSection = viewModel::selectSavedSectionTab,
-                        onOpenWallpaper = { wp, list -> viewModel.openWallpaper(wp, list) },
-                        onToggleFavorite = viewModel::toggleFavorite,
-                        onMarkBroken = viewModel::markWallpaperBroken,
-                        onCreateCollection = viewModel::createCollection,
-                        onDeleteCollection = viewModel::deleteCollection,
-                        onDeleteDownload = viewModel::deleteDownloadedWallpaper,
-                        onClearHistory = viewModel::clearHistory
-                    )
+                        WallpaperSubTab.COLLECTIONS, WallpaperSubTab.HISTORY -> WallpaperSavedTab(
+                            activeSection = ui.savedSectionTab,
+                            favorites = favorites,
+                            collections = collections,
+                            downloaded = downloaded,
+                            recentlyViewed = recentlyViewed,
+                            historyEvents = historyEvents,
+                            onSelectSection = viewModel::selectSavedSectionTab,
+                            onOpenWallpaper = { wp, list -> viewModel.openWallpaper(wp, list) },
+                            onToggleFavorite = viewModel::toggleFavorite,
+                            onMarkBroken = viewModel::markWallpaperBroken,
+                            onCreateCollection = viewModel::createCollection,
+                            onDeleteCollection = viewModel::deleteCollection,
+                            onDeleteDownload = viewModel::deleteDownloadedWallpaper,
+                            onClearHistory = viewModel::clearHistory
+                        )
 
-                    WallpaperSubTab.SETTINGS -> WallpaperSettingsTab(
-                        settings = settings,
-                        sourceHealth = ui.sourceHealth,
-                        cachedCount = allWallpapers.size,
-                        cacheSizeBytes = ui.cacheSizeBytes,
-                        onUpdateSettings = viewModel::updateWallpaperSettings,
-                        onToggleSource = viewModel::toggleSourceEnabled,
-                        onTestNotification = viewModel::triggerManualDailyNotificationTest,
-                        onClearCache = viewModel::clearTransientCache
-                    )
+                        WallpaperSubTab.SETTINGS -> WallpaperSettingsTab(
+                            settings = settings,
+                            sourceHealth = ui.sourceHealth,
+                            cachedCount = allWallpapers.size,
+                            cacheSizeBytes = ui.cacheSizeBytes,
+                            onUpdateSettings = viewModel::updateWallpaperSettings,
+                            onToggleSource = viewModel::toggleSourceEnabled,
+                            onToggleAutoChangeCategory = viewModel::toggleAutoChangeCategory,
+                            onOpenFilterDialog = { showSourcesFilteredDialog = true },
+                            onOpenCredits = { showCreditsSheet = true },
+                            onTestNotification = viewModel::triggerManualDailyNotificationTest,
+                            onClearCache = viewModel::clearTransientCache
+                        )
+                    }
                 }
             }
+        }
+
+        if (showSourcesFilteredDialog) {
+            SourcesFilteredExplanationDialog(
+                onDismiss = { showSourcesFilteredDialog = false },
+                onOpenCredits = {
+                    showSourcesFilteredDialog = false
+                    showCreditsSheet = true
+                }
+            )
+        }
+
+        if (showCreditsSheet) {
+            WallpaperCreditsSheet(
+                sourceHealth = ui.sourceHealth,
+                onDismiss = { showCreditsSheet = false }
+            )
         }
     }
 }
@@ -491,7 +552,6 @@ private fun DiscoverGalleryTab(
     }
     val gridRows = remember(wallpapers) { wallpapers.chunked(2) }
 
-    // Infinite scroll auto-pagination near the bottom
     val shouldLoadMore by remember(gridRows.size, ui.isLoading, ui.isLoadingMore) {
         derivedStateOf {
             val total = listState.layoutInfo.totalItemsCount
@@ -509,7 +569,6 @@ private fun DiscoverGalleryTab(
         contentPadding = PaddingValues(top = 10.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Horizontal Feed Mode Strip
         item(key = "wp_feed_modes") {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
@@ -527,7 +586,6 @@ private fun DiscoverGalleryTab(
             }
         }
 
-        // Quick Category Pills (with "Male Anime" enforced)
         item(key = "wp_category_chips") {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
@@ -546,7 +604,6 @@ private fun DiscoverGalleryTab(
             }
         }
 
-        // Curated Safe Male-Focused Trending Tags Strip
         item(key = "wp_discover_safe_tags") {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
@@ -558,6 +615,7 @@ private fun DiscoverGalleryTab(
                         color = WpPalette.IrisContainer.copy(alpha = 0.55f),
                         border = BorderStroke(0.75.dp, WpPalette.Iris.copy(alpha = 0.35f)),
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .clip(CircleShape)
                             .clickable { onSearchTag(tag) }
                             .testTag("wp_discover_tag_${tag.lowercase().replace(' ', '_')}")
@@ -568,14 +626,13 @@ private fun DiscoverGalleryTab(
                             color = WpPalette.OnIrisContainer,
                             maxLines = 1,
                             softWrap = false,
-                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
                         )
                     }
                 }
             }
         }
 
-        // Featured Daily Spotlight Carousel (snapping portrait cards)
         if (ui.selectedCategory == WallpaperCategory.ALL && spotlightItems.isNotEmpty()) {
             item(key = "wp_daily_spotlight_header") {
                 Row(
@@ -596,7 +653,7 @@ private fun DiscoverGalleryTab(
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = "Daily Spotlight",
+                            text = "Bing & Daily Spotlight",
                             style = DsType.titleSmall,
                             color = WpPalette.TextPrimary
                         )
@@ -627,7 +684,6 @@ private fun DiscoverGalleryTab(
             }
         }
 
-        // Main 2-Column 9:16 Full-Bleed Portrait Grid
         if (wallpapers.isEmpty() && ui.isLoading) {
             item(key = "wp_grid_shimmer") {
                 WallpaperShimmerGrid(count = 6)
@@ -785,7 +841,7 @@ private fun DailySpotlightCard(
                 border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.14f))
             ) {
                 Text(
-                    text = "TRENDING",
+                    text = "DAILY",
                     style = DsType.monoLabel.copy(fontWeight = DesignTokens.WeightStrong),
                     color = WpPalette.Cyan,
                     maxLines = 1,
@@ -811,7 +867,7 @@ private fun DailySpotlightCard(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = wallpaper.category,
+                text = wallpaper.author.ifBlank { wallpaper.category },
                 style = DsType.labelSmall,
                 color = Color.White.copy(alpha = 0.72f),
                 maxLines = 1,
@@ -821,12 +877,6 @@ private fun DailySpotlightCard(
     }
 }
 
-/**
- * Zedge-Style Full-Bleed Portrait 9:16 Grid Card:
- * - Zero bulky borders or cluttered text underneath
- * - Tiny translucent 4K/HD glass badge in top-left corner
- * - Subtle quick-heart icon in bottom-right corner (+ tiny download check when saved)
- */
 @Composable
 internal fun WallpaperGridCard(
     wallpaper: WallpaperEntity,
@@ -858,7 +908,6 @@ internal fun WallpaperGridCard(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Top-left crisp glass quality pill + optional top-right download badge
         Row(
             modifier = Modifier
                 .align(Alignment.TopStart)
@@ -885,7 +934,6 @@ internal fun WallpaperGridCard(
             }
         }
 
-        // Subtle quick-heart button in bottom-right corner
         if (showFavoriteButton) {
             Surface(
                 shape = CircleShape,
@@ -893,8 +941,9 @@ internal fun WallpaperGridCard(
                 border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.14f)),
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(7.dp)
-                    .size(34.dp)
+                    .padding(4.dp)
+                    .minimumInteractiveComponentSize()
+                    .size(36.dp)
                     .clip(CircleShape)
                     .clickable(onClick = onToggleFavorite)
                     .testTag("wp_fav_${wallpaper.id}")
@@ -905,7 +954,7 @@ internal fun WallpaperGridCard(
                         contentDescription = "Toggle favorite",
                         tint = if (wallpaper.isFavorite) Color(0xFFF43F5E) else Color.White.copy(alpha = 0.9f),
                         modifier = Modifier
-                            .size(17.dp)
+                            .size(18.dp)
                             .scale(heartScale)
                     )
                 }
@@ -955,6 +1004,7 @@ internal fun WpSelectPill(
 ) {
     Surface(
         modifier = Modifier
+            .defaultMinSize(minHeight = if (compact) 36.dp else 40.dp)
             .clip(CircleShape)
             .clickable(onClick = onClick)
             .then(if (testTag.isNotBlank()) Modifier.testTag(testTag) else Modifier),
@@ -965,24 +1015,25 @@ internal fun WpSelectPill(
             color = if (selected) accentColor.copy(alpha = 0.65f) else WpPalette.Border
         )
     ) {
-        Text(
-            text = label,
-            style = if (compact) DsType.labelSmall.copy(fontWeight = DesignTokens.WeightStrong)
-            else DsType.label.copy(fontWeight = DesignTokens.WeightStrong),
-            color = if (selected) WpPalette.TextPrimary else WpPalette.TextSecondary,
-            maxLines = 1,
-            softWrap = false,
+        Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier.padding(
                 horizontal = if (compact) 12.dp else 14.dp,
                 vertical = if (compact) 7.dp else 8.dp
             )
-        )
+        ) {
+            Text(
+                text = label,
+                style = if (compact) DsType.labelSmall.copy(fontWeight = DesignTokens.WeightStrong)
+                else DsType.label.copy(fontWeight = DesignTokens.WeightStrong),
+                color = if (selected) WpPalette.TextPrimary else WpPalette.TextSecondary,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
     }
 }
 
-/**
- * Live Search Screen with 400ms Debounce, Recent Searches, and 1-Tap Trending Tags
- */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun WallpaperSearchScreen(
@@ -998,6 +1049,7 @@ private fun WallpaperSearchScreen(
     onOpenWallpaper: (WallpaperEntity) -> Unit,
     onToggleFavorite: (WallpaperEntity) -> Unit,
     onMarkBroken: (String) -> Unit,
+    onOpenFilterDialog: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1038,7 +1090,7 @@ private fun WallpaperSearchScreen(
                     Surface(
                         modifier = Modifier
                             .weight(1f)
-                            .height(46.dp),
+                            .height(48.dp),
                         shape = CircleShape,
                         color = WpPalette.Surface,
                         border = BorderStroke(1.dp, WpPalette.IrisBright.copy(alpha = 0.45f))
@@ -1059,7 +1111,7 @@ private fun WallpaperSearchScreen(
                             Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                                 if (query.isEmpty()) {
                                     Text(
-                                        "Search AMOLED, cars, male anime, nature...",
+                                        "Search Mountains, Space, Minimal, Dark AMOLED...",
                                         style = DsType.bodySecondary,
                                         color = WpPalette.TextSecondary,
                                         maxLines = 1,
@@ -1081,15 +1133,12 @@ private fun WallpaperSearchScreen(
                                 )
                             }
                             if (query.isNotEmpty()) {
-                                IconButton(
-                                    onClick = { onQueryChange("") },
-                                    modifier = Modifier.size(28.dp)
-                                ) {
+                                IconButton(onClick = { onQueryChange("") }) {
                                     Icon(
                                         Icons.Rounded.Close,
                                         contentDescription = "Clear search",
                                         tint = WpPalette.TextSecondary,
-                                        modifier = Modifier.size(17.dp)
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }
@@ -1097,7 +1146,8 @@ private fun WallpaperSearchScreen(
                     }
                 }
 
-                WpSfwSecurityStatusBanner(
+                WpFamilySafeBanner(
+                    onClick = onOpenFilterDialog,
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
                 )
 
@@ -1142,7 +1192,6 @@ private fun WallpaperSearchScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             if (query.isBlank()) {
-                // Recent Searches
                 if (recentSearches.isNotEmpty()) {
                     item(key = "wp_recent_searches") {
                         Column(
@@ -1197,6 +1246,7 @@ private fun WallpaperSearchScreen(
                                                 contentDescription = "Remove $term",
                                                 tint = WpPalette.TextSecondary,
                                                 modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
                                                     .size(16.dp)
                                                     .clip(CircleShape)
                                                     .clickable { onRemoveRecent(term) }
@@ -1209,7 +1259,6 @@ private fun WallpaperSearchScreen(
                     }
                 }
 
-                // 1-Tap Trending Tag Pills
                 item(key = "wp_trending_tags") {
                     Column(
                         modifier = Modifier
@@ -1217,7 +1266,7 @@ private fun WallpaperSearchScreen(
                             .padding(horizontal = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text("Trending Now", style = DsType.titleSmall, color = WpPalette.TextPrimary)
+                        Text("Suggested Safe Themes", style = DsType.titleSmall, color = WpPalette.TextPrimary)
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -1254,8 +1303,8 @@ private fun WallpaperSearchScreen(
                     Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                         CleanEmptyState(
                             icon = Icons.Rounded.Search,
-                            title = "No SFW matches for \"$query\"",
-                            subtitle = "Try safe terms like AMOLED Male Anime, Anime Boy, Anime Warrior, Supercars, or Minimal."
+                            title = "No family-safe matches for \"$query\"",
+                            subtitle = "Try scenic or abstract keywords like Mountains, Space, Forests, Minimal, Flowers, or Dark AMOLED."
                         )
                     }
                 }
@@ -1292,9 +1341,6 @@ private fun WallpaperSearchScreen(
     }
 }
 
-/**
- * Dedicated Infinite-Scroll Zedge Category Detail Screen
- */
 @Composable
 private fun WallpaperCategoryDetailScreen(
     category: WallpaperCategory,
@@ -1307,6 +1353,7 @@ private fun WallpaperCategoryDetailScreen(
     onToggleFavorite: (WallpaperEntity) -> Unit,
     onMarkBroken: (String) -> Unit,
     onLoadMore: () -> Unit,
+    onOpenFilterDialog: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1362,9 +1409,10 @@ private fun WallpaperCategoryDetailScreen(
                                 style = DsType.titleLarge,
                                 color = WpPalette.TextPrimary,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
                             )
-                            WpSfwSafeBadge()
+                            WpFamilySafeBadge(onClick = onOpenFilterDialog)
                         }
                         Text(
                             text = "${category.subtitle} • ${wallpapers.size} wallpapers",
@@ -1479,31 +1527,61 @@ private fun WallpaperCategoryDetailScreen(
 }
 
 @Composable
-internal fun WpSfwSafeBadge(modifier: Modifier = Modifier) {
+internal fun WpFamilySafeBadge(
+    onClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
     Surface(
-        modifier = modifier,
-        shape = CircleShape,
-        color = WpPalette.SfwEmeraldFill.copy(alpha = 0.30f),
-        border = BorderStroke(1.dp, WpPalette.SfwEmeraldAccent.copy(alpha = 0.78f))
-    ) {
-        Text(
-            text = "SFW • SAFE",
-            style = DsType.monoLabel.copy(
-                fontWeight = DesignTokens.WeightStrong,
-                fontSize = androidx.compose.ui.unit.TextUnit(10.5f, androidx.compose.ui.unit.TextUnitType.Sp)
+        modifier = modifier
+            .then(
+                if (onClick != null) {
+                    Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(CircleShape)
+                        .clickable(onClick = onClick)
+                } else {
+                    Modifier
+                }
             ),
-            color = WpPalette.SfwEmeraldAccent,
-            maxLines = 1,
-            softWrap = false,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-        )
+        shape = CircleShape,
+        color = WpPalette.SfwEmeraldFill.copy(alpha = 0.24f),
+        border = BorderStroke(1.dp, WpPalette.SfwEmeraldAccent.copy(alpha = 0.72f))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                Icons.Rounded.Shield,
+                contentDescription = "Family safe filter details",
+                tint = WpPalette.SfwEmeraldAccent,
+                modifier = Modifier.size(12.dp)
+            )
+            Text(
+                text = "Family safe",
+                style = DsType.monoLabel.copy(
+                    fontWeight = DesignTokens.WeightStrong,
+                    fontSize = TextUnit(10.5f, TextUnitType.Sp)
+                ),
+                color = WpPalette.SfwEmeraldAccent,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
     }
 }
 
 @Composable
-internal fun WpSfwSecurityStatusBanner(modifier: Modifier = Modifier) {
+internal fun WpFamilySafeBanner(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
     Surface(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick),
         shape = RoundedCornerShape(10.dp),
         color = WpPalette.SfwEmeraldFill.copy(alpha = 0.13f),
         border = BorderStroke(0.75.dp, WpPalette.SfwEmeraldAccent.copy(alpha = 0.30f))
@@ -1522,10 +1600,10 @@ internal fun WpSfwSecurityStatusBanner(modifier: Modifier = Modifier) {
                     .background(WpPalette.SfwEmeraldAccent)
             )
             Text(
-                text = "100% Safe, Family-Friendly Mode Active (Filter: On) • Strictly Male Anime only",
-                style = DsType.labelSmall.copy(fontSize = androidx.compose.ui.unit.TextUnit(11f, androidx.compose.ui.unit.TextUnitType.Sp)),
+                text = "Sources are filtered · People & face hiding ON • Tap for details",
+                style = DsType.labelSmall.copy(fontSize = TextUnit(11f, TextUnitType.Sp)),
                 color = WpPalette.SfwEmeraldAccent,
-                maxLines = 2,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
@@ -1533,3 +1611,64 @@ internal fun WpSfwSecurityStatusBanner(modifier: Modifier = Modifier) {
     }
 }
 
+@Composable
+internal fun SourcesFilteredExplanationDialog(
+    onDismiss: () -> Unit,
+    onOpenCredits: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = WpPalette.Surface,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Rounded.Shield, contentDescription = null, tint = WpPalette.SfwEmeraldAccent)
+                Text("Sources are filtered", color = WpPalette.TextPrimary)
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Wallpaper Studio combines multiple layers of protection to keep your feed scenic and family-friendly without accounts or API keys:",
+                    style = DsType.bodySecondary,
+                    color = WpPalette.TextSecondary
+                )
+                Text(
+                    "• Safe Category & Keyword Allowlist: Limited to 14 landscape, space, art, and minimal categories.",
+                    style = DsType.labelSmall,
+                    color = WpPalette.TextPrimary
+                )
+                Text(
+                    "• Filtered Public Sources: Wallhaven is locked to General SFW results with strict negative exclusions; Wikimedia Commons requires verified author & license metadata.",
+                    style = DsType.labelSmall,
+                    color = WpPalette.TextPrimary
+                )
+                Text(
+                    "• Offline Face Check: Hide photos with people is permanently ON using offline ML Kit Face Detection on thumbnails before they appear.",
+                    style = DsType.labelSmall,
+                    color = WpPalette.TextPrimary
+                )
+                Text(
+                    "• Instant Reporting: Automated filters are thorough, though no filter can guarantee 100% accuracy. Use Report this wallpaper in the viewer to permanently hide any image.",
+                    style = DsType.labelSmall,
+                    color = WpPalette.TextSecondary
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onDismiss,
+                colors = ButtonDefaults.buttonColors(containerColor = WpPalette.Iris)
+            ) {
+                Text("Got it", color = Color.White)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onOpenCredits) {
+                Text("View Credits", color = WpPalette.Cyan)
+            }
+        }
+    )
+}

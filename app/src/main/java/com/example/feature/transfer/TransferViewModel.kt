@@ -125,6 +125,7 @@ data class TransferUiState(
     // Radar / Discovery / Pairing
     val nearbyPeers: List<NearbyTransferPeer> = emptyList(),
     val pairingCode6: String = "",
+    val quickShareWebPort: Int = 0,
     val qrBitmap: Bitmap? = null,
     val directLinkSsid: String = "",
     val showQrDialog: Boolean = false,
@@ -535,12 +536,22 @@ class TransferViewModel @Inject constructor(
                 return@launch
             }
             val port = server.localPort
+            val webPort = withContext(Dispatchers.IO) {
+                connectionManager.startQuickShareWebBridge(
+                    role = "RECEIVER",
+                    friendlyName = _uiState.value.friendlyName,
+                    pin = pin,
+                    itemsProvider = { emptyList() },
+                    saveDirProvider = { resolveSaveDirForMode("FILE_TRANSFER") }
+                )
+            }
 
             _uiState.update {
                 it.copy(
                     isQuickReceiveEnabled = true,
                     localWifiIp = wifiIp,
                     pairingCode6 = pin,
+                    quickShareWebPort = webPort,
                     activeTransportLabel = "Visible on Wi-Fi · $wifiIp"
                 )
             }
@@ -607,7 +618,7 @@ class TransferViewModel @Inject constructor(
             connectionManager.stopBeacons()
             connectionManager.closeServer()
         }
-        _uiState.update { it.copy(isQuickReceiveEnabled = false) }
+        _uiState.update { it.copy(isQuickReceiveEnabled = false, quickShareWebPort = 0) }
     }
 
     // ==================== Readiness Flow ====================
@@ -949,11 +960,21 @@ class TransferViewModel @Inject constructor(
                 return@launch
             }
             val actualPort = server.localPort
+            val webPort = withContext(Dispatchers.IO) {
+                connectionManager.startQuickShareWebBridge(
+                    role = "SENDER",
+                    friendlyName = _uiState.value.friendlyName,
+                    pin = pin,
+                    itemsProvider = { pendingSendItems },
+                    saveDirProvider = { resolveSaveDirForMode(mode) }
+                )
+            }
 
             _uiState.update {
                 it.copy(
                     stage = TransferStage.Discovering,
                     pairingCode6 = pin,
+                    quickShareWebPort = webPort,
                     nearbyPeers = emptyList(),
                     isCreatingDirectLink = forceDirectOffline,
                     activeTransportLabel = if (forceDirectOffline) "Starting Direct Wi-Fi…" else "Searching nearby phones…",
@@ -1069,42 +1090,53 @@ class TransferViewModel @Inject constructor(
     ) {
         hostListenerJob?.cancel()
         hostListenerJob = viewModelScope.launch {
-            val result = connectionManager.hostEncryptedSendSession(
-                server = server,
-                key = key,
-                senderFriendlyName = _uiState.value.friendlyName,
-                mode = mode,
-                verificationPin = pin,
-                items = items,
-                onPeerConnectedAwaitingApproval = {
-                    connectionManager.stopBeacons()
-                    _uiState.update { it.copy(stage = TransferStage.AwaitingApproval, showQrDialog = false) }
-                },
-                onTransferStarted = {
-                    _uiState.update { it.copy(stage = TransferStage.Transferring) }
-                    TransferForegroundService.updateProgress(
-                        context,
-                        if (mode == "PHONE_CLONE") "Copying phone" else "Quick Share — Sending",
-                        "Sending files…",
-                        0
-                    )
-                },
-                onProgress = { prog ->
-                    val pct = if (prog.totalBytes > 0) ((prog.transferredBytes * 100) / prog.totalBytes).toInt() else 0
-                    TransferForegroundService.updateProgress(
-                        context,
-                        if (mode == "PHONE_CLONE") "Copying phone" else "Quick Share — Sending",
-                        "Sending ${prog.completedFiles + 1} of ${prog.totalFiles} · ${formatPlainEta(prog.etaSeconds)}",
-                        pct
-                    )
-                    _uiState.update { it.copy(progress = prog) }
+            var transferMarked = false
+            try {
+                val result = connectionManager.hostEncryptedSendSession(
+                    server = server,
+                    key = key,
+                    senderFriendlyName = _uiState.value.friendlyName,
+                    mode = mode,
+                    verificationPin = pin,
+                    items = items,
+                    onPeerConnectedAwaitingApproval = {
+                        connectionManager.stopBeacons()
+                        _uiState.update { it.copy(stage = TransferStage.AwaitingApproval, showQrDialog = false) }
+                    },
+                    onTransferStarted = {
+                        if (!transferMarked) {
+                            transferMarked = true
+                            com.example.feature.selfupdate.ActiveOperationGuard.setTransferActive(true)
+                        }
+                        _uiState.update { it.copy(stage = TransferStage.Transferring) }
+                        TransferForegroundService.updateProgress(
+                            context,
+                            if (mode == "PHONE_CLONE") "Copying phone" else "Quick Share — Sending",
+                            "Sending files…",
+                            0
+                        )
+                    },
+                    onProgress = { prog ->
+                        val pct = if (prog.totalBytes > 0) ((prog.transferredBytes * 100) / prog.totalBytes).toInt() else 0
+                        TransferForegroundService.updateProgress(
+                            context,
+                            if (mode == "PHONE_CLONE") "Copying phone" else "Quick Share — Sending",
+                            "Sending ${prog.completedFiles + 1} of ${prog.totalFiles} · ${formatPlainEta(prog.etaSeconds)}",
+                            pct
+                        )
+                        _uiState.update { it.copy(progress = prog) }
+                    }
+                )
+                // If hostListenerJob was intentionally cancelled because sender tapped a receiver directly, ignore
+                if (_uiState.value.stage == TransferStage.Connecting || _uiState.value.stage == TransferStage.Transferring) {
+                    return@launch
                 }
-            )
-            // If hostListenerJob was intentionally cancelled because sender tapped a receiver directly, ignore
-            if (_uiState.value.stage == TransferStage.Connecting || _uiState.value.stage == TransferStage.Transferring) {
-                return@launch
+                finishSendResult(result, mode, peerName = "Nearby phone")
+            } finally {
+                if (transferMarked) {
+                    com.example.feature.selfupdate.ActiveOperationGuard.setTransferActive(false)
+                }
             }
-            finishSendResult(result, mode, peerName = "Nearby phone")
         }
     }
 
@@ -1152,38 +1184,49 @@ class TransferViewModel @Inject constructor(
                 }
             }
 
-            val result = connectionManager.connectAndSendEncrypted(
-                host = peer.hostIp,
-                port = peer.port,
-                key = key,
-                senderFriendlyName = _uiState.value.friendlyName,
-                mode = mode,
-                verificationPin = peer.pinCode6.ifBlank { _uiState.value.pairingCode6 },
-                items = items,
-                onAwaitingApproval = {
-                    _uiState.update { it.copy(stage = TransferStage.AwaitingApproval) }
-                },
-                onTransferStarted = {
-                    _uiState.update { it.copy(stage = TransferStage.Transferring) }
-                    TransferForegroundService.updateProgress(
-                        context,
-                        if (mode == "PHONE_CLONE") "Copying phone" else "Quick Share — Sending",
-                        "Sending to ${peer.friendlyName}…",
-                        0
-                    )
-                },
-                onProgress = { prog ->
-                    val pct = if (prog.totalBytes > 0) ((prog.transferredBytes * 100) / prog.totalBytes).toInt() else 0
-                    TransferForegroundService.updateProgress(
-                        context,
-                        if (mode == "PHONE_CLONE") "Copying phone" else "Quick Share — Sending",
-                        "Sending ${prog.completedFiles + 1} of ${prog.totalFiles} · ${formatPlainEta(prog.etaSeconds)}",
-                        pct
-                    )
-                    _uiState.update { it.copy(progress = prog) }
+            var transferMarked = false
+            try {
+                val result = connectionManager.connectAndSendEncrypted(
+                    host = peer.hostIp,
+                    port = peer.port,
+                    key = key,
+                    senderFriendlyName = _uiState.value.friendlyName,
+                    mode = mode,
+                    verificationPin = peer.pinCode6.ifBlank { _uiState.value.pairingCode6 },
+                    items = items,
+                    onAwaitingApproval = {
+                        _uiState.update { it.copy(stage = TransferStage.AwaitingApproval) }
+                    },
+                    onTransferStarted = {
+                        if (!transferMarked) {
+                            transferMarked = true
+                            com.example.feature.selfupdate.ActiveOperationGuard.setTransferActive(true)
+                        }
+                        _uiState.update { it.copy(stage = TransferStage.Transferring) }
+                        TransferForegroundService.updateProgress(
+                            context,
+                            if (mode == "PHONE_CLONE") "Copying phone" else "Quick Share — Sending",
+                            "Sending to ${peer.friendlyName}…",
+                            0
+                        )
+                    },
+                    onProgress = { prog ->
+                        val pct = if (prog.totalBytes > 0) ((prog.transferredBytes * 100) / prog.totalBytes).toInt() else 0
+                        TransferForegroundService.updateProgress(
+                            context,
+                            if (mode == "PHONE_CLONE") "Copying phone" else "Quick Share — Sending",
+                            "Sending ${prog.completedFiles + 1} of ${prog.totalFiles} · ${formatPlainEta(prog.etaSeconds)}",
+                            pct
+                        )
+                        _uiState.update { it.copy(progress = prog) }
+                    }
+                )
+                finishSendResult(result, mode, peerName = peer.friendlyName)
+            } finally {
+                if (transferMarked) {
+                    com.example.feature.selfupdate.ActiveOperationGuard.setTransferActive(false)
                 }
-            )
-            finishSendResult(result, mode, peerName = peer.friendlyName)
+            }
         }
     }
 
@@ -1278,10 +1321,20 @@ class TransferViewModel @Inject constructor(
                 mode = mode
             )
             val qrBmp = TransferCrypto.generateQrBitmap(receiverPayload.toQrString())
+            val webPort = withContext(Dispatchers.IO) {
+                connectionManager.startQuickShareWebBridge(
+                    role = "RECEIVER",
+                    friendlyName = _uiState.value.friendlyName,
+                    pin = pin,
+                    itemsProvider = { emptyList() },
+                    saveDirProvider = { resolveSaveDirForMode(mode) }
+                )
+            }
 
             _uiState.update {
                 it.copy(
                     localWifiIp = myIp,
+                    quickShareWebPort = webPort,
                     qrBitmap = qrBmp,
                     activeTransportLabel = "Visible on Wi-Fi · $myIp"
                 )
@@ -1301,47 +1354,58 @@ class TransferViewModel @Inject constructor(
                 transport = "SAME_WIFI"
             )
 
-            val result = connectionManager.hostEncryptedReceiveServer(
-                server = server,
-                key = key,
-                defaultMode = mode,
-                saveDirResolver = { offerMode -> resolveSaveDirForMode(offerMode) },
-                onAwaitApproval = { offer ->
-                    val deferred = CompletableDeferred<Boolean>()
-                    approvalDeferred = deferred
-                    _uiState.update {
-                        it.copy(
-                            stage = TransferStage.AwaitingApproval,
-                            incomingOffer = offer,
-                            connectedPeerName = offer.senderName
+            var transferMarked = false
+            try {
+                val result = connectionManager.hostEncryptedReceiveServer(
+                    server = server,
+                    key = key,
+                    defaultMode = mode,
+                    saveDirResolver = { offerMode -> resolveSaveDirForMode(offerMode) },
+                    onAwaitApproval = { offer ->
+                        val deferred = CompletableDeferred<Boolean>()
+                        approvalDeferred = deferred
+                        _uiState.update {
+                            it.copy(
+                                stage = TransferStage.AwaitingApproval,
+                                incomingOffer = offer,
+                                connectedPeerName = offer.senderName
+                            )
+                        }
+                        deferred.await()
+                    },
+                    onTransferStarted = {
+                        if (!transferMarked) {
+                            transferMarked = true
+                            com.example.feature.selfupdate.ActiveOperationGuard.setTransferActive(true)
+                        }
+                        connectionManager.stopBeacons()
+                        _uiState.update { it.copy(stage = TransferStage.Transferring) }
+                    },
+                    onProgress = { prog ->
+                        val pct = if (prog.totalBytes > 0) ((prog.transferredBytes * 100) / prog.totalBytes).toInt() else 0
+                        TransferForegroundService.updateProgress(
+                            context,
+                            if (isClone) "Copying to new phone" else "Quick Share — Receiving",
+                            "Receiving ${prog.completedFiles + 1} of ${prog.totalFiles} · ${formatPlainEta(prog.etaSeconds)}",
+                            pct
                         )
+                        _uiState.update { it.copy(progress = prog) }
                     }
-                    deferred.await()
-                },
-                onTransferStarted = {
-                    connectionManager.stopBeacons()
-                    _uiState.update { it.copy(stage = TransferStage.Transferring) }
-                },
-                onProgress = { prog ->
-                    val pct = if (prog.totalBytes > 0) ((prog.transferredBytes * 100) / prog.totalBytes).toInt() else 0
-                    TransferForegroundService.updateProgress(
-                        context,
-                        if (isClone) "Copying to new phone" else "Quick Share — Receiving",
-                        "Receiving ${prog.completedFiles + 1} of ${prog.totalFiles} · ${formatPlainEta(prog.etaSeconds)}",
-                        pct
-                    )
-                    _uiState.update { it.copy(progress = prog) }
-                }
-            )
+                )
 
-            // Ignore socket closed if Receiver intentionally tapped a Sender / scanned QR
-            if (_uiState.value.stage == TransferStage.Connecting || _uiState.value.stage == TransferStage.Transferring) {
-                return@launch
+                // Ignore socket closed if Receiver intentionally tapped a Sender / scanned QR
+                if (_uiState.value.stage == TransferStage.Connecting || _uiState.value.stage == TransferStage.Transferring) {
+                    return@launch
+                }
+                TransferForegroundService.stop(context)
+                val wifiWasOff = _uiState.value.readiness.wifiWasOffAtStart
+                connectionManager.cleanupAfterTransfer(wifiWasOffBefore = wifiWasOff)
+                handleReceiveResult(result, fallbackPeerName = _uiState.value.connectedPeerName.ifBlank { "Nearby phone" })
+            } finally {
+                if (transferMarked) {
+                    com.example.feature.selfupdate.ActiveOperationGuard.setTransferActive(false)
+                }
             }
-            TransferForegroundService.stop(context)
-            val wifiWasOff = _uiState.value.readiness.wifiWasOffAtStart
-            connectionManager.cleanupAfterTransfer(wifiWasOffBefore = wifiWasOff)
-            handleReceiveResult(result, fallbackPeerName = _uiState.value.connectedPeerName.ifBlank { "Nearby phone" })
         }
     }
 
@@ -1463,41 +1527,52 @@ class TransferViewModel @Inject constructor(
                 }
             }
 
-            val result = connectionManager.connectAndReceiveEncrypted(
-                payload = payload,
-                saveDirResolver = { offerMode -> resolveSaveDirForMode(offerMode) },
-                onAwaitApproval = { offer ->
-                    val deferred = CompletableDeferred<Boolean>()
-                    approvalDeferred = deferred
-                    _uiState.update {
-                        it.copy(
-                            stage = TransferStage.AwaitingApproval,
-                            incomingOffer = offer,
-                            connectedPeerName = offer.senderName
+            var transferMarked = false
+            try {
+                val result = connectionManager.connectAndReceiveEncrypted(
+                    payload = payload,
+                    saveDirResolver = { offerMode -> resolveSaveDirForMode(offerMode) },
+                    onAwaitApproval = { offer ->
+                        val deferred = CompletableDeferred<Boolean>()
+                        approvalDeferred = deferred
+                        _uiState.update {
+                            it.copy(
+                                stage = TransferStage.AwaitingApproval,
+                                incomingOffer = offer,
+                                connectedPeerName = offer.senderName
+                            )
+                        }
+                        deferred.await()
+                    },
+                    onTransferStarted = {
+                        if (!transferMarked) {
+                            transferMarked = true
+                            com.example.feature.selfupdate.ActiveOperationGuard.setTransferActive(true)
+                        }
+                        _uiState.update { it.copy(stage = TransferStage.Transferring) }
+                    },
+                    onProgress = { prog ->
+                        val pct = if (prog.totalBytes > 0) ((prog.transferredBytes * 100) / prog.totalBytes).toInt() else 0
+                        val isClone = payload.mode == "PHONE_CLONE" || _uiState.value.flow == TransferFlowType.CLONE_NEW
+                        TransferForegroundService.updateProgress(
+                            context,
+                            if (isClone) "Copying to new phone" else "Quick Share — Receiving",
+                            "Receiving ${prog.completedFiles + 1} of ${prog.totalFiles} · ${formatPlainEta(prog.etaSeconds)}",
+                            pct
                         )
+                        _uiState.update { it.copy(progress = prog) }
                     }
-                    deferred.await()
-                },
-                onTransferStarted = {
-                    _uiState.update { it.copy(stage = TransferStage.Transferring) }
-                },
-                onProgress = { prog ->
-                    val pct = if (prog.totalBytes > 0) ((prog.transferredBytes * 100) / prog.totalBytes).toInt() else 0
-                    val isClone = payload.mode == "PHONE_CLONE" || _uiState.value.flow == TransferFlowType.CLONE_NEW
-                    TransferForegroundService.updateProgress(
-                        context,
-                        if (isClone) "Copying to new phone" else "Quick Share — Receiving",
-                        "Receiving ${prog.completedFiles + 1} of ${prog.totalFiles} · ${formatPlainEta(prog.etaSeconds)}",
-                        pct
-                    )
-                    _uiState.update { it.copy(progress = prog) }
-                }
-            )
+                )
 
-            TransferForegroundService.stop(context)
-            val wifiWasOff = _uiState.value.readiness.wifiWasOffAtStart
-            connectionManager.cleanupAfterTransfer(wifiWasOffBefore = wifiWasOff)
-            handleReceiveResult(result, fallbackPeerName = peerLabel)
+                TransferForegroundService.stop(context)
+                val wifiWasOff = _uiState.value.readiness.wifiWasOffAtStart
+                connectionManager.cleanupAfterTransfer(wifiWasOffBefore = wifiWasOff)
+                handleReceiveResult(result, fallbackPeerName = peerLabel)
+            } finally {
+                if (transferMarked) {
+                    com.example.feature.selfupdate.ActiveOperationGuard.setTransferActive(false)
+                }
+            }
         }
     }
 
@@ -1624,6 +1699,7 @@ class TransferViewModel @Inject constructor(
     fun toggleQrDialog(show: Boolean) { _uiState.update { it.copy(showQrDialog = show) } }
     fun toggleEnterCodeDialog(show: Boolean) { _uiState.update { it.copy(showEnterCodeDialog = show) } }
     fun toggleQrScanner(show: Boolean) { _uiState.update { it.copy(showQrScanner = show) } }
+    fun showStatusSnackbar(message: String) { _uiState.update { it.copy(statusSnackbar = message) } }
     fun dismissSnackbar() { _uiState.update { it.copy(statusSnackbar = null) } }
 
     fun sendMore() {
@@ -1654,6 +1730,7 @@ class TransferViewModel @Inject constructor(
                 flow = TransferFlowType.HOME,
                 stage = TransferStage.Idle,
                 isQuickReceiveEnabled = false,
+                quickShareWebPort = 0,
                 isCreatingDirectLink = false,
                 showQrDialog = false,
                 showEnterCodeDialog = false,

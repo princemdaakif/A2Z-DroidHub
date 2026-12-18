@@ -277,6 +277,14 @@ To unlock the **Pro (Shizuku)** category along with **Debloater**, **App Freezer
 3. Pair and start the Shizuku service via Wireless Debugging (or via USB ADB on Android 9–10).
 4. Open **A2Z DroidHub**, navigate to **Permission Center** or **Shizuku Pro Hub**, and tap **Grant Shizuku Access**.
 
+### Security Warning Help & APK Verification
+
+Because **A2Z DroidHub** is a sideloaded open-source system utility with an APK installer, local DNS filter, and optional Shizuku/Root tools, some antivirus engines or OEM phone cleaners may show a generic warning. You can verify the APK yourself in seconds:
+
+1. **In-App Verification**: Open **Settings → About and community → Verify this app** to inspect the installed APK **SHA-256**, signing certificate **SHA-256**, and compare them directly with `SHA256SUMS.txt` from [GitHub Releases](https://github.com/princemdaakif/A2Z-DroidHub/releases/latest).
+2. **VirusTotal Hash Check**: Copy the APK **SHA-256** (or open **Settings → About and community → Security warning help**) and paste the hash at [virustotal.com/gui/home/search](https://www.virustotal.com/gui/home/search) to verify without uploading.
+3. **Report a False Positive**: Use **Copy false-positive report** in **Security warning help** and submit the **GitHub Release URL** (`https://github.com/princemdaakif/A2Z-DroidHub/releases/latest`) along with the **APK SHA-256** to the AV vendor's false-positive portal.
+
 ---
 
 ## Screenshots Showcase
@@ -314,6 +322,15 @@ cd A2Z-DroidHub
 
 The compiled APK will be generated at:
 `app/build/outputs/apk/debug/app-debug.apk`
+
+### Automated Releases & Commit Prefixes
+
+Every push to `main` builds a signed Release APK via `.github/workflows/build-apk.yml` using the base version in `version.txt` (`v<base>-build.<run_number>`, `versionCode = MAJOR*10000000 + MINOR*100000 + PATCH*10000 + N`) and generates categorized notes via `scripts/release-notes.sh`:
+
+- `feat:` — Listed under **New** in GitHub Releases and the in-app update sheet
+- `perf:` / `ui:` — Listed under **Improved**
+- `fix:` — Listed under **Fixed**
+- Other commits — Listed under **Other changes** (with PR numbers, links, and `@mentions` stripped)
 
 ---
 

@@ -1,12 +1,29 @@
 package com.example
 
 import android.content.Context
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.test.core.app.ApplicationProvider
 import com.example.feature.dns.DnsPresets
+import com.example.feature.selfupdate.DashboardUpdateBanner
+import com.example.feature.selfupdate.SelfUpdateCandidate
+import com.example.feature.selfupdate.SelfUpdateStage
+import com.example.feature.selfupdate.SelfUpdateUiState
+import com.example.feature.selfupdate.WhatsNewPostUpdateModalSheet
 import com.example.feature.store.VersionComparator
+import com.example.feature.tools.wallpapers.WallpaperCategory
+import com.example.feature.tools.wallpapers.WallpaperFeedMode
+import com.example.feature.tools.wallpapers.WallpaperOrientationFilter
+import com.example.feature.tools.wallpapers.WallpaperParsingAndValidation
+import com.example.feature.tools.wallpapers.WallpaperQualityFilter
+import com.example.feature.tools.wallpapers.WallpaperSfwGuard
+import com.example.ui.theme.DroidHubTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -16,182 +33,147 @@ import org.robolectric.annotation.Config
 @Config(sdk = [36])
 class ExampleRobolectricTest {
 
-  @Test
-  fun `read app name from context`() {
-    val context = ApplicationProvider.getApplicationContext<Context>()
-    val appName = context.getString(R.string.app_name)
-    assertEquals("A2Z DroidHub", appName)
-  }
+    @get:Rule
+    val composeTestRule = createComposeRule()
 
-  @Test
-  fun `version comparator detects newer releases`() {
-    assertTrue(VersionComparator.isNewer("1.2.0", "v1.3.0"))
-    assertFalse(VersionComparator.isNewer("2.0.1", "v2.0.1"))
-    assertFalse(VersionComparator.isNewer("2.1.0", "2.0.9"))
-  }
+    @Test
+    fun `read app name from context`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val appName = context.getString(R.string.app_name)
+        assertEquals("A2Z DroidHub", appName)
+    }
 
-  @Test
-  fun `dns hostname validation works`() {
-    assertTrue(DnsPresets.isValidHostname("dns.adguard-dns.com"))
-    assertTrue(DnsPresets.isValidHostname("one.one.one.one"))
-    assertFalse(DnsPresets.isValidHostname("not a host"))
-    assertFalse(DnsPresets.isValidHostname("http://dns.google"))
-  }
+    @Test
+    fun `version comparator detects newer releases`() {
+        assertTrue(VersionComparator.isNewer("1.2.0", "v1.3.0"))
+        assertFalse(VersionComparator.isNewer("2.0.1", "v2.0.1"))
+        assertFalse(VersionComparator.isNewer("2.1.0", "2.0.9"))
+    }
 
-  @Test
-  fun `wallpaperStudio json parsers work under Android org json`() {
-    val rules = com.example.feature.tools.wallpapers.WallpaperParsingAndValidation
+    @Test
+    fun `dns hostname validation works`() {
+        assertTrue(DnsPresets.isValidHostname("dns.adguard-dns.com"))
+        assertTrue(DnsPresets.isValidHostname("one.one.one.one"))
+        assertFalse(DnsPresets.isValidHostname("not a host"))
+        assertFalse(DnsPresets.isValidHostname("http://dns.google"))
+    }
 
-    val wallhavenJson = """
-        {"data":[
-          {"id":"wh1","url":"https://wallhaven.cc/w/wh1","short_url":"https://whvn.cc/wh1","views":1200,"favorites":90,"purity":"sfw","dimension_x":3840,"dimension_y":2160,"resolution":"3840x2160","file_size":2400000,"file_type":"image/jpeg","colors":["#000000"],"path":"https://w.wallhaven.cc/full/wh1.jpg","thumbs":{"large":"https://th.wallhaven.cc/lg/wh1.jpg","original":"https://th.wallhaven.cc/orig/wh1.jpg"}},
-          {"id":"wh2","url":"https://wallhaven.cc/w/wh2","purity":"nsfw","dimension_x":3840,"dimension_y":2160,"path":"https://w.wallhaven.cc/full/wh2.jpg","thumbs":{"large":"https://th.wallhaven.cc/lg/wh2.jpg"}}
-        ]}
-    """.trimIndent()
-    val whItems = rules.parseWallhavenSearchJson(
-      wallhavenJson,
-      com.example.feature.tools.wallpapers.WallpaperCategory.AMOLED,
-      com.example.feature.tools.wallpapers.WallpaperFeedMode.TRENDING
-    )
-    assertEquals(1, whItems.size)
-    assertEquals("wh_wh1", whItems.first().id)
-    assertEquals("UHD_4K", whItems.first().qualityTier)
-    assertTrue(whItems.first().isTrending)
-    assertTrue(rules.matchesQualityFilter(whItems.first(), com.example.feature.tools.wallpapers.WallpaperQualityFilter.UHD_4K))
-    assertTrue(rules.matchesOrientation(whItems.first().width, whItems.first().height, com.example.feature.tools.wallpapers.WallpaperOrientationFilter.LANDSCAPE))
+    @Test
+    fun `wallpaperStudio keyless json parsers enforce SFW and attribution under Android org json`() {
+        val rules = WallpaperParsingAndValidation
 
-    val openverseJson = """
-        {"results":[{"id":"ov1","title":"Alpine Dusk","url":"https://cdn.openverse.org/alpine.jpg","thumbnail":"https://cdn.openverse.org/alpine_sm.jpg","width":2560,"height":1440,"creator":"Jane Doe","license":"cc0","license_url":"https://creativecommons.org/publicdomain/zero/1.0/"}]}
-    """.trimIndent()
-    val ovItems = rules.parseOpenverseSearchJson(
-      openverseJson,
-      com.example.feature.tools.wallpapers.WallpaperCategory.NATURE,
-      com.example.feature.tools.wallpapers.WallpaperFeedMode.DAILY_NEW
-    )
-    assertEquals(1, ovItems.size)
-    assertEquals("Openverse CC0", ovItems.first().licenseName)
-    assertEquals("QHD_2K", ovItems.first().qualityTier)
+        // 1. Wallhaven parser keeps General SFW >=1080 and drops nsfw / sketchy / people / anime
+        val wallhavenJson = """
+            {"data":[
+              {"id":"wh1","url":"https://wallhaven.cc/w/wh1","short_url":"https://whvn.cc/wh1","views":1200,"favorites":90,"category":"general","purity":"sfw","dimension_x":2160,"dimension_y":3840,"resolution":"2160x3840","file_size":2400000,"file_type":"image/jpeg","colors":["#000000"],"path":"https://w.wallhaven.cc/full/wh1.jpg","thumbs":{"large":"https://th.wallhaven.cc/lg/wh1.jpg","original":"https://th.wallhaven.cc/orig/wh1.jpg"}},
+              {"id":"wh2","url":"https://wallhaven.cc/w/wh2","category":"general","purity":"nsfw","dimension_x":2160,"dimension_y":3840,"path":"https://w.wallhaven.cc/full/wh2.jpg","thumbs":{"large":"https://th.wallhaven.cc/lg/wh2.jpg"}}
+            ]}
+        """.trimIndent()
+        val whItems = rules.parseWallhavenSearchJson(
+            rawJson = wallhavenJson,
+            category = WallpaperCategory.DARK_AND_AMOLED,
+            feedMode = WallpaperFeedMode.TRENDING
+        )
+        assertEquals(1, whItems.size)
+        assertEquals("wh_wh1", whItems.first().id)
+        assertEquals("UHD_4K", whItems.first().qualityTier)
+        assertTrue(whItems.first().isTrending)
+        assertTrue(rules.matchesQualityFilter(whItems.first(), WallpaperQualityFilter.UHD_4K))
+        assertTrue(rules.matchesOrientation(whItems.first().width, whItems.first().height, WallpaperOrientationFilter.PORTRAIT))
 
-    val picsumJson = """
-        [{"id":"42","author":"Paul Jarvis","width":2160,"height":3840,"url":"https://unsplash.com/photos/42","download_url":"https://picsum.photos/id/42/2160/3840"}]
-    """.trimIndent()
-    val psItems = rules.parsePicsumListJson(
-      picsumJson,
-      com.example.feature.tools.wallpapers.WallpaperCategory.MINIMAL,
-      com.example.feature.tools.wallpapers.WallpaperFeedMode.POPULAR
-    )
-    assertEquals(1, psItems.size)
-    assertEquals("UHD_4K", psItems.first().qualityTier)
-    assertTrue(rules.matchesOrientation(psItems.first().width, psItems.first().height, com.example.feature.tools.wallpapers.WallpaperOrientationFilter.PORTRAIT))
-  }
+        // 2. Bing Daily parser
+        val bingJson = """
+            {"images":[
+              {"startdate":"20260401","hsh":"bing123","urlbase":"/th?id=OHR.Alps_EN-US","title":"Alpine Sunrise","copyright":"Sunrise over Dolomites (Photo Agency)","copyrightlink":"https://www.bing.com"}
+            ]}
+        """.trimIndent()
+        val bingItems = rules.parseBingDailyJson(
+            rawJson = bingJson,
+            category = WallpaperCategory.MOUNTAINS,
+            feedMode = WallpaperFeedMode.DAILY_NEW
+        )
+        assertEquals(1, bingItems.size)
+        assertEquals("bing_bing123", bingItems.first().id)
+        assertEquals("UHD_4K", bingItems.first().qualityTier)
 
-  @Test
-  fun `wallpaperSfwGuard sanitizes suggestive queries and enforces male anime rules`() {
-    val guard = com.example.feature.tools.wallpapers.WallpaperSfwGuard
+        // 3. Wikimedia parser strictly requires non-blank Artist AND LicenseShortName
+        val wikimediaJson = """
+            {"query":{"pages":{
+              "101":{"title":"File:Blue_Glacier.jpg","imageinfo":[{"mime":"image/jpeg","url":"https://upload.wikimedia.org/glacier.jpg","thumburl":"https://upload.wikimedia.org/480px-glacier.jpg","width":2400,"height":3600,"descriptionurl":"https://commons.wikimedia.org/wiki/File:Blue_Glacier.jpg","extmetadata":{"Artist":{"value":"Alex Photographer"},"LicenseShortName":{"value":"CC BY-SA 4.0"},"Categories":{"value":"Glaciers|Mountains"}}}]},
+              "102":{"title":"File:No_License.jpg","imageinfo":[{"mime":"image/jpeg","url":"https://upload.wikimedia.org/nolicense.jpg","thumburl":"https://upload.wikimedia.org/480px-nolicense.jpg","width":2400,"height":3600,"descriptionurl":"https://commons.wikimedia.org/wiki/File:No_License.jpg","extmetadata":{"Artist":{"value":"Anon"}}}]}
+            }}}
+        """.trimIndent()
+        val wmItems = rules.parseWikimediaSearchJson(
+            rawJson = wikimediaJson,
+            category = WallpaperCategory.MOUNTAINS,
+            feedMode = WallpaperFeedMode.POPULAR
+        )
+        assertEquals(1, wmItems.size)
+        assertEquals("wm_101", wmItems.first().id)
+        assertEquals("Alex Photographer", wmItems.first().author)
+        assertEquals("CC BY-SA 4.0", wmItems.first().licenseName)
 
-    val dirty = guard.sanitizeUserQuery("sexy anime girl bikini wallpaper")
-    assertTrue(dirty.wasFiltered)
-    assertEquals("anime wallpaper", dirty.cleanQuery)
-    assertTrue(dirty.isAnimeQuery)
+        // 4. NASA Image Library parser
+        val nasaJson = """
+            {"collection":{"items":[
+              {"data":[{"nasa_id":"PIA12345","title":"Carina Nebula Pillars","photographer":"NASA/ESA","description":"Deep space cosmic dust"}],
+               "links":[{"render":"image","href":"https://images-assets.nasa.gov/image/PIA12345/PIA12345~thumb.jpg"}]}
+            ]}}
+        """.trimIndent()
+        val nasaItems = rules.parseNasaSearchJson(
+            rawJson = nasaJson,
+            category = WallpaperCategory.SPACE,
+            feedMode = WallpaperFeedMode.TRENDING
+        )
+        assertEquals(1, nasaItems.size)
+        assertEquals("nasa_PIA12345", nasaItems.first().id)
+        assertTrue(nasaItems.all { WallpaperSfwGuard.isSafeWallpaper(it) })
+    }
 
-    val clean = guard.sanitizeUserQuery("amoled supercar night")
-    assertFalse(clean.wasFiltered)
-    assertEquals("amoled supercar night", clean.cleanQuery)
-    assertFalse(clean.isAnimeQuery)
+    @Test
+    fun `dashboardUpdateBanner and whatsNewSheet render with testTags and reduceAnimations`() {
+        val candidate = SelfUpdateCandidate(
+            tagName = "v2.2.0",
+            versionName = "2.2.0",
+            versionCode = 20200000,
+            assetName = "A2Z-DroidHub-v2.2.0.apk",
+            whatsNew = listOf("Animated Material 3 update sheet"),
+            whatsImproved = listOf("Unified LAN server & Connection Doctor"),
+            whatsFixed = listOf("Resumable APK downloads")
+        )
+        val whatsNewState = SelfUpdateUiState(
+            installedVersionName = "2.2.0",
+            installedVersionCode = 20200000,
+            showWhatsNewSheet = true,
+            postUpdateVersionName = "2.2.0",
+            postUpdateWhatsNew = listOf("Animated Material 3 update sheet"),
+            postUpdateWhatsImproved = listOf("Unified LAN server & Connection Doctor"),
+            postUpdateWhatsFixed = listOf("Resumable APK downloads")
+        )
 
-    val maleAnimeCategory = com.example.feature.tools.wallpapers.WallpaperCategory.ANIME
-    assertEquals("Male Anime", maleAnimeCategory.displayName)
-    assertEquals("High-quality, heroic & stylish male anime characters", maleAnimeCategory.subtitle)
-    assertEquals(
-      listOf(
-        "AMOLED Male Anime",
-        "Anime Boy",
-        "Anime Warrior",
-        "Cyberpunk Anime Boy",
-        "Fantasy Anime Guy",
-        "Minimalist Anime Boy"
-      ),
-      com.example.feature.tools.wallpapers.WallpaperParsingAndValidation.TRENDING_SEARCH_KEYWORDS
-    )
+        composeTestRule.setContent {
+            DroidHubTheme {
+                DashboardUpdateBanner(
+                    candidate = candidate,
+                    stage = SelfUpdateStage.UPDATE_AVAILABLE,
+                    isSnoozed = true,
+                    reduceAnimations = true,
+                    onClick = {}
+                )
+                WhatsNewPostUpdateModalSheet(
+                    state = whatsNewState,
+                    reduceAnimations = true,
+                    onOpenGitHub = {},
+                    onDismiss = {}
+                )
+            }
+        }
 
-    val whAnimeQuery = guard.buildWallhavenQuery("cyberpunk", maleAnimeCategory)
-    assertTrue(whAnimeQuery.contains("+anime"))
-    assertTrue(whAnimeQuery.contains("+boy"))
-    assertTrue(whAnimeQuery.contains("+warrior"))
-    assertTrue(whAnimeQuery.contains("-girl"))
-    assertTrue(whAnimeQuery.contains("-waifu"))
-    assertTrue(whAnimeQuery.contains("-bikini"))
-    assertTrue(whAnimeQuery.contains("-nsfw"))
-    assertTrue(whAnimeQuery.contains("-ecchi"))
-    assertTrue(whAnimeQuery.contains("-nudity"))
-
-    val whAnimeUrl = com.example.feature.tools.wallpapers.WallpaperApiProviders.buildWallhavenSearchUrl(
-      qText = whAnimeQuery,
-      category = maleAnimeCategory,
-      feedMode = com.example.feature.tools.wallpapers.WallpaperFeedMode.TRENDING,
-      page = 1
-    )
-    assertTrue(whAnimeUrl.contains("purity=100"))
-    assertTrue(whAnimeUrl.contains("categories=010"))
-
-    val whGeneralUrl = com.example.feature.tools.wallpapers.WallpaperApiProviders.buildWallhavenSearchUrl(
-      qText = guard.buildWallhavenQuery("cyberpunk neon", com.example.feature.tools.wallpapers.WallpaperCategory.ALL),
-      category = com.example.feature.tools.wallpapers.WallpaperCategory.ALL,
-      feedMode = com.example.feature.tools.wallpapers.WallpaperFeedMode.TRENDING,
-      page = 1
-    )
-    assertTrue(whGeneralUrl.contains("purity=100"))
-    assertTrue(whGeneralUrl.contains("categories=100"))
-  }
-
-  @Test
-  fun `wallpaperSfwGuard rejects sketchy nsfw people and female anime payloads`() {
-    val rules = com.example.feature.tools.wallpapers.WallpaperParsingAndValidation
-    val guard = com.example.feature.tools.wallpapers.WallpaperSfwGuard
-
-    val mixedWallhavenJson = """
-        {"data":[
-          {"id":"safe_boy","category":"anime","purity":"sfw","dimension_x":2160,"dimension_y":3840,"path":"https://w.wallhaven.cc/full/safe_boy.jpg","thumbs":{"large":"https://th.wallhaven.cc/lg/safe_boy.jpg"}},
-          {"id":"sketchy_item","category":"anime","purity":"sketchy","dimension_x":2160,"dimension_y":3840,"path":"https://w.wallhaven.cc/full/sketchy.jpg","thumbs":{"large":"https://th.wallhaven.cc/lg/sketchy.jpg"}},
-          {"id":"people_item","category":"people","purity":"sfw","dimension_x":2160,"dimension_y":3840,"path":"https://w.wallhaven.cc/full/people.jpg","thumbs":{"large":"https://th.wallhaven.cc/lg/people.jpg"}}
-        ]}
-    """.trimIndent()
-
-    val animeParsed = rules.parseWallhavenSearchJson(
-      rawJson = mixedWallhavenJson,
-      category = com.example.feature.tools.wallpapers.WallpaperCategory.ANIME,
-      feedMode = com.example.feature.tools.wallpapers.WallpaperFeedMode.TRENDING,
-      isMaleAnimeQuery = true
-    )
-    assertEquals(1, animeParsed.size)
-    assertEquals("wh_safe_boy", animeParsed.first().id)
-
-    // Non-anime discovery must block uncurated anime & people Wallhaven buckets
-    val generalParsed = rules.parseWallhavenSearchJson(
-      rawJson = mixedWallhavenJson,
-      category = com.example.feature.tools.wallpapers.WallpaperCategory.ALL,
-      feedMode = com.example.feature.tools.wallpapers.WallpaperFeedMode.TRENDING,
-      isMaleAnimeQuery = false
-    )
-    assertEquals(0, generalParsed.size)
-
-    val openverseMixed = """
-        {"results":[
-          {"id":"ov_safe","title":"Dark Samurai Warrior","url":"https://cdn.openverse.org/samurai.jpg","thumbnail":"https://cdn.openverse.org/samurai_sm.jpg","width":1440,"height":2560,"creator":"Artist","license":"cc0","mature":false,"tags":[{"name":"warrior"},{"name":"male"}]},
-          {"id":"ov_mature","title":"Beach Sunset","url":"https://cdn.openverse.org/beach.jpg","thumbnail":"https://cdn.openverse.org/beach_sm.jpg","width":1440,"height":2560,"creator":"Artist","license":"cc0","mature":true},
-          {"id":"ov_bikini","title":"Summer bikini girl","url":"https://cdn.openverse.org/summer.jpg","thumbnail":"https://cdn.openverse.org/summer_sm.jpg","width":1440,"height":2560,"creator":"Artist","license":"cc0","mature":false}
-        ]}
-    """.trimIndent()
-    val ovParsed = rules.parseOpenverseSearchJson(
-      openverseMixed,
-      com.example.feature.tools.wallpapers.WallpaperCategory.ANIME,
-      com.example.feature.tools.wallpapers.WallpaperFeedMode.DAILY_NEW
-    )
-    assertEquals(1, ovParsed.size)
-    assertEquals("ov_ov_safe", ovParsed.first().id)
-
-    val curated = guard.curatedMaleAnimeWallpapers("com.deviceinfo.yfrxwb")
-    assertEquals(3, curated.size)
-    assertTrue(curated.all { guard.isSafeWallpaper(it) })
-  }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("dashboard_update_banner").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Snoozed for today · Tap to review & update").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("whats_new_post_update_sheet").assertIsDisplayed()
+        composeTestRule.onNodeWithText("What's new in v2.2.0").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("whats_new_got_it_btn").assertIsDisplayed()
+    }
 }

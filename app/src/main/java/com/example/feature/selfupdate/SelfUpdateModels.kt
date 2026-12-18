@@ -119,7 +119,46 @@ enum class SelfUpdateFailureType(
 }
 
 /**
- * Structured release changelog entry for the Update Dialog and Update Log screen (100% link-free).
+ * Grouped, sanitized release notes (New, Improved, Fixed, Other changes).
+ */
+@Immutable
+data class GroupedReleaseNotes(
+    val whatsNew: List<String> = emptyList(),
+    val whatsImproved: List<String> = emptyList(),
+    val whatsFixed: List<String> = emptyList(),
+    val otherChanges: List<String> = emptyList()
+) {
+    val totalLines: Int
+        get() = whatsNew.size + whatsImproved.size + whatsFixed.size + otherChanges.size
+
+    val isEmpty: Boolean
+        get() = totalLines == 0
+
+    fun toMarkdown(): String = buildString {
+        if (whatsNew.isNotEmpty()) {
+            appendLine("### New")
+            whatsNew.forEach { appendLine("- $it") }
+            appendLine()
+        }
+        if (whatsImproved.isNotEmpty()) {
+            appendLine("### Improved")
+            whatsImproved.forEach { appendLine("- $it") }
+            appendLine()
+        }
+        if (whatsFixed.isNotEmpty()) {
+            appendLine("### Fixed")
+            whatsFixed.forEach { appendLine("- $it") }
+            appendLine()
+        }
+        if (otherChanges.isNotEmpty()) {
+            appendLine("### Other changes")
+            otherChanges.forEach { appendLine("- $it") }
+        }
+    }.trim()
+}
+
+/**
+ * Structured release changelog entry for the Update Sheet and Update Log screen.
  */
 @Immutable
 data class ReleaseChangelogEntry(
@@ -127,7 +166,9 @@ data class ReleaseChangelogEntry(
     val versionCode: Int = 0,
     val publishedAt: String = "",
     val whatsNew: List<String> = emptyList(),
-    val whatsFixed: List<String> = emptyList()
+    val whatsImproved: List<String> = emptyList(),
+    val whatsFixed: List<String> = emptyList(),
+    val otherChanges: List<String> = emptyList()
 )
 
 @Immutable
@@ -139,7 +180,9 @@ data class SelfUpdateCandidate(
     val isPrerelease: Boolean = false,
     val releaseNotes: String = "",
     val whatsNew: List<String> = emptyList(),
+    val whatsImproved: List<String> = emptyList(),
     val whatsFixed: List<String> = emptyList(),
+    val otherChanges: List<String> = emptyList(),
     val releaseUrl: String = "",
     val publishedAt: String = "",
     val assetName: String,
@@ -147,7 +190,8 @@ data class SelfUpdateCandidate(
     val assetSizeBytes: Long = 0L,
     val expectedSha256: String? = null,
     val checksumsUrl: String? = null,
-    val flavorLabel: String = "Release"
+    val flavorLabel: String = "Release",
+    val isPreview: Boolean = false
 ) {
     val releaseTitle: String
         get() = releaseName.ifBlank { "A2Z DroidHub v${versionName.removePrefix("v")}" }
@@ -157,6 +201,14 @@ data class SelfUpdateCandidate(
 
     val sizeBytes: Long
         get() = assetSizeBytes
+
+    val groupedNotes: GroupedReleaseNotes
+        get() = GroupedReleaseNotes(
+            whatsNew = whatsNew,
+            whatsImproved = whatsImproved,
+            whatsFixed = whatsFixed,
+            otherChanges = otherChanges
+        )
 }
 
 /**
@@ -220,7 +272,9 @@ data class SelfUpdateInstallLogEntry(
     val failureType: SelfUpdateFailureType,
     val detail: String,
     val whatsNew: List<String> = emptyList(),
-    val whatsFixed: List<String> = emptyList()
+    val whatsImproved: List<String> = emptyList(),
+    val whatsFixed: List<String> = emptyList(),
+    val otherChanges: List<String> = emptyList()
 )
 
 /**
@@ -230,7 +284,7 @@ data class SelfUpdateInstallLogEntry(
 data class UpdateSelfTestSnapshot(
     val installedVersionName: String = "",
     val installedVersionCode: Int = 0,
-    val installedFlavor: String = "Full",
+    val installedFlavor: String = "Release",
     val installedCertSha256: String = "",
     val installerPackage: String? = null,
     val installerDisplayName: String = "Unknown",
@@ -254,6 +308,8 @@ data class UpdateSelfTestSnapshot(
 data class SelfUpdateUiState(
     val stage: SelfUpdateStage = SelfUpdateStage.IDLE,
     val mode: SelfUpdateMode = SelfUpdateMode.DOWNLOAD_WIFI_ASK,
+    val autoCheckEnabled: Boolean = true,
+    val checkIntervalHours: Int = 6,
     val wifiOnly: Boolean = true,
     val chargingOnly: Boolean = false,
     val includeBeta: Boolean = false,
@@ -262,10 +318,12 @@ data class SelfUpdateUiState(
     val installedVersionCode: Int = 0,
     val installedCertSha256: String = "",
     val candidate: SelfUpdateCandidate? = null,
+    val isSnoozed: Boolean = false,
     val downloadProgress: Float = 0f,
     val downloadedBytes: Long = 0L,
     val totalBytes: Long = 0L,
     val downloadSpeedBytesPerSec: Long = 0L,
+    val etaSeconds: Long = -1L,
     val cachedApkPath: String? = null,
     val verification: SelfUpdateVerificationReport? = null,
     val failureType: SelfUpdateFailureType = SelfUpdateFailureType.NONE,
@@ -278,15 +336,18 @@ data class SelfUpdateUiState(
     val showUnknownSourcesDialog: Boolean = false,
     val hasPendingUserAction: Boolean = false,
     val showPostUpdateCard: Boolean = false,
+    val showWhatsNewSheet: Boolean = false,
     val postUpdateVersionName: String = "",
     val postUpdateReleaseNotes: String = "",
     val postUpdateWhatsNew: List<String> = emptyList(),
+    val postUpdateWhatsImproved: List<String> = emptyList(),
     val postUpdateWhatsFixed: List<String> = emptyList(),
+    val postUpdateOtherChanges: List<String> = emptyList(),
     val lastCheckedMs: Long = 0L,
     val skippedVersionCode: Int = 0,
     val installLog: List<SelfUpdateInstallLogEntry> = emptyList(),
     val releaseHistory: List<ReleaseChangelogEntry> = emptyList()
 ) {
     val hasAvailableUpdate: Boolean
-        get() = candidate != null && stage != SelfUpdateStage.SUCCEEDED
+        get() = candidate != null && !candidate.isPreview && stage != SelfUpdateStage.SUCCEEDED
 }

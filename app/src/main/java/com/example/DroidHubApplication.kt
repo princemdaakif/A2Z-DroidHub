@@ -45,6 +45,8 @@ class DroidHubApplication : Application(), Configuration.Provider {
     @Inject lateinit var workerFactory: Lazy<HiltWorkerFactory>
     @Inject lateinit var preferencesRepository: Lazy<PreferencesRepository>
     @Inject lateinit var recentSearchDao: Lazy<com.example.data.local.RecentSearchDao>
+    @Inject lateinit var automationDao: Lazy<com.example.data.local.AutomationDao>
+    @Inject lateinit var priceTrackerDao: Lazy<com.example.data.local.PriceTrackerDao>
     @Inject lateinit var updateNotificationManager: Lazy<AppUpdateNotificationManager>
     @Inject lateinit var automationEngine: Lazy<AutomationEngine>
     @Inject lateinit var automationScheduler: Lazy<AutomationScheduler>
@@ -52,12 +54,15 @@ class DroidHubApplication : Application(), Configuration.Provider {
     @Inject lateinit var selfUpdatePreferences: Lazy<com.example.feature.selfupdate.SelfUpdatePreferences>
 
     private val bgExceptionHandler = CoroutineExceptionHandler { _, throwable ->
-        Log.e("DroidHubApplication", "Background coroutine error", throwable)
+        if (BuildConfig.DEBUG) Log.e("DroidHubApplication", "Background coroutine error", throwable)
     }
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + bgExceptionHandler)
     private val packageChangedReceiver = AppPackageChangedReceiver()
+    @Volatile
     private var automationDynamicReceiver: AutomationDynamicEventReceiver? = null
+    @Volatile
+    private var wifiCallbackRegistered = false
 
     @Volatile
     private var lastWifiTriggerMs = 0L
@@ -69,50 +74,78 @@ class DroidHubApplication : Application(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
-        // Install lightweight crash handler synchronously; defer EVERYTHING else past first frame
+        // Lightweight crash handler; AppBootstrapInitializer also ensures it before ContentProviders run
         com.example.core.crash.GlobalCrashHandler.install(this)
 
         appScope.launch {
             // Defer non-critical background initialization so cold-start Dashboard renders immediately on frame 1
             delay(1_200L)
 
-            registerDynamicPackageReceiver()
-            registerAutomationDynamicReceiver()
-            registerWifiConnectUpdateCheck()
-
             val prefsRepo = runCatching { preferencesRepository.get() }.getOrNull()
             // Warm cached GitHub token asynchronously so OkHttp interceptor never blocks
             runCatching { prefsRepo?.getDecryptedGitHubToken() }
             runCatching { prefsRepo?.purgeLegacyHistoryOnce { recentSearchDao.get().clearAll() } }
+
+            val snap = runCatching { prefsRepo?.getSnapshot() }.getOrNull()
+            val hasEnabledAutomations = snap?.automationMasterEnabled != false &&
+                runCatching { automationDao.get().getAll().any { it.enabled } }.getOrDefault(false)
+
+            registerDynamicPackageReceiver()
+            syncAutomationDynamicReceiver(hasEnabledAutomations)
+            if (snap?.updateNotificationsEnabled == true) {
+                registerWifiConnectUpdateCheck()
+            }
+
             runCatching { updateNotificationManager.get().ensureChannel() }
             runCatching { com.example.feature.tools.storage.StorageCleanerWorker.ensureChannel(this@DroidHubApplication) }
             runCatching { automationScheduler.get().syncAllSchedules() }
 
             val wm = runCatching { WorkManager.getInstance(this@DroidHubApplication) }.getOrNull() ?: return@launch
-            val snap = runCatching { prefsRepo?.getSnapshot() }.getOrNull()
             val interval = snap?.updateIntervalHours ?: 6
             val wifiOnly = snap?.updateWifiOnly ?: true
             val chargingOnly = snap?.updateChargingOnly ?: false
 
-            // NOTE: Never initialize or schedule yt-dlp/FFmpeg/aria2c at app startup —
-            // EngineUpdateCheckWorker is scheduled lazily ONLY when the user opens Video Downloader.
-            runCatching { UpdateCheckWorker.schedule(wm, interval, wifiOnly, chargingOnly) }
-            runCatching { BatteryTrackingWorker.schedulePeriodic(wm) }
-            if (snap?.cleanerWeeklyNotifEnabled != false) {
+            // Schedule background workers ONLY for features that are active / have tracked items
+            if (snap?.updateNotificationsEnabled == true) {
+                runCatching { UpdateCheckWorker.schedule(wm, interval, wifiOnly, chargingOnly) }
+            } else {
+                runCatching { UpdateCheckWorker.schedule(wm, 0, wifiOnly, chargingOnly) }
+            }
+
+            val wantsBatteryAlerts = snap?.batteryAlertLevelEnabled == true ||
+                snap?.batteryAlertFullEnabled == true ||
+                snap?.batteryHighTempAlertEnabled == true
+            if (wantsBatteryAlerts) {
+                runCatching { BatteryTrackingWorker.schedulePeriodic(wm) }
+            } else {
+                runCatching { BatteryTrackingWorker.cancelPeriodic(wm) }
+            }
+
+            if (snap?.cleanerWeeklyNotifEnabled == true) {
                 runCatching { com.example.feature.tools.storage.StorageCleanerWorker.scheduleWeekly(wm) }
+            } else {
+                runCatching { com.example.feature.tools.storage.StorageCleanerWorker.cancelWeekly(wm) }
             }
-            runCatching {
-                com.example.feature.tools.pricetracker.PriceTrackerWorker.schedule(
-                    wm,
-                    snap?.priceCheckIntervalMinutes ?: 60,
-                    snap?.priceWifiOnly ?: false
-                )
+
+            val hasTrackedProducts = runCatching { priceTrackerDao.get().getProducts().isNotEmpty() }.getOrDefault(false)
+            if (hasTrackedProducts) {
+                runCatching {
+                    com.example.feature.tools.pricetracker.PriceTrackerWorker.schedule(
+                        wm,
+                        snap?.priceCheckIntervalMinutes ?: 60,
+                        snap?.priceWifiOnly ?: false
+                    )
+                }
+            } else {
+                runCatching { com.example.feature.tools.pricetracker.PriceTrackerWorker.cancel(wm) }
             }
+
             runCatching {
                 com.example.feature.tools.wallpapers.WallpaperSyncWorker.schedule(
                     wm,
-                    snap?.wallpaperDailySyncEnabled ?: true,
-                    snap?.wallpaperWifiOnly ?: false
+                    snap?.wallpaperDailySyncEnabled == true,
+                    snap?.wallpaperWifiOnly ?: false,
+                    snap?.wallpaperAutoChangeHours ?: 24
                 )
             }
 
@@ -120,21 +153,33 @@ class DroidHubApplication : Application(), Configuration.Provider {
             delay(1_500L)
             val now = System.currentTimeMillis()
             val lastCheck = snap?.lastUpdateCheckMs ?: 0L
-            if ((snap?.updateNotificationsEnabled ?: true) && (now - lastCheck) > 60_000L) {
+            if (snap?.updateNotificationsEnabled == true && (now - lastCheck) > 60_000L) {
                 runCatching { UpdateCheckWorker.triggerImmediate(wm, wifiOnly = wifiOnly, forceNotify = false) }
             }
 
-            // Silent GitHub Self-Updater (6h cooldown, skipped if offline)
             runCatching { com.example.feature.selfupdate.SelfUpdateWorker.ensureChannel(this@DroidHubApplication) }
-            runCatching {
-                val selfUpdateSnap = selfUpdatePreferences.get().getSnapshot()
-                com.example.feature.selfupdate.SelfUpdateWorker.syncSchedule(wm, selfUpdateSnap)
+            val selfUpdateSnap = runCatching { selfUpdatePreferences.get().getSnapshot() }.getOrNull()
+            if (selfUpdateSnap != null) {
+                runCatching {
+                    com.example.feature.selfupdate.SelfUpdateWorker.syncSchedule(wm, selfUpdateSnap)
+                }
+                if (selfUpdateSnap.mode != com.example.feature.selfupdate.SelfUpdateMode.OFF) {
+                    runCatching { selfUpdateManager.get().checkIfDueOnAppStart() }
+                }
             }
-            runCatching { selfUpdateManager.get().checkIfDueOnAppStart() }
         }
     }
 
-    private fun registerAutomationDynamicReceiver() {
+    @Synchronized
+    fun syncAutomationDynamicReceiver(hasEnabledRules: Boolean) {
+        if (!hasEnabledRules) {
+            automationDynamicReceiver?.let { existing ->
+                runCatching { unregisterReceiver(existing) }
+                automationDynamicReceiver = null
+            }
+            return
+        }
+        if (automationDynamicReceiver != null) return
         runCatching {
             val receiver = AutomationDynamicEventReceiver(automationEngine.get()).also {
                 automationDynamicReceiver = it
@@ -176,6 +221,7 @@ class DroidHubApplication : Application(), Configuration.Provider {
     }
 
     private fun registerWifiConnectUpdateCheck() {
+        if (wifiCallbackRegistered) return
         runCatching {
             val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
             val request = NetworkRequest.Builder()
@@ -201,6 +247,7 @@ class DroidHubApplication : Application(), Configuration.Provider {
                     }
                 }
             })
+            wifiCallbackRegistered = true
         }
     }
 }

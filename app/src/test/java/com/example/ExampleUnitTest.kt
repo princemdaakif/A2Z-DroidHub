@@ -992,7 +992,7 @@ class ExampleUnitTest {
         // Normal update strictly requires higher versionCode
         val sameVerNormal = com.example.feature.selfupdate.SelfUpdateVerifier.selectBestUpdate(
             releases = releases,
-            installedVersionCode = 2020000,
+            installedVersionCode = 20200000,
             includeBeta = false,
             isFullFlavor = true,
             allowSameVersion = false
@@ -1002,7 +1002,7 @@ class ExampleUnitTest {
         // Switch to Lite allows same versionCode and picks A2Z-DroidHub-lite.apk
         val switchToLite = com.example.feature.selfupdate.SelfUpdateVerifier.selectBestUpdate(
             releases = releases,
-            installedVersionCode = 2020000,
+            installedVersionCode = 20200000,
             includeBeta = false,
             isFullFlavor = false,
             allowSameVersion = true
@@ -1010,7 +1010,7 @@ class ExampleUnitTest {
         assertNotNull(switchToLite)
         assertEquals("A2Z-DroidHub-lite.apk", switchToLite?.assetName)
         assertEquals("Lite", switchToLite?.flavorLabel)
-        assertEquals(2020000, switchToLite?.versionCode)
+        assertEquals(20200000, switchToLite?.versionCode)
     }
 
     @Test

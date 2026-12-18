@@ -30,7 +30,6 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
-import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
 import retrofit2.converter.moshi.MoshiConverterFactory
 import java.util.concurrent.TimeUnit
@@ -49,9 +48,6 @@ object AppModule {
     @Provides
     @Singleton
     fun provideOkHttpClient(preferencesRepository: PreferencesRepository): OkHttpClient {
-        val logger = HttpLoggingInterceptor().apply {
-            level = HttpLoggingInterceptor.Level.BASIC
-        }
         val gitHubAuthInterceptor = Interceptor { chain ->
             val request = chain.request()
             if (request.url.host.equals("api.github.com", ignoreCase = true) &&
@@ -73,7 +69,6 @@ object AppModule {
             .writeTimeout(30, TimeUnit.SECONDS)
             .followRedirects(true)
             .addInterceptor(gitHubAuthInterceptor)
-            .addInterceptor(logger)
             .build()
     }
 

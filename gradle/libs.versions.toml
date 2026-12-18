@@ -65,6 +65,7 @@ metricsPerformance = "1.0.0-beta01"
 apachePoi = "3.17"
 tesseract4android = "4.9.0"
 libsu = "6.0.0"
+mlkitFaceDetection = "16.1.7"
 
 
 [libraries]
@@ -143,6 +144,7 @@ shizuku-provider = { group = "dev.rikka.shizuku", name = "provider", version.ref
 libsu-core = { group = "com.github.topjohnwu.libsu", name = "core", version.ref = "libsu" }
 mlkit-subject-segmentation = { group = "com.google.android.gms", name = "play-services-mlkit-subject-segmentation", version.ref = "mlkitSubjectSegmentation" }
 mlkit-document-scanner = { group = "com.google.android.gms", name = "play-services-mlkit-document-scanner", version.ref = "mlkitDocumentScanner" }
+mlkit-face-detection = { group = "com.google.mlkit", name = "face-detection", version.ref = "mlkitFaceDetection" }
 pdfbox-android = { group = "com.tom-roush", name = "pdfbox-android", version.ref = "pdfboxAndroid" }
 vico-compose = { group = "com.patrykandpatrick.vico", name = "compose", version.ref = "vico" }
 vico-compose-m3 = { group = "com.patrykandpatrick.vico", name = "compose-m3", version.ref = "vico" }

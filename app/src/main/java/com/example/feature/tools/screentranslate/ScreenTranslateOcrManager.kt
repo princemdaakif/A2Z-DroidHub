@@ -480,7 +480,7 @@ object ScreenTranslateOcrManager {
             refreshInstalledTessPacks(context)
             Result.success(Unit)
         } catch (t: Throwable) {
-            Log.w(TAG, "Failed downloading $cleanCode.traineddata", t)
+            if (com.example.BuildConfig.DEBUG) Log.w(TAG, "Failed downloading $cleanCode.traineddata", t)
             runCatching { partFile.delete() }
             Result.failure(t)
         } finally {
@@ -1222,12 +1222,12 @@ object ScreenTranslateOcrManager {
                 val initialized = runCatching {
                     tess.init(dataPath, tessLangSpec)
                 }.onFailure { err ->
-                    Log.w(TAG, "TessBaseAPI.init threw for $tessLangSpec at $dataPath", err)
+                    if (com.example.BuildConfig.DEBUG) Log.w(TAG, "TessBaseAPI.init threw for $tessLangSpec at $dataPath", err)
                 }.getOrDefault(false)
 
                 if (!initialized) {
                     val primary = tessLangSpec.substringBefore('+').uppercase()
-                    Log.w(TAG, "TessBaseAPI.init returned false for $tessLangSpec at $dataPath")
+                    if (com.example.BuildConfig.DEBUG) Log.w(TAG, "TessBaseAPI.init returned false for $tessLangSpec at $dataPath")
                     return@withContext TesseractPassOutcome(
                         blocks = emptyList(),
                         errorMessage = "OCR init failed ($primary)"
@@ -1266,7 +1266,7 @@ object ScreenTranslateOcrManager {
                 val grouped = mergeAdjacentOcrLinesIntoParagraphs(selectedLines)
                 TesseractPassOutcome(blocks = grouped)
             } catch (t: Throwable) {
-                Log.w(TAG, "Tesseract OCR failed for $tessLangSpec", t)
+                if (com.example.BuildConfig.DEBUG) Log.w(TAG, "Tesseract OCR failed for $tessLangSpec", t)
                 TesseractPassOutcome(
                     blocks = emptyList(),
                     errorMessage = "OCR scan error"

@@ -11,34 +11,46 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.PrivacyTip
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -46,6 +58,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,8 +70,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.TextUnitType
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.core.ui.CleanEmptyState
@@ -72,7 +88,7 @@ import java.text.DateFormat
 import java.util.Date
 
 /**
- * Zedge-Style 2-Column Visual Categories Grid (12 Curated Categories with Live Preview Artwork)
+ * Zedge-Style 2-Column Visual Categories Grid (14 Family-Safe Categories)
  */
 @Composable
 fun WallpaperCategoriesTab(
@@ -81,7 +97,6 @@ fun WallpaperCategoriesTab(
     onOpenCategoryDetail: (WallpaperCategory) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
     val rows = remember { WallpaperCategory.browsableCategories.chunked(2) }
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -92,7 +107,7 @@ fun WallpaperCategoriesTab(
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("Explore Categories", style = DsType.titleMedium, color = WpPalette.TextPrimary)
                 Text(
-                    "12 curated 100% SFW collections ready to browse",
+                    "14 family-safe categories curated without accounts or API keys",
                     style = DsType.bodySecondary,
                     color = WpPalette.TextSecondary
                 )
@@ -105,11 +120,7 @@ fun WallpaperCategoriesTab(
             ) {
                 pair.forEach { cat ->
                     val count = cachedByCategory[cat.displayName] ?: 0
-                    val previewUrl = if (cat == WallpaperCategory.ANIME) {
-                        cat.resolvedFallbackThumbUrl(context.packageName)
-                    } else {
-                        categoryPreviewThumbs[cat] ?: cat.resolvedFallbackThumbUrl(context.packageName)
-                    }
+                    val previewUrl = categoryPreviewThumbs[cat] ?: cat.fallbackThumbUrl
                     val tintGrad = Brush.linearGradient(
                         listOf(
                             Color(cat.gradientColors.first).copy(alpha = 0.40f),
@@ -134,7 +145,6 @@ fun WallpaperCategoriesTab(
                                 shape = RoundedCornerShape(16.dp),
                                 modifier = Modifier.fillMaxSize()
                             )
-                            // Subtle category color tint + smooth dark gradient scrim
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -153,7 +163,6 @@ fun WallpaperCategoriesTab(
                                         )
                                     )
                             )
-                            // Top-right badge
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
                                 color = Color(0xA60B0C10),
@@ -171,7 +180,6 @@ fun WallpaperCategoriesTab(
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                             }
-                            // Bottom-left category title & subtitle
                             Column(
                                 modifier = Modifier
                                     .align(Alignment.BottomStart)
@@ -188,7 +196,9 @@ fun WallpaperCategoriesTab(
                                 )
                                 Text(
                                     text = cat.subtitle,
-                                    style = DsType.labelSmall.copy(fontSize = androidx.compose.ui.unit.TextUnit(10.5f, androidx.compose.ui.unit.TextUnitType.Sp)),
+                                    style = DsType.labelSmall.copy(
+                                        fontSize = TextUnit(10.5f, TextUnitType.Sp)
+                                    ),
                                     color = Color.White.copy(alpha = 0.78f),
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
@@ -204,7 +214,7 @@ fun WallpaperCategoriesTab(
 }
 
 /**
- * Streamlined Saved Tab: Favorites | Downloaded | History
+ * Streamlined Saved Tab: Favorites (offline) | Downloaded | History
  */
 @Composable
 fun WallpaperSavedTab(
@@ -239,7 +249,6 @@ fun WallpaperSavedTab(
         contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Segmented Filter Pills (Favorites / Downloaded / History)
         item(key = "wp_saved_segment") {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
@@ -293,7 +302,7 @@ fun WallpaperSavedTab(
                                     .clickable { selectedCollectionId = col.id }
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(start = 12.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
+                                    modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
@@ -309,7 +318,8 @@ fun WallpaperSavedTab(
                                         contentDescription = "Delete collection",
                                         tint = WpPalette.TextSecondary,
                                         modifier = Modifier
-                                            .size(14.dp)
+                                            .minimumInteractiveComponentSize()
+                                            .size(16.dp)
                                             .clickable {
                                                 if (selectedCollectionId == col.id) selectedCollectionId = ""
                                                 onDeleteCollection(col.id)
@@ -324,6 +334,7 @@ fun WallpaperSavedTab(
                                 color = WpPalette.SurfaceHigh,
                                 border = BorderStroke(1.dp, WpPalette.Border),
                                 modifier = Modifier
+                                    .minimumInteractiveComponentSize()
                                     .clip(CircleShape)
                                     .clickable { showCreateDialog = true }
                                     .testTag("wp_new_collection_btn")
@@ -347,7 +358,7 @@ fun WallpaperSavedTab(
                             CleanEmptyState(
                                 icon = Icons.Rounded.Bookmark,
                                 title = "No favorites yet",
-                                subtitle = "Tap the heart icon on any wallpaper to save it here for instant access."
+                                subtitle = "Tap the heart icon on any wallpaper to save it here for instant offline access."
                             )
                         }
                     }
@@ -381,7 +392,7 @@ fun WallpaperSavedTab(
                             CleanEmptyState(
                                 icon = Icons.Rounded.DownloadDone,
                                 title = "No downloaded wallpapers",
-                                subtitle = "Download HD or 4K wallpapers to store them inside ${WallpaperManagerHelper.GALLERY_RELATIVE_PATH}."
+                                subtitle = "Download wallpapers to save them directly in ${WallpaperManagerHelper.GALLERY_RELATIVE_PATH}."
                             )
                         }
                     }
@@ -576,10 +587,12 @@ fun WallpaperSavedTab(
 
 /**
  * Clean Obsidian Settings Tab:
- * - Preferred Download Quality, Fast Load / Low Data Mode, Auto-Apply Daily Spotlight
- * - Interactive Free Keyless Source Toggles (all 6 APIs)
- * - Live Disk Cache Size + Safe Clear Cache
+ * - Always-on Family-Safe Protection (locked ON "Hide photos with people" via offline ML Kit)
+ * - Auto-Change Wallpaper (Hourly / Every 6h / Daily + Categories + Wi-Fi only + Target)
+ * - Interactive Keyless Public Sources (404 auto-hidden sources excluded cleanly) & Credits
+ * - Zero-Telemetry Privacy Card & Disk Cache Management
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun WallpaperSettingsTab(
     settings: UserSettings,
@@ -593,9 +606,14 @@ fun WallpaperSettingsTab(
         defaultQuality: String?,
         autoApply: String?,
         lowDataMode: Boolean?,
-        enabledSourcesCsv: String?
+        enabledSourcesCsv: String?,
+        autoChangeHours: Int?,
+        autoChangeCategoriesCsv: String?
     ) -> Unit,
     onToggleSource: (WallpaperSourceId, Boolean) -> Unit,
+    onToggleAutoChangeCategory: (WallpaperCategory) -> Unit,
+    onOpenFilterDialog: () -> Unit,
+    onOpenCredits: () -> Unit,
     onTestNotification: () -> Unit,
     onClearCache: () -> Unit,
     modifier: Modifier = Modifier
@@ -609,7 +627,7 @@ fun WallpaperSettingsTab(
     }
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         hasNotifPerm = granted
-        if (granted) onUpdateSettings(null, true, null, null, null, null, null)
+        if (granted) onUpdateSettings(null, true, null, null, null, null, null, null, null)
     }
 
     val enabledSourceSet = remember(settings.wallpaperEnabledSourcesCsv) {
@@ -622,17 +640,28 @@ fun WallpaperSettingsTab(
         parsed.ifEmpty { WallpaperSourceId.entries.toSet() }
     }
 
+    val chosenAutoChangeCategories = remember(settings.wallpaperAutoChangeCategoriesCsv) {
+        settings.wallpaperAutoChangeCategoriesCsv
+            .split(",")
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .toSet()
+    }
+
+    val visibleSources = remember(sourceHealth) {
+        sourceHealth.filter { !it.autoHidden && it.state != SourceState.HIDDEN_UNAVAILABLE }
+    }
+
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Permanently Locked 100% SFW Content Curation Guard Card
-        item(key = "wp_set_sfw_guard") {
+        item(key = "wp_set_family_guard") {
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("wp_sfw_locked_card"),
+                    .testTag("wp_family_safe_locked_card"),
                 shape = RoundedCornerShape(18.dp),
                 color = WpPalette.Surface,
                 border = BorderStroke(1.dp, WpPalette.SfwEmeraldAccent.copy(alpha = 0.42f))
@@ -651,17 +680,17 @@ fun WallpaperSettingsTab(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "SFW Content Curation Guard",
+                                text = "Family-Safe Protection",
                                 style = DsType.titleSmall,
                                 color = WpPalette.TextPrimary
                             )
                             Text(
-                                text = "Permanently locked for safe, family-friendly results",
+                                text = "Sources are filtered · No explicit, suggestive, or anime feeds",
                                 style = DsType.labelSmall,
                                 color = WpPalette.SfwEmeraldAccent
                             )
                         }
-                        WpSfwSafeBadge()
+                        WpFamilySafeBadge(onClick = onOpenFilterDialog)
                     }
 
                     HorizontalDivider(thickness = 0.5.dp, color = WpPalette.SfwEmeraldAccent.copy(alpha = 0.22f))
@@ -676,17 +705,12 @@ fun WallpaperSettingsTab(
                             verticalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
                             Text(
-                                text = "Content Filtering: Enabled",
+                                text = "Hide photos with people",
                                 style = DsType.body.copy(fontWeight = DesignTokens.WeightStrong),
                                 color = WpPalette.TextPrimary
                             )
                             Text(
-                                text = "Strictly SFW mode",
-                                style = DsType.labelSmall,
-                                color = WpPalette.SfwEmeraldAccent
-                            )
-                            Text(
-                                text = "Categories: Safely Curated",
+                                text = "Locked ON · Offline ML Kit Face Detection checks thumbnails on your device before showing them.",
                                 style = DsType.labelSmall,
                                 color = WpPalette.TextSecondary
                             )
@@ -696,20 +720,41 @@ fun WallpaperSettingsTab(
                             onCheckedChange = null,
                             enabled = false,
                             colors = SwitchDefaults.colors(
-                                checkedTrackColor = WpPalette.SfwEmeraldFill,
-                                checkedThumbColor = Color.White,
                                 disabledCheckedTrackColor = WpPalette.SfwEmeraldFill.copy(alpha = 0.85f),
                                 disabledCheckedThumbColor = Color.White,
                                 disabledCheckedBorderColor = WpPalette.SfwEmeraldAccent
                             ),
-                            modifier = Modifier.testTag("wp_sfw_locked_switch")
+                            modifier = Modifier.testTag("wp_hide_people_locked_switch")
                         )
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedButton(
+                            onClick = onOpenFilterDialog,
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, WpPalette.SfwEmeraldAccent.copy(alpha = 0.5f)),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.Shield, contentDescription = null, modifier = Modifier.size(15.dp), tint = WpPalette.SfwEmeraldAccent)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Filter Info", color = WpPalette.TextPrimary, maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = onOpenCredits,
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, WpPalette.Border),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Credits & Licenses", color = WpPalette.Cyan, maxLines = 1)
+                        }
                     }
                 }
             }
         }
 
-        // Quality & Fast Load
         item(key = "wp_set_quality") {
             WpGlassCard {
                 Text("Quality & Performance", style = DsType.titleSmall, color = WpPalette.TextPrimary)
@@ -728,7 +773,7 @@ fun WallpaperSettingsTab(
                             selected = settings.wallpaperDefaultQuality == key,
                             accentColor = WpPalette.IrisBright,
                             compact = true,
-                            onClick = { onUpdateSettings(null, null, null, key, null, null, null) }
+                            onClick = { onUpdateSettings(null, null, null, key, null, null, null, null, null) }
                         )
                     }
                 }
@@ -743,21 +788,31 @@ fun WallpaperSettingsTab(
                     Column(Modifier.weight(1f).padding(end = 12.dp)) {
                         Text("Fast Load / Low Data Mode", style = DsType.body, color = WpPalette.TextPrimary)
                         Text(
-                            "Loads ultra-light ~25 KB grid thumbnails for instant scrolling; downloads full HD/4K on demand",
+                            "Loads ultra-light thumbnails for instant scrolling; downloads full HD/4K on demand",
                             style = DsType.labelSmall,
                             color = WpPalette.TextSecondary
                         )
                     }
                     Switch(
                         checked = settings.wallpaperLowDataMode,
-                        onCheckedChange = { onUpdateSettings(null, null, null, null, null, it, null) },
+                        onCheckedChange = { onUpdateSettings(null, null, null, null, null, it, null, null, null) },
                         colors = SwitchDefaults.colors(checkedTrackColor = WpPalette.Iris)
                     )
                 }
+            }
+        }
 
-                HorizontalDivider(thickness = 0.5.dp, color = WpPalette.BorderSubtle)
+        item(key = "wp_set_auto_change") {
+            WpGlassCard {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = WpPalette.Cyan, modifier = Modifier.size(18.dp))
+                    Text("Auto-Change Wallpaper", style = DsType.titleSmall, color = WpPalette.TextPrimary)
+                }
 
-                Text("Auto-Apply Daily Spotlight", style = DsType.labelSmall, color = WpPalette.TextSecondary)
+                Text("Apply target screen", style = DsType.labelSmall, color = WpPalette.TextSecondary)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     val targets = listOf("NONE" to "Off", "HOME" to "Home", "LOCK" to "Lock", "BOTH" to "Both")
                     items(targets, key = { it.first }) { (key, label) ->
@@ -766,29 +821,77 @@ fun WallpaperSettingsTab(
                             selected = settings.wallpaperAutoApplyTarget == key,
                             accentColor = WpPalette.Cyan,
                             compact = true,
-                            onClick = { onUpdateSettings(null, null, null, null, key, null, null) }
+                            onClick = { onUpdateSettings(null, null, null, null, key, null, null, null, null) },
+                            testTag = "wp_auto_target_${key.lowercase()}"
                         )
                     }
                 }
-            }
-        }
 
-        // Daily Sync & Notifications
-        item(key = "wp_set_sync") {
-            WpGlassCard {
-                Text("Daily Spotlight Refresh", style = DsType.titleSmall, color = WpPalette.TextPrimary)
+                Text("Rotation schedule", style = DsType.labelSmall, color = WpPalette.TextSecondary)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(WallpaperAutoChangeInterval.entries, key = { it.name }) { interval ->
+                        WpSelectPill(
+                            label = interval.label,
+                            selected = settings.wallpaperAutoChangeHours == interval.hours,
+                            accentColor = WpPalette.IrisBright,
+                            compact = true,
+                            onClick = { onUpdateSettings(null, null, null, null, null, null, null, interval.hours, null) },
+                            testTag = "wp_auto_interval_${interval.hours}h"
+                        )
+                    }
+                }
+
+                Text(
+                    "Chosen categories (${if (chosenAutoChangeCategories.isEmpty()) "All safe categories" else "${chosenAutoChangeCategories.size} selected"})",
+                    style = DsType.labelSmall,
+                    color = WpPalette.TextSecondary
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    WallpaperCategory.browsableCategories.forEach { cat ->
+                        val active = cat.name in chosenAutoChangeCategories || cat.displayName in chosenAutoChangeCategories
+                        WpSelectPill(
+                            label = cat.displayName,
+                            selected = active,
+                            accentColor = WpPalette.EmeraldOk,
+                            compact = true,
+                            onClick = { onToggleAutoChangeCategory(cat) },
+                            testTag = "wp_auto_cat_${cat.name.lowercase()}"
+                        )
+                    }
+                }
+
+                HorizontalDivider(thickness = 0.5.dp, color = WpPalette.BorderSubtle)
+
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text("Automatic daily refresh", style = DsType.body, color = WpPalette.TextPrimary)
-                        Text("Refreshes Daily Trending & Spotlight picks every 24 hours", style = DsType.labelSmall, color = WpPalette.TextSecondary)
+                        Text("Background rotation enabled", style = DsType.body, color = WpPalette.TextPrimary)
+                        Text("Runs cleanly via WorkManager using your chosen categories", style = DsType.labelSmall, color = WpPalette.TextSecondary)
                     }
                     Switch(
                         checked = settings.wallpaperDailySyncEnabled,
-                        onCheckedChange = { onUpdateSettings(it, null, null, null, null, null, null) },
+                        onCheckedChange = { onUpdateSettings(it, null, null, null, null, null, null, null, null) },
+                        colors = SwitchDefaults.colors(checkedTrackColor = WpPalette.Iris)
+                    )
+                }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text("Wi-Fi only", style = DsType.body, color = WpPalette.TextPrimary)
+                        Text("Only fetch & auto-change wallpapers over unmetered Wi-Fi", style = DsType.labelSmall, color = WpPalette.TextSecondary)
+                    }
+                    Switch(
+                        checked = settings.wallpaperWifiOnly,
+                        onCheckedChange = { onUpdateSettings(null, null, it, null, null, null, null, null, null) },
                         colors = SwitchDefaults.colors(checkedTrackColor = WpPalette.Iris)
                     )
                 }
@@ -800,7 +903,7 @@ fun WallpaperSettingsTab(
                     Column(Modifier.weight(1f).padding(end = 12.dp)) {
                         Text("Daily spotlight notification", style = DsType.body, color = WpPalette.TextPrimary)
                         Text(
-                            if (hasNotifPerm) "Preview today's featured wallpaper" else "Tap to allow notifications",
+                            if (hasNotifPerm) "Preview today's featured Bing wallpaper" else "Tap to allow notifications",
                             style = DsType.labelSmall,
                             color = WpPalette.TextSecondary
                         )
@@ -811,24 +914,9 @@ fun WallpaperSettingsTab(
                             if (checked && !hasNotifPerm && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                 notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                             } else {
-                                onUpdateSettings(null, checked, null, null, null, null, null)
+                                onUpdateSettings(null, checked, null, null, null, null, null, null, null)
                             }
                         },
-                        colors = SwitchDefaults.colors(checkedTrackColor = WpPalette.Iris)
-                    )
-                }
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text("Background sync on Wi-Fi only", style = DsType.body, color = WpPalette.TextPrimary)
-                        Text("Saves mobile data during overnight syncs", style = DsType.labelSmall, color = WpPalette.TextSecondary)
-                    }
-                    Switch(
-                        checked = settings.wallpaperWifiOnly,
-                        onCheckedChange = { onUpdateSettings(null, null, it, null, null, null, null) },
                         colors = SwitchDefaults.colors(checkedTrackColor = WpPalette.Iris)
                     )
                 }
@@ -850,18 +938,26 @@ fun WallpaperSettingsTab(
             }
         }
 
-        // Interactive Free Keyless Sources
         item(key = "wp_set_sources") {
             WpGlassCard {
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("Free Keyless Sources", style = DsType.titleSmall, color = WpPalette.TextPrimary)
-                    Text(
-                        "100% open wallpaper APIs — zero API keys or logins required",
-                        style = DsType.labelSmall,
-                        color = WpPalette.TextSecondary
-                    )
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Keyless Public Sources", style = DsType.titleSmall, color = WpPalette.TextPrimary)
+                        Text(
+                            "Zero API keys or logins required",
+                            style = DsType.labelSmall,
+                            color = WpPalette.TextSecondary
+                        )
+                    }
+                    TextButton(onClick = onOpenCredits) {
+                        Text("Credits", color = WpPalette.Cyan)
+                    }
                 }
-                sourceHealth.forEachIndexed { idx, st ->
+                visibleSources.forEachIndexed { idx, st ->
                     if (idx > 0) {
                         HorizontalDivider(thickness = 0.5.dp, color = WpPalette.BorderSubtle)
                     }
@@ -913,7 +1009,23 @@ fun WallpaperSettingsTab(
             }
         }
 
-        // Live Cache Storage Card
+        item(key = "wp_set_privacy") {
+            WpGlassCard {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Rounded.PrivacyTip, contentDescription = null, tint = WpPalette.EmeraldOk, modifier = Modifier.size(18.dp))
+                    Text("Privacy Promise", style = DsType.titleSmall, color = WpPalette.TextPrimary)
+                }
+                Text(
+                    "Zero API keys • Zero accounts • Zero personal data collected. Search history, favorites, face detection, and wallpaper reports stay strictly on your device.",
+                    style = DsType.bodySecondary,
+                    color = WpPalette.TextSecondary
+                )
+            }
+        }
+
         item(key = "wp_set_cache") {
             val formattedSize = remember(cacheSizeBytes) {
                 if (cacheSizeBytes <= 0L) "0 KB" else WallpaperParsingAndValidation.formatFileSizeLabel(cacheSizeBytes)
@@ -949,6 +1061,86 @@ fun WallpaperSettingsTab(
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * Credits & Licenses Bottom Sheet for Active Keyless Public Sources
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun WallpaperCreditsSheet(
+    sourceHealth: List<SourceHealthStatus>,
+    onDismiss: () -> Unit
+) {
+    val uriHandler = LocalUriHandler.current
+    val visibleSources = remember(sourceHealth) {
+        val active = sourceHealth.filter { !it.autoHidden && it.state != SourceState.HIDDEN_UNAVAILABLE }.map { it.source }
+        if (active.isNotEmpty()) active else WallpaperSourceId.entries.filter { it != WallpaperSourceId.GITHUB_CURATED }
+    }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = WpPalette.Surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 6.dp)
+                .windowInsetsPadding(WindowInsets.navigationBars),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Credits & Licenses", style = DsType.titleMedium, color = WpPalette.TextPrimary)
+                    Text(
+                        "Public keyless archives powering Wallpaper Studio",
+                        style = DsType.labelSmall,
+                        color = WpPalette.TextSecondary
+                    )
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Close credits", tint = WpPalette.TextSecondary)
+                }
+            }
+            visibleSources.forEach { src ->
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = WpPalette.SurfaceHigh,
+                    border = BorderStroke(1.dp, WpPalette.Border),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { runCatching { uriHandler.openUri(src.attributionUrl) } }
+                            .padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(src.displayName, style = DsType.titleSmall, color = WpPalette.TextPrimary)
+                            Text(src.licenseSummary, style = DsType.labelSmall, color = WpPalette.TextSecondary)
+                        }
+                        Icon(
+                            Icons.AutoMirrored.Rounded.OpenInNew,
+                            contentDescription = "Open ${src.displayName}",
+                            tint = WpPalette.Cyan,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+            Text(
+                "Individual photographer names and license links are displayed directly in every wallpaper's info view.",
+                style = DsType.labelSmall,
+                color = WpPalette.TextSecondary
+            )
+            Spacer(Modifier.height(10.dp))
         }
     }
 }
