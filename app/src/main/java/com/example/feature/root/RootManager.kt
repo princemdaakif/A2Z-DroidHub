@@ -12,7 +12,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.util.concurrent.atomic.AtomicBoolean
 
 enum class RootAccessState {
     NOT_ROOTED,
@@ -69,7 +68,6 @@ data class RootCmdResult(
  */
 object RootManager {
 
-    private val configured = AtomicBoolean(false)
     private val checkMutex = Mutex()
 
     private val _envState = MutableStateFlow(RootEnvironmentInfo())
@@ -111,31 +109,11 @@ object RootManager {
         "/data/adb/modules"
     )
 
-    private fun ensureBuilderConfigured() {
-        if (configured.compareAndSet(false, true)) {
-            runCatching {
-                Shell.enableVerboseLogging = false
-                Shell.setDefaultBuilder(
-                    Shell.Builder.create()
-                        .setFlags(Shell.FLAG_MOUNT_MASTER)
-                        .setTimeout(8)
-                )
-            }
-        }
-    }
-
-    /**
-     * Passive / safe startup check. Also attempts `Shell.getShell()` in IO to confirm grant
-     * if su doesn't prompt or user already granted. Set [forceNewShell] = true when user taps
-     * "Request / Re-check Root Access" so denied/stale shell caches are closed and re-prompted.
-     */
     suspend fun refreshRootStatus(
         context: Context,
         forceNewShell: Boolean = false
     ): RootEnvironmentInfo = withContext(Dispatchers.IO) {
         checkMutex.withLock {
-            ensureBuilderConfigured()
-
             val detectedMgrs = detectInstalledManagerPackages(context)
             val pathHasSu = detectSuInPathOrStandardLocations()
             val dirHintExists = rootDirHints.any { runCatching { File(it).exists() }.getOrDefault(false) }
@@ -220,7 +198,6 @@ object RootManager {
     }
 
     suspend fun execRoot(command: String): RootCmdResult = withContext(Dispatchers.IO) {
-        ensureBuilderConfigured()
         runCatching {
             val shell = Shell.getShell()
             if (!shell.isRoot) {
@@ -246,7 +223,6 @@ object RootManager {
     }
 
     suspend fun execRootScript(lines: List<String>): RootCmdResult = withContext(Dispatchers.IO) {
-        ensureBuilderConfigured()
         runCatching {
             val shell = Shell.getShell()
             if (!shell.isRoot) {

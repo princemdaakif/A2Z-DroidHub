@@ -320,9 +320,9 @@ class MainActivity : FragmentActivity() {
                 return
             }
         }
-        if (action == Intent.ACTION_VIEW && intent.data != null) {
-            val uri = intent.data!!
-            val uris = listOf(uri)
+        val incomingUri = intent.data
+        if (action == Intent.ACTION_VIEW && incomingUri != null) {
+            val uris = listOf(incomingUri)
             if (isPdfToolkitAlias || com.example.feature.tools.scanner.PendingPdfToolkitHolder.isDocumentIntent(uris, intent.type)) {
                 val suggested = com.example.feature.tools.scanner.PendingPdfToolkitHolder.suggestToolIdFor(uris, intent.type)
                 com.example.feature.tools.scanner.PendingPdfToolkitHolder.offer(uris, intent.type, suggested)
@@ -337,9 +337,12 @@ class MainActivity : FragmentActivity() {
             }
             return
         }
-        intent.getStringExtra(EXTRA_START_ROUTE)?.takeIf { it.isNotBlank() }?.let {
-            pendingRouteFlow.value = it
-        }
+        runCatching { intent.getStringExtra(EXTRA_START_ROUTE) }
+            .getOrNull()
+            ?.takeIf { it.isNotBlank() }
+            ?.let { route ->
+                pendingRouteFlow.value = route
+            }
     }
 
     companion object {
@@ -609,8 +612,8 @@ private fun DroidHubDashboardNavHost(
                             navController.navigate("category/${cat.name}")
                         }
                     },
-                    onOpenTool = { entry -> navController.navigate(entry.route) },
-                    onOpenRoute = { route -> navController.navigate(route) { launchSingleTop = true } },
+                    onOpenTool = { entry -> runCatching { navController.navigate(entry.route) } },
+                    onOpenRoute = { route -> runCatching { navController.navigate(route) { launchSingleTop = true } } },
                     showFirstRunRestore = !selfUpdatePrefs.firstRunRestoreDismissed,
                     onRestoreBackupClick = { restoreLauncher.launch(arrayOf("application/json", "*/*")) },
                     onDismissRestorePrompt = {
@@ -763,18 +766,22 @@ private fun DroidHubDashboardNavHost(
 
         composable(
             route = "apps/detail/{appId}",
-            arguments = listOf(navArgument("appId") { type = NavType.StringType })
+            arguments = listOf(navArgument("appId") { type = NavType.StringType; defaultValue = "" })
         ) { backStackEntry ->
             val appId = backStackEntry.arguments?.getString("appId").orEmpty()
             val storeViewModel: StoreViewModel = hiltViewModel()
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-                AppDetailScreen(
-                    appId = appId,
-                    viewModel = storeViewModel,
-                    onBack = { navController.popBackStack() },
-                    onOpenUpdateLog = { navController.navigate("apps/update_log") { launchSingleTop = true } },
-                    modifier = Modifier.widthIn(max = 760.dp).fillMaxSize()
-                )
+                if (appId.isBlank()) {
+                    LaunchedEffect(Unit) { navController.popBackStack() }
+                } else {
+                    AppDetailScreen(
+                        appId = appId,
+                        viewModel = storeViewModel,
+                        onBack = { navController.popBackStack() },
+                        onOpenUpdateLog = { navController.navigate("apps/update_log") { launchSingleTop = true } },
+                        modifier = Modifier.widthIn(max = 760.dp).fillMaxSize()
+                    )
+                }
             }
         }
 
@@ -957,7 +964,7 @@ private fun DroidHubDashboardNavHost(
         composable(
             route = "tool/{toolId}?tab={tab}&url={url}&productId={productId}&refresh={refresh}&wallpaperId={wallpaperId}&pdfTool={pdfTool}",
             arguments = listOf(
-                navArgument("toolId") { type = NavType.StringType },
+                navArgument("toolId") { type = NavType.StringType; defaultValue = "" },
                 navArgument("tab") { type = NavType.IntType; defaultValue = -1 },
                 navArgument("url") { type = NavType.StringType; defaultValue = "" },
                 navArgument("productId") { type = NavType.StringType; defaultValue = "" },
@@ -973,21 +980,27 @@ private fun DroidHubDashboardNavHost(
             val refreshArg = (backStackEntry.arguments?.getInt("refresh") ?: 0) != 0
             val wallpaperIdArg = backStackEntry.arguments?.getString("wallpaperId")?.takeIf { it.isNotBlank() }
             val pdfToolArg = backStackEntry.arguments?.getString("pdfTool")?.takeIf { it.isNotBlank() }
-            ToolRouteHost(
-                toolId = toolId,
-                initialTab = tabArg,
-                initialUrl = urlArg,
-                initialProductId = productIdArg,
-                initialRefresh = refreshArg,
-                initialWallpaperId = wallpaperIdArg,
-                initialPdfToolId = pdfToolArg,
-                onBack = { navController.popBackStack() },
-                onOpenToolRoute = { route ->
-                    navController.navigate(route) {
-                        launchSingleTop = true
+            if (toolId.isBlank()) {
+                LaunchedEffect(Unit) { navController.popBackStack() }
+            } else {
+                ToolRouteHost(
+                    toolId = toolId,
+                    initialTab = tabArg,
+                    initialUrl = urlArg,
+                    initialProductId = productIdArg,
+                    initialRefresh = refreshArg,
+                    initialWallpaperId = wallpaperIdArg,
+                    initialPdfToolId = pdfToolArg,
+                    onBack = { navController.popBackStack() },
+                    onOpenToolRoute = { route ->
+                        runCatching {
+                            navController.navigate(route) {
+                                launchSingleTop = true
+                            }
+                        }
                     }
-                }
-            )
+                )
+            }
         }
         }
     }

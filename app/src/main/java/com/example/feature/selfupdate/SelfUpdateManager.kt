@@ -1417,6 +1417,24 @@ class SelfUpdateManager @Inject constructor(
         }
 
         scope.launch {
+            val preCheck = SelfUpdateVerifier.inspectAndVerifyApk(
+                context = context,
+                apkFile = apkFile,
+                expectedSha256 = null,
+                allowSameVersion = _uiState.value.isSwitchingToLite
+            )
+            if (!preCheck.sameSigningKey) {
+                _uiState.update {
+                    it.copy(
+                        stage = SelfUpdateStage.FAILED,
+                        verification = preCheck,
+                        failureType = SelfUpdateFailureType.DIFFERENT_SIGNING_KEY,
+                        statusMessage = "Signing key changed — uninstall current version once, then install the new APK from Downloads.",
+                        showMigrationAssistant = true
+                    )
+                }
+                return@launch
+            }
             val committed = commitPackageInstallerSession(candidate, apkFile, fromUserScreen)
             if (!committed) {
                 launchFileProviderInstallFallback(candidate, apkFile)
@@ -1645,6 +1663,24 @@ class SelfUpdateManager @Inject constructor(
         val apkFile = File(apkPath)
         if (!apkFile.exists()) return
         scope.launch {
+            val preCheck = SelfUpdateVerifier.inspectAndVerifyApk(
+                context = context,
+                apkFile = apkFile,
+                expectedSha256 = null,
+                allowSameVersion = _uiState.value.isSwitchingToLite
+            )
+            if (!preCheck.sameSigningKey) {
+                _uiState.update {
+                    it.copy(
+                        stage = SelfUpdateStage.FAILED,
+                        verification = preCheck,
+                        failureType = SelfUpdateFailureType.DIFFERENT_SIGNING_KEY,
+                        statusMessage = "Signing key changed — uninstall current version once, then install the new APK from Downloads.",
+                        showMigrationAssistant = true
+                    )
+                }
+                return@launch
+            }
             installViaProSync(candidate, apkFile, fromUserScreen = true)
         }
     }

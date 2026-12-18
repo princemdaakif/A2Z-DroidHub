@@ -61,8 +61,8 @@ enum class SelfUpdateFailureType(
         plainFix = ""
     ),
     DIFFERENT_SIGNING_KEY(
-        title = "Signed with a different key",
-        plainFix = "The downloaded APK was signed with a different certificate than your installed build. Use the 1-tap Backup -> Uninstall -> Install assistant below so your data is preserved."
+        title = "Signing key changed",
+        plainFix = "Signing key changed — uninstall current version once, then install the new APK from Downloads (or use the 1-tap Backup -> Uninstall assistant below so your data is preserved)."
     ),
     VERSION_NOT_NEWER(
         title = "Version is not newer",

@@ -192,9 +192,11 @@ fun DashboardScreen(
     }
 
     LaunchedEffect(Unit) {
-        ShizukuManager.refreshStatus(context)
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { ShizukuManager.refreshStatus(context) }
+        }
         if (rootEnv.lastCheckedMs == 0L) {
-            RootManager.refreshRootStatus(context, forceNewShell = false)
+            runCatching { RootManager.refreshRootStatus(context, forceNewShell = false) }
         }
     }
 

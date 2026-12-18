@@ -1,9 +1,12 @@
 package com.example.core.crash
 
+import android.app.Application
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.os.Build
+import android.os.Process
 import com.example.BuildConfig
 import java.io.File
 import java.io.PrintWriter
@@ -12,17 +15,23 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.system.exitProcess
 
 /**
  * Global uncaught exception handler that persists crash diagnostics to internal storage
- * so the user can inspect and copy the "Last crash report" on the next app launch.
+ * (`filesDir/last_crash.txt` + `cacheDir/last_crash.txt`) and launches [CrashReportActivity]
+ * in an isolated `:crash` process so users see the exact stack trace instead of a silent crash.
  */
 object GlobalCrashHandler {
 
-    private const val CACHE_CRASH_FILE_NAME = "last_crash.txt"
+    private const val CRASH_FILE_NAME = "last_crash.txt"
     private const val LEGACY_CRASH_FILE_NAME = "last_crash_report.txt"
     private const val PREFS_NAME = "a2z_droidhub_crash_prefs"
     private const val KEY_HAS_UNREAD_CRASH = "has_unread_crash"
+    private const val KEY_LAST_CRASH_LAUNCH_MS = "last_crash_launch_ms"
+    private const val CRASH_LOOP_WINDOW_MS = 3_000L
+    private const val MAX_INTENT_REPORT_CHARS = 32_768
+    const val EXTRA_CRASH_REPORT = "extra_crash_report"
 
     private val installed = AtomicBoolean(false)
 
@@ -35,17 +44,29 @@ object GlobalCrashHandler {
         }
     }
 
+    fun isCrashProcess(): Boolean = runCatching {
+        Application.getProcessName().orEmpty().endsWith(":crash")
+    }.getOrDefault(false)
+
     fun install(context: Context) {
+        if (isCrashProcess()) return
         if (!installed.compareAndSet(false, true)) return
         val appContext = context.applicationContext
         val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
 
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            var launchedCrashUi = false
             try {
-                writeCrashReport(appContext, thread, throwable)
+                val report = writeCrashReport(appContext, thread, throwable)
+                launchedCrashUi = maybeLaunchCrashReportActivity(appContext, report)
             } catch (_: Throwable) {
                 // Never throw from the crash handler itself
-            } finally {
+            }
+
+            if (launchedCrashUi && !isRunningUnderTest()) {
+                runCatching { Process.killProcess(Process.myPid()) }
+                runCatching { exitProcess(10) }
+            } else {
                 previousHandler?.uncaughtException(thread, throwable)
             }
         }
@@ -55,46 +76,91 @@ object GlobalCrashHandler {
         val appContext = context.applicationContext
         val report = buildCrashReport(thread, throwable)
         runCatching {
-            crashFile(appContext).writeText(report, Charsets.UTF_8)
-            appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit()
-                .putBoolean(KEY_HAS_UNREAD_CRASH, true)
-                .apply()
+            persistCrashReport(appContext, report, launchTimestampMs = null)
         }
         return report
     }
 
-    private fun writeCrashReport(appContext: Context, thread: Thread, throwable: Throwable) {
+    internal fun writeCrashReport(appContext: Context, thread: Thread, throwable: Throwable): String {
         val report = buildCrashReport(thread, throwable)
-        crashFile(appContext).writeText(report, Charsets.UTF_8)
+        persistCrashReport(appContext, report, launchTimestampMs = null)
+        return report
+    }
+
+    internal fun shouldLaunchCrashActivity(
+        nowMs: Long,
+        lastLaunchMs: Long,
+        inCrashProcess: Boolean = isCrashProcess()
+    ): Boolean {
+        if (inCrashProcess) return false
+        if (lastLaunchMs > 0L && (nowMs - lastLaunchMs) < CRASH_LOOP_WINDOW_MS) {
+            return false
+        }
+        return true
+    }
+
+    private fun maybeLaunchCrashReportActivity(appContext: Context, report: String): Boolean {
+        val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val lastLaunchMs = prefs.getLong(KEY_LAST_CRASH_LAUNCH_MS, 0L)
+        val nowMs = System.currentTimeMillis()
+        if (!shouldLaunchCrashActivity(nowMs, lastLaunchMs)) {
+            return false
+        }
+
+        prefs.edit()
+            .putLong(KEY_LAST_CRASH_LAUNCH_MS, nowMs)
+            .commit()
+
+        val intent = Intent(appContext, CrashReportActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            putExtra(EXTRA_CRASH_REPORT, report.take(MAX_INTENT_REPORT_CHARS))
+        }
+        return runCatching {
+            appContext.startActivity(intent)
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun persistCrashReport(appContext: Context, report: String, launchTimestampMs: Long?) {
+        runCatching {
+            primaryCrashFile(appContext).parentFile?.mkdirs()
+            primaryCrashFile(appContext).writeText(report, Charsets.UTF_8)
+        }
+        runCatching {
+            cacheCrashFile(appContext).parentFile?.mkdirs()
+            cacheCrashFile(appContext).writeText(report, Charsets.UTF_8)
+        }
         appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_HAS_UNREAD_CRASH, true)
+            .apply {
+                if (launchTimestampMs != null) {
+                    putLong(KEY_LAST_CRASH_LAUNCH_MS, launchTimestampMs)
+                }
+            }
             .commit()
     }
 
     fun readLastCrashReport(context: Context): String? {
         return runCatching {
             val appContext = context.applicationContext
-            val primary = crashFile(appContext)
-            if (primary.exists() && primary.length() > 0L) {
-                return@runCatching primary.readText(Charsets.UTF_8)
-            }
-            val legacy = legacyCrashFile(appContext)
-            if (legacy.exists() && legacy.length() > 0L) {
-                legacy.readText(Charsets.UTF_8)
-            } else {
-                null
-            }
+            listOf(
+                primaryCrashFile(appContext),
+                cacheCrashFile(appContext),
+                legacyCrashFile(appContext)
+            ).firstOrNull { it.exists() && it.length() > 0L }
+                ?.readText(Charsets.UTF_8)
         }.getOrNull()
     }
 
     fun hasCrashReport(context: Context): Boolean {
         return runCatching {
             val appContext = context.applicationContext
-            val primary = crashFile(appContext)
-            val legacy = legacyCrashFile(appContext)
-            (primary.exists() && primary.length() > 0L) || (legacy.exists() && legacy.length() > 0L)
+            listOf(
+                primaryCrashFile(appContext),
+                cacheCrashFile(appContext),
+                legacyCrashFile(appContext)
+            ).any { it.exists() && it.length() > 0L }
         }.getOrDefault(false)
     }
 
@@ -118,7 +184,8 @@ object GlobalCrashHandler {
 
     fun clearCrashReport(context: Context) {
         val appContext = context.applicationContext
-        runCatching { crashFile(appContext).delete() }
+        runCatching { primaryCrashFile(appContext).delete() }
+        runCatching { cacheCrashFile(appContext).delete() }
         runCatching { legacyCrashFile(appContext).delete() }
         markCrashRead(appContext)
     }
@@ -132,11 +199,16 @@ object GlobalCrashHandler {
         }.getOrDefault(false)
     }
 
-    private fun crashFile(context: Context): File = File(context.cacheDir, CACHE_CRASH_FILE_NAME)
+    internal fun primaryCrashFile(context: Context): File = File(context.filesDir, CRASH_FILE_NAME)
+
+    private fun cacheCrashFile(context: Context): File = File(context.cacheDir, CRASH_FILE_NAME)
 
     private fun legacyCrashFile(context: Context): File = File(context.filesDir, LEGACY_CRASH_FILE_NAME)
 
-    private fun buildCrashReport(thread: Thread, throwable: Throwable): String {
+    private fun isRunningUnderTest(): Boolean =
+        Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
+
+    internal fun buildCrashReport(thread: Thread, throwable: Throwable): String {
         val timestamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss z", Locale.US).format(Date())
         val sw = StringWriter()
         throwable.printStackTrace(PrintWriter(sw))

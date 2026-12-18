@@ -155,4 +155,36 @@ class ReleaseSecurityAndStartupTest {
         val flag = service.onStartCommand(stopIntent, 0, 1)
         assertEquals(Service.START_NOT_STICKY, flag)
     }
+
+    @Test
+    fun globalCrashHandlerWritesToFilesDirAndGuardsCrashLoop() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        com.example.core.crash.GlobalCrashHandler.clearCrashReport(context)
+
+        val ex = IllegalStateException("Boom on release startup")
+        val report = com.example.core.crash.GlobalCrashHandler.recordHandledCrash(context, ex)
+        assertTrue(report.contains("IllegalStateException"))
+        assertTrue(report.contains("Boom on release startup"))
+
+        val filesTarget = java.io.File(context.filesDir, "last_crash.txt")
+        assertTrue(filesTarget.exists())
+        assertTrue(filesTarget.readText().contains("Boom on release startup"))
+        assertTrue(com.example.core.crash.GlobalCrashHandler.hasUnreadCrash(context))
+
+        // Crash loop protection (< 3s must not relaunch CrashReportActivity)
+        assertTrue(com.example.core.crash.GlobalCrashHandler.shouldLaunchCrashActivity(10_000L, 0L, false))
+        assertFalse(com.example.core.crash.GlobalCrashHandler.shouldLaunchCrashActivity(10_000L, 8_500L, false))
+        assertTrue(com.example.core.crash.GlobalCrashHandler.shouldLaunchCrashActivity(13_500L, 10_000L, false))
+        assertFalse(com.example.core.crash.GlobalCrashHandler.shouldLaunchCrashActivity(20_000L, 0L, inCrashProcess = true))
+
+        com.example.core.crash.GlobalCrashHandler.clearCrashReport(context)
+        assertFalse(filesTarget.exists())
+    }
+
+    @Test
+    fun signingKeyMismatchDisplaysUninstallOnceGuidance() {
+        val msg = com.example.feature.selfupdate.SelfUpdateFailureType.DIFFERENT_SIGNING_KEY.plainFix
+        assertTrue(msg.contains("Signing key changed"))
+        assertTrue(msg.contains("uninstall current version once"))
+    }
 }

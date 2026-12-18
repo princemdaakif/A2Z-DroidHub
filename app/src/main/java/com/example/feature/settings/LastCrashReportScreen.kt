@@ -120,7 +120,7 @@ fun LastCrashReportScreen(
                 CleanEmptyState(
                     icon = Icons.Rounded.CheckCircle,
                     title = "No crash logs",
-                    subtitle = "If the app ever closes unexpectedly, the stack trace is saved to cache/last_crash.txt and appears here so you can copy it.",
+                    subtitle = "If the app ever closes unexpectedly, the stack trace is saved to files/last_crash.txt and appears here so you can copy it.",
                     modifier = Modifier
                         .align(Alignment.Center)
                         .padding(DsSpace.xl)

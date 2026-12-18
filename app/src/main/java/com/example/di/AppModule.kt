@@ -96,6 +96,7 @@ object AppModule {
     fun provideDatabase(@ApplicationContext context: Context): AppDatabase =
         Room.databaseBuilder(context, AppDatabase::class.java, "a2z_droidhub.db")
             .addMigrations(*com.example.data.local.AppDatabaseMigrations.ALL)
+            .fallbackToDestructiveMigration(true)
             .build()
 
     @Provides fun provideCatalogDao(db: AppDatabase): CatalogDao = db.catalogDao()

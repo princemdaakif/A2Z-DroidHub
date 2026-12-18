@@ -55,11 +55,14 @@ jobs:
           EVENT_RELEASE_TAG: ${{ github.event.release.tag_name }}
           INPUT_VERSION_TAG: ${{ inputs.version_tag }}
           RUN_NUMBER_VALUE: ${{ github.run_number }}
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY_ENV: ${{ github.repository }}
         run: |
           set -euo pipefail
           BASE_VER=""
           RAW_TAG=""
           PREV_TAG=""
+          PREV_RELEASE_VCODE="0"
           VERSION_NAME=""
           VERSION_CODE=""
           RELEASE_TAG=""
@@ -76,6 +79,17 @@ jobs:
           PREV_TAG=$(git describe --tags --abbrev=0 2>/dev/null || true)
           RUN_NUM="${RUN_NUMBER_VALUE:-${GITHUB_RUN_NUMBER:-1}}"
 
+          rm -rf /tmp/prev_release && mkdir -p /tmp/prev_release
+          if [ -n "${GITHUB_REPOSITORY_ENV:-}" ]; then
+            gh release download --repo "${GITHUB_REPOSITORY_ENV}" --pattern "update.json" --dir /tmp/prev_release >/dev/null 2>&1 || true
+            if [ ! -s /tmp/prev_release/update.json ]; then
+              curl -fsSL --max-time 10 "https://github.com/${GITHUB_REPOSITORY_ENV}/releases/latest/download/update.json" -o /tmp/prev_release/update.json >/dev/null 2>&1 || true
+            fi
+            if [ -z "${PREV_TAG:-}" ]; then
+              PREV_TAG=$(gh release view --repo "${GITHUB_REPOSITORY_ENV}" --json tagName --jq '.tagName // ""' 2>/dev/null || true)
+            fi
+          fi
+
           if [ "${EVENT_NAME:-}" = "release" ] && [ -n "${EVENT_RELEASE_TAG:-}" ]; then
             RAW_TAG="${EVENT_RELEASE_TAG}"
           elif [ -n "${INPUT_VERSION_TAG:-}" ]; then
@@ -84,36 +98,55 @@ jobs:
             RAW_TAG="v${BASE_VER}-build.${RUN_NUM}"
           fi
 
-          export RAW_TAG RUN_NUM
+          export RAW_TAG RUN_NUM PREV_TAG PREV_RELEASE_VCODE
           eval "$(python3 - <<'PY'
-          import os, re, shlex
+          import json, os, re, shlex
+
+          def compute_code(tag_str, fallback_build=0):
+              clean = re.sub(r"^[vV]+", "", (tag_str or "").strip())
+              if not clean:
+                  return 0
+              m = re.match(r"^(\d+)\.(\d+)(?:\.(\d+))?(?:-build\.(\d+))?$", clean)
+              if m:
+                  major = int(m.group(1))
+                  minor = min(max(int(m.group(2)), 0), 99)
+                  patch = min(max(int(m.group(3) or 0), 0), 9)
+                  build = min(max(int(m.group(4) or 0), 0), 9999)
+              else:
+                  parts = re.findall(r"\d+", clean)
+                  major = int(parts[0]) if len(parts) > 0 else 1
+                  minor = min(int(parts[1]) if len(parts) > 1 else 0, 99)
+                  patch = min(int(parts[2]) if len(parts) > 2 else 0, 9)
+                  build = fallback_build % 10000
+              return major * 10000000 + minor * 100000 + patch * 10000 + build
 
           raw = os.environ.get("RAW_TAG", "").strip()
-          clean = re.sub(r"^[vV]+", "", raw)
-          if not clean:
-              clean = "1.0"
-
+          clean = re.sub(r"^[vV]+", "", raw) or "1.0"
           run_num = int(os.environ.get("RUN_NUM") or "1")
-          m = re.match(r"^(\d+)\.(\d+)(?:\.(\d+))?(?:-build\.(\d+))?$", clean)
-          if m:
-              major = int(m.group(1))
-              minor = min(max(int(m.group(2)), 0), 99)
-              patch = min(max(int(m.group(3) or 0), 0), 9)
-              build = min(max(int(m.group(4) or 0), 0), 9999)
-          else:
-              parts = re.findall(r"\d+", clean)
-              major = int(parts[0]) if len(parts) > 0 else 1
-              minor = min(int(parts[1]) if len(parts) > 1 else 0, 99)
-              patch = min(int(parts[2]) if len(parts) > 2 else 0, 9)
-              build = run_num % 10000
+          base_code = compute_code(clean, run_num)
 
-          version_code = major * 10000000 + minor * 100000 + patch * 10000 + build
+          prev_vcode = 0
+          upd_path = "/tmp/prev_release/update.json"
+          if os.path.isfile(upd_path) and os.path.getsize(upd_path) > 0:
+              try:
+                  with open(upd_path, "r", encoding="utf-8") as f:
+                      data = json.load(f)
+                  prev_vcode = max(prev_vcode, int(data.get("versionCode") or 0))
+              except Exception:
+                  pass
+
+          prev_tag = os.environ.get("PREV_TAG", "").strip()
+          if prev_tag:
+              prev_vcode = max(prev_vcode, compute_code(prev_tag, 0))
+
+          version_code = max(base_code, prev_vcode + 1) if prev_vcode > 0 else base_code
           version_name = clean
           release_tag = f"v{version_name}"
 
           print(f"VERSION_NAME={shlex.quote(version_name)}")
           print(f"VERSION_CODE={shlex.quote(str(version_code))}")
           print(f"RELEASE_TAG={shlex.quote(release_tag)}")
+          print(f"PREV_RELEASE_VCODE={shlex.quote(str(prev_vcode))}")
           PY
           )"
 
@@ -140,7 +173,7 @@ jobs:
             } >> "${GITHUB_OUTPUT}"
           fi
 
-          echo "Resolved release: RELEASE_TAG=${RELEASE_TAG} VERSION_NAME=${VERSION_NAME} VERSION_CODE=${VERSION_CODE} PREV_TAG=${PREV_TAG:-none}"
+          echo "Resolved release: RELEASE_TAG=${RELEASE_TAG} VERSION_NAME=${VERSION_NAME} VERSION_CODE=${VERSION_CODE} PREV_TAG=${PREV_TAG:-none} PREV_RELEASE_VCODE=${PREV_RELEASE_VCODE:-0}"
 
       - name: Provision release signing keystore
         env:

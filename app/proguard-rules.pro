@@ -10,8 +10,12 @@
 -dontwarn com.squareup.moshi.**
 -keep class com.example.data.remote.** { *; }
 
-# Keep Room entities, DAOs, and Hilt generated components
--keep class com.example.data.local.** { *; }
+# Keep Room entities, DAOs, runtime & Hilt generated components
+-keep class com.example.data.** { *; }
+-keep class com.example.feature.** { *; }
+-keep class com.example.core.** { *; }
+-keep class androidx.room.** { *; }
+-dontwarn androidx.room.**
 -keep class * extends androidx.room.RoomDatabase { *; }
 -keep class dagger.hilt.** { *; }
 -keep class javax.inject.** { *; }
@@ -68,6 +72,7 @@
 
 # Keep youtubedl-android, FFmpeg, aria2c
 -keep class com.yausername.** { *; }
+-keep class com.yausername.youtubedl_android.** { *; }
 -dontwarn com.yausername.**
 
 # Keep NanoHTTPD local servers & PC Link
@@ -115,6 +120,7 @@
 -keep,allowobfuscation,allowshrinking class retrofit2.Response
 -keep,allowobfuscation,allowshrinking class kotlin.coroutines.Continuation
 -dontwarn retrofit2.**
+-keep class okhttp3.** { *; }
 -dontwarn okhttp3.**
 -dontwarn okio.**
 -keep class com.google.gson.** { *; }
@@ -173,13 +179,5 @@
 -keep class com.googlecode.leptonica.android.** { *; }
 -dontwarn cz.adaptech.tesseract4android.**
 -dontwarn com.googlecode.**
-
-# Strip verbose/debug/info/warn Log calls in release builds
--assumenosideeffects class android.util.Log {
-    public static boolean isLoggable(java.lang.String, int);
-    public static int v(...);
-    public static int d(...);
-    public static int i(...);
-    public static int w(...);
-}
+-keep class com.google.mlkit.** { *; }
 

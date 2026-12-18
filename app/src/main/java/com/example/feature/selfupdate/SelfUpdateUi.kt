@@ -1534,7 +1534,7 @@ fun MigrationAssistantDialog(
             ) {
                 if (verification != null && !verification.sameSigningKey) {
                     Text(
-                        text = "Installed key ${verification.installedKeyShort} differs from release APK key ${verification.apkKeyShort}. Android requires uninstalling the old build before installing one signed with a new key.",
+                        text = "Signing key changed — uninstall current version once, then install the new APK from Downloads. (Installed ${verification.installedKeyShort} vs APK ${verification.apkKeyShort}).",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error
                     )

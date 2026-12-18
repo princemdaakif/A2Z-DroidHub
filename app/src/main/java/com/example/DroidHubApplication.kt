@@ -23,6 +23,8 @@ import com.example.feature.home.BatteryTrackingWorker
 import com.example.feature.store.AppPackageChangedReceiver
 import com.example.feature.store.AppUpdateNotificationManager
 import com.example.feature.store.UpdateCheckWorker
+import com.example.core.crash.GlobalCrashHandler
+import com.topjohnwu.superuser.Shell
 import dagger.Lazy
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -31,6 +33,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 
 /**
@@ -41,6 +44,10 @@ import javax.inject.Inject
  */
 @HiltAndroidApp
 class DroidHubApplication : Application(), Configuration.Provider {
+
+    companion object {
+        private val shellBuilderInitialized = AtomicBoolean(false)
+    }
 
     @Inject lateinit var workerFactory: Lazy<HiltWorkerFactory>
     @Inject lateinit var preferencesRepository: Lazy<PreferencesRepository>
@@ -74,8 +81,24 @@ class DroidHubApplication : Application(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
+        if (GlobalCrashHandler.isCrashProcess()) {
+            return
+        }
+
         // Lightweight crash handler; AppBootstrapInitializer also ensures it before ContentProviders run
-        com.example.core.crash.GlobalCrashHandler.install(this)
+        GlobalCrashHandler.install(this)
+
+        // Configure libsu default Shell builder strictly once per process before any Shell usage
+        if (shellBuilderInitialized.compareAndSet(false, true)) {
+            runCatching {
+                Shell.enableVerboseLogging = false
+                Shell.setDefaultBuilder(
+                    Shell.Builder.create()
+                        .setFlags(Shell.FLAG_MOUNT_MASTER)
+                        .setTimeout(8)
+                )
+            }
+        }
 
         appScope.launch {
             // Defer non-critical background initialization so cold-start Dashboard renders immediately on frame 1

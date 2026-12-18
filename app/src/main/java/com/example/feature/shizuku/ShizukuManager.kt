@@ -14,17 +14,22 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.example.feature.tools.battery.ChargeGuardService
 import com.example.feature.tools.system.SystemToolsPrefs
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
 import rikka.shizuku.ShizukuRemoteProcess
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 
 enum class ShizukuStatus {
@@ -71,7 +76,12 @@ object ShizukuManager {
     private val _binderUid = MutableStateFlow(-1)
     val binderUid: StateFlow<Int> = _binderUid.asStateFlow()
 
-    private var listenersRegistered = false
+    private val listenersRegistered = AtomicBoolean(false)
+    private val shizukuScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, throwable ->
+            if (com.example.BuildConfig.DEBUG) Log.w(TAG, "Shizuku background init error", throwable)
+        }
+    )
 
     private val chargeNodeCandidates = listOf(
         ChargeNodeCandidate("/sys/class/power_supply/battery/charging_enabled", "0", "1"),
@@ -87,7 +97,7 @@ object ShizukuManager {
     )
 
     private val binderReceivedListener = Shizuku.OnBinderReceivedListener {
-        refreshStatus()
+        runCatching { refreshStatus() }
     }
 
     private val binderDeadListener = Shizuku.OnBinderDeadListener {
@@ -106,19 +116,22 @@ object ShizukuManager {
     }
 
     fun initialize(context: Context) {
-        ProActionsLogStore.ensureLoaded(context)
-        UndoSnapshotStore.ensureLoaded(context)
-        if (!listenersRegistered) {
-            runCatching {
-                Shizuku.addBinderReceivedListenerSticky(binderReceivedListener)
-                Shizuku.addBinderDeadListener(binderDeadListener)
-                Shizuku.addRequestPermissionResultListener(permissionResultListener)
-                listenersRegistered = true
-            }.onFailure {
-                if (com.example.BuildConfig.DEBUG) Log.w(TAG, "Shizuku listener init failed", it)
+        val appContext = context.applicationContext
+        shizukuScope.launch {
+            runCatching { ProActionsLogStore.ensureLoaded(appContext) }
+            runCatching { UndoSnapshotStore.ensureLoaded(appContext) }
+            if (listenersRegistered.compareAndSet(false, true)) {
+                runCatching {
+                    Shizuku.addBinderReceivedListenerSticky(binderReceivedListener)
+                    Shizuku.addBinderDeadListener(binderDeadListener)
+                    Shizuku.addRequestPermissionResultListener(permissionResultListener)
+                }.onFailure {
+                    listenersRegistered.set(false)
+                    if (com.example.BuildConfig.DEBUG) Log.w(TAG, "Shizuku listener init failed", it)
+                }
             }
+            refreshStatus(appContext)
         }
-        refreshStatus(context)
     }
 
     fun isShizukuInstalled(context: Context): Boolean = runCatching {
