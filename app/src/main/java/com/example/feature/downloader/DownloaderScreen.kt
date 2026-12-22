@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.webkit.CookieManager
@@ -117,6 +118,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -159,7 +161,12 @@ data class DownloaderUiState(
     val parallelDownloads: Int = 2,
     // Playlist range state
     val playlistRangeStart: Int = 1,
-    val playlistRangeEnd: Int = 1
+    val playlistRangeEnd: Int = 1,
+    // Upgraded Media Hub state
+    val selectedQuickPreset: DownloadPresetSpec = DownloadPresetSpec.VIDEO_1080P,
+    val retryMessages: Map<String, String> = emptyMap(),
+    val tempCacheBytes: Long = 0L,
+    val lastCacheCleanedLabel: String? = null
 )
 
 @HiltViewModel
@@ -173,6 +180,8 @@ class DownloaderViewModel @Inject constructor(
     private val prefs = context.getSharedPreferences("a2z_downloader_prefs", Context.MODE_PRIVATE)
     private var parallelLimiter = Semaphore(prefs.getInt("parallel_downloads", 2).coerceIn(1, 4))
     private val activeJobs = ConcurrentHashMap<String, Job>()
+    private val retryJobs = ConcurrentHashMap<String, Job>()
+    private val retryAttemptMap = ConcurrentHashMap<String, Int>()
     private val speedMap = ConcurrentHashMap<String, String>()
     private val etaMap = ConcurrentHashMap<String, String>()
     private val maxPctMap = ConcurrentHashMap<String, Float>()
@@ -206,7 +215,16 @@ class DownloaderViewModel @Inject constructor(
             val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
             cm.registerDefaultNetworkCallback(networkCallback)
         }
+        viewModelScope.launch(Dispatchers.IO) {
+            DownloaderRetryPolicy.cleanupStaleDownloadCache(context.cacheDir)
+            refreshTempCacheBytes()
+        }
         initializeEngineInBackground()
+        viewModelScope.launch {
+            DownloadServiceSignal.stopAllSeq.drop(1).collect {
+                stopAllActiveDownloads()
+            }
+        }
         viewModelScope.launch {
             SharedLinkBus.events.collect { event ->
                 if (event != null) {
@@ -362,6 +380,27 @@ class DownloaderViewModel @Inject constructor(
         _uiState.update { it.copy(preview = current.copy(playlistItems = updated)) }
     }
 
+    fun setQuickPreset(preset: DownloadPresetSpec) {
+        val tab = if (preset.mediaType == "AUDIO") DownloaderMediaTab.AUDIO else DownloaderMediaTab.VIDEO
+        val preview = _uiState.value.preview
+        val matchedId = when (preset) {
+            DownloadPresetSpec.VIDEO_1080P -> preview?.videoOptions?.firstOrNull { it.id.contains("1080") || it.label.contains("1080") }?.id ?: "1080p"
+            DownloadPresetSpec.VIDEO_720P -> preview?.videoOptions?.firstOrNull { it.id.contains("720") || it.label.contains("720") }?.id ?: "720p"
+            DownloadPresetSpec.VIDEO_480P -> preview?.videoOptions?.firstOrNull { it.id.contains("480") || it.label.contains("480") }?.id ?: "480p"
+            DownloadPresetSpec.AUDIO_MP3_320 -> preview?.audioOptions?.firstOrNull { it.id.contains("mp3", true) }?.id ?: "mp3"
+            DownloadPresetSpec.AUDIO_M4A -> preview?.audioOptions?.firstOrNull { it.id.contains("m4a", true) }?.id ?: "m4a"
+        }
+        _uiState.update {
+            it.copy(
+                selectedQuickPreset = preset,
+                activeTab = tab,
+                selectedQualityId = matchedId,
+                defaultQuality = if (preset.mediaType == "VIDEO") matchedId else it.defaultQuality,
+                audioFormat = if (preset.mediaType == "AUDIO") preset.extension else it.audioFormat
+            )
+        }
+    }
+
     fun applyPlaylistRange(startIdx: Int, endIdx: Int) {
         val current = _uiState.value.preview ?: return
         val s = startIdx.coerceIn(1, current.playlistItems.size)
@@ -377,6 +416,88 @@ class DownloaderViewModel @Inject constructor(
                 playlistRangeEnd = e
             )
         }
+    }
+
+    fun applyPlaylistRangeExpression(rawRange: String): Int {
+        val current = _uiState.value.preview ?: return 0
+        val picked = DownloaderRetryPolicy.parsePlaylistRange(rawRange, current.playlistItems.size).toSet()
+        if (picked.isEmpty()) return 0
+        val updated = current.playlistItems.mapIndexed { idx, item ->
+            item.copy(selected = idx in picked)
+        }
+        _uiState.update {
+            it.copy(
+                preview = current.copy(playlistItems = updated),
+                playlistRangeStart = picked.min() + 1,
+                playlistRangeEnd = picked.max() + 1
+            )
+        }
+        return picked.size
+    }
+
+    fun enqueueBatchUrls(rawText: String, preset: DownloadPresetSpec): Int {
+        val urls = DownloaderRetryPolicy.extractBatchUrls(rawText)
+        if (urls.isEmpty()) return 0
+        val baseFolder = _uiState.value.saveFolder
+        val folder = if (preset.mediaType == "AUDIO") "$baseFolder/Audio" else "$baseFolder/Video"
+        val includeSubs = _uiState.value.includeSubtitles
+        urls.forEachIndexed { idx, url ->
+            val id = UUID.randomUUID().toString()
+            val platform = MediaPlatformDetector.detectPlatform(url)
+            val entity = DownloadItemEntity(
+                id = id,
+                sourceUrl = url,
+                resolvedMediaUrl = preset.formatSelector,
+                platform = platform,
+                title = "$platform batch #${idx + 1}",
+                thumbnailUrl = null,
+                mediaType = preset.mediaType,
+                qualityLabel = preset.label,
+                fileName = "${platform.lowercase()}_${id.take(6)}.${preset.extension}",
+                relativeFolder = folder,
+                savedPath = null,
+                savedUri = null,
+                totalBytes = 0L,
+                status = "QUEUED"
+            )
+            viewModelScope.launch {
+                downloadDao.upsert(entity)
+                startDownloadWorker(entity, preset.extension, includeSubs, useAlternateClient = false)
+            }
+        }
+        return urls.size
+    }
+
+    private fun isOnline(): Boolean {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+        val net = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(net) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    private fun setRetryMessage(id: String, message: String?) {
+        _uiState.update { current ->
+            val next = current.retryMessages.toMutableMap()
+            if (message.isNullOrBlank()) next.remove(id) else next[id] = message
+            current.copy(retryMessages = next)
+        }
+    }
+
+    fun refreshTempCacheBytes() {
+        val bytes = DownloaderRetryPolicy.computeTempCacheBytes(context.cacheDir)
+        _uiState.update { it.copy(tempCacheBytes = bytes) }
+    }
+
+    fun cleanupDownloadCacheNow(maxAgeMs: Long = 0L): Long {
+        val freed = DownloaderRetryPolicy.cleanupStaleDownloadCache(context.cacheDir, maxAgeMs = maxAgeMs)
+        val remaining = DownloaderRetryPolicy.computeTempCacheBytes(context.cacheDir)
+        _uiState.update {
+            it.copy(
+                tempCacheBytes = remaining,
+                lastCacheCleanedLabel = if (freed > 0L) "Freed ${formatBytes(freed)}" else "Already clean"
+            )
+        }
+        return freed
     }
 
     fun updateEngineNow(retryAfterUpdate: Boolean = false) {
@@ -582,12 +703,27 @@ class DownloaderViewModel @Inject constructor(
         includeSubs: Boolean,
         useAlternateClient: Boolean = false
     ) {
-        if (_uiState.value.wifiOnly && !engine.isOnWifi()) {
+        val route = DownloaderRetryPolicy.resolveRetryRoute(
+            wifiOnly = _uiState.value.wifiOnly,
+            isOnWifi = engine.isOnWifi(),
+            isOnline = isOnline()
+        )
+        if (route == RetryRoute.WAIT_WIFI) {
+            setRetryMessage(item.id, "Waiting for Wi-Fi to resume")
             viewModelScope.launch {
                 downloadDao.updateStatus(item.id, "WAITING_WIFI", "Waiting for Wi-Fi connection")
             }
             return
         }
+        if (route == RetryRoute.WAIT_NETWORK) {
+            setRetryMessage(item.id, "Offline — will auto-resume when back online")
+            viewModelScope.launch {
+                downloadDao.updateStatus(item.id, "WAITING_NETWORK", "Waiting for network")
+            }
+            return
+        }
+        retryJobs.remove(item.id)?.cancel()
+        setRetryMessage(item.id, null)
         activeJobs[item.id]?.cancel()
         maxPctMap[item.id] = 0f
         val job = viewModelScope.launch(Dispatchers.IO) {
@@ -607,7 +743,6 @@ class DownloaderViewModel @Inject constructor(
                         includeSubtitles = includeSubs,
                         useAlternateClient = useAlternateClient,
                         onProgress = { pct, line ->
-                            // Keep progress bar strictly monotonic across DASH video+audio passes
                             val prevMax = maxPctMap[item.id] ?: 0f
                             val smoothPct = pct.coerceAtLeast(prevMax).coerceIn(0f, 99.5f)
                             maxPctMap[item.id] = smoothPct
@@ -636,23 +771,57 @@ class DownloaderViewModel @Inject constructor(
                         speedMap.remove(item.id)
                         etaMap.remove(item.id)
                         maxPctMap.remove(item.id)
+                        retryAttemptMap.remove(item.id)
+                        setRetryMessage(item.id, null)
                         downloadDao.markCompleted(item.id, file.absolutePath, uriStr, file.length())
                         DownloadForegroundService.update(context, item.title, "Saved (${formatBytes(file.length())})", 100)
+                        refreshTempCacheBytes()
                     }.onFailure { err ->
                         speedMap.remove(item.id)
                         etaMap.remove(item.id)
                         maxPctMap.remove(item.id)
                         val realErr = buildRealErrorText(err)
                         val classified = MediaPlatformDetector.classifyError(realErr, item.sourceUrl)
-                        val isNetwork = classified.kind == DownloaderErrorKind.NETWORK
                         if (classified.kind == DownloaderErrorKind.ENGINE_UPDATE_NEEDED) {
                             _uiState.update { it.copy(showSiteChangedPrompt = true) }
                         }
-                        downloadDao.updateStatus(
-                            item.id,
-                            if (isNetwork) "WAITING_NETWORK" else "FAILED",
-                            classified.headline
-                        )
+                        val attemptsDone = retryAttemptMap[item.id] ?: 0
+                        if (DownloaderRetryPolicy.shouldAutoRetry(classified.kind, attemptsDone)) {
+                            val nextAttempt = attemptsDone + 1
+                            retryAttemptMap[item.id] = nextAttempt
+                            val routeNow = DownloaderRetryPolicy.resolveRetryRoute(
+                                wifiOnly = _uiState.value.wifiOnly,
+                                isOnWifi = engine.isOnWifi(),
+                                isOnline = isOnline()
+                            )
+                            if (routeNow == RetryRoute.WAIT_WIFI) {
+                                setRetryMessage(item.id, "Waiting for Wi-Fi (attempt $nextAttempt/${DownloaderRetryPolicy.DEFAULT_MAX_RETRY_ATTEMPTS})")
+                                downloadDao.updateStatus(item.id, "WAITING_WIFI", "Paused — waiting for Wi-Fi")
+                            } else if (routeNow == RetryRoute.WAIT_NETWORK) {
+                                setRetryMessage(item.id, "Offline — queued for auto-resume")
+                                downloadDao.updateStatus(item.id, "WAITING_NETWORK", "Waiting for network")
+                            } else {
+                                val delayMs = DownloaderRetryPolicy.computeExponentialBackoffMs(nextAttempt)
+                                val sec = (delayMs / 1000L).coerceAtLeast(1L)
+                                val msg = "Retrying in ${sec}s ($nextAttempt/${DownloaderRetryPolicy.DEFAULT_MAX_RETRY_ATTEMPTS})"
+                                setRetryMessage(item.id, msg)
+                                downloadDao.updateStatus(item.id, "WAITING_NETWORK", msg)
+                                retryJobs[item.id] = viewModelScope.launch(Dispatchers.IO) {
+                                    delay(delayMs)
+                                    retryJobs.remove(item.id)
+                                    startDownloadWorker(item, ext, includeSubs, useAlternateClient)
+                                }
+                            }
+                        } else {
+                            retryAttemptMap.remove(item.id)
+                            setRetryMessage(item.id, null)
+                            downloadDao.updateStatus(
+                                item.id,
+                                if (classified.kind == DownloaderErrorKind.NETWORK) "WAITING_NETWORK" else "FAILED",
+                                classified.headline
+                            )
+                        }
+                        refreshTempCacheBytes()
                     }
                     activeJobs.remove(item.id)
                     if (activeJobs.isEmpty()) DownloadForegroundService.stop(context)
@@ -680,6 +849,8 @@ class DownloaderViewModel @Inject constructor(
     fun getEta(id: String): String = etaMap[id] ?: ""
 
     fun pauseDownload(id: String) {
+        retryJobs.remove(id)?.cancel()
+        setRetryMessage(id, null)
         activeJobs[id]?.cancel()
         activeJobs.remove(id)
         speedMap.remove(id)
@@ -689,6 +860,9 @@ class DownloaderViewModel @Inject constructor(
     }
 
     fun cancelDownload(id: String) {
+        retryJobs.remove(id)?.cancel()
+        retryAttemptMap.remove(id)
+        setRetryMessage(id, null)
         activeJobs[id]?.cancel()
         activeJobs.remove(id)
         speedMap.remove(id)
@@ -696,6 +870,36 @@ class DownloaderViewModel @Inject constructor(
         maxPctMap.remove(id)
         engine.cancelProcess(id)
         viewModelScope.launch { downloadDao.updateStatus(id, "CANCELLED", "Cancelled") }
+    }
+
+    fun stopAllActiveDownloads() {
+        val ids = (activeJobs.keys + retryJobs.keys).toSet()
+        retryJobs.values.forEach { it.cancel() }
+        retryJobs.clear()
+        activeJobs.values.forEach { it.cancel() }
+        activeJobs.clear()
+        speedMap.clear()
+        etaMap.clear()
+        maxPctMap.clear()
+        ids.forEach { id ->
+            engine.cancelProcess(id)
+            viewModelScope.launch { downloadDao.updateStatus(id, "PAUSED", "Stopped") }
+        }
+        _uiState.update { it.copy(retryMessages = emptyMap()) }
+        DownloadForegroundService.stop(context)
+        com.example.feature.selfupdate.ActiveOperationGuard.setDownloadActive(false)
+    }
+
+    fun retryAllWaitingOrFailed() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val targets = items.value.filter {
+                it.status == "WAITING_WIFI" || it.status == "WAITING_NETWORK" || it.status == "FAILED" || it.status == "PAUSED"
+            }
+            targets.forEach { item ->
+                retryAttemptMap.remove(item.id)
+                retryOrResume(item)
+            }
+        }
     }
 
     fun retryOrResume(item: DownloadItemEntity) {
@@ -762,6 +966,8 @@ class DownloaderViewModel @Inject constructor(
     }
 
     override fun onCleared() {
+        retryJobs.values.forEach { it.cancel() }
+        retryJobs.clear()
         runCatching {
             val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
             cm.unregisterNetworkCallback(networkCallback)
@@ -786,15 +992,16 @@ fun DownloaderScreen(
     val items by viewModel.items.collectAsStateWithLifecycle()
     val diag by viewModel.diagnostics.collectAsStateWithLifecycle()
 
-    var selectedMainTab by remember { mutableIntStateOf(0) } // 0 = Downloader, 1 = Queue & History
-    var selectedPreset by remember { mutableStateOf(QuickFormatPreset.BEST_VIDEO) }
+    var selectedHubTab by remember { mutableStateOf(MediaHubTab.DOWNLOAD) }
     var clipboardUrl by remember { mutableStateOf<String?>(null) }
     var dismissedClipboardUrl by remember { mutableStateOf<String?>(null) }
     var showSignInWebView by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showAllPlatformsDialog by remember { mutableStateOf(false) }
+    var showBatchPasteDialog by remember { mutableStateOf(false) }
 
-    val activeCount = items.count { it.status == "DOWNLOADING" || it.status == "QUEUED" }
+    val activeCount = items.count { it.status == "DOWNLOADING" || it.status == "QUEUED" || it.status == "WAITING_WIFI" || it.status == "WAITING_NETWORK" }
+    val libraryCount = items.count { it.status == "COMPLETED" }
 
     val cookieFilePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -811,10 +1018,10 @@ fun DownloaderScreen(
         }
     }
 
-    // Automatically jump to Downloader tab whenever a shared link arrives via Share sheet
+    // Automatically jump to Download tab whenever a shared link arrives via Share sheet
     LaunchedEffect(state.sharedArrivalSeq) {
         if (state.sharedArrivalSeq > 0) {
-            selectedMainTab = 0
+            selectedHubTab = MediaHubTab.DOWNLOAD
         }
     }
 
@@ -828,31 +1035,32 @@ fun DownloaderScreen(
         }
     }
 
-    // Apply selected quick preset automatically once preview arrives
-    LaunchedEffect(state.preview, selectedPreset) {
+    // Apply selected DownloadPresetSpec automatically once preview arrives
+    LaunchedEffect(state.preview, state.selectedQuickPreset) {
         val preview = state.preview ?: return@LaunchedEffect
-        when (selectedPreset) {
-            QuickFormatPreset.AUDIO_MP3 -> {
-                viewModel.setTab(DownloaderMediaTab.AUDIO)
-                preview.audioOptions.firstOrNull()?.let { viewModel.setSelectedQualityId(it.id) }
-            }
-            QuickFormatPreset.FULL_HD -> {
-                viewModel.setTab(DownloaderMediaTab.VIDEO)
-                val opt = preview.videoOptions.firstOrNull { it.id == "1080p" || it.label.contains("1080", ignoreCase = true) }
-                    ?: preview.videoOptions.firstOrNull()
-                opt?.let { viewModel.setSelectedQualityId(it.id) }
-            }
-            QuickFormatPreset.HD_720 -> {
-                viewModel.setTab(DownloaderMediaTab.VIDEO)
-                val opt = preview.videoOptions.firstOrNull { it.id == "720p" || it.label.contains("720", ignoreCase = true) }
-                    ?: preview.videoOptions.firstOrNull()
-                opt?.let { viewModel.setSelectedQualityId(it.id) }
-            }
-            QuickFormatPreset.BEST_VIDEO, QuickFormatPreset.NO_WATERMARK -> {
-                viewModel.setTab(DownloaderMediaTab.VIDEO)
-                preview.videoOptions.firstOrNull()?.let { viewModel.setSelectedQualityId(it.id) }
-            }
+        viewModel.setQuickPreset(state.selectedQuickPreset)
+        if (state.selectedQuickPreset.mediaType == "AUDIO") {
+            preview.audioOptions.firstOrNull {
+                it.id.contains(state.selectedQuickPreset.extension, ignoreCase = true)
+            }?.let { viewModel.setSelectedQualityId(it.id) }
+                ?: preview.audioOptions.firstOrNull()?.let { viewModel.setSelectedQualityId(it.id) }
         }
+    }
+
+    if (showBatchPasteDialog) {
+        BatchPasteLinksDialog(
+            initialPreset = state.selectedQuickPreset,
+            onEnqueueBatch = { raw, preset ->
+                val count = viewModel.enqueueBatchUrls(raw, preset)
+                showBatchPasteDialog = false
+                if (count > 0) {
+                    selectedHubTab = MediaHubTab.QUEUE
+                    scope.launch { snackbarHostState.showSnackbar("Queued $count link${if (count == 1) "" else "s"} (${preset.shortLabel})") }
+                }
+                count
+            },
+            onDismiss = { showBatchPasteDialog = false }
+        )
     }
 
     if (state.showFirstRunNotice) {
@@ -1011,7 +1219,7 @@ fun DownloaderScreen(
                 title = {
                     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(
-                            text = "Video Downloader",
+                            text = "Media Hub",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                             color = DlProPalette.TextPrimary,
@@ -1094,10 +1302,10 @@ fun DownloaderScreen(
                         Icon(Icons.Rounded.Settings, contentDescription = "Downloader Settings", tint = DlProPalette.TextPrimary)
                     }
                     IconButton(
-                        onClick = onOpenDiagnostics,
+                        onClick = { selectedHubTab = MediaHubTab.DOCTOR },
                         modifier = Modifier.testTag("downloader_diag_icon")
                     ) {
-                        Icon(Icons.Rounded.Info, contentDescription = "Engine Diagnostics", tint = DlProPalette.TextPrimary)
+                        Icon(Icons.Rounded.Info, contentDescription = "Media Doctor & Diagnostics", tint = DlProPalette.TextPrimary)
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -1113,15 +1321,16 @@ fun DownloaderScreen(
                 .padding(innerPadding)
                 .windowInsetsPadding(WindowInsets.navigationBars)
         ) {
-            ProSegmentedSwitcher(
-                selectedTab = selectedMainTab,
-                activeCount = activeCount,
-                onSelect = { selectedMainTab = it },
+            MediaHubTabBar(
+                selectedTab = selectedHubTab,
+                queueBadgeCount = activeCount,
+                libraryCount = libraryCount,
+                onSelect = { selectedHubTab = it },
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
             )
 
-            when (selectedMainTab) {
-                0 -> {
+            when (selectedHubTab) {
+                MediaHubTab.DOWNLOAD -> {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
@@ -1265,10 +1474,11 @@ fun DownloaderScreen(
                                         }
                                     }
 
-                                    // Horizontally scrollable LazyRow of format presets (zero right-edge clipping)
-                                    ProFormatPresetsLazyRow(
-                                        selectedPreset = selectedPreset,
-                                        onSelect = { selectedPreset = it }
+                                    // One-tap preset strip + Batch Paste trigger
+                                    MediaPresetStrip(
+                                        selectedPreset = state.selectedQuickPreset,
+                                        onSelectPreset = viewModel::setQuickPreset,
+                                        onOpenBatchPaste = { showBatchPasteDialog = true }
                                     )
 
                                     // Full-Width Analyze & Download CTA
@@ -1380,7 +1590,7 @@ fun DownloaderScreen(
                                     onToggleSubtitles = viewModel::setIncludeSubtitles,
                                     onDownloadNow = {
                                         viewModel.enqueueDownloadCurrentSelection()
-                                        selectedMainTab = 1
+                                        selectedHubTab = MediaHubTab.QUEUE
                                     },
                                     playlistSlot = if (preview.playlistItems.size > 1) {
                                         {
@@ -1390,7 +1600,16 @@ fun DownloaderScreen(
                                                 rangeEnd = state.playlistRangeEnd,
                                                 onToggleItem = viewModel::togglePlaylistItem,
                                                 onSelectAll = viewModel::selectAllPlaylist,
-                                                onApplyRange = viewModel::applyPlaylistRange
+                                                onApplyRange = viewModel::applyPlaylistRange,
+                                                onApplyExpression = { expr ->
+                                                    val picked = viewModel.applyPlaylistRangeExpression(expr)
+                                                    scope.launch {
+                                                        snackbarHostState.showSnackbar(
+                                                            if (picked > 0) "Selected $picked playlist item${if (picked == 1) "" else "s"}"
+                                                            else "No matching items for '$expr'"
+                                                        )
+                                                    }
+                                                }
                                             )
                                         }
                                     } else null
@@ -1404,19 +1623,79 @@ fun DownloaderScreen(
                                 items = items,
                                 onOpenItem = { item -> openDownloadedMedia(context, item) },
                                 onShareItem = { item -> shareDownloadedMedia(context, item) },
-                                onOpenQueueTab = { selectedMainTab = 1 }
+                                onOpenQueueTab = { selectedHubTab = MediaHubTab.QUEUE }
                             )
                         }
                     }
                 }
 
-                1 -> {
-                    ProQueueAndHistoryTab(
+                MediaHubTab.QUEUE -> {
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        QueueControlBannerCard(
+                            items = items,
+                            retryMessages = state.retryMessages,
+                            onRetryAll = {
+                                viewModel.retryAllWaitingOrFailed()
+                                scope.launch { snackbarHostState.showSnackbar("Retrying waiting and paused downloads") }
+                            },
+                            onStopAll = {
+                                viewModel.stopAllActiveDownloads()
+                                scope.launch { snackbarHostState.showSnackbar("Stopped active downloads") }
+                            },
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                        )
+                        Box(modifier = Modifier.weight(1f)) {
+                            ProQueueAndHistoryTab(
+                                items = items,
+                                viewModel = viewModel,
+                                onSendToTransfer = onSendToTransfer,
+                                onOpenItem = { item -> openDownloadedMedia(context, item) },
+                                onShareItem = { item -> shareDownloadedMedia(context, item) }
+                            )
+                        }
+                    }
+                }
+
+                MediaHubTab.LIBRARY -> {
+                    MediaLibraryTab(
                         items = items,
-                        viewModel = viewModel,
-                        onSendToTransfer = onSendToTransfer,
                         onOpenItem = { item -> openDownloadedMedia(context, item) },
-                        onShareItem = { item -> shareDownloadedMedia(context, item) }
+                        onShareItem = { item -> shareDownloadedMedia(context, item) },
+                        onSendToTransfer = onSendToTransfer,
+                        onDeleteItem = viewModel::deleteItem,
+                        onOpenDownloadTab = { selectedHubTab = MediaHubTab.DOWNLOAD },
+                        onOpenStudioTab = { selectedHubTab = MediaHubTab.STUDIO }
+                    )
+                }
+
+                MediaHubTab.STUDIO -> {
+                    MediaStudioTab()
+                }
+
+                MediaHubTab.DOCTOR -> {
+                    MediaDoctorTab(
+                        diag = diag,
+                        tempCacheBytes = state.tempCacheBytes,
+                        lastCacheCleanedLabel = state.lastCacheCleanedLabel,
+                        isBusyUpdating = isBusyUpdating,
+                        activeCount = activeCount,
+                        onUpdateEngine = { viewModel.updateEngineNow() },
+                        onReinstallEngine = { viewModel.reinstallEngineNow() },
+                        onCleanCache = {
+                            val freed = viewModel.cleanupDownloadCacheNow(maxAgeMs = 0L)
+                            scope.launch {
+                                snackbarHostState.showSnackbar(
+                                    if (freed > 0L) "Cleaned ${formatBytes(freed)} of temp cache" else "Temp cache is already clean"
+                                )
+                            }
+                        },
+                        onStopBackgroundWorker = {
+                            viewModel.stopAllActiveDownloads()
+                            scope.launch { snackbarHostState.showSnackbar("Stopped background download worker") }
+                        },
+                        onBuildReport = viewModel::buildDiagnosticsReport,
+                        onOpenFullDiagnostics = onOpenDiagnostics,
+                        onShowMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
                     )
                 }
             }
@@ -1512,7 +1791,8 @@ private fun PlaylistManagerCard(
     rangeEnd: Int,
     onToggleItem: (String) -> Unit,
     onSelectAll: (Boolean) -> Unit,
-    onApplyRange: (Int, Int) -> Unit
+    onApplyRange: (Int, Int) -> Unit,
+    onApplyExpression: (String) -> Unit = {}
 ) {
     var rangeFromText by remember(rangeStart) { mutableStateOf(rangeStart.toString()) }
     var rangeToText by remember(rangeEnd) { mutableStateOf(rangeEnd.toString()) }
@@ -1564,6 +1844,11 @@ private fun PlaylistManagerCard(
                 Text("Apply")
             }
         }
+
+        PlaylistRangeExpressionBar(
+            totalItems = items.size,
+            onApplyExpression = onApplyExpression
+        )
 
         Column(
             modifier = Modifier

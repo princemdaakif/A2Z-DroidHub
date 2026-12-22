@@ -463,11 +463,29 @@ class EncryptedCookieStore @Inject constructor(
     }
 }
 
+object DownloadServiceSignal {
+    private val _stopAllSeq = MutableStateFlow(0L)
+    val stopAllSeq: StateFlow<Long> = _stopAllSeq.asStateFlow()
+
+    fun emitStopAll() {
+        _stopAllSeq.value = _stopAllSeq.value + 1L
+    }
+}
+
 class DownloadForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_STOP_ALL) {
+            DownloadServiceSignal.emitStopAll()
+            runCatching {
+                DownloaderRetryPolicy.cleanupStaleDownloadCache(applicationContext.cacheDir)
+            }
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
@@ -478,12 +496,20 @@ class DownloadForegroundService : Service() {
 
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "Media Downloads", NotificationManager.IMPORTANCE_LOW)
+            NotificationChannel(CHANNEL_ID, "Media Downloads", NotificationManager.IMPORTANCE_LOW).apply {
+                description = "Active video, audio, and batch media downloads"
+            }
         )
-        val pi = PendingIntent.getActivity(
+        val openPi = PendingIntent.getActivity(
             this,
             320,
             Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_START_ROUTE, "downloader"),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val stopPi = PendingIntent.getService(
+            this,
+            321,
+            Intent(this, DownloadForegroundService::class.java).setAction(ACTION_STOP_ALL),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
@@ -492,7 +518,8 @@ class DownloadForegroundService : Service() {
             .setContentText(text)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setContentIntent(pi)
+            .setContentIntent(openPi)
+            .addAction(R.drawable.ic_stat_droidhub, "Stop All", stopPi)
         if (progress in 0..100) {
             builder.setProgress(100, progress, false)
         }
@@ -507,10 +534,17 @@ class DownloadForegroundService : Service() {
         return START_NOT_STICKY
     }
 
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        DownloadServiceSignal.emitStopAll()
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        stopSelf()
+    }
+
     companion object {
         private const val CHANNEL_ID = "a2z_downloader_channel"
         private const val NOTIF_ID = 7120
         private const val ACTION_STOP = "com.example.downloader.STOP"
+        private const val ACTION_STOP_ALL = "com.example.downloader.STOP_ALL"
         private const val EXTRA_TITLE = "title"
         private const val EXTRA_TEXT = "text"
         private const val EXTRA_PROGRESS = "progress"

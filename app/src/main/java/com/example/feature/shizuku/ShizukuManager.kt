@@ -201,22 +201,38 @@ object ShizukuManager {
 
                 val stdout = StringBuilder()
                 val stderr = StringBuilder()
-                val outReader = BufferedReader(InputStreamReader(process.inputStream))
-                val errReader = BufferedReader(InputStreamReader(process.errorStream))
+                val outThread = Thread {
+                    runCatching {
+                        BufferedReader(InputStreamReader(process.inputStream)).use { reader ->
+                            var line: String?
+                            while (reader.readLine().also { line = it } != null) {
+                                stdout.appendLine(line)
+                            }
+                        }
+                    }
+                }.apply { isDaemon = true; start() }
+                val errThread = Thread {
+                    runCatching {
+                        BufferedReader(InputStreamReader(process.errorStream)).use { reader ->
+                            var line: String?
+                            while (reader.readLine().also { line = it } != null) {
+                                stderr.appendLine(line)
+                            }
+                        }
+                    }
+                }.apply { isDaemon = true; start() }
 
-                var line: String?
-                while (outReader.readLine().also { line = it } != null) {
-                    stdout.appendLine(line)
-                }
-                while (errReader.readLine().also { line = it } != null) {
-                    stderr.appendLine(line)
-                }
                 val finished = process.waitFor(timeoutSec, TimeUnit.SECONDS)
-                val code = if (finished) process.exitValue() else {
-                    process.destroy()
-                    -2
+                if (!finished) {
+                    runCatching { process.destroy() }
                 }
-                ShellResult(code, stdout.toString().trim(), stderr.toString().trim())
+                outThread.join(750L)
+                errThread.join(750L)
+                val code = if (finished) process.exitValue() else -2
+                val errOut = stderr.toString().trim().ifBlank {
+                    if (!finished) "Command timed out after ${timeoutSec}s" else ""
+                }
+                ShellResult(code, stdout.toString().trim(), errOut)
             }.getOrElse { ex ->
                 ShellResult(-1, "", ex.message ?: "Shizuku execution error")
             }
