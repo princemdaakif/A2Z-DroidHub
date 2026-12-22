@@ -127,137 +127,133 @@ fun GettingReadyCardScreen(
     onRequestPermissions: () -> Unit,
     onCancel: () -> Unit
 ) {
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(DsSpace.lg),
-        verticalArrangement = Arrangement.spacedBy(DsSpace.lg)
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ObsidianPalette.Background)
+            .padding(20.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        item {
-            DsSurfaceCard {
-                Text(
-                    text = stringResource(R.string.transfer_getting_ready),
-                    style = DsType.display,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(Modifier.height(DsSpace.xs))
-                Text(
-                    text = stringResource(R.string.transfer_getting_ready_sub),
-                    style = DsType.bodySecondary,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(DsSpace.lg))
-
-                ReadinessCheckRow(
-                    icon = Icons.Rounded.Wifi,
-                    label = stringResource(R.string.transfer_check_wifi),
-                    ready = readiness.wifiOn
-                )
-                if (readiness.locationRequired) {
-                    Spacer(Modifier.height(DsSpace.md))
-                    ReadinessCheckRow(
-                        icon = Icons.Rounded.LocationOn,
-                        label = stringResource(R.string.transfer_check_location),
-                        ready = readiness.locationOn
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = ObsidianPalette.Surface,
+            border = BorderStroke(1.dp, ObsidianPalette.CatTransfer.copy(alpha = 0.35f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(62.dp)
+                        .clip(CircleShape)
+                        .background(ObsidianPalette.CatTransfer.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (readiness.locationRequired && !readiness.locationOn) {
+                            Icons.Rounded.LocationOn
+                        } else {
+                            Icons.Rounded.NearMe
+                        },
+                        contentDescription = null,
+                        tint = ObsidianPalette.CatTransfer,
+                        modifier = Modifier.size(30.dp)
                     )
                 }
-                Spacer(Modifier.height(DsSpace.md))
-                ReadinessCheckRow(
-                    icon = Icons.Rounded.Security,
-                    label = stringResource(R.string.transfer_check_permissions),
-                    ready = readiness.permissionsGranted
-                )
-                Spacer(Modifier.height(DsSpace.md))
-                ReadinessCheckRow(
-                    icon = Icons.Rounded.Smartphone,
-                    label = stringResource(R.string.transfer_check_connection),
-                    ready = readiness.connectionReady
-                )
-
-                Spacer(Modifier.height(DsSpace.xl))
 
                 when {
-                    !readiness.wifiOn -> {
+                    !readiness.permissionsGranted -> {
                         Text(
-                            text = stringResource(R.string.transfer_turn_on_wifi_hint),
-                            style = DsType.bodySecondary,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = "Allow Nearby Scan",
+                            color = ObsidianPalette.TextPrimary,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center
                         )
-                        Spacer(Modifier.height(DsSpace.md))
+                        Text(
+                            text = "DroidHub needs Nearby Wi-Fi & Bluetooth access to find phones automatically without PIN or hotspot.",
+                            color = ObsidianPalette.TextSecondary,
+                            fontSize = 13.sp,
+                            textAlign = TextAlign.Center,
+                            lineHeight = 18.sp
+                        )
+                        Spacer(Modifier.height(4.dp))
                         Button(
-                            onClick = onTurnOnWifi,
+                            onClick = onRequestPermissions,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = ObsidianPalette.CatTransfer,
+                                contentColor = ObsidianPalette.Background
+                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(56.dp)
-                                .testTag("ready_turn_on_wifi_btn"),
-                            shape = DsRadius.shapeLg
+                                .height(52.dp)
+                                .testTag("ready_allow_perms_btn"),
+                            shape = RoundedCornerShape(14.dp)
                         ) {
-                            Icon(Icons.Rounded.Wifi, contentDescription = null)
-                            Spacer(Modifier.width(DsSpace.sm))
-                            Text(stringResource(R.string.transfer_turn_on_wifi), style = DsType.sectionTitle)
+                            Icon(Icons.Rounded.Security, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Allow Nearby Scan", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                         }
                     }
 
                     readiness.locationRequired && !readiness.locationOn -> {
                         Text(
-                            text = stringResource(R.string.transfer_turn_on_location_hint),
-                            style = DsType.bodySecondary,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = "Turn On Location",
+                            color = ObsidianPalette.TextPrimary,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center
                         )
-                        Spacer(Modifier.height(DsSpace.md))
+                        Text(
+                            text = "Android requires Location enabled to discover nearby phones automatically.",
+                            color = ObsidianPalette.TextSecondary,
+                            fontSize = 13.sp,
+                            textAlign = TextAlign.Center,
+                            lineHeight = 18.sp
+                        )
+                        Spacer(Modifier.height(4.dp))
                         Button(
                             onClick = onTurnOnLocation,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = ObsidianPalette.CatTransfer,
+                                contentColor = ObsidianPalette.Background
+                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(56.dp)
+                                .height(52.dp)
                                 .testTag("ready_turn_on_location_btn"),
-                            shape = DsRadius.shapeLg
+                            shape = RoundedCornerShape(14.dp)
                         ) {
-                            Icon(Icons.Rounded.LocationOn, contentDescription = null)
-                            Spacer(Modifier.width(DsSpace.sm))
-                            Text(stringResource(R.string.transfer_turn_on_location), style = DsType.sectionTitle)
-                        }
-                    }
-
-                    !readiness.permissionsGranted -> {
-                        Text(
-                            text = stringResource(R.string.transfer_allow_permissions_hint),
-                            style = DsType.bodySecondary,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(Modifier.height(DsSpace.md))
-                        Button(
-                            onClick = onRequestPermissions,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(56.dp)
-                                .testTag("ready_allow_perms_btn"),
-                            shape = DsRadius.shapeLg
-                        ) {
-                            Icon(Icons.Rounded.Security, contentDescription = null)
-                            Spacer(Modifier.width(DsSpace.sm))
-                            Text(stringResource(R.string.transfer_allow_permissions), style = DsType.sectionTitle)
+                            Icon(Icons.Rounded.LocationOn, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Turn On Location", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                         }
                     }
 
                     else -> {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp)
-                            Spacer(Modifier.width(DsSpace.md))
-                            Text("All set! Opening Quick Share…", style = DsType.body)
-                        }
+                        CircularProgressIndicator(
+                            color = ObsidianPalette.CatTransfer,
+                            modifier = Modifier.size(28.dp),
+                            strokeWidth = 2.5.dp
+                        )
+                        Text(
+                            text = "Starting nearby scan…",
+                            color = ObsidianPalette.TextPrimary,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                 }
 
-                Spacer(Modifier.height(DsSpace.md))
                 TextButton(
                     onClick = onCancel,
-                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                    modifier = Modifier.height(48.dp)
                 ) {
-                    Text(stringResource(R.string.transfer_cancel))
+                    Text(stringResource(R.string.transfer_cancel), color = ObsidianPalette.TextSecondary)
                 }
             }
         }
@@ -726,10 +722,9 @@ fun RadarDiscoveryScreen(
     onEnterCode: () -> Unit,
     onCreateDirectLink: () -> Unit,
     onShowSnackbar: (String) -> Unit = {},
-    onRequestLanPermissions: () -> Unit = {}
+    onRequestLanPermissions: () -> Unit = {},
+    isClone: Boolean = false
 ) {
-    val context = LocalContext.current
-    val missingLanPerms = remember(quickShareWebPort) { LanServerRegistry.missingLanPermissions(context) }
     var showRenameDialog by remember { mutableStateOf(false) }
     var renameInput by remember(friendlyName) { mutableStateOf(friendlyName) }
 
@@ -746,7 +741,11 @@ fun RadarDiscoveryScreen(
         animationSpec = infiniteRepeatable(tween(2000, easing = LinearEasing), RepeatMode.Restart),
         label = "pulse2"
     )
-    val accentColor = if (isReceiver) ObsidianPalette.CatBattery else ObsidianPalette.CatTransfer
+    val accentColor = when {
+        isClone && !isReceiver -> ObsidianPalette.CatApps
+        isReceiver -> ObsidianPalette.CatBattery
+        else -> ObsidianPalette.CatTransfer
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -824,98 +823,43 @@ fun RadarDiscoveryScreen(
             }
         }
 
-        // Receiver: inline QR code + 4-digit pairing code + "Save To" destination pill
-        if (isReceiver && qrBitmap != null) {
-            item(key = "receiver_inline_qr") {
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = ObsidianPalette.Surface,
-                    border = BorderStroke(1.dp, accentColor.copy(alpha = 0.4f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(18.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = Color.White
-                        ) {
-                            Image(
-                                bitmap = qrBitmap.asImageBitmap(),
-                                contentDescription = "Receiver QR Code",
-                                modifier = Modifier
-                                    .size(184.dp)
-                                    .padding(10.dp)
-                            )
-                        }
-                        if (pairingCode.isNotBlank()) {
-                            Surface(
-                                shape = CircleShape,
-                                color = accentColor.copy(alpha = 0.14f),
-                                border = BorderStroke(1.dp, accentColor.copy(alpha = 0.4f))
-                            ) {
-                                Text(
-                                    text = "Pairing Code · $pairingCode",
-                                    color = accentColor,
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = 1.5.sp,
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-                                )
-                            }
-                        }
-                        Text(
-                            text = "Scan this QR from the sending phone, or connect both phones to the same Wi-Fi or local phone Hotspot.",
-                            color = ObsidianPalette.TextSecondary,
-                            fontSize = 12.sp,
-                            textAlign = TextAlign.Center
-                        )
-                    }
+        // Animated 60fps pulsing radar rings (unified for Send, Receive, Clone Old & Clone New)
+        item(key = "radar_rings") {
+            Box(
+                modifier = Modifier.size(164.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val maxR = size.minDimension / 2f
+                    val p2 = pulse2 % 1f
+                    drawCircle(
+                        color = accentColor.copy(alpha = (1f - pulse1) * 0.42f),
+                        radius = maxR * (0.28f + 0.72f * pulse1),
+                        style = Stroke(width = 3.dp.toPx())
+                    )
+                    drawCircle(
+                        color = accentColor.copy(alpha = (1f - p2) * 0.42f),
+                        radius = maxR * (0.28f + 0.72f * p2),
+                        style = Stroke(width = 3.dp.toPx())
+                    )
+                    drawCircle(
+                        color = accentColor.copy(alpha = 0.12f),
+                        radius = maxR * 0.44f
+                    )
                 }
-            }
-        } else {
-            // Animated 60fps pulsing radar rings
-            item(key = "radar_rings") {
                 Box(
-                    modifier = Modifier.size(164.dp),
+                    modifier = Modifier
+                        .size(62.dp)
+                        .clip(CircleShape)
+                        .background(accentColor),
                     contentAlignment = Alignment.Center
                 ) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val maxR = size.minDimension / 2f
-                        val p2 = pulse2 % 1f
-                        drawCircle(
-                            color = accentColor.copy(alpha = (1f - pulse1) * 0.42f),
-                            radius = maxR * (0.28f + 0.72f * pulse1),
-                            style = Stroke(width = 3.dp.toPx())
-                        )
-                        drawCircle(
-                            color = accentColor.copy(alpha = (1f - p2) * 0.42f),
-                            radius = maxR * (0.28f + 0.72f * p2),
-                            style = Stroke(width = 3.dp.toPx())
-                        )
-                        drawCircle(
-                            color = accentColor.copy(alpha = 0.12f),
-                            radius = maxR * 0.44f
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(62.dp)
-                            .clip(CircleShape)
-                            .background(accentColor),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.NearMe,
-                            contentDescription = null,
-                            tint = ObsidianPalette.Background,
-                            modifier = Modifier.size(30.dp)
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Rounded.NearMe,
+                        contentDescription = null,
+                        tint = ObsidianPalette.Background,
+                        modifier = Modifier.size(30.dp)
+                    )
                 }
             }
         }
@@ -959,11 +903,11 @@ fun RadarDiscoveryScreen(
             }
         }
 
-        // Discovered nearby phones (1-tap cards)
+        // Discovered nearby phones (1-tap zero-PIN cards)
         if (nearbyPeers.isNotEmpty()) {
             item {
                 Text(
-                    text = if (isReceiver) "NEARBY SENDERS · TAP TO RECEIVE" else "NEARBY DEVICES · TAP TO SEND",
+                    text = "NEARBY PHONES · TAP TO CONNECT",
                     color = ObsidianPalette.TextMuted,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
@@ -972,6 +916,8 @@ fun RadarDiscoveryScreen(
                 )
             }
             items(nearbyPeers, key = { it.id }) { peer ->
+                val transportLabel = TransferAutoFlowHelper.friendlyTransportBadge(peer.transport)
+                val actionLabel = TransferAutoFlowHelper.nearbyPeerActionLabel(peer.role, isClone = isClone)
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1009,8 +955,7 @@ fun RadarDiscoveryScreen(
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = if (peer.role == "RECEIVER") "Ready to receive · Tap to send now"
-                                else "Ready to send · Tap to receive now",
+                                text = "$transportLabel · Tap to connect",
                                 color = ObsidianPalette.TextSecondary,
                                 fontSize = 12.sp
                             )
@@ -1020,7 +965,7 @@ fun RadarDiscoveryScreen(
                             color = accentColor
                         ) {
                             Text(
-                                text = if (peer.role == "RECEIVER") "Send" else "Get",
+                                text = actionLabel,
                                 color = ObsidianPalette.Background,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
@@ -1030,7 +975,7 @@ fun RadarDiscoveryScreen(
                     }
                 }
             }
-        } else if (!isReceiver) {
+        } else {
             item {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
@@ -1039,7 +984,11 @@ fun RadarDiscoveryScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "Open Receive on the other phone (same Wi-Fi or local Hotspot). If your router hides nearby devices, use Scan QR Code, Enter PIN, or Direct Wi-Fi below.",
+                        text = if (isReceiver) {
+                            "Open Send (or Old Phone) on the other phone nearby — phones connect automatically without PIN or hotspot."
+                        } else {
+                            "Open Receive (or New Phone) on the other phone nearby — it will appear here automatically without PIN or hotspot."
+                        },
                         color = ObsidianPalette.TextSecondary,
                         fontSize = 12.5.sp,
                         textAlign = TextAlign.Center,
@@ -1049,105 +998,40 @@ fun RadarDiscoveryScreen(
             }
         }
 
-        // Primary pairing buttons: Prominent Scan QR Code + Show QR
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Button(
-                    onClick = onScanCode,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = accentColor,
-                        contentColor = ObsidianPalette.Background
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(50.dp)
-                        .testTag("radar_scan_code_btn"),
-                    shape = RoundedCornerShape(14.dp)
-                ) {
-                    Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Scan QR Code", fontWeight = FontWeight.Bold)
-                }
-                if (hasQrReady && !isReceiver) {
-                    FilledTonalButton(
-                        onClick = onShowCode,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(50.dp)
-                            .testTag("radar_show_code_btn"),
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        Icon(Icons.Rounded.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("My QR", fontWeight = FontWeight.SemiBold)
-                    }
-                }
-            }
-        }
-
-        // Secondary actions: Enter 4-digit Code + Direct Wi-Fi / Hotspot on Sender
+        // Single optional QR fallback row (no PIN, no hotspot/Direct Wi-Fi clutter)
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 OutlinedButton(
-                    onClick = onEnterCode,
+                    onClick = onScanCode,
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
-                        .testTag("radar_enter_code_btn"),
-                    shape = RoundedCornerShape(14.dp)
+                        .testTag("radar_scan_code_btn"),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, ObsidianPalette.BorderStrong)
                 ) {
-                    Icon(Icons.Rounded.Dialpad, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp), tint = accentColor)
                     Spacer(Modifier.width(6.dp))
-                    Text("Enter PIN", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Scan QR", color = ObsidianPalette.TextPrimary, fontWeight = FontWeight.SemiBold)
                 }
-                if (!isReceiver) {
-                    FilledTonalButton(
-                        onClick = onCreateDirectLink,
-                        enabled = !isCreatingDirectLink,
+                if (hasQrReady) {
+                    OutlinedButton(
+                        onClick = onShowCode,
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
-                            .testTag("radar_direct_wifi_btn"),
-                        shape = RoundedCornerShape(14.dp)
+                            .testTag("radar_show_code_btn"),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, ObsidianPalette.BorderStrong)
                     ) {
-                        if (isCreatingDirectLink) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                        } else {
-                            Icon(Icons.Rounded.WifiTethering, contentDescription = null, modifier = Modifier.size(16.dp))
-                        }
+                        Icon(Icons.Rounded.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp), tint = accentColor)
                         Spacer(Modifier.width(6.dp))
-                        Text("Direct Wi-Fi", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("Show QR", color = ObsidianPalette.TextPrimary, fontWeight = FontWeight.SemiBold)
                     }
                 }
-            }
-        }
-
-        if (missingLanPerms.isNotEmpty()) {
-            item(key = "quick_share_lan_perm") {
-                LanPermissionBanner(
-                    missingPermissions = missingLanPerms,
-                    onRequestPermissions = onRequestLanPermissions
-                )
-            }
-        }
-
-        if (quickShareWebPort > 0) {
-            item(key = "quick_share_http_bridge_card") {
-                LanServerControlCard(
-                    serviceId = LanServerRegistry.SERVICE_QUICK_SHARE,
-                    serviceLabel = "Quick Share over Wi-Fi",
-                    activePort = quickShareWebPort,
-                    qrGenerator = { url -> TransferCrypto.generateQrBitmap(url) },
-                    onNotify = onShowSnackbar,
-                    initiallyExpanded = false,
-                    onRequestDirectHotspot = if (!isReceiver) onCreateDirectLink else null
-                )
             }
         }
     }
@@ -1225,22 +1109,6 @@ fun ApprovalOfferScreen(
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth()
             )
-
-            if (offer.verificationPin.isNotBlank()) {
-                Spacer(Modifier.height(DsSpace.md))
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    modifier = Modifier.align(Alignment.CenterHorizontally)
-                ) {
-                    Text(
-                        text = "PIN ${offer.verificationPin.chunked(3).joinToString(" ")}",
-                        style = DsType.body.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.padding(horizontal = DsSpace.lg, vertical = 6.dp)
-                    )
-                }
-            }
 
             Spacer(Modifier.height(DsSpace.md))
 
@@ -1777,10 +1645,10 @@ fun TransferDoneScreen(
 fun TransferHelpGuideScreen() {
     val context = LocalContext.current
     val steps = listOf(
-        Triple("1. Turn on Ready to Receive", "On the receiving phone, open Transfer and flip 'Ready to receive nearby' ON (or tap Receive).", Icons.Rounded.NearMe),
-        Triple("2. Pick files & tap the phone", "On the sending phone, pick photos, apps, or files and tap the nearby phone's name on radar.", Icons.Rounded.Send),
-        Triple("3. No shared Wi-Fi? Use Direct Wi-Fi", "Tap 'Direct Wi-Fi' on the sending phone to show a direct QR code — no router or mobile data needed.", Icons.Rounded.WifiTethering),
-        Triple("4. Accept & verify", "Tap Accept on the receiving phone. Files are AES-256 encrypted, SHA-256 verified, and saved to Downloads/DroidHub.", Icons.Rounded.CheckCircle)
+        Triple("1. Open Receive or New Phone", "On the receiving phone, tap Receive or Phone Clone → New Phone. It becomes discoverable automatically.", Icons.Rounded.NearMe),
+        Triple("2. Pick files or clone data", "On the sending phone, choose what to share or migrate and start scanning nearby phones.", Icons.Rounded.Send),
+        Triple("3. Tap the nearby phone", "Tap the other phone's name on radar — Nearby Wireless and Wi-Fi connect automatically without PINs or hotspots.", Icons.Rounded.Wifi),
+        Triple("4. Automatic encrypted transfer", "Files transfer with AES-256 encryption, verify via SHA-256, and restore right onto your phone.", Icons.Rounded.CheckCircle)
     )
 
     LazyColumn(

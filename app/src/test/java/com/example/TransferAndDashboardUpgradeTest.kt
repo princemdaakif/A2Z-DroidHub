@@ -4,9 +4,12 @@ import com.example.feature.dashboard.ToolRegistry
 import com.example.feature.dashboard.ToolSearchSynonyms
 import com.example.feature.transfer.NearbyTransferPeer
 import com.example.feature.transfer.PeerRadarStateHelper
+import com.example.feature.transfer.TransferAutoFlowHelper
 import com.example.feature.transfer.TransferCrypto
+import com.example.feature.transfer.TransferFlowType
 import com.example.feature.transfer.TransferItemDescriptor
 import com.example.feature.transfer.TransferPairingPayload
+import com.example.feature.transfer.TransferStage
 import com.example.feature.transfer.TransferStreamEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -340,5 +343,126 @@ class TransferAndDashboardUpgradeTest {
                 srcDir.deleteRecursively()
             }
         }
+    }
+
+    @Test
+    fun autoFlowAllowsScanWithoutRouterWifiAndHonorsLocationRequirement() {
+        assertTrue(
+            TransferAutoFlowHelper.computeConnectionReady(
+                permissionsGranted = true,
+                locationRequired = false,
+                locationOn = false
+            )
+        )
+        assertFalse(
+            TransferAutoFlowHelper.computeConnectionReady(
+                permissionsGranted = false,
+                locationRequired = false,
+                locationOn = true
+            )
+        )
+        assertFalse(
+            TransferAutoFlowHelper.computeConnectionReady(
+                permissionsGranted = true,
+                locationRequired = true,
+                locationOn = false
+            )
+        )
+        assertTrue(
+            TransferAutoFlowHelper.computeConnectionReady(
+                permissionsGranted = true,
+                locationRequired = true,
+                locationOn = true
+            )
+        )
+    }
+
+    @Test
+    fun autoApproveIncomingAppliesOnlyToExplicitReceiveOrCloneNewWithSpace() {
+        assertTrue(
+            TransferAutoFlowHelper.shouldAutoApproveIncoming(
+                activeFlow = TransferFlowType.RECEIVE,
+                activeStage = TransferStage.Discovering,
+                hasEnoughSpace = true
+            )
+        )
+        assertTrue(
+            TransferAutoFlowHelper.shouldAutoApproveIncoming(
+                activeFlow = TransferFlowType.CLONE_NEW,
+                activeStage = TransferStage.Connecting,
+                hasEnoughSpace = true
+            )
+        )
+        assertFalse(
+            TransferAutoFlowHelper.shouldAutoApproveIncoming(
+                activeFlow = TransferFlowType.CLONE_NEW,
+                activeStage = TransferStage.Discovering,
+                hasEnoughSpace = false
+            )
+        )
+        assertFalse(
+            TransferAutoFlowHelper.shouldAutoApproveIncoming(
+                activeFlow = TransferFlowType.HOME,
+                activeStage = TransferStage.Discovering,
+                hasEnoughSpace = true
+            )
+        )
+        assertFalse(
+            TransferAutoFlowHelper.shouldAutoApproveIncoming(
+                activeFlow = TransferFlowType.SEND,
+                activeStage = TransferStage.Discovering,
+                hasEnoughSpace = true
+            )
+        )
+    }
+
+    @Test
+    fun peerRadarDeduplicatesAcrossTransportsPreferringWifiAndPreservesNearbyCluster() {
+        val baseTime = 200_000L
+        val nearbyPeer = NearbyTransferPeer(
+            id = "nearby_ep1",
+            friendlyName = "Pixel 9",
+            role = "RECEIVER",
+            hostIp = "nearby://ep1",
+            port = 0,
+            mode = "PHONE_CLONE",
+            pinCode6 = "4321",
+            base64Key = "",
+            transport = "NEARBY_CLUSTER",
+            lastSeenMs = baseTime
+        )
+        val sameWifiPeer = NearbyTransferPeer(
+            id = "wifi_4321",
+            friendlyName = "Pixel 9",
+            role = "RECEIVER",
+            hostIp = "192.168.1.50",
+            port = 49158,
+            mode = "PHONE_CLONE",
+            pinCode6 = "4321",
+            base64Key = "k_wifi",
+            transport = "SAME_WIFI",
+            lastSeenMs = baseTime + 1_000L
+        )
+
+        // Nearby cluster appears first, then faster SAME_WIFI arrives with same pinCode6 + role -> prefers SAME_WIFI
+        var list = PeerRadarStateHelper.upsert(emptyList(), nearbyPeer, nowMs = baseTime)
+        assertTrue(TransferAutoFlowHelper.isNearbyClusterPeer(list.single()))
+
+        list = PeerRadarStateHelper.upsert(list, sameWifiPeer, nowMs = baseTime + 1_000L)
+        assertEquals(1, list.size)
+        assertEquals("SAME_WIFI", list.single().transport)
+        assertEquals("Fast Wi-Fi", TransferAutoFlowHelper.friendlyTransportBadge(list.single().transport))
+        assertEquals("Clone", TransferAutoFlowHelper.nearbyPeerActionLabel(list.single().role, isClone = true))
+
+        // If NEARBY_CLUSTER re-emits within sticky window, SAME_WIFI stays preferred
+        list = PeerRadarStateHelper.upsert(list, nearbyPeer, nowMs = baseTime + 2_000L)
+        assertEquals("SAME_WIFI", list.single().transport)
+
+        // Standalone NEARBY_CLUSTER peer survives stale pruning past 12s until explicit onEndpointLost
+        var nearbyOnly = PeerRadarStateHelper.upsert(emptyList(), nearbyPeer, nowMs = baseTime)
+        nearbyOnly = PeerRadarStateHelper.pruneStale(nearbyOnly, nowMs = baseTime + 30_000L)
+        assertEquals(1, nearbyOnly.size)
+        nearbyOnly = PeerRadarStateHelper.removeById(nearbyOnly, nearbyPeer.id)
+        assertTrue(nearbyOnly.isEmpty())
     }
 }

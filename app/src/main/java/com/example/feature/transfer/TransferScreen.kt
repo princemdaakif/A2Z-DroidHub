@@ -142,7 +142,6 @@ fun TransferScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    var enterCodeInput by remember { mutableStateOf("") }
     var showHomeRenameDialog by remember { mutableStateOf(false) }
     var homeRenameInput by remember(state.friendlyName) { mutableStateOf(state.friendlyName) }
 
@@ -240,6 +239,12 @@ fun TransferScreen(
         val msg = state.statusSnackbar ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(msg)
         viewModel.dismissSnackbar()
+    }
+
+    LaunchedEffect(state.stage) {
+        if (state.stage == TransferStage.GettingReady && !state.readiness.permissionsGranted) {
+            permLauncher.launch(viewModel.getRequiredPermissionsForCurrentFlow())
+        }
     }
 
     val isDirectHubLaunch = onExitFlow != null && effectiveMode != "share"
@@ -430,17 +435,16 @@ fun TransferScreen(
 
                 state.stage == TransferStage.Discovering || state.stage == TransferStage.Connecting -> {
                     val isReceiver = state.flow == TransferFlowType.RECEIVE || state.flow == TransferFlowType.CLONE_NEW
+                    val isClone = state.flow == TransferFlowType.CLONE_OLD || state.flow == TransferFlowType.CLONE_NEW
                     val title = when {
                         state.stage == TransferStage.Connecting -> "Connecting to ${state.connectedPeerName.ifBlank { "phone" }}…"
-                        state.flow == TransferFlowType.CLONE_NEW -> "Waiting for Old Phone"
                         isReceiver -> "Ready to Receive"
-                        state.flow == TransferFlowType.CLONE_OLD -> "Select Your New Phone"
-                        else -> "Find Nearby Receiver"
+                        else -> "Scanning Nearby Phones"
                     }
                     val subtitle = if (isReceiver) {
-                        "Show the QR code or 4-digit code below to the sender, or let them tap your phone name."
+                        "Keep the other phone nearby — connects automatically with no PIN."
                     } else {
-                        "Tap a nearby device below, scan the receiver's QR code, or enter their 4-digit code."
+                        "Tap the nearby phone below to start immediately."
                     }
                     RadarDiscoveryScreen(
                         title = title,
@@ -468,16 +472,14 @@ fun TransferScreen(
                             if (hasCam) viewModel.toggleQrScanner(true)
                             else cameraPermLauncher.launch(Manifest.permission.CAMERA)
                         },
-                        onEnterCode = {
-                            enterCodeInput = ""
-                            viewModel.toggleEnterCodeDialog(true)
-                        },
-                        onCreateDirectLink = { viewModel.switchToDirectOfflineLink() },
+                        onEnterCode = {},
+                        onCreateDirectLink = {},
                         onShowSnackbar = viewModel::showStatusSnackbar,
                         onRequestLanPermissions = {
                             val missing = LanServerRegistry.missingLanPermissions(context)
                             if (missing.isNotEmpty()) lanPermLauncher.launch(missing.toTypedArray())
-                        }
+                        },
+                        isClone = isClone
                     )
                 }
 
@@ -508,28 +510,12 @@ fun TransferScreen(
                                 Spacer(Modifier.height(8.dp))
                                 CircularProgressIndicator(color = ObsidianPalette.CatTransfer)
                                 Text(
-                                    text = "Waiting for ${state.connectedPeerName.ifBlank { "the other phone" }} to tap Accept…",
+                                    text = "Connecting with ${state.connectedPeerName.ifBlank { "nearby phone" }}…",
                                     color = ObsidianPalette.TextPrimary,
                                     fontSize = 17.sp,
                                     fontWeight = FontWeight.Bold,
                                     textAlign = TextAlign.Center
                                 )
-                                if (state.pairingCode6.isNotBlank()) {
-                                    Surface(
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = ObsidianPalette.CatTransfer.copy(alpha = 0.14f),
-                                        border = BorderStroke(1.dp, ObsidianPalette.CatTransfer.copy(alpha = 0.35f))
-                                    ) {
-                                        Text(
-                                            text = "CODE ${state.pairingCode6.chunked(2).joinToString(" ")}",
-                                            color = ObsidianPalette.CatTransfer,
-                                            fontSize = 16.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            letterSpacing = 1.5.sp,
-                                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
-                                        )
-                                    }
-                                }
                             }
                         }
                     }
@@ -616,22 +602,18 @@ fun TransferScreen(
         )
     }
 
-    // Show Code (QR + 4-digit Pairing Code) Dialog
+    // Optional QR Fallback Dialog (no PIN or hotspot clutter)
     if (state.showQrDialog) {
         AlertDialog(
             onDismissRequest = { viewModel.toggleQrDialog(false) },
             containerColor = ObsidianPalette.Surface,
             titleContentColor = ObsidianPalette.TextPrimary,
             textContentColor = ObsidianPalette.TextSecondary,
-            title = { Text("Transfer Pairing Code", fontWeight = FontWeight.Bold) },
+            title = { Text("Quick QR Connect", fontWeight = FontWeight.Bold) },
             text = {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        text = if (state.directLinkSsid.isNotBlank()) {
-                            "Scan this QR on the other phone to join ${state.directLinkSsid} directly — no Wi-Fi router needed."
-                        } else {
-                            "Scan this QR on the other phone or type the 4-digit pairing code below."
-                        },
+                        text = "Scan this QR on the other phone to connect directly.",
                         color = ObsidianPalette.TextSecondary,
                         fontSize = 13.sp,
                         textAlign = TextAlign.Center
@@ -652,14 +634,6 @@ fun TransferScreen(
                             )
                         }
                     }
-                    Spacer(Modifier.height(DsSpace.md))
-                    Text(
-                        text = state.pairingCode6.chunked(2).joinToString(" "),
-                        color = ObsidianPalette.CatTransfer,
-                        fontSize = 30.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 4.sp
-                    )
                 }
             },
             confirmButton = {
@@ -670,50 +644,6 @@ fun TransferScreen(
                         contentColor = ObsidianPalette.Background
                     )
                 ) { Text("Done", fontWeight = FontWeight.Bold) }
-            }
-        )
-    }
-
-    // Enter 4-digit Pairing Code Dialog
-    if (state.showEnterCodeDialog) {
-        AlertDialog(
-            onDismissRequest = { viewModel.toggleEnterCodeDialog(false) },
-            containerColor = ObsidianPalette.Surface,
-            titleContentColor = ObsidianPalette.TextPrimary,
-            textContentColor = ObsidianPalette.TextSecondary,
-            title = { Text("Enter Pairing Code", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(DsSpace.sm)) {
-                    Text(
-                        "Type the 4-digit code shown on the nearby receiver phone.",
-                        color = ObsidianPalette.TextSecondary,
-                        fontSize = 13.sp
-                    )
-                    OutlinedTextField(
-                        value = enterCodeInput,
-                        onValueChange = { enterCodeInput = it.filter { ch -> ch.isDigit() }.take(6) },
-                        singleLine = true,
-                        label = { Text("4-digit code") },
-                        modifier = Modifier.fillMaxWidth().testTag("enter_6digit_input")
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = { viewModel.connectBySixDigitCode(enterCodeInput) },
-                    enabled = enterCodeInput.length >= 4,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = ObsidianPalette.CatTransfer,
-                        contentColor = ObsidianPalette.Background
-                    )
-                ) {
-                    Text("Connect", fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { viewModel.toggleEnterCodeDialog(false) }) {
-                    Text("Cancel", color = ObsidianPalette.TextSecondary)
-                }
             }
         )
     }
@@ -887,41 +817,24 @@ private fun TransferHomeContent(
                                 modifier = Modifier.size(20.dp)
                             )
                             Column {
-                                Text(
-                                    text = "Ready to receive nearby",
-                                    style = DsType.body.copy(fontWeight = FontWeight.Medium)
-                                )
-                                Text(
-                                    text = if (state.isQuickReceiveEnabled) "Nearby senders can tap your phone right now"
-                                    else "Turn on so friends can send to you instantly",
-                                    style = DsType.label,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        Switch(
-                            checked = state.isQuickReceiveEnabled,
-                            onCheckedChange = onToggleQuickReceive,
-                            modifier = Modifier.testTag("quick_receive_home_switch")
-                        )
-                    }
-
-                    if (missingLanPerms.isNotEmpty()) {
-                        LanPermissionBanner(
-                            missingPermissions = missingLanPerms,
-                            onRequestPermissions = onRequestLanPerms
-                        )
-                    }
-                    if (state.isQuickReceiveEnabled && state.quickShareWebPort > 0) {
-                        LanServerControlCard(
-                            serviceId = LanServerRegistry.SERVICE_QUICK_SHARE,
-                            serviceLabel = "Quick Share over Wi-Fi",
-                            activePort = state.quickShareWebPort,
-                            qrGenerator = { url -> TransferCrypto.generateQrBitmap(url) },
-                            onNotify = onShowSnackbar,
-                            initiallyExpanded = false
-                        )
-                    }
+                    Text(
+                        text = "Ready to receive nearby",
+                        style = DsType.body.copy(fontWeight = FontWeight.Medium)
+                    )
+                    Text(
+                        text = if (state.isQuickReceiveEnabled) "Nearby senders can connect automatically"
+                        else "Turn on so nearby phones can send instantly",
+                        style = DsType.label,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Switch(
+                checked = state.isQuickReceiveEnabled,
+                onCheckedChange = onToggleQuickReceive,
+                modifier = Modifier.testTag("quick_receive_home_switch")
+            )
+        }
                 }
             }
         }
@@ -947,7 +860,7 @@ private fun TransferHomeContent(
                 BigTransferTileButton(
                     icon = Icons.Rounded.ArrowDownward,
                     label = stringResource(R.string.transfer_receive),
-                    subtitle = "Radar, QR or PIN",
+                    subtitle = "Auto-scan nearby",
                     containerColor = MaterialTheme.colorScheme.secondaryContainer,
                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                     onClick = onReceive,
@@ -1277,38 +1190,26 @@ private fun CloneRoleSelectionScreen(
     onExportUniversalZip: () -> Unit,
     onImportUniversalClone: () -> Unit
 ) {
+    var showZipTools by remember { mutableStateOf(false) }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .background(ObsidianPalette.Background)
             .padding(horizontal = 16.dp),
-        contentPadding = PaddingValues(top = 14.dp, bottom = 28.dp),
+        contentPadding = PaddingValues(top = 18.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Surface(
-                    shape = CircleShape,
-                    color = ObsidianPalette.CatApps.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, ObsidianPalette.CatApps.copy(alpha = 0.35f))
-                ) {
-                    Text(
-                        text = "STEP 1 OF 4 · SELECT DEVICE ROLE",
-                        color = ObsidianPalette.CatApps,
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.7.sp,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                }
                 Text(
-                    text = "Which phone is this?",
+                    text = "Phone Clone",
                     color = ObsidianPalette.TextPrimary,
                     fontSize = 24.sp,
                     fontWeight = FontWeight.ExtraBold
                 )
                 Text(
-                    text = "Move apps, photos, videos, audio, documents & contacts (.vcf) directly over encrypted local Wi-Fi.",
+                    text = "Works just like Share & Receive — pick Old or New Phone and connect automatically without PIN or hotspot.",
                     color = ObsidianPalette.TextSecondary,
                     fontSize = 13.sp,
                     lineHeight = 18.sp
@@ -1357,13 +1258,13 @@ private fun CloneRoleSelectionScreen(
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(
-                            text = "Old Phone (Send Data)",
+                            text = "Old Phone · Send Clone",
                             color = ObsidianPalette.TextPrimary,
                             fontSize = 17.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Choose apps, media, documents & contacts to send to your new phone",
+                            text = "Pick apps, photos, videos & contacts, then tap your new phone",
                             color = ObsidianPalette.TextSecondary,
                             fontSize = 12.5.sp,
                             lineHeight = 17.sp
@@ -1419,13 +1320,13 @@ private fun CloneRoleSelectionScreen(
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(
-                            text = "New Phone (Receive Data)",
+                            text = "New Phone · Receive Clone",
                             color = ObsidianPalette.TextPrimary,
                             fontSize = 17.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Show a 1-scan QR code and receive everything from your old phone",
+                            text = "Auto-scan nearby and receive everything from your old phone",
                             color = ObsidianPalette.TextSecondary,
                             fontSize = 12.5.sp,
                             lineHeight = 17.sp
@@ -1442,52 +1343,79 @@ private fun CloneRoleSelectionScreen(
 
         item {
             Surface(
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(16.dp),
                 color = ObsidianPalette.Surface,
                 border = BorderStroke(1.dp, ObsidianPalette.Border),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        "Universal Clone Archive (.zip)",
-                        color = ObsidianPalette.TextPrimary,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        "Export Contacts (.vcf), Calendar (.ics), ${if (FlavorFeatures.isFullVersion) "SMS/Call Logs" else "Call Logs"} (.xml), and User Apps (.apk) into a standard ZIP for iPhone, PC, or backup.",
-                        color = ObsidianPalette.TextSecondary,
-                        fontSize = 12.5.sp,
-                        lineHeight = 17.sp
-                    )
-                    if (universalStatus.isNotBlank()) {
-                        Text(universalStatus, color = ObsidianPalette.CatTransfer, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                    }
-                    if (universalBusy) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = ObsidianPalette.CatTransfer)
-                            Text("Building archive…", color = ObsidianPalette.TextSecondary, fontSize = 12.5.sp)
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showZipTools = !showZipTools }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "Offline ZIP Backup",
+                                color = ObsidianPalette.TextPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                "Optional archive export or import",
+                                color = ObsidianPalette.TextSecondary,
+                                fontSize = 11.5.sp
+                            )
                         }
-                    } else {
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                            Button(
-                                onClick = onExportUniversalZip,
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = ObsidianPalette.CatTransfer,
-                                    contentColor = ObsidianPalette.Background
-                                ),
-                                modifier = Modifier.weight(1f).testTag("universal_clone_export_btn")
-                            ) { Text("Export ZIP", fontWeight = FontWeight.Bold) }
-                            OutlinedButton(
-                                onClick = onImportUniversalClone,
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, ObsidianPalette.BorderStrong),
-                                modifier = Modifier.weight(1f).testTag("universal_clone_import_btn")
-                            ) { Text("Import ZIP", color = ObsidianPalette.TextPrimary) }
+                        Text(
+                            text = if (showZipTools) "Hide" else "Options",
+                            color = ObsidianPalette.CatTransfer,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    if (showZipTools || universalBusy || universalStatus.isNotBlank()) {
+                        HorizontalDivider(color = ObsidianPalette.Border)
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                "Export Contacts (.vcf), Calendar (.ics), ${if (FlavorFeatures.isFullVersion) "SMS/Call Logs" else "Call Logs"} (.xml), and User Apps (.apk) into a standard ZIP.",
+                                color = ObsidianPalette.TextSecondary,
+                                fontSize = 12.sp,
+                                lineHeight = 17.sp
+                            )
+                            if (universalStatus.isNotBlank()) {
+                                Text(universalStatus, color = ObsidianPalette.CatTransfer, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                            }
+                            if (universalBusy) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = ObsidianPalette.CatTransfer)
+                                    Text("Building archive…", color = ObsidianPalette.TextSecondary, fontSize = 12.5.sp)
+                                }
+                            } else {
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Button(
+                                        onClick = onExportUniversalZip,
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = ObsidianPalette.CatTransfer,
+                                            contentColor = ObsidianPalette.Background
+                                        ),
+                                        modifier = Modifier.weight(1f).height(48.dp).testTag("universal_clone_export_btn")
+                                    ) { Text("Export ZIP", fontWeight = FontWeight.Bold) }
+                                    OutlinedButton(
+                                        onClick = onImportUniversalClone,
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, ObsidianPalette.BorderStrong),
+                                        modifier = Modifier.weight(1f).height(48.dp).testTag("universal_clone_import_btn")
+                                    ) { Text("Import ZIP", color = ObsidianPalette.TextPrimary) }
+                                }
+                            }
                         }
                     }
                 }
@@ -1526,16 +1454,9 @@ private fun CloneOldPhoneChecklistScreen(
         ) {
             Column(Modifier.weight(1f)) {
                 Text(
-                    text = "STEP 2 OF 4 · CHOOSE DATA",
-                    color = ObsidianPalette.CatApps,
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.7.sp
-                )
-                Text(
-                    text = "Select what to migrate",
+                    text = "Select data to clone",
                     color = ObsidianPalette.TextPrimary,
-                    fontSize = 17.sp,
+                    fontSize = 18.sp,
                     fontWeight = FontWeight.Bold
                 )
             }
@@ -1740,7 +1661,7 @@ private fun CloneOldPhoneChecklistScreen(
                 ) {
                     Icon(Icons.Rounded.PlayArrow, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
-                    Text("Connect to New Phone", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    Text("Scan Nearby Phones", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                 }
             }
         }

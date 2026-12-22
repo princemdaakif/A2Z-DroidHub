@@ -308,19 +308,12 @@ class NearbyConnectionsTransport @Inject constructor(
             }
         }, options)
             .addOnSuccessListener {
-                // Strict 15-second watchdog for Discovering state
+                // Keep Nearby discovery running continuously while radar is open; notify caller if slow
                 fallbackTimerJob?.cancel()
                 fallbackTimerJob = scope.launch {
                     delay(15_000L)
                     if (!discoveredAny.get() && _engineState.value == TransferEngineState.Discovering) {
-                        stopDiscoveryOnly()
-                        setState(
-                            TransferEngineState.Failed,
-                            transport = "FALLBACK",
-                            errorCode = "DISCOVERY_TIMEOUT_15S",
-                            message = "Nearby failed. Switching to Wi-Fi Direct..."
-                        )
-                        onFallbackNeededCb?.invoke("Nearby failed. Switching to Wi-Fi Direct...")
+                        onFallbackNeededCb?.invoke("Still scanning nearby…")
                     }
                 }
             }
@@ -329,9 +322,9 @@ class NearbyConnectionsTransport @Inject constructor(
                 setState(
                     TransferEngineState.Failed,
                     errorCode = code,
-                    message = "Nearby discovery failed (${e.message ?: code}). Switching to Wi-Fi Direct..."
+                    message = "Nearby discovery unavailable (${e.message ?: code}); using Wi-Fi discovery"
                 )
-                onFallbackNeeded("Nearby failed. Switching to Wi-Fi Direct...")
+                onFallbackNeeded("Nearby discovery unavailable")
             }
         return true
     }
@@ -443,10 +436,10 @@ class NearbyConnectionsTransport @Inject constructor(
             offerDecisionDeferred = CompletableDeferred()
             sendEncryptedControlBytes(c, endpointId, handshakeJson, sessionKey)
 
-            val accepted = withTimeoutOrNull(15_000L) { offerDecisionDeferred?.await() }
+            val accepted = withTimeoutOrNull(45_000L) { offerDecisionDeferred?.await() }
                 ?: run {
-                    onFallbackNeededCb?.invoke("Handshake timed out after 15s. Switching to Local Web Server (Browser Mode)...")
-                    throw IllegalStateException("HANDSHAKE_TIMEOUT_15S")
+                    onFallbackNeededCb?.invoke("Connection timed out waiting for receiver.")
+                    throw IllegalStateException("HANDSHAKE_TIMEOUT_45S")
                 }
             if (!accepted) throw IllegalStateException("DECLINED")
 

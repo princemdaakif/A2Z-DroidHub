@@ -241,15 +241,16 @@ fun TransferHubScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // 1. Upfront Permission Readiness Strip
-            item(key = "permission_strip") {
-                PermissionReadinessCard(
-                    readiness = readiness,
-                    onGrantAll = { permLauncher.launch(readiness.missingPermissions.toTypedArray()) }
-                )
+            // 1. Compact Nearby Permission Banner (only shown if nearby scan permissions are missing)
+            if (!readiness.nearbyReady) {
+                item(key = "permission_strip") {
+                    CompactNearbyPermissionBanner(
+                        onGrant = { permLauncher.launch(readiness.missingPermissions.toTypedArray()) }
+                    )
+                }
             }
 
-            // 2. SHAREit-Style Hero Action Deck: Send & Receive side-by-side
+            // 2. Unified Zero-PIN Hero Action Deck: Send & Receive side-by-side
             item(key = "hero_send_receive") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -270,7 +271,7 @@ fun TransferHubScreen(
                     )
                     HeroActionCard(
                         title = "Receive",
-                        subtitle = "Ready to receive over Wi-Fi",
+                        subtitle = "Auto-scan nearby phones",
                         icon = Icons.Rounded.Radar,
                         accent = ObsidianPalette.CatBattery,
                         gradientTop = Color(0xFF0D362D),
@@ -284,7 +285,7 @@ fun TransferHubScreen(
                 }
             }
 
-            // 3. Full-width sleek Phone Clone Card
+            // 3. Full-width sleek Phone Clone Card (same 1-tap nearby flow)
             item(key = "hero_phone_clone") {
                 PhoneCloneBannerCard(
                     onStartClone = onOpenPhoneClone,
@@ -436,19 +437,15 @@ fun TransferHubScreen(
 }
 
 private data class HubPermissionStatus(
-    val nearbyWifiGranted: Boolean,
-    val storageMediaGranted: Boolean,
-    val cameraGranted: Boolean,
+    val nearbyReady: Boolean,
     val missingPermissions: List<String>
-) {
-    val allGranted: Boolean get() = nearbyWifiGranted && storageMediaGranted && cameraGranted
-}
+)
 
 private fun evaluateHubPermissions(context: Context): HubPermissionStatus {
     fun has(p: String) = ContextCompat.checkSelfPermission(context, p) == PackageManager.PERMISSION_GRANTED
     val missing = mutableListOf<String>()
 
-    val nearbyOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+    val nearbyWifiOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         has(Manifest.permission.NEARBY_WIFI_DEVICES).also {
             if (!it) missing += Manifest.permission.NEARBY_WIFI_DEVICES
         }
@@ -458,22 +455,13 @@ private fun evaluateHubPermissions(context: Context): HubPermissionStatus {
         }
     }
 
-    val storageOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        val imgs = has(Manifest.permission.READ_MEDIA_IMAGES)
-        val vids = has(Manifest.permission.READ_MEDIA_VIDEO)
-        val aud = has(Manifest.permission.READ_MEDIA_AUDIO)
-        if (!imgs) missing += Manifest.permission.READ_MEDIA_IMAGES
-        if (!vids) missing += Manifest.permission.READ_MEDIA_VIDEO
-        if (!aud) missing += Manifest.permission.READ_MEDIA_AUDIO
-        imgs && vids && aud
+    val bluetoothOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        val scan = has(Manifest.permission.BLUETOOTH_SCAN).also { if (!it) missing += Manifest.permission.BLUETOOTH_SCAN }
+        val adv = has(Manifest.permission.BLUETOOTH_ADVERTISE).also { if (!it) missing += Manifest.permission.BLUETOOTH_ADVERTISE }
+        val conn = has(Manifest.permission.BLUETOOTH_CONNECT).also { if (!it) missing += Manifest.permission.BLUETOOTH_CONNECT }
+        scan && adv && conn
     } else {
-        has(Manifest.permission.READ_EXTERNAL_STORAGE).also {
-            if (!it) missing += Manifest.permission.READ_EXTERNAL_STORAGE
-        }
-    }
-
-    val cameraOk = has(Manifest.permission.CAMERA).also {
-        if (!it) missing += Manifest.permission.CAMERA
+        true
     }
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !has(Manifest.permission.POST_NOTIFICATIONS)) {
@@ -481,122 +469,58 @@ private fun evaluateHubPermissions(context: Context): HubPermissionStatus {
     }
 
     return HubPermissionStatus(
-        nearbyWifiGranted = nearbyOk,
-        storageMediaGranted = storageOk,
-        cameraGranted = cameraOk,
+        nearbyReady = nearbyWifiOk && bluetoothOk,
         missingPermissions = missing.distinct()
     )
 }
 
 @Composable
-private fun PermissionReadinessCard(
-    readiness: HubPermissionStatus,
-    onGrantAll: () -> Unit
+private fun CompactNearbyPermissionBanner(
+    onGrant: () -> Unit
 ) {
-    val borderColor = if (readiness.allGranted) {
-        ObsidianPalette.CatBattery.copy(alpha = 0.35f)
-    } else {
-        ObsidianPalette.Border
-    }
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         color = ObsidianPalette.Surface,
-        border = BorderStroke(1.dp, borderColor),
+        border = BorderStroke(1.dp, ObsidianPalette.CatTransfer.copy(alpha = 0.4f)),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("transfer_hub_perm_strip")
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            Icon(
+                imageVector = Icons.Rounded.Radar,
+                contentDescription = null,
+                tint = ObsidianPalette.CatTransfer,
+                modifier = Modifier.size(20.dp)
+            )
+            Text(
+                text = "Allow Nearby Scan so phones find each other automatically",
+                color = ObsidianPalette.TextPrimary,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.weight(1f)
+            )
+            Button(
+                onClick = onGrant,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = ObsidianPalette.CatTransfer,
+                    contentColor = ObsidianPalette.Background
+                ),
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("transfer_hub_grant_perms_btn")
             ) {
-                PermissionChipPill(
-                    icon = Icons.Rounded.Wifi,
-                    label = "Nearby Wi-Fi",
-                    granted = readiness.nearbyWifiGranted,
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(Modifier.width(6.dp))
-                PermissionChipPill(
-                    icon = Icons.Rounded.SdStorage,
-                    label = "Storage",
-                    granted = readiness.storageMediaGranted,
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(Modifier.width(6.dp))
-                PermissionChipPill(
-                    icon = Icons.Rounded.CameraAlt,
-                    label = "Camera QR",
-                    granted = readiness.cameraGranted,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            if (!readiness.allGranted) {
-                Button(
-                    onClick = onGrantAll,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = ObsidianPalette.CatTransfer,
-                        contentColor = ObsidianPalette.Background
-                    ),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("transfer_hub_grant_perms_btn"),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
-                ) {
-                    Icon(Icons.Rounded.Security, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = "Grant Ready Permissions",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp
-                    )
-                }
+                Text("Allow", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
             }
         }
-    }
-}
-
-@Composable
-private fun PermissionChipPill(
-    icon: ImageVector,
-    label: String,
-    granted: Boolean,
-    modifier: Modifier = Modifier
-) {
-    val tint = if (granted) ObsidianPalette.CatBattery else ObsidianPalette.TextSecondary
-    Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(
-                if (granted) ObsidianPalette.CatBattery.copy(alpha = 0.10f)
-                else ObsidianPalette.SubCard
-            )
-            .padding(horizontal = 8.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
-    ) {
-        Icon(
-            imageVector = if (granted) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-            contentDescription = if (granted) "$label ready" else "$label needed",
-            tint = tint,
-            modifier = Modifier.size(14.dp)
-        )
-        Text(
-            text = label,
-            color = if (granted) ObsidianPalette.TextPrimary else ObsidianPalette.TextSecondary,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
     }
 }
 
@@ -717,7 +641,7 @@ private fun PhoneCloneBannerCard(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Move apps, photos, videos, contacts & docs to a new phone",
+                    text = "Same 1-tap nearby flow · Apps, contacts & media",
                     color = ObsidianPalette.TextSecondary,
                     fontSize = 12.sp,
                     lineHeight = 16.sp,
@@ -734,7 +658,7 @@ private fun PhoneCloneBannerCard(
                     modifier = Modifier.padding(horizontal = 12.dp)
                 ) {
                     Text(
-                        text = "Start Clone",
+                        text = "One-Tap Clone",
                         color = ObsidianPalette.Background,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,

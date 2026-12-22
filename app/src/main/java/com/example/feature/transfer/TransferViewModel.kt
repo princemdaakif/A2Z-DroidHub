@@ -189,6 +189,7 @@ fun estimateCloneDurationText(totalBytes: Long): String {
 class TransferViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val connectionManager: TransferConnectionManager,
+    private val nearbyConnectionsTransport: NearbyConnectionsTransport,
     private val phoneCloneEngine: PhoneCloneEngine,
     private val universalPhoneClone: UniversalPhoneClone,
     private val transferHistoryDao: TransferHistoryDao,
@@ -207,6 +208,7 @@ class TransferViewModel @Inject constructor(
     private var activeSessionKey: SecretKey? = null
     private var transferJob: Job? = null
     private var hostListenerJob: Job? = null
+    private var nearbyReceiveJob: Job? = null
     private var discoveryTimeoutJob: Job? = null
     private var quickReceiveHomeJob: Job? = null
     private var peerCleanupJob: Job? = null
@@ -629,15 +631,41 @@ class TransferViewModel @Inject constructor(
         pendingTargetFlowAfterReady = targetFlow
         val wifiCurrentlyOn = isWifiEnabledNow()
         val locRequired = isLocationRequiredOnThisAndroid()
+        val locOn = if (locRequired) isLocationEnabledNow() else true
+        val permsOk = areRequiredPermissionsGranted(targetFlow)
+        val connReady = TransferAutoFlowHelper.computeConnectionReady(
+            permissionsGranted = permsOk,
+            locationRequired = locRequired,
+            locationOn = locOn
+        )
+        if (connReady) {
+            _uiState.update {
+                it.copy(
+                    flow = targetFlow,
+                    readiness = ReadinessState(
+                        wifiOn = wifiCurrentlyOn,
+                        locationOn = locOn,
+                        locationRequired = locRequired,
+                        permissionsGranted = true,
+                        connectionReady = true,
+                        wifiWasOffAtStart = !wifiCurrentlyOn
+                    ),
+                    errorTitle = null,
+                    errorMessage = null
+                )
+            }
+            enterTargetFlowAfterReady(targetFlow)
+            return
+        }
         _uiState.update {
             it.copy(
                 flow = targetFlow,
                 stage = TransferStage.GettingReady,
                 readiness = ReadinessState(
                     wifiOn = wifiCurrentlyOn,
-                    locationOn = if (locRequired) isLocationEnabledNow() else true,
+                    locationOn = locOn,
                     locationRequired = locRequired,
-                    permissionsGranted = areRequiredPermissionsGranted(targetFlow),
+                    permissionsGranted = permsOk,
                     connectionReady = false,
                     wifiWasOffAtStart = !wifiCurrentlyOn
                 ),
@@ -646,7 +674,6 @@ class TransferViewModel @Inject constructor(
             )
         }
         startReadinessWatcher()
-        recheckReadinessAndAdvanceIfReady()
     }
 
     fun recheckReadinessAndAdvanceIfReady() {
@@ -657,7 +684,11 @@ class TransferViewModel @Inject constructor(
         val locRequired = isLocationRequiredOnThisAndroid()
         val locOn = if (locRequired) isLocationEnabledNow() else true
         val permsOk = areRequiredPermissionsGranted(pendingTargetFlowAfterReady)
-        val connReady = wifiOn && (!locRequired || locOn) && permsOk
+        val connReady = TransferAutoFlowHelper.computeConnectionReady(
+            permissionsGranted = permsOk,
+            locationRequired = locRequired,
+            locationOn = locOn
+        )
 
         _uiState.update {
             it.copy(
@@ -674,7 +705,7 @@ class TransferViewModel @Inject constructor(
         if (connReady) {
             stopReadinessWatcher()
             viewModelScope.launch {
-                delay(250L)
+                delay(120L)
                 if (_uiState.value.stage == TransferStage.GettingReady) {
                     enterTargetFlowAfterReady(pendingTargetFlowAfterReady)
                 }
@@ -718,6 +749,11 @@ class TransferViewModel @Inject constructor(
                 list += Manifest.permission.READ_EXTERNAL_STORAGE
             }
         }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            list += Manifest.permission.BLUETOOTH_SCAN
+            list += Manifest.permission.BLUETOOTH_ADVERTISE
+            list += Manifest.permission.BLUETOOTH_CONNECT
+        }
         list += Manifest.permission.CAMERA
 
         if (pendingTargetFlowAfterReady == TransferFlowType.CLONE_OLD ||
@@ -734,13 +770,18 @@ class TransferViewModel @Inject constructor(
         Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
 
     private fun areRequiredPermissionsGranted(flow: TransferFlowType): Boolean {
-        val nearbyOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        val nearbyWifiOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             hasPerm(Manifest.permission.NEARBY_WIFI_DEVICES)
         } else {
             hasPerm(Manifest.permission.ACCESS_FINE_LOCATION)
         }
+        val bluetoothOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            hasPerm(Manifest.permission.BLUETOOTH_SCAN) &&
+                hasPerm(Manifest.permission.BLUETOOTH_ADVERTISE) &&
+                hasPerm(Manifest.permission.BLUETOOTH_CONNECT)
+        } else true
         // Never deadlock on Contacts/SMS during GettingReady — users can still clone media/apps or grant inside checklist!
-        return nearbyOk
+        return nearbyWifiOk && bluetoothOk
     }
 
     private fun hasPerm(p: String): Boolean =
@@ -983,6 +1024,9 @@ class TransferViewModel @Inject constructor(
     ) {
         transferJob?.cancel()
         hostListenerJob?.cancel()
+        nearbyReceiveJob?.cancel()
+        discoveryTimeoutJob?.cancel()
+        nearbyConnectionsTransport.stopAll(resetState = true)
         connectionManager.stopBeacons()
         connectionManager.closeServer()
         connectionManager.resetControls(clearLedger = true)
@@ -1019,29 +1063,17 @@ class TransferViewModel @Inject constructor(
             val mode = if (isClone) "PHONE_CLONE" else "FILE_TRANSFER"
 
             val server = runCatching { withContext(Dispatchers.IO) { connectionManager.openReusableServerSocket() } }.getOrNull()
-            if (server == null) {
-                showFriendlyError(IllegalStateException("Couldn't open local port"))
-                return@launch
-            }
-            val actualPort = server.localPort
-            val webPort = withContext(Dispatchers.IO) {
-                connectionManager.startQuickShareWebBridge(
-                    role = "SENDER",
-                    friendlyName = _uiState.value.friendlyName,
-                    pin = pin,
-                    itemsProvider = { pendingSendItems },
-                    saveDirProvider = { resolveSaveDirForMode(mode) }
-                )
-            }
+            val actualPort = server?.localPort ?: 0
 
             _uiState.update {
                 it.copy(
                     stage = TransferStage.Discovering,
                     pairingCode6 = pin,
-                    quickShareWebPort = webPort,
+                    quickShareWebPort = 0,
                     nearbyPeers = emptyList(),
-                    isCreatingDirectLink = forceDirectOffline,
-                    activeTransportLabel = if (forceDirectOffline) "Starting Direct Wi-Fi…" else "Searching nearby phones…",
+                    isCreatingDirectLink = false,
+                    fallbackBannerMessage = null,
+                    activeTransportLabel = "Scanning nearby phones automatically…",
                     showQrDialog = false,
                     showEnterCodeDialog = false,
                     errorTitle = null,
@@ -1049,34 +1081,17 @@ class TransferViewModel @Inject constructor(
                 )
             }
 
-            // Start strict 15-second discovery timeout watchdog with automatic fallback messaging
-            discoveryTimeoutJob?.cancel()
-            discoveryTimeoutJob = viewModelScope.launch {
-                delay(15_000L)
-                val snap = _uiState.value
-                if (snap.stage == TransferStage.Discovering && snap.nearbyPeers.isEmpty()) {
-                    if (!forceDirectOffline) {
-                        logTransferEvent("Discovering", "NEARBY", "TIMEOUT_15S", "Nearby discovery timed out after 15s; switching to Wi-Fi Direct")
-                        _uiState.update {
-                            it.copy(
-                                fallbackBannerMessage = "Nearby failed. Switching to Wi-Fi Direct...",
-                                activeTransportLabel = "Nearby timed out — switching to Direct Wi-Fi / QR..."
-                            )
-                        }
-                        switchToDirectOfflineLink()
-                    } else {
-                        logTransferEvent("Discovering", "WIFI_DIRECT", "TIMEOUT_15S", "Direct link idle 15s; browser/share fallback offered")
-                        _uiState.update {
-                            it.copy(
-                                fallbackBannerMessage = "Direct Wi-Fi timed out. Tap 'Any App' or 'Local Web Server (Browser Mode)' below."
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Listen for nearby RECEIVER phones so Sender can 1-tap any Receiver (Google Quick Share style!)
             startPeerExpirationLoop()
+
+            // 1. Start Google Nearby Connections discovery (works over Bluetooth + BLE + Wi-Fi Direct without router or hotspot!)
+            val nearbyStarted = nearbyConnectionsTransport.startDiscovery(
+                expectedRole = "RECEIVER",
+                onPeerDiscovered = { peer -> addOrUpdatePeer(peer) },
+                onPeerLost = { lostId -> removePeerById(lostId) },
+                onFallbackNeeded = { /* LAN NSD/UDP + QR already run seamlessly in parallel */ }
+            )
+
+            // 2. Simultaneously listen for nearby RECEIVER phones over LAN (mDNS + UDP)
             connectionManager.startListeningForPeers(
                 scope = viewModelScope,
                 expectedRole = "RECEIVER",
@@ -1086,49 +1101,51 @@ class TransferViewModel @Inject constructor(
                 addOrUpdatePeer(peer)
             }
 
-            // Also host Pull/QR server so Receiver can scan QR, tap Sender, or join Direct Wi-Fi/Hotspot
-            connectionManager.prepareAutomaticLink(forceDirectOffline = forceDirectOffline) { hostIp, transport, ssid, pass ->
-                val payload = TransferPairingPayload(
-                    host = hostIp,
-                    port = actualPort,
-                    base64Key = TransferCrypto.keyToBase64(key),
-                    pinCode6 = pin,
-                    transport = transport,
-                    ssid = ssid,
-                    passphrase = pass,
-                    mode = mode
-                )
-                val qrBmp = TransferCrypto.generateQrBitmap(payload.toQrString())
-                val txLabel = when (transport) {
-                    "WIFI_DIRECT" -> "Direct Wi-Fi ready · Scan QR to join"
-                    "HOTSPOT" -> "Direct Hotspot ready · Scan QR to join"
-                    else -> "Same Wi-Fi ready · $hostIp"
-                }
-                _uiState.update {
-                    it.copy(
-                        qrBitmap = qrBmp,
-                        directLinkSsid = ssid,
-                        isCreatingDirectLink = false,
-                        activeTransportLabel = txLabel,
-                        showQrDialog = if (forceDirectOffline) true else it.showQrDialog
+            // 3. Silently prepare Wi-Fi / P2P fallback QR in background if server opened
+            if (server != null) {
+                connectionManager.prepareAutomaticLink(forceDirectOffline = forceDirectOffline) { hostIp, transport, ssid, pass ->
+                    val payload = TransferPairingPayload(
+                        host = hostIp,
+                        port = actualPort,
+                        base64Key = TransferCrypto.keyToBase64(key),
+                        pinCode6 = pin,
+                        transport = transport,
+                        ssid = ssid,
+                        passphrase = pass,
+                        mode = mode
                     )
+                    val qrBmp = TransferCrypto.generateQrBitmap(payload.toQrString())
+                    val txLabel = when {
+                        nearbyStarted && hostIp.isNotBlank() -> "Auto-scan active (Nearby & Wi-Fi)"
+                        nearbyStarted -> "Auto-scan active (Nearby Wireless)"
+                        transport == "WIFI_DIRECT" -> "Direct Wi-Fi scan active"
+                        else -> "Wi-Fi scan active"
+                    }
+                    _uiState.update {
+                        it.copy(
+                            qrBitmap = qrBmp,
+                            directLinkSsid = ssid,
+                            isCreatingDirectLink = false,
+                            activeTransportLabel = txLabel
+                        )
+                    }
+
+                    connectionManager.startDiscoveryBeacon(
+                        scope = viewModelScope,
+                        friendlyName = _uiState.value.friendlyName,
+                        role = "SENDER",
+                        hostIp = hostIp,
+                        port = actualPort,
+                        mode = mode,
+                        pinCode6 = pin,
+                        base64Key = payload.base64Key,
+                        ssid = ssid,
+                        passphrase = pass,
+                        transport = transport
+                    )
+
+                    launchSendHostLoop(server, key, mode, pin, items)
                 }
-
-                connectionManager.startDiscoveryBeacon(
-                    scope = viewModelScope,
-                    friendlyName = _uiState.value.friendlyName,
-                    role = "SENDER",
-                    hostIp = hostIp,
-                    port = actualPort,
-                    mode = mode,
-                    pinCode6 = pin,
-                    base64Key = payload.base64Key,
-                    ssid = ssid,
-                    passphrase = pass,
-                    transport = transport
-                )
-
-                launchSendHostLoop(server, key, mode, pin, items)
             }
         }
     }
@@ -1165,8 +1182,9 @@ class TransferViewModel @Inject constructor(
                     verificationPin = pin,
                     items = items,
                     onPeerConnectedAwaitingApproval = {
+                        nearbyConnectionsTransport.stopAll(resetState = true)
                         connectionManager.stopBeacons()
-                        _uiState.update { it.copy(stage = TransferStage.AwaitingApproval, showQrDialog = false) }
+                        _uiState.update { it.copy(stage = TransferStage.Connecting, showQrDialog = false) }
                     },
                     onTransferStarted = {
                         if (!transferMarked) {
@@ -1206,8 +1224,89 @@ class TransferViewModel @Inject constructor(
     }
 
     /**
-     * QUICK SHARE PUSH: Sender tapped a discovered Receiver on radar!
-     * Connects straight to Receiver's listening server and streams files upon Receiver's Accept.
+     * ZERO-PIN NEARBY CONNECTIONS PUSH: Sender tapped a Nearby Cluster peer on radar!
+     */
+    private fun pushFilesViaNearbyConnections(peer: NearbyTransferPeer) {
+        val items = pendingSendItems
+        if (items.isEmpty()) {
+            _uiState.update { it.copy(statusSnackbar = "No files selected to send.") }
+            return
+        }
+        val endpointId = peer.id.removePrefix("nearby_").ifBlank {
+            peer.hostIp.removePrefix("nearby://")
+        }
+        if (endpointId.isBlank()) {
+            _uiState.update { it.copy(statusSnackbar = "Could not reach ${peer.friendlyName}.") }
+            return
+        }
+
+        hostListenerJob?.cancel()
+        transferJob?.cancel()
+        discoveryTimeoutJob?.cancel()
+        connectionManager.stopBeacons()
+        connectionManager.closeServer()
+        connectionManager.resetControls(clearLedger = true)
+        nearbyConnectionsTransport.stopDiscoveryOnly()
+
+        val mode = if (pendingSendIsClone) "PHONE_CLONE" else "FILE_TRANSFER"
+
+        transferJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    stage = TransferStage.Connecting,
+                    connectedPeerName = peer.friendlyName,
+                    showTapConnectHint = false,
+                    showQrDialog = false
+                )
+            }
+            var transferMarked = false
+            try {
+                val result = nearbyConnectionsTransport.sendItemsOverNearby(
+                    endpointId = endpointId,
+                    senderFriendlyName = _uiState.value.friendlyName,
+                    mode = mode,
+                    items = items,
+                    onAwaitAuth = { true }, // Zero-PIN automatic ECDH handshake
+                    onAwaitingOfferApproval = {
+                        _uiState.update { it.copy(stage = TransferStage.Connecting) }
+                    },
+                    onTransferStarted = {
+                        if (!transferMarked) {
+                            transferMarked = true
+                            com.example.feature.selfupdate.ActiveOperationGuard.setTransferActive(true)
+                        }
+                        _uiState.update { it.copy(stage = TransferStage.Transferring) }
+                        TransferForegroundService.updateProgress(
+                            context,
+                            if (mode == "PHONE_CLONE") "Copying phone" else "Quick Share — Sending",
+                            "Sending to ${peer.friendlyName}…",
+                            0
+                        )
+                    },
+                    onProgress = { prog ->
+                        val pct = if (prog.totalBytes > 0) ((prog.transferredBytes * 100) / prog.totalBytes).toInt() else 0
+                        TransferForegroundService.updateProgress(
+                            context,
+                            if (mode == "PHONE_CLONE") "Copying phone" else "Quick Share — Sending",
+                            "Sending ${prog.completedFiles + 1} of ${prog.totalFiles} · ${formatPlainEta(prog.etaSeconds)}",
+                            pct
+                        )
+                        _uiState.update { it.copy(progress = prog) }
+                    }
+                )
+                nearbyConnectionsTransport.stopAll(resetState = true)
+                finishSendResult(result, mode, peerName = peer.friendlyName)
+            } finally {
+                if (transferMarked) {
+                    com.example.feature.selfupdate.ActiveOperationGuard.setTransferActive(false)
+                }
+            }
+        }
+    }
+
+    /**
+     * QUICK SHARE PUSH: Sender tapped a discovered Receiver phone on Wi-Fi radar!
+     * Connects straight to Receiver's listening server and streams files automatically.
      */
     private fun pushFilesToNearbyReceiver(peer: NearbyTransferPeer) {
         val items = pendingSendItems
@@ -1217,12 +1316,14 @@ class TransferViewModel @Inject constructor(
         }
         val key = runCatching { TransferCrypto.keyFromBase64(peer.base64Key) }.getOrNull()
         if (key == null) {
-            _uiState.update { it.copy(statusSnackbar = "Ask ${peer.friendlyName} to tap Scan QR or Enter code.") }
+            _uiState.update { it.copy(statusSnackbar = "Connecting with ${peer.friendlyName}…") }
             return
         }
 
         hostListenerJob?.cancel()
         transferJob?.cancel()
+        discoveryTimeoutJob?.cancel()
+        nearbyConnectionsTransport.stopAll(resetState = true)
         connectionManager.stopBeacons()
         connectionManager.closeServer()
         connectionManager.resetControls(clearLedger = true)
@@ -1260,7 +1361,7 @@ class TransferViewModel @Inject constructor(
                     verificationPin = peer.pinCode6.ifBlank { _uiState.value.pairingCode6 },
                     items = items,
                     onAwaitingApproval = {
-                        _uiState.update { it.copy(stage = TransferStage.AwaitingApproval) }
+                        _uiState.update { it.copy(stage = TransferStage.Connecting) }
                     },
                     onTransferStarted = {
                         if (!transferMarked) {
@@ -1323,11 +1424,32 @@ class TransferViewModel @Inject constructor(
         }
     }
 
-    // ==================== Quick Share Receiver Radar (Listens + Discovers Senders!) ====================
+    // ==================== Unified Receiver Radar (Nearby Connections + LAN Auto-Listen) ====================
+
+    private suspend fun resolveIncomingOfferDecision(offer: IncomingTransferOffer): Boolean {
+        val snap = _uiState.value
+        if (TransferAutoFlowHelper.shouldAutoApproveIncoming(snap.flow, snap.stage, offer.hasEnoughSpace)) {
+            _uiState.update { it.copy(incomingOffer = offer, connectedPeerName = offer.senderName) }
+            return true
+        }
+        val deferred = CompletableDeferred<Boolean>()
+        approvalDeferred = deferred
+        _uiState.update {
+            it.copy(
+                stage = TransferStage.AwaitingApproval,
+                incomingOffer = offer,
+                connectedPeerName = offer.senderName
+            )
+        }
+        return deferred.await()
+    }
 
     private fun startReceiverRadar(isClone: Boolean) {
         transferJob?.cancel()
         hostListenerJob?.cancel()
+        nearbyReceiveJob?.cancel()
+        discoveryTimeoutJob?.cancel()
+        nearbyConnectionsTransport.stopAll(resetState = true)
         connectionManager.stopBeacons()
         connectionManager.closeServer()
         connectionManager.resetControls(clearLedger = true)
@@ -1340,13 +1462,15 @@ class TransferViewModel @Inject constructor(
             it.copy(
                 stage = TransferStage.Discovering,
                 pairingCode6 = pin,
+                quickShareWebPort = 0,
                 nearbyPeers = emptyList(),
                 incomingOffer = null,
                 receivedFiles = emptyList(),
                 receivedApkFiles = emptyList(),
                 restoreResults = emptyList(),
                 receivedAppBundles = emptyList(),
-                activeTransportLabel = "Ready to receive · Scanning nearby…",
+                fallbackBannerMessage = null,
+                activeTransportLabel = "Visible nearby · Auto-connect ready",
                 errorTitle = null,
                 errorMessage = null
             )
@@ -1354,7 +1478,55 @@ class TransferViewModel @Inject constructor(
 
         startPeerExpirationLoop()
 
-        // 1. Listen for nearby SENDERS so Receiver can also tap a Sender if desired
+        // 1. Start Google Nearby Connections advertising (Bluetooth + BLE + Wi-Fi Direct, NO router/hotspot needed!)
+        val nearbyAdvStarted = nearbyConnectionsTransport.startAdvertising(
+            friendlyName = _uiState.value.friendlyName,
+            role = "RECEIVER",
+            mode = mode,
+            pinCode = pin,
+            saveDirResolver = { offerMode -> resolveSaveDirForMode(offerMode) },
+            onAwaitAuth = { true }, // Zero-PIN automatic auth
+            onAwaitOffer = { offer -> resolveIncomingOfferDecision(offer) },
+            onTransferStarted = {
+                com.example.feature.selfupdate.ActiveOperationGuard.setTransferActive(true)
+                connectionManager.stopBeacons()
+                connectionManager.closeServer()
+                hostListenerJob?.cancel()
+                _uiState.update { it.copy(stage = TransferStage.Transferring, showQrDialog = false) }
+            },
+            onProgress = { prog ->
+                val pct = if (prog.totalBytes > 0) ((prog.transferredBytes * 100) / prog.totalBytes).toInt() else 0
+                TransferForegroundService.updateProgress(
+                    context,
+                    if (isClone) "Copying to new phone" else "Quick Share — Receiving",
+                    "Receiving ${prog.completedFiles + 1} of ${prog.totalFiles} · ${formatPlainEta(prog.etaSeconds)}",
+                    pct
+                )
+                _uiState.update { it.copy(progress = prog) }
+            },
+            onFallbackNeeded = { /* LAN / Direct Wi-Fi handles seamlessly */ }
+        )
+
+        if (nearbyAdvStarted) {
+            nearbyReceiveJob = viewModelScope.launch {
+                val res = nearbyConnectionsTransport.awaitIncomingNearbyReceive()
+                com.example.feature.selfupdate.ActiveOperationGuard.setTransferActive(false)
+                if (_uiState.value.stage == TransferStage.Connecting ||
+                    _uiState.value.stage == TransferStage.Discovering ||
+                    _uiState.value.stage == TransferStage.Transferring ||
+                    _uiState.value.stage == TransferStage.AwaitingApproval
+                ) {
+                    hostListenerJob?.cancel()
+                    connectionManager.stopBeacons()
+                    connectionManager.closeServer()
+                    TransferForegroundService.stop(context)
+                    nearbyConnectionsTransport.stopAll(resetState = true)
+                    handleReceiveResult(res, fallbackPeerName = _uiState.value.connectedPeerName.ifBlank { "Nearby phone" })
+                }
+            }
+        }
+
+        // 2. Listen for nearby SENDERS over LAN (mDNS + UDP)
         connectionManager.startListeningForPeers(
             scope = viewModelScope,
             expectedRole = "SENDER",
@@ -1364,61 +1536,60 @@ class TransferViewModel @Inject constructor(
             addOrUpdatePeer(peer)
         }
 
-        // 2. Open reusable Receiver ServerSocket & advertise via NSD + UDP so any Sender can tap THIS phone (Quick Share style!)
+        // 3. Open reusable LAN ServerSocket & advertise over NSD + UDP (plus automatic QR if needed)
         hostListenerJob = viewModelScope.launch {
-            val myIp = withContext(Dispatchers.IO) { connectionManager.resolveLocalIpv4().orEmpty() }
-            if (myIp.isBlank()) {
-                _uiState.update {
-                    it.copy(activeTransportLabel = "Not on Wi-Fi · Tap Scan QR to connect directly")
-                }
-                return@launch
-            }
             val server = runCatching { withContext(Dispatchers.IO) { connectionManager.openReusableServerSocket() } }.getOrNull()
                 ?: return@launch
             val actualPort = server.localPort
             val b64Key = TransferCrypto.keyToBase64(key)
+            val myIp = withContext(Dispatchers.IO) { connectionManager.resolveLocalIpv4().orEmpty() }
 
-            val receiverPayload = TransferPairingPayload(
-                host = myIp,
-                port = actualPort,
-                base64Key = b64Key,
-                pinCode6 = pin,
-                transport = "SAME_WIFI",
-                mode = mode
-            )
-            val qrBmp = TransferCrypto.generateQrBitmap(receiverPayload.toQrString())
-            val webPort = withContext(Dispatchers.IO) {
-                connectionManager.startQuickShareWebBridge(
-                    role = "RECEIVER",
+            if (myIp.isNotBlank()) {
+                val receiverPayload = TransferPairingPayload(
+                    host = myIp,
+                    port = actualPort,
+                    base64Key = b64Key,
+                    pinCode6 = pin,
+                    transport = "SAME_WIFI",
+                    mode = mode
+                )
+                val qrBmp = TransferCrypto.generateQrBitmap(receiverPayload.toQrString())
+                _uiState.update {
+                    it.copy(
+                        localWifiIp = myIp,
+                        qrBitmap = qrBmp,
+                        activeTransportLabel = if (nearbyAdvStarted) {
+                            "Visible nearby · Nearby & Wi-Fi ready"
+                        } else {
+                            "Visible on Wi-Fi · Ready to receive"
+                        }
+                    )
+                }
+
+                connectionManager.startDiscoveryBeacon(
+                    scope = viewModelScope,
                     friendlyName = _uiState.value.friendlyName,
-                    pin = pin,
-                    itemsProvider = { emptyList() },
-                    saveDirProvider = { resolveSaveDirForMode(mode) }
+                    role = "RECEIVER",
+                    hostIp = myIp,
+                    port = actualPort,
+                    mode = mode,
+                    pinCode6 = pin,
+                    base64Key = b64Key,
+                    ssid = "",
+                    passphrase = "",
+                    transport = "SAME_WIFI"
                 )
+            } else {
+                _uiState.update {
+                    it.copy(
+                        activeTransportLabel = if (nearbyAdvStarted) {
+                            "Visible nearby · Bluetooth & Direct Wireless"
+                        } else {
+                            "Scanning nearby devices…"
+                        }
+                    )
+                }
             }
-
-            _uiState.update {
-                it.copy(
-                    localWifiIp = myIp,
-                    quickShareWebPort = webPort,
-                    qrBitmap = qrBmp,
-                    activeTransportLabel = "Visible on Wi-Fi · $myIp"
-                )
-            }
-
-            connectionManager.startDiscoveryBeacon(
-                scope = viewModelScope,
-                friendlyName = _uiState.value.friendlyName,
-                role = "RECEIVER",
-                hostIp = myIp,
-                port = actualPort,
-                mode = mode,
-                pinCode6 = pin,
-                base64Key = b64Key,
-                ssid = "",
-                passphrase = "",
-                transport = "SAME_WIFI"
-            )
 
             var transferMarked = false
             try {
@@ -1427,25 +1598,16 @@ class TransferViewModel @Inject constructor(
                     key = key,
                     defaultMode = mode,
                     saveDirResolver = { offerMode -> resolveSaveDirForMode(offerMode) },
-                    onAwaitApproval = { offer ->
-                        val deferred = CompletableDeferred<Boolean>()
-                        approvalDeferred = deferred
-                        _uiState.update {
-                            it.copy(
-                                stage = TransferStage.AwaitingApproval,
-                                incomingOffer = offer,
-                                connectedPeerName = offer.senderName
-                            )
-                        }
-                        deferred.await()
-                    },
+                    onAwaitApproval = { offer -> resolveIncomingOfferDecision(offer) },
                     onTransferStarted = {
                         if (!transferMarked) {
                             transferMarked = true
                             com.example.feature.selfupdate.ActiveOperationGuard.setTransferActive(true)
                         }
+                        nearbyReceiveJob?.cancel()
+                        nearbyConnectionsTransport.stopAll(resetState = true)
                         connectionManager.stopBeacons()
-                        _uiState.update { it.copy(stage = TransferStage.Transferring) }
+                        _uiState.update { it.copy(stage = TransferStage.Transferring, showQrDialog = false) }
                     },
                     onProgress = { prog ->
                         val pct = if (prog.totalBytes > 0) ((prog.transferredBytes * 100) / prog.totalBytes).toInt() else 0
@@ -1459,7 +1621,7 @@ class TransferViewModel @Inject constructor(
                     }
                 )
 
-                // Ignore socket closed if Receiver intentionally tapped a Sender / scanned QR
+                // Ignore socket closed if Receiver intentionally connected via Nearby or tapped a Sender / scanned QR
                 if (_uiState.value.stage == TransferStage.Connecting || _uiState.value.stage == TransferStage.Transferring) {
                     return@launch
                 }
@@ -1475,14 +1637,18 @@ class TransferViewModel @Inject constructor(
         }
     }
 
-    // ==================== Bidirectional Peer Tap / QR / 6-Digit PIN ====================
+    // ==================== Bidirectional Peer Tap / QR ====================
 
     fun tapNearbyPeer(peer: NearbyTransferPeer) {
         val currentFlow = _uiState.value.flow
         val iAmSender = currentFlow == TransferFlowType.SEND || currentFlow == TransferFlowType.CLONE_OLD
 
         if (iAmSender && peer.role == "RECEIVER") {
-            pushFilesToNearbyReceiver(peer)
+            if (TransferAutoFlowHelper.isNearbyClusterPeer(peer)) {
+                pushFilesViaNearbyConnections(peer)
+            } else {
+                pushFilesToNearbyReceiver(peer)
+            }
             return
         }
 
@@ -1502,7 +1668,7 @@ class TransferViewModel @Inject constructor(
         }
 
         _uiState.update {
-            it.copy(statusSnackbar = "Connecting with ${peer.friendlyName}… Use Scan QR if on different Wi-Fi.")
+            it.copy(statusSnackbar = "Connecting with ${peer.friendlyName}…")
         }
     }
 
@@ -1569,6 +1735,8 @@ class TransferViewModel @Inject constructor(
 
     private fun connectAndReceiveFromPayload(payload: TransferPairingPayload, peerLabel: String) {
         hostListenerJob?.cancel()
+        nearbyReceiveJob?.cancel()
+        nearbyConnectionsTransport.stopAll(resetState = true)
         transferJob?.cancel()
         connectionManager.stopBeacons()
         connectionManager.closeServer()
@@ -1598,18 +1766,7 @@ class TransferViewModel @Inject constructor(
                 val result = connectionManager.connectAndReceiveEncrypted(
                     payload = payload,
                     saveDirResolver = { offerMode -> resolveSaveDirForMode(offerMode) },
-                    onAwaitApproval = { offer ->
-                        val deferred = CompletableDeferred<Boolean>()
-                        approvalDeferred = deferred
-                        _uiState.update {
-                            it.copy(
-                                stage = TransferStage.AwaitingApproval,
-                                incomingOffer = offer,
-                                connectedPeerName = offer.senderName
-                            )
-                        }
-                        deferred.await()
-                    },
+                    onAwaitApproval = { offer -> resolveIncomingOfferDecision(offer) },
                     onTransferStarted = {
                         if (!transferMarked) {
                             transferMarked = true
@@ -1744,9 +1901,11 @@ class TransferViewModel @Inject constructor(
         val nowPaused = !connectionManager.isPaused.get()
         if (nowPaused) {
             connectionManager.pause()
+            nearbyConnectionsTransport.pause()
             _uiState.update { it.copy(stage = TransferStage.Paused) }
         } else {
             connectionManager.resume()
+            nearbyConnectionsTransport.resume()
             _uiState.update { it.copy(stage = TransferStage.Transferring) }
         }
     }
@@ -1754,9 +1913,12 @@ class TransferViewModel @Inject constructor(
     fun cancelActiveTransfer() {
         approvalDeferred?.complete(false)
         approvalDeferred = null
+        nearbyConnectionsTransport.stopAll(resetState = true)
         connectionManager.cancel()
         transferJob?.cancel()
         hostListenerJob?.cancel()
+        nearbyReceiveJob?.cancel()
+        discoveryTimeoutJob?.cancel()
         TransferForegroundService.stop(context)
         connectionManager.cleanupAfterTransfer(wifiWasOffBefore = _uiState.value.readiness.wifiWasOffAtStart)
         returnHome()
@@ -1785,10 +1947,14 @@ class TransferViewModel @Inject constructor(
         stopReadinessWatcher()
         peerCleanupJob?.cancel()
         peerCleanupJob = null
+        discoveryTimeoutJob?.cancel()
+        discoveryTimeoutJob = null
+        nearbyConnectionsTransport.stopAll(resetState = true)
         connectionManager.stopBeacons()
         connectionManager.closeServer()
         transferJob?.cancel()
         hostListenerJob?.cancel()
+        nearbyReceiveJob?.cancel()
         quickReceiveHomeJob?.cancel()
         TransferForegroundService.stop(context)
         _uiState.update {
@@ -1909,6 +2075,8 @@ class TransferViewModel @Inject constructor(
     override fun onCleared() {
         stopReadinessWatcher()
         peerCleanupJob?.cancel()
+        discoveryTimeoutJob?.cancel()
+        nearbyConnectionsTransport.stopAll(resetState = true)
         connectionManager.cleanupAfterTransfer(wifiWasOffBefore = false)
         super.onCleared()
     }
