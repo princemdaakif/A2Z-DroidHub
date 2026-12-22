@@ -32,6 +32,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -196,7 +197,24 @@ fun ToolsDirectoryScreen(
             }
         }
         val byStar = if (starredOnly) basePool.filter { it.id in state.favoriteToolIds } else basePool
-        if (!isSearching) byStar else byStar.filter { it.matchesQuery(normalizedQuery) }
+        if (!isSearching) {
+            byStar
+        } else {
+            val pinnedSet = settings.quickAccessIds.toSet()
+            val recentIndexById = settings.recentToolIds.withIndex().associate { it.value to it.index }
+            byStar.mapNotNull { tool ->
+                val isPinned = tool.id in pinnedSet ||
+                    (tool.id == "transfer_hub" && "transfer" in pinnedSet) ||
+                    (tool.id == "apps_store" && "apps" in pinnedSet)
+                val score = tool.searchScore(
+                    normalizedQuery = normalizedQuery,
+                    isPinned = isPinned,
+                    isFavorite = tool.id in state.favoriteToolIds,
+                    recentRankIndex = recentIndexById[tool.id] ?: -1
+                )
+                if (score > 0) tool to score else null
+            }.sortedByDescending { it.second }.map { it.first }
+        }
     }
 
     val groupedCategories: List<Pair<ToolCategory, List<ToolRegistryEntry>>> = remember(
@@ -673,7 +691,7 @@ internal fun ToolsDirectorySearchBar(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .height(44.dp),
+            .height(48.dp),
         shape = CircleShape,
         color = ObsidianPalette.Surface,
         border = BorderStroke(1.dp, ObsidianPalette.ElevatedGroupBorder)
@@ -719,13 +737,13 @@ internal fun ToolsDirectorySearchBar(
             if (query.isNotEmpty()) {
                 IconButton(
                     onClick = { onQueryChange("") },
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.testTag("search_clear_btn")
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = "Clear search",
                         tint = ObsidianPalette.TextSecondary,
-                        modifier = Modifier.size(17.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
@@ -748,6 +766,7 @@ internal fun SemanticFilterPill(
 ) {
     Surface(
         modifier = modifier
+            .minimumInteractiveComponentSize()
             .clip(CircleShape)
             .clickable(
                 indication = androidx.compose.material3.ripple(),

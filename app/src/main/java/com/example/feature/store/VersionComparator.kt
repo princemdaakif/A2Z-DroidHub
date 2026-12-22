@@ -255,7 +255,10 @@ object VersionComparator {
         remoteVersionCode: Long? = null,
         versionSourceUsed: String = "asset_name",
         installedBuildTag: String? = null,
-        remoteBuildTag: String? = null
+        remoteBuildTag: String? = null,
+        packageName: String = "",
+        assetName: String? = null,
+        allowBetaDev: Boolean = false
     ): VersionEvaluation {
         val instNorm = normalize(installedRaw)
         val remoteNorm = normalize(remoteRaw)
@@ -344,6 +347,21 @@ object VersionComparator {
             )
         }
 
+        if (packageName.isNotBlank() &&
+            !allowBetaDev &&
+            ReleaseChannelFilter.isAbnormalMajorJump(installedRaw, remoteRaw, packageName, assetName)
+        ) {
+            return VersionEvaluation(
+                decision = VersionDecision.UNKNOWN,
+                installedNormalized = instNorm,
+                remoteNormalized = remoteNorm,
+                parsedInstalled = parsedInst.summary(),
+                parsedRemote = parsedRemote.summary(),
+                sourceUsed = versionSourceUsed,
+                reason = "Rejected abnormal major version jump (${parsedInst.summary()} vs ${parsedRemote.summary()})"
+            )
+        }
+
         val cmp = compareVersions(installedRaw, remoteRaw)
         if (cmp == null) {
             return VersionEvaluation(
@@ -358,6 +376,17 @@ object VersionComparator {
         }
 
         if (cmp < 0) {
+            if (!allowBetaDev && ReleaseChannelFilter.isUnstableVersionString(remoteRaw)) {
+                return VersionEvaluation(
+                    decision = VersionDecision.UP_TO_DATE,
+                    installedNormalized = instNorm,
+                    remoteNormalized = remoteNorm,
+                    parsedInstalled = parsedInst.summary(),
+                    parsedRemote = parsedRemote.summary(),
+                    sourceUsed = versionSourceUsed,
+                    reason = "Ignored unstable pre-release ${parsedRemote.summary()} on stable channel"
+                )
+            }
             return VersionEvaluation(
                 decision = VersionDecision.UPDATE_AVAILABLE,
                 installedNormalized = instNorm,

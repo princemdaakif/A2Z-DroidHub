@@ -146,20 +146,6 @@ import com.example.feature.shizuku.ShizukuManager
 import com.example.feature.shizuku.ShizukuStatus
 import kotlinx.coroutines.flow.Flow
 
-internal object PlayStoreColors {
-    val Background = Color(0xFF131314)
-    val Surface = Color(0xFF1E1F22)
-    val SurfaceHigh = Color(0xFF282A2E)
-    val PrimaryBlue = Color(0xFFA8C7FA)
-    val OnPrimaryBlue = Color(0xFF062E6F)
-    val BlueContainer = Color(0xFF0842A0)
-    val OnBlueContainer = Color(0xFFD3E3FD)
-    val TextPrimary = Color(0xFFE3E3E3)
-    val TextSecondary = Color(0xFFC4C7C5)
-    val Divider = Color(0xFF282A2E)
-    val Track = Color(0xFF33353A)
-}
-
 private enum class PlayStoreMainTab(val id: String, val label: String) {
     FOR_YOU("For you", "For you"),
     TOP_CHARTS("Top charts", "Top charts"),
@@ -176,40 +162,52 @@ private data class PlayStoreCategoryInfo(
 
 private val PLAY_STORE_CATEGORIES = listOf(
     PlayStoreCategoryInfo(
-        name = "Media & Video",
-        subtitle = "Streaming clients, patched video & media players",
-        icon = Icons.Rounded.VideoLibrary,
-        accent = Color(0xFFFF5252)
+        name = "Browsers",
+        subtitle = "Fast, private browsing",
+        icon = Icons.Rounded.Language,
+        accent = Color(0xFFF59E0B)
     ),
     PlayStoreCategoryInfo(
-        name = "Music & Audio",
-        subtitle = "Background audio players & music streaming",
-        icon = Icons.Rounded.MusicNote,
-        accent = Color(0xFFE040FB)
+        name = "Media & Video",
+        subtitle = "Video, streaming & players",
+        icon = Icons.Rounded.VideoLibrary,
+        accent = Color(0xFFFB7185)
     ),
     PlayStoreCategoryInfo(
         name = "Privacy & Security",
-        subtitle = "2FA vaults, password managers & private messaging",
+        subtitle = "Vaults, 2FA & privacy",
         icon = Icons.Rounded.Security,
-        accent = Color(0xFF448AFF)
+        accent = Color(0xFF60A5FA)
     ),
     PlayStoreCategoryInfo(
         name = "Tools & Utilities",
-        subtitle = "FOSS package managers, terminal & release trackers",
+        subtitle = "FOSS clients & utilities",
         icon = Icons.Rounded.Build,
-        accent = Color(0xFF00E676)
+        accent = Color(0xFF34D399)
+    ),
+    PlayStoreCategoryInfo(
+        name = "Messaging",
+        subtitle = "Private chat & SMS",
+        icon = Icons.Rounded.NotificationsActive,
+        accent = Color(0xFF38BDF8)
+    ),
+    PlayStoreCategoryInfo(
+        name = "Reading",
+        subtitle = "News, RSS & eBooks",
+        icon = Icons.Rounded.Explore,
+        accent = Color(0xFFA78BFA)
     ),
     PlayStoreCategoryInfo(
         name = "System & Core",
-        subtitle = "MicroG GmsCore & core compatibility frameworks",
+        subtitle = "MicroG & frameworks",
         icon = Icons.Rounded.Memory,
-        accent = Color(0xFF26A69A)
+        accent = Color(0xFF2DD4BF)
     ),
     PlayStoreCategoryInfo(
-        name = "Browsers",
-        subtitle = "Privacy-hardened web browsers with ad blocking",
-        icon = Icons.Rounded.Language,
-        accent = Color(0xFFFFAB40)
+        name = "Games",
+        subtitle = "Open-source games",
+        icon = Icons.Rounded.Apps,
+        accent = Color(0xFFE879F9)
     )
 )
 
@@ -223,6 +221,9 @@ internal fun resolvePlayStoreCategory(item: StoreAppItem): String {
         raw.equals("Tools & Utilities", ignoreCase = true) -> "Tools & Utilities"
         raw.equals("System & Core", ignoreCase = true) -> "System & Core"
         raw.equals("Browsers", ignoreCase = true) -> "Browsers"
+        raw.equals("Messaging", ignoreCase = true) || id.contains("telegram") || id.contains("signal") -> "Messaging"
+        raw.equals("Reading", ignoreCase = true) || id.contains("mihon") || id.contains("reader") || id.contains("rss") -> "Reading"
+        raw.equals("Games", ignoreCase = true) || raw.contains("game", ignoreCase = true) -> "Games"
         id.contains("music") -> "Music & Audio"
         item.entity.isMicroG || item.entity.group == "MICROG" || id.contains("microg") || id.contains("gmscore") -> "System & Core"
         id == "brave" -> "Browsers"
@@ -599,220 +600,185 @@ fun StoreScreen(
                             }
                         }
 
-                        // 1. Featured Spotlight Carousel
-                        if (state.featuredApps.isNotEmpty()) {
-                            item(key = "featured_header") {
-                                PlayStoreSectionHeader(
-                                    title = "Featured spotlight",
-                                    subtitle = "Open-source & community flagship releases"
-                                )
-                            }
-                            item(key = "featured_carousel") {
-                                LazyRow(
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    contentPadding = PaddingValues(vertical = 4.dp),
-                                    modifier = Modifier.testTag("apps_featured_carousel")
-                                ) {
-                                    items(state.featuredApps, key = { "feat_${it.entity.id}" }) { app ->
-                                        FeaturedAppCard(
-                                            item = app,
-                                            downloadFlow = remember(app.entity.id) { viewModel.observeDownload(app.entity.id) },
-                                            onOpenDetail = { onOpenAppDetail(app.entity.id) },
-                                            onPrimaryAction = { startDirectInstall(app) }
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        // 2. Recommended for you (Unified catalog: Morphe YouTube, ReVanced YouTube, Bitwarden, NewPipe, Droid-ify, Seal)
+                        // Clean Google Play Store Horizontal Shelves (72dp Real Icon + Name + Size only)
                         val priorityIds = listOf(
-                            "morphe-youtube",
-                            "revanced-youtube",
-                            "morphe-youtube-music",
-                            "newpipe",
-                            "bitwarden",
-                            "droidify",
-                            "seal"
+                            "brave", "bitwarden", "aegis", "droidify", "obtainium",
+                            "newpipe", "vlc", "seal", "termux", "fdroid"
                         )
-                        val prioritized = priorityIds.mapNotNull { id -> unifiedApps.firstOrNull { it.entity.id == id } }
-                        val recommendedApps = (prioritized + unifiedApps).distinctBy { it.entity.id }.take(6)
-                        if (recommendedApps.isNotEmpty()) {
-                            item(key = "recommended_header") {
+                        val pickedEssentials = priorityIds.mapNotNull { id -> unifiedApps.firstOrNull { it.entity.id == id } }
+                        val essentialShelf = (pickedEssentials + unifiedApps).distinctBy { it.entity.id }.take(10)
+                        if (essentialShelf.isNotEmpty()) {
+                            item(key = "shelf_essentials_header") {
                                 PlayStoreSectionHeader(
-                                    title = "Recommended for you",
-                                    subtitle = "Single-tap direct install • Auto-matched for your device",
+                                    title = "Essential FOSS Apps",
+                                    subtitle = "Trusted open-source picks",
                                     onMoreClick = { selectedTab = PlayStoreMainTab.TOP_CHARTS }
                                 )
                             }
-                            items(recommendedApps, key = { "rec_row_${it.entity.id}" }) { app ->
-                                PlayStoreAppRow(
-                                    item = app,
-                                    downloadFlow = remember(app.entity.id) { viewModel.observeDownload(app.entity.id) },
-                                    onOpenDetail = { onOpenAppDetail(app.entity.id) },
-                                    onPrimaryClick = { startDirectInstall(app) },
-                                    onPause = { viewModel.pauseDownload(app.entity.id) },
-                                    onResume = { viewModel.resumeDownload(app.entity.id) },
-                                    onCancel = { viewModel.cancelDownload(app.entity.id) },
-                                    onRetry = { viewModel.retryInstall(app.entity.id) },
-                                    onUninstallAndRetry = { viewModel.uninstallAndRetryInstall(app.entity.id) },
-                                    onOpenInstallHelp = { viewModel.openInstallHelp(app.entity.id) },
-                                    onOpenUnknownSources = {
-                                        runCatching { installPermLauncher.launch(viewModel.createInstallPermissionIntent()) }
-                                    },
-                                    onOpenConfirmPrompt = { viewModel.relaunchConfirmationPrompt(app.entity.id) },
-                                    onUninstall = { viewModel.uninstallApp(app.entity.packageName) },
-                                    onReleaseNotes = { viewModel.showReleaseNotes(app) },
-                                    onVersionRollback = { viewModel.openVersionRollback(app) },
-                                    onToggleFavorite = { viewModel.toggleFavorite(app) },
-                                    onIgnoreVersion = { viewModel.ignoreCurrentVersion(app) },
-                                    onToggleMute = { viewModel.toggleMuteUpdates(app) }
-                                )
-                            }
-                        }
-
-                        // 3. Recently Updated Carousel
-                        if (state.recentlyUpdatedApps.isNotEmpty()) {
-                            item(key = "recent_updates_header") {
-                                PlayStoreSectionHeader(
-                                    title = "Recently updated",
-                                    subtitle = "Fresh builds published on GitHub"
-                                )
-                            }
-                            item(key = "recent_updates_row") {
+                            item(key = "shelf_essentials_row") {
                                 LazyRow(
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                                     contentPadding = PaddingValues(vertical = 4.dp),
-                                    modifier = Modifier.testTag("apps_recent_carousel")
+                                    modifier = Modifier.testTag("shelf_essentials_carousel")
                                 ) {
-                                    items(state.recentlyUpdatedApps, key = { "rec_${it.entity.id}" }) { app ->
-                                        RecentReleaseCard(
-                                            item = app,
-                                            onOpenDetail = { onOpenAppDetail(app.entity.id) }
+                                    items(essentialShelf, key = { "ess_${it.entity.id}" }) { app ->
+                                        val dl by remember(app.entity.id) { viewModel.observeDownload(app.entity.id) }
+                                            .collectAsStateWithLifecycle(initialValue = null)
+                                        PlayStoreShelfCard(
+                                            packageName = app.entity.packageName,
+                                            name = app.entity.name,
+                                            sizeBytes = app.entity.apkSizeBytes,
+                                            githubRepo = app.entity.githubRepo,
+                                            downloadState = dl,
+                                            onClick = { onOpenAppDetail(app.entity.id) }
                                         )
                                     }
                                 }
                             }
                         }
 
-                        // 4. Media & Streaming Section
-                        val mediaApps = unifiedApps.filter {
+                        val browsersPrivacyShelf = unifiedApps.filter {
+                            val cat = resolvePlayStoreCategory(it)
+                            cat == "Browsers" || cat == "Privacy & Security"
+                        }
+                        if (browsersPrivacyShelf.isNotEmpty()) {
+                            item(key = "shelf_browsers_header") {
+                                PlayStoreSectionHeader(
+                                    title = "Browsers & Privacy",
+                                    subtitle = "Private browsing, vaults & messaging",
+                                    onMoreClick = {
+                                        selectedCategoryName = "Privacy & Security"
+                                        selectedTab = PlayStoreMainTab.CATEGORIES
+                                    }
+                                )
+                            }
+                            item(key = "shelf_browsers_row") {
+                                LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    contentPadding = PaddingValues(vertical = 4.dp)
+                                ) {
+                                    items(browsersPrivacyShelf, key = { "bp_${it.entity.id}" }) { app ->
+                                        val dl by remember(app.entity.id) { viewModel.observeDownload(app.entity.id) }
+                                            .collectAsStateWithLifecycle(initialValue = null)
+                                        PlayStoreShelfCard(
+                                            packageName = app.entity.packageName,
+                                            name = app.entity.name,
+                                            sizeBytes = app.entity.apkSizeBytes,
+                                            githubRepo = app.entity.githubRepo,
+                                            downloadState = dl,
+                                            onClick = { onOpenAppDetail(app.entity.id) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        val mediaShelf = unifiedApps.filter {
                             val cat = resolvePlayStoreCategory(it)
                             cat == "Media & Video" || cat == "Music & Audio"
                         }
-                        if (mediaApps.isNotEmpty()) {
-                            item(key = "media_section_header") {
+                        if (mediaShelf.isNotEmpty()) {
+                            item(key = "shelf_media_header") {
                                 PlayStoreSectionHeader(
-                                    title = "Media & Streaming",
-                                    subtitle = "Video, audio, background playback & downloaders",
+                                    title = "Media & YouTube",
+                                    subtitle = "Video, music & streaming clients",
                                     onMoreClick = {
                                         selectedCategoryName = "Media & Video"
                                         selectedTab = PlayStoreMainTab.CATEGORIES
                                     }
                                 )
                             }
-                            items(mediaApps, key = { "media_row_${it.entity.id}" }) { app ->
-                                PlayStoreAppRow(
-                                    item = app,
-                                    downloadFlow = remember(app.entity.id) { viewModel.observeDownload(app.entity.id) },
-                                    onOpenDetail = { onOpenAppDetail(app.entity.id) },
-                                    onPrimaryClick = { startDirectInstall(app) },
-                                    onPause = { viewModel.pauseDownload(app.entity.id) },
-                                    onResume = { viewModel.resumeDownload(app.entity.id) },
-                                    onCancel = { viewModel.cancelDownload(app.entity.id) },
-                                    onRetry = { viewModel.retryInstall(app.entity.id) },
-                                    onUninstallAndRetry = { viewModel.uninstallAndRetryInstall(app.entity.id) },
-                                    onOpenInstallHelp = { viewModel.openInstallHelp(app.entity.id) },
-                                    onOpenUnknownSources = {
-                                        runCatching { installPermLauncher.launch(viewModel.createInstallPermissionIntent()) }
-                                    },
-                                    onOpenConfirmPrompt = { viewModel.relaunchConfirmationPrompt(app.entity.id) },
-                                    onUninstall = { viewModel.uninstallApp(app.entity.packageName) },
-                                    onReleaseNotes = { viewModel.showReleaseNotes(app) },
-                                    onVersionRollback = { viewModel.openVersionRollback(app) },
-                                    onToggleFavorite = { viewModel.toggleFavorite(app) },
-                                    onIgnoreVersion = { viewModel.ignoreCurrentVersion(app) },
-                                    onToggleMute = { viewModel.toggleMuteUpdates(app) }
-                                )
+                            item(key = "shelf_media_row") {
+                                LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    contentPadding = PaddingValues(vertical = 4.dp)
+                                ) {
+                                    items(mediaShelf, key = { "med_${it.entity.id}" }) { app ->
+                                        val dl by remember(app.entity.id) { viewModel.observeDownload(app.entity.id) }
+                                            .collectAsStateWithLifecycle(initialValue = null)
+                                        PlayStoreShelfCard(
+                                            packageName = app.entity.packageName,
+                                            name = app.entity.name,
+                                            sizeBytes = app.entity.apkSizeBytes,
+                                            githubRepo = app.entity.githubRepo,
+                                            downloadState = dl,
+                                            onClick = { onOpenAppDetail(app.entity.id) }
+                                        )
+                                    }
+                                }
                             }
                         }
 
-                        // 5. Privacy, Tools & Core Section (includes Bitwarden, Droid-ify, ReVanced GmsCore, Morphe MicroG-RE, Brave, Termux)
-                        val toolsAndPrivacyApps = unifiedApps.filter {
+                        val toolsShelf = unifiedApps.filter {
                             val cat = resolvePlayStoreCategory(it)
-                            cat != "Media & Video" && cat != "Music & Audio"
+                            cat == "Tools & Utilities" || cat == "System & Core"
                         }
-                        if (toolsAndPrivacyApps.isNotEmpty()) {
-                            item(key = "privacy_tools_header") {
+                        if (toolsShelf.isNotEmpty()) {
+                            item(key = "shelf_tools_header") {
                                 PlayStoreSectionHeader(
-                                    title = "Privacy, Tools & System",
-                                    subtitle = "Security vaults, browsers, FOSS clients & MicroG services",
+                                    title = "Tools & Utilities",
+                                    subtitle = "Package managers, terminal & core services",
                                     onMoreClick = {
-                                        selectedCategoryName = null
+                                        selectedCategoryName = "Tools & Utilities"
                                         selectedTab = PlayStoreMainTab.CATEGORIES
                                     }
                                 )
                             }
-                            items(toolsAndPrivacyApps, key = { "tools_row_${it.entity.id}" }) { app ->
-                                PlayStoreAppRow(
-                                    item = app,
-                                    downloadFlow = remember(app.entity.id) { viewModel.observeDownload(app.entity.id) },
-                                    onOpenDetail = { onOpenAppDetail(app.entity.id) },
-                                    onPrimaryClick = { startDirectInstall(app) },
-                                    onPause = { viewModel.pauseDownload(app.entity.id) },
-                                    onResume = { viewModel.resumeDownload(app.entity.id) },
-                                    onCancel = { viewModel.cancelDownload(app.entity.id) },
-                                    onRetry = { viewModel.retryInstall(app.entity.id) },
-                                    onUninstallAndRetry = { viewModel.uninstallAndRetryInstall(app.entity.id) },
-                                    onOpenInstallHelp = { viewModel.openInstallHelp(app.entity.id) },
-                                    onOpenUnknownSources = {
-                                        runCatching { installPermLauncher.launch(viewModel.createInstallPermissionIntent()) }
-                                    },
-                                    onOpenConfirmPrompt = { viewModel.relaunchConfirmationPrompt(app.entity.id) },
-                                    onUninstall = { viewModel.uninstallApp(app.entity.packageName) },
-                                    onReleaseNotes = { viewModel.showReleaseNotes(app) },
-                                    onVersionRollback = { viewModel.openVersionRollback(app) },
-                                    onToggleFavorite = { viewModel.toggleFavorite(app) },
-                                    onIgnoreVersion = { viewModel.ignoreCurrentVersion(app) },
-                                    onToggleMute = { viewModel.toggleMuteUpdates(app) }
-                                )
+                            item(key = "shelf_tools_row") {
+                                LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    contentPadding = PaddingValues(vertical = 4.dp)
+                                ) {
+                                    items(toolsShelf, key = { "tool_${it.entity.id}" }) { app ->
+                                        val dl by remember(app.entity.id) { viewModel.observeDownload(app.entity.id) }
+                                            .collectAsStateWithLifecycle(initialValue = null)
+                                        PlayStoreShelfCard(
+                                            packageName = app.entity.packageName,
+                                            name = app.entity.name,
+                                            sizeBytes = app.entity.apkSizeBytes,
+                                            githubRepo = app.entity.githubRepo,
+                                            downloadState = dl,
+                                            onClick = { onOpenAppDetail(app.entity.id) }
+                                        )
+                                    }
+                                }
                             }
                         }
 
-                        // 6. Open-Source Discovery (F-Droid & IzzyOnDroid live index)
                         if (state.fossDiscoveryApps.isNotEmpty()) {
-                            item(key = "foss_discovery_header") {
+                            item(key = "shelf_foss_header") {
                                 PlayStoreSectionHeader(
-                                    title = "Open-source discovery",
-                                    subtitle = "Popular apps from F-Droid & IzzyOnDroid",
+                                    title = "New & Popular on F-Droid",
+                                    subtitle = "Verified open-source apps from F-Droid & IzzyOnDroid",
                                     onMoreClick = {
                                         topChartsFilter = "F-Droid & Izzy"
                                         selectedTab = PlayStoreMainTab.TOP_CHARTS
                                     }
                                 )
                             }
-                            items(state.fossDiscoveryApps.take(15), key = { "foss_disc_${it.id}" }) { app ->
-                                OnlineSearchAppRow(
-                                    app = app,
-                                    isSaved = app.id in state.savedAppIds,
-                                    downloadFlow = remember(app.id) { viewModel.observeDownload(app.id) },
-                                    onOpenDetails = {
-                                        viewModel.registerOnlineAppForDetail(app)
-                                        onOpenAppDetail(app.id)
-                                    },
-                                    onInstall = { startOnlineDirectInstall(app) },
-                                    onPause = { viewModel.pauseDownload(app.id) },
-                                    onResume = { viewModel.resumeDownload(app.id) },
-                                    onCancel = { viewModel.cancelDownload(app.id) },
-                                    onRetry = { viewModel.retryInstall(app.id) },
-                                    onUninstallAndRetry = { viewModel.uninstallAndRetryInstall(app.id) },
-                                    onOpenInstallHelp = { viewModel.openInstallHelp(app.id) },
-                                    onOpenUnknownSources = {
-                                        runCatching { installPermLauncher.launch(viewModel.createInstallPermissionIntent()) }
-                                    },
-                                    onOpenConfirmPrompt = { viewModel.relaunchConfirmationPrompt(app.id) },
-                                    onToggleSave = { viewModel.toggleSaveOnlineApp(app) }
-                                )
+                            item(key = "shelf_foss_row") {
+                                LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    contentPadding = PaddingValues(vertical = 4.dp),
+                                    modifier = Modifier.testTag("shelf_foss_carousel")
+                                ) {
+                                    items(state.fossDiscoveryApps.take(16), key = { "foss_shelf_${it.id}" }) { app ->
+                                        val dl by remember(app.id) { viewModel.observeDownload(app.id) }
+                                            .collectAsStateWithLifecycle(initialValue = null)
+                                        PlayStoreShelfCard(
+                                            packageName = app.packageName,
+                                            name = app.name,
+                                            sizeBytes = app.apkSizeBytes,
+                                            iconUrl = app.iconUrl,
+                                            githubRepo = app.repoOrPkg,
+                                            downloadState = dl,
+                                            onClick = {
+                                                viewModel.registerOnlineAppForDetail(app)
+                                                onOpenAppDetail(app.id)
+                                            }
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -939,72 +905,27 @@ fun StoreScreen(
                             item(key = "categories_intro") {
                                 PlayStoreSectionHeader(
                                     title = "Browse categories",
-                                    subtitle = "All open-source & patched apps organized by category"
+                                    subtitle = "Open-source apps across F-Droid, IzzyOnDroid & GitHub"
                                 )
                             }
-                            items(PLAY_STORE_CATEGORIES, key = { "cat_card_${it.name}" }) { catInfo ->
-                                val count = remember(unifiedApps, catInfo.name) {
-                                    unifiedApps.count { resolvePlayStoreCategory(it) == catInfo.name }
-                                }
-                                Surface(
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = PlayStoreColors.Surface,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .clickable { selectedCategoryName = catInfo.name }
-                                        .testTag("store_category_${catInfo.name}")
+                            val catRows = PLAY_STORE_CATEGORIES.chunked(2)
+                            itemsIndexed(catRows, key = { idx, _ -> "cat_grid_row_$idx" }) { _, pair ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(44.dp)
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .background(catInfo.accent.copy(alpha = 0.16f)),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = catInfo.icon,
-                                                contentDescription = catInfo.name,
-                                                tint = catInfo.accent,
-                                                modifier = Modifier.size(24.dp)
-                                            )
-                                        }
-                                        Column(
-                                            modifier = Modifier.weight(1f),
-                                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                                        ) {
-                                            Text(
-                                                text = catInfo.name,
-                                                style = MaterialTheme.typography.titleMedium,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = PlayStoreColors.TextPrimary
-                                            )
-                                            Text(
-                                                text = catInfo.subtitle,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = PlayStoreColors.TextSecondary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = PlayStoreColors.SurfaceHigh
-                                        ) {
-                                            Text(
-                                                text = "$count apps",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = PlayStoreColors.PrimaryBlue,
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                            )
-                                        }
+                                    pair.forEach { catInfo ->
+                                        PlayStoreCategoryTile(
+                                            title = catInfo.name,
+                                            subtitle = catInfo.subtitle,
+                                            icon = catInfo.icon,
+                                            accent = catInfo.accent,
+                                            onClick = { selectedCategoryName = catInfo.name },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    if (pair.size == 1) {
+                                        Spacer(modifier = Modifier.weight(1f))
                                     }
                                 }
                             }
@@ -1129,10 +1050,12 @@ fun StoreScreen(
                     // =========================================================================
                     PlayStoreMainTab.UPDATES -> {
                         item(key = "apps_check_status") {
+                            val trackedCount = state.allCatalogItems.size + state.autoTrackedInstalledApps.size
+                            val channelLabel = if (state.storeIncludeBetaDev) "Beta/Dev" else "Stable Only"
                             val checkedSubtitle = if (state.isSyncing) {
-                                "Checking GitHub & F-Droid releases..."
+                                "Checking GitHub, F-Droid & IzzyOnDroid..."
                             } else {
-                                "Checked ${formatLastChecked(state.lastUpdateCheckMs)} • ${state.allCatalogItems.size} apps tracked"
+                                "Checked ${formatLastChecked(state.lastUpdateCheckMs)} • $trackedCount apps • $channelLabel"
                             }
 
                             Surface(
@@ -1373,24 +1296,36 @@ fun StoreScreen(
                             }
                         }
 
+                        val allInstalledTracked = (
+                            unifiedApps.filter { it.installedVersion != null && it.status != AppInstallStatus.SYSTEM_CONFLICT } +
+                                state.autoTrackedInstalledApps
+                            ).distinctBy { it.entity.packageName }
+                        val allUpdatesCombined = (state.updatesAvailable + state.autoTrackedUpdates)
+                            .distinctBy { it.entity.packageName }
                         val updatesTabApps = when (updatesFilter) {
-                            "Installed" -> unifiedApps.filter {
-                                it.installedVersion != null && it.status != AppInstallStatus.SYSTEM_CONFLICT
-                            }
-                            "All tracked" -> unifiedApps
-                            else -> state.updatesAvailable
+                            "Installed" -> allInstalledTracked
+                            "All tracked" -> (unifiedApps + state.autoTrackedInstalledApps).distinctBy { it.entity.packageName }
+                            else -> allUpdatesCombined
                         }
 
-                        if (updatesTabApps.isEmpty() && state.savedApps.isEmpty()) {
+                        if (updatesTabApps.isEmpty() && state.savedUpdatesAvailable.isEmpty() && updatesFilter == "Updates") {
                             item(key = "updates_empty") {
                                 CleanEmptyState(
                                     icon = Icons.Rounded.VerifiedUser,
-                                    title = if (updatesFilter == "Updates") "No updates pending" else "No installed catalog apps yet",
-                                    subtitle = if (updatesFilter == "Updates") {
-                                        "All installed open-source apps are on the latest release. Switch to Installed or For you to browse apps."
+                                    title = "All apps are up to date",
+                                    subtitle = if (state.storeIncludeBetaDev) {
+                                        "No new updates found across ${allInstalledTracked.size} tracked apps."
                                     } else {
-                                        "Install apps from For you or Top charts with a single tap."
+                                        "Stable-only filter is active — no nightly or dev noise. Tracking ${allInstalledTracked.size} installed apps."
                                     }
+                                )
+                            }
+                        } else if (updatesTabApps.isEmpty() && state.savedApps.isEmpty()) {
+                            item(key = "updates_empty_other") {
+                                CleanEmptyState(
+                                    icon = Icons.Rounded.VerifiedUser,
+                                    title = "No installed open-source apps found yet",
+                                    subtitle = "Install apps from For you or refresh to scan F-Droid & IzzyOnDroid packages."
                                 )
                             }
                         } else {
@@ -1506,6 +1441,44 @@ fun StoreScreen(
                                 modifier = Modifier.testTag("microg_mode_morphe")
                             )
                         }
+                    }
+
+                    HorizontalDivider()
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "Include Beta / Nightly / Dev updates",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = if (state.storeIncludeBetaDev) {
+                                    "Showing prereleases across all apps"
+                                } else {
+                                    "Off — Stable Only (Recommended). Prevents Brave Nightly & dev build noise."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Switch(
+                            checked = state.storeIncludeBetaDev,
+                            onCheckedChange = { enable -> viewModel.setStoreIncludeBetaDev(enable) },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = PlayStoreColors.OnPrimaryBlue,
+                                checkedTrackColor = PlayStoreColors.AccentAmber
+                            ),
+                            modifier = Modifier.testTag("store_global_beta_switch")
+                        )
                     }
 
                     HorizontalDivider()
@@ -1866,7 +1839,7 @@ private fun PlayStoreTopChrome(
                     ) {
                         if (query.isEmpty()) {
                             Text(
-                                text = "Search F-Droid, GitHub & FOSS apps...",
+                                text = "Search apps (F-Droid, GitHub, FOSS)...",
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = PlayStoreColors.TextSecondary,
                                 maxLines = 1,
@@ -2132,32 +2105,14 @@ internal fun AppBrandAvatar(
     cornerRadius: Dp = 12.dp,
     modifier: Modifier = Modifier
 ) {
-    val brand = remember(item.entity.id, item.entity.category, item.entity.group) {
-        resolveBrandStyle(item)
-    }
-    Box(
+    StoreRealAppIcon(
+        packageName = item.entity.packageName,
+        appName = item.entity.name,
+        githubRepo = item.entity.githubRepo,
+        size = size,
+        cornerRadius = cornerRadius,
         modifier = modifier
-            .size(size)
-            .clip(RoundedCornerShape(cornerRadius))
-            .drawWithCache {
-                val gradient = Brush.linearGradient(
-                    colors = listOf(brand.startColor, brand.endColor),
-                    start = Offset.Zero,
-                    end = Offset(this.size.width, this.size.height)
-                )
-                onDrawBehind {
-                    drawRect(brush = gradient)
-                }
-            },
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            imageVector = brand.icon,
-            contentDescription = item.entity.name,
-            tint = Color.White,
-            modifier = Modifier.size(size * 0.56f)
-        )
-    }
+    )
 }
 
 /**
@@ -2900,10 +2855,13 @@ private fun OnlineSearchAppRow(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            PlayStoreAnimatedUrlIcon(
+            val onlineDl by downloadFlow.collectAsStateWithLifecycle(initialValue = null)
+            StoreAnimatedRealIcon(
+                packageName = app.packageName,
+                appName = app.name,
+                downloadState = onlineDl,
                 iconUrl = app.iconUrl,
-                fallbackText = app.name.take(2).uppercase(),
-                downloadFlow = downloadFlow,
+                githubRepo = app.repoOrPkg,
                 size = 52.dp,
                 cornerRadius = 12.dp
             )
@@ -3008,10 +2966,13 @@ private fun SavedUserAppRow(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            PlayStoreAnimatedUrlIcon(
+            val savedDl by downloadFlow.collectAsStateWithLifecycle(initialValue = null)
+            StoreAnimatedRealIcon(
+                packageName = item.entity.packageName,
+                appName = item.entity.name,
+                downloadState = savedDl,
                 iconUrl = item.entity.iconUrl,
-                fallbackText = item.entity.name.take(2).uppercase(),
-                downloadFlow = downloadFlow,
+                githubRepo = item.entity.repoOrPkg,
                 size = 52.dp,
                 cornerRadius = 12.dp
             )

@@ -206,6 +206,9 @@ interface FDroidAppDao {
     @Query("SELECT * FROM fdroid_index_apps WHERE packageName = :packageName LIMIT 1")
     suspend fun getByPackage(packageName: String): FDroidAppEntity?
 
+    @Query("SELECT * FROM fdroid_index_apps WHERE packageName IN (:packageNames)")
+    suspend fun getByPackages(packageNames: List<String>): List<FDroidAppEntity>
+
     @Query("SELECT COUNT(*) FROM fdroid_index_apps")
     suspend fun count(): Int
 

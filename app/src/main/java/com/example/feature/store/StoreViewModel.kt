@@ -119,10 +119,17 @@ data class StoreUiState(
     val categoryDiscoveryApps: List<OnlineSearchAppResult> = emptyList(),
     val isLoadingFossCategory: Boolean = false,
     val selectedDynamicDetail: DynamicAppDetailBundle? = null,
-    val isLoadingDynamicDetail: Boolean = false
+    val isLoadingDynamicDetail: Boolean = false,
+    val storeIncludeBetaDev: Boolean = false,
+    val storeBetaOptInPackages: Set<String> = emptySet(),
+    val autoTrackedInstalledApps: List<StoreAppItem> = emptyList(),
+    val autoTrackedUpdates: List<StoreAppItem> = emptyList(),
+    val catalogScreenshotsByAppId: Map<String, List<String>> = emptyMap()
 ) {
     val totalUpdatesCount: Int
-        get() = updatesAvailable.size + savedUpdatesAvailable.size
+        get() = (updatesAvailable.map { it.entity.packageName } +
+            savedUpdatesAvailable.map { it.entity.packageName } +
+            autoTrackedUpdates.map { it.entity.packageName }).distinct().size
 
     val activeDownloadQueueCount: Int
         get() = downloads.values.count {
@@ -132,8 +139,12 @@ data class StoreUiState(
                 it.phase == DownloadPhase.INSTALLING
         }
 
+    fun isBetaOptInForPackage(packageName: String): Boolean =
+        storeIncludeBetaDev || packageName in storeBetaOptInPackages
+
     fun findCatalogAppById(id: String): StoreAppItem? =
         allCatalogItems.firstOrNull { it.entity.id == id }
+            ?: autoTrackedInstalledApps.firstOrNull { it.entity.id == id }
             ?: combinedMicroG.revancedItem?.takeIf { it.entity.id == id }
             ?: combinedMicroG.morpheItem?.takeIf { it.entity.id == id }
             ?: combinedMicroG.standAloneMicroGItem?.takeIf { it.entity.id == id }
@@ -201,19 +212,24 @@ class StoreViewModel @Inject constructor(
     private val fossDiscoveryFlow = MutableStateFlow<List<OnlineSearchAppResult>>(emptyList())
     private val categoryDiscoveryFlow = MutableStateFlow<Pair<List<OnlineSearchAppResult>, Boolean>>(emptyList<OnlineSearchAppResult>() to false)
     private val dynamicDetailFlow = MutableStateFlow<Pair<DynamicAppDetailBundle?, Boolean>>(null to false)
+    private val autoTrackedAppsFlow = MutableStateFlow<List<StoreAppItem>>(emptyList())
+    private val catalogScreenshotsFlow = MutableStateFlow<Map<String, List<String>>>(emptyMap())
 
     val updateCheckLogs: StateFlow<List<UpdateCheckLogEntity>> = storeRepository.observeUpdateCheckLogs()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    private val lastUpdateCheckMsFlow = preferencesRepository.settingsFlow
-        .map { it.lastUpdateCheckMs }
+    private val storeChannelSettingsFlow = preferencesRepository.settingsFlow
+        .map { Triple(it.lastUpdateCheckMs, it.storeIncludeBetaDev, it.storeBetaOptInPackages) }
         .distinctUntilChanged()
 
     private data class CatalogStateBundle(
         val catalog: List<StoreAppItem>,
         val saved: List<SavedUserAppItem>,
         val lastCheckMs: Long,
-        val microGPref: MicroGPreferenceEntity
+        val includeBetaDev: Boolean,
+        val betaOptInPkgs: Set<String>,
+        val microGPref: MicroGPreferenceEntity,
+        val autoTracked: List<StoreAppItem>
     )
 
     private data class QueryFilterSortBundle(
@@ -221,28 +237,38 @@ class StoreViewModel @Inject constructor(
         val filter: String,
         val sortOption: StoreSortOption,
         val online: OnlineSearchUiState,
-        val discoveryTriple: Triple<List<OnlineSearchAppResult>, Pair<List<OnlineSearchAppResult>, Boolean>, Pair<DynamicAppDetailBundle?, Boolean>>
+        val discoveryTriple: Triple<List<OnlineSearchAppResult>, Pair<List<OnlineSearchAppResult>, Boolean>, Pair<DynamicAppDetailBundle?, Boolean>>,
+        val catalogScreenshots: Map<String, List<String>>
     )
 
     val uiState: StateFlow<StoreUiState> = combine(
         combine(
             storeRepository.observeCatalog(),
             storeRepository.observeSavedApps(),
-            lastUpdateCheckMsFlow,
-            storeRepository.observeMicroGPreference()
-        ) { cat, saved, lastCheck, microGPref ->
-            CatalogStateBundle(cat, saved, lastCheck, microGPref)
+            storeChannelSettingsFlow,
+            storeRepository.observeMicroGPreference(),
+            autoTrackedAppsFlow
+        ) { cat, saved, channelTriple, microGPref, autoTracked ->
+            CatalogStateBundle(
+                catalog = cat,
+                saved = saved,
+                lastCheckMs = channelTriple.first,
+                includeBetaDev = channelTriple.second,
+                betaOptInPkgs = channelTriple.third,
+                microGPref = microGPref,
+                autoTracked = autoTracked
+            )
         },
         combine(
             queryFlow,
             filterFlow,
             sortOptionFlow,
             onlineSearchFlow,
-            combine(fossDiscoveryFlow, categoryDiscoveryFlow, dynamicDetailFlow) { foss, cat, dyn ->
-                Triple(foss, cat, dyn)
+            combine(fossDiscoveryFlow, categoryDiscoveryFlow, dynamicDetailFlow, catalogScreenshotsFlow) { foss, cat, dyn, shots ->
+                Pair(Triple(foss, cat, dyn), shots)
             }
-        ) { q, f, s, online, discoveryTriple ->
-            QueryFilterSortBundle(q, f, s, online, discoveryTriple)
+        ) { q, f, s, online, discoveryPair ->
+            QueryFilterSortBundle(q, f, s, online, discoveryPair.first, discoveryPair.second)
         },
         combine(
             distinctPhaseDownloadsFlow,
@@ -271,7 +297,10 @@ class StoreViewModel @Inject constructor(
         val catalog = catalogBundle.catalog
         val savedApps = catalogBundle.saved
         val lastUpdateCheckMs = catalogBundle.lastCheckMs
+        val includeBetaDev = catalogBundle.includeBetaDev
+        val betaOptInPkgs = catalogBundle.betaOptInPkgs
         val microGPref = catalogBundle.microGPref
+        val autoTracked = catalogBundle.autoTracked
 
         val query = queryBundle.query
         val filter = queryBundle.filter
@@ -280,6 +309,7 @@ class StoreViewModel @Inject constructor(
         val fossDiscovery = queryBundle.discoveryTriple.first
         val (catDiscovery, loadingCat) = queryBundle.discoveryTriple.second
         val (dynDetail, loadingDynDetail) = queryBundle.discoveryTriple.third
+        val catalogScreenshots = queryBundle.catalogScreenshots
 
         val downloads = downloadsBundle.downloads
         val skipInstallScan = downloadsBundle.skipInstallScan
@@ -300,12 +330,20 @@ class StoreViewModel @Inject constructor(
 
         val activeMicroGId = combinedMicroG.activeItem?.entity?.id
         val microGInstalled = storeRepository.isMicroGInstalled()
+        // Strictly deduplicate by exact packageName so two MicroG forks sharing app.revanced.android.gms never collide
         val updates = effectiveCatalog.filter { item ->
             item.hasActiveUpdate &&
                 ((item.entity.id != "revanced-gmscore" && item.entity.id != "morphe-microg-re") ||
                     item.entity.id == activeMicroGId)
-        }
-        val savedUpdates = savedApps.filter { it.hasActiveUpdate }
+        }.distinctBy { it.entity.packageName }
+        val catalogUpdatePkgs = updates.map { it.entity.packageName }.toSet()
+        val savedUpdates = savedApps
+            .filter { it.hasActiveUpdate && it.entity.packageName !in catalogUpdatePkgs }
+            .distinctBy { it.entity.packageName }
+        val seenUpdatePkgs = catalogUpdatePkgs + savedUpdates.map { it.entity.packageName }
+        val autoTrackedUpdates = autoTracked
+            .filter { it.hasActiveUpdate && it.entity.packageName !in seenUpdatePkgs }
+            .distinctBy { it.entity.packageName }
 
         val featuredApps = sortStoreItems(
             effectiveCatalog.filter { it.entity.featured },
@@ -406,7 +444,12 @@ class StoreViewModel @Inject constructor(
             categoryDiscoveryApps = catDiscovery,
             isLoadingFossCategory = loadingCat,
             selectedDynamicDetail = dynDetail,
-            isLoadingDynamicDetail = loadingDynDetail
+            isLoadingDynamicDetail = loadingDynDetail,
+            storeIncludeBetaDev = includeBetaDev,
+            storeBetaOptInPackages = betaOptInPkgs,
+            autoTrackedInstalledApps = autoTracked,
+            autoTrackedUpdates = autoTrackedUpdates,
+            catalogScreenshotsByAppId = catalogScreenshots
         )
     }.stateIn(
         scope = viewModelScope,
@@ -441,7 +484,7 @@ class StoreViewModel @Inject constructor(
             syncReleases(force = false, notifyIfUpdates = false)
         }
 
-        // Load top F-Droid & IzzyOnDroid FOSS apps asynchronously for Play Store discovery
+        // Load top F-Droid & IzzyOnDroid FOSS apps and auto-track ALL installed FOSS apps asynchronously
         viewModelScope.launch {
             val topFoss = runCatching { onlineSearchRepository.browseTopFossApps(limit = 45) }
                 .getOrDefault(emptyList())
@@ -449,6 +492,7 @@ class StoreViewModel @Inject constructor(
                 storeRepository.registerOnlineApps(topFoss)
                 fossDiscoveryFlow.value = topFoss
             }
+            rescanInstalledOpenSourceApps()
         }
 
         // Immediately refresh UI rows & 2-step flow when an install succeeds or PACKAGE_ADDED fires
@@ -668,6 +712,57 @@ class StoreViewModel @Inject constructor(
         }
     }
 
+    fun setStoreIncludeBetaDev(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setStoreIncludeBetaDev(enabled)
+            syncReleases(force = true, notifyIfUpdates = false)
+            rescanInstalledOpenSourceApps()
+            snackbarFlow.value = if (enabled) {
+                "Beta / Dev updates enabled globally"
+            } else {
+                "Strict Stable-Only mode enabled (Recommended)"
+            }
+        }
+    }
+
+    fun setPackageBetaOptIn(packageName: String, appName: String, enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setPackageBetaOptIn(packageName, enabled)
+            val catalogMatch = uiState.value.findCatalogAppById(packageName)
+                ?: uiState.value.allCatalogItems.firstOrNull { it.entity.packageName == packageName }
+            if (catalogMatch != null) {
+                storeRepository.syncSingleApp(catalogMatch.entity, allowBetaDev = enabled)
+            }
+            rescanInstalledOpenSourceApps()
+            refreshTick.value += 1
+            snackbarFlow.value = if (enabled) {
+                "Allowing Beta/Dev updates for $appName"
+            } else {
+                "Locked $appName to stable releases only"
+            }
+        }
+    }
+
+    fun rescanInstalledOpenSourceApps() {
+        viewModelScope.launch {
+            val tracked = runCatching { storeRepository.scanInstalledOpenSourceApps() }
+                .getOrDefault(emptyList())
+            autoTrackedAppsFlow.value = tracked
+        }
+    }
+
+    fun loadCatalogScreenshots(app: StoreAppItem) {
+        if (catalogScreenshotsFlow.value.containsKey(app.entity.id)) return
+        viewModelScope.launch {
+            val shots = runCatching { storeRepository.fetchCatalogScreenshots(app.entity) }
+                .getOrDefault(emptyList())
+            val next = catalogScreenshotsFlow.value.toMutableMap().apply {
+                put(app.entity.id, shots)
+            }
+            catalogScreenshotsFlow.value = next
+        }
+    }
+
     fun checkNow() {
         syncReleases(force = true, notifyIfUpdates = true)
     }
@@ -720,6 +815,7 @@ class StoreViewModel @Inject constructor(
         }
         viewModelScope.launch {
             storeRepository.recordUpdateCheckLogs()
+            rescanInstalledOpenSourceApps()
             updateNotificationManager.reconcilePendingUpdates(onlyIfAlreadyActive = true)
         }
     }
@@ -996,15 +1092,17 @@ class StoreViewModel @Inject constructor(
     fun updateAll() {
         val updates = uiState.value.updatesAvailable
         val savedUpdates = uiState.value.savedUpdatesAvailable
-        if (updates.isEmpty() && savedUpdates.isEmpty()) {
+        val autoUpdates = uiState.value.autoTrackedUpdates
+        if (updates.isEmpty() && savedUpdates.isEmpty() && autoUpdates.isEmpty()) {
             updateNotificationManager.cancelNotification()
             return
         }
         if (!downloadManager.canRequestPackageInstalls()) {
-            updates.firstOrNull()?.let { permissionDialogFlow.value = it }
+            (updates.firstOrNull() ?: autoUpdates.firstOrNull())?.let { permissionDialogFlow.value = it }
             return
         }
         updates.forEach { installOrUpdate(it) }
+        autoUpdates.forEach { installOrUpdate(it) }
         savedUpdates.forEach { saved ->
             val url = saved.entity.apkDownloadUrl
             if (!url.isNullOrBlank()) {

@@ -616,6 +616,7 @@ fun DashboardScreen(
                                 color = ObsidianPalette.Surface,
                                 border = BorderStroke(1.dp, ObsidianPalette.Border),
                                 modifier = Modifier
+                                    .minimumInteractiveComponentSize()
                                     .clip(CircleShape)
                                     .clickable { showEditQuickAccess = true }
                                     .testTag("dashboard_edit_quick_access_btn")
@@ -822,6 +823,7 @@ fun DashboardScreen(
                                     color = ObsidianPalette.CatTransfer.copy(alpha = 0.14f),
                                     border = BorderStroke(1.dp, ObsidianPalette.CatTransfer.copy(alpha = 0.3f)),
                                     modifier = Modifier
+                                        .minimumInteractiveComponentSize()
                                         .clip(CircleShape)
                                         .clickable(onClick = onOpenAllToolsTab)
                                         .testTag("dashboard_see_all_tools_btn")
@@ -1500,13 +1502,13 @@ private fun CompactBannerCard(
             if (onDismiss != null) {
                 IconButton(
                     onClick = onDismiss,
-                    modifier = Modifier.size(30.dp)
+                    modifier = Modifier.testTag("banner_dismiss_btn")
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = "Dismiss",
                         tint = ObsidianPalette.TextSecondary,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }

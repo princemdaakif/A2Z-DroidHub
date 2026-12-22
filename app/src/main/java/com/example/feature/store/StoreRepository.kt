@@ -1,6 +1,7 @@
 package com.example.feature.store
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import androidx.compose.runtime.Immutable
 import com.example.data.local.AppUpdateStateDao
 import com.example.data.local.AppUpdateStateEntity
@@ -183,34 +184,143 @@ class StoreRepository @Inject constructor(
             }
             ?: return@withContext null
 
+        val mergedScreenshots = if (cached.screenshots.isNotEmpty()) {
+            cached.screenshots
+        } else {
+            val ghSlug = OnlineAppSearchRepository.parseGitHubRepoSlug(cached.repoOrPkg)
+                ?: OnlineAppSearchRepository.parseGitHubRepoSlug(cached.sourceUrl)
+            if (ghSlug != null) {
+                onlineAppSearchRepository.fetchReadmeScreenshots(ghSlug.first, ghSlug.second)
+            } else {
+                emptyList()
+            }
+        }
+
+        val updatedResult = if (mergedScreenshots != cached.screenshots) {
+            cached.copy(screenshots = mergedScreenshots).also { dynamicOnlineApps[appId] = it }
+        } else {
+            cached
+        }
+
         DynamicAppDetailBundle(
-            item = mapOnlineResultToStoreItem(cached),
-            sourceLabel = cached.source.label,
-            iconUrl = cached.iconUrl,
-            license = cached.license,
-            sourceUrl = cached.sourceUrl,
-            screenshots = cached.screenshots,
-            categories = cached.categories,
-            onlineResult = cached
+            item = mapOnlineResultToStoreItem(updatedResult),
+            sourceLabel = updatedResult.source.label,
+            iconUrl = updatedResult.iconUrl,
+            license = updatedResult.license,
+            sourceUrl = updatedResult.sourceUrl,
+            screenshots = updatedResult.screenshots,
+            categories = updatedResult.categories,
+            onlineResult = updatedResult
+        )
+    }
+
+    suspend fun fetchCatalogScreenshots(app: CatalogAppEntity): List<String> = withContext(Dispatchers.IO) {
+        val indexed = runCatching {
+            onlineAppSearchRepository.findIndexedAppsByPackages(listOf(app.packageName)).firstOrNull()
+        }.getOrNull()
+        if (indexed != null && indexed.screenshots.isNotEmpty()) {
+            return@withContext indexed.screenshots
+        }
+        val slug = OnlineAppSearchRepository.parseGitHubRepoSlug(app.effectiveRepo)
+        if (slug != null) {
+            val shots = runCatching {
+                onlineAppSearchRepository.fetchReadmeScreenshots(slug.first, slug.second)
+            }.getOrDefault(emptyList())
+            if (shots.isNotEmpty()) return@withContext shots
+        }
+        emptyList()
+    }
+
+    suspend fun scanInstalledOpenSourceApps(
+        includeBetaDevGlobal: Boolean? = null,
+        betaOptInPackages: Set<String>? = null
+    ): List<StoreAppItem> = withContext(Dispatchers.IO) {
+        val settings = if (includeBetaDevGlobal == null || betaOptInPackages == null) {
+            preferencesRepository.getSnapshot()
+        } else null
+        val globalBeta = includeBetaDevGlobal ?: settings?.storeIncludeBetaDev ?: false
+        val optInPkgs = betaOptInPackages ?: settings?.storeBetaOptInPackages ?: emptySet()
+
+        val catalogPkgs = catalogDao.getAll().map { it.packageName }.toSet()
+        val savedPkgs = savedUserAppDao.getAll().map { it.packageName }.toSet()
+        val alreadyTracked = catalogPkgs + savedPkgs
+
+        val installedUserPackages = runCatching {
+            context.packageManager.getInstalledPackages(0)
+                .filter { pkgInfo ->
+                    val flags = pkgInfo.applicationInfo?.flags ?: 0
+                    val isSystem = (flags and ApplicationInfo.FLAG_SYSTEM) != 0
+                    !isSystem && pkgInfo.packageName !in alreadyTracked && pkgInfo.packageName != context.packageName
+                }
+                .map { it.packageName }
+        }.getOrDefault(emptyList())
+
+        if (installedUserPackages.isEmpty()) return@withContext emptyList()
+
+        val matches = onlineAppSearchRepository.findIndexedAppsByPackages(installedUserPackages)
+        if (matches.isEmpty()) return@withContext emptyList()
+
+        val statesByPkg = appUpdateStateDao.getAll().associateBy { it.packageName }
+        matches.map { match ->
+            dynamicOnlineApps[match.id] = match
+            val allowBeta = globalBeta || match.packageName in optInPkgs
+            val synthetic = CatalogAppEntity(
+                id = match.id,
+                name = match.name,
+                packageName = match.packageName,
+                githubRepo = match.repoOrPkg,
+                repo = match.repoOrPkg,
+                channel = "stable",
+                category = match.categories.firstOrNull().orEmpty().ifBlank { "Open Source" },
+                group = match.source.name,
+                description = match.description,
+                iconCode = match.name.take(2).uppercase(),
+                latestVersion = match.latestVersion,
+                remoteVersionCode = match.versionCode.takeIf { it > 0L },
+                releaseNotes = match.releaseNotes.takeIf { it.isNotBlank() },
+                apkDownloadUrl = match.apkDownloadUrl,
+                apkFileName = match.apkFileName,
+                apkSizeBytes = match.apkSizeBytes,
+                expectedSha256 = match.expectedSha256,
+                releaseHtmlUrl = match.sourceUrl.takeIf { it.isNotBlank() }
+            )
+            mapToStoreApp(
+                entity = synthetic,
+                state = statesByPkg[match.packageName],
+                buildRecord = null,
+                allowBetaDev = allowBeta
+            )
+        }.sortedWith(
+            compareByDescending<StoreAppItem> { it.hasActiveUpdate }
+                .thenBy { it.entity.name.lowercase() }
         )
     }
     fun observeCatalog(): Flow<List<StoreAppItem>> =
         combine(
             catalogDao.observeAll(),
             appUpdateStateDao.observeAll(),
-            installedBuildRecordDao.observeAll()
-        ) { entities, states, buildRecords ->
+            installedBuildRecordDao.observeAll(),
+            preferencesRepository.settingsFlow
+        ) { entities, states, buildRecords, settings ->
             val byPkgState = states.associateBy { it.packageName }
             val byPkgBuild = buildRecords.associateBy { it.packageName }
             entities.map { entity ->
-                mapToStoreApp(entity, byPkgState[entity.packageName], byPkgBuild[entity.packageName])
+                val allowBeta = settings.storeIncludeBetaDev || entity.packageName in settings.storeBetaOptInPackages
+                mapToStoreApp(entity, byPkgState[entity.packageName], byPkgBuild[entity.packageName], allowBeta)
             }
         }.flowOn(Dispatchers.IO)
 
     fun observeSavedApps(): Flow<List<SavedUserAppItem>> =
-        combine(savedUserAppDao.observeAll(), appUpdateStateDao.observeAll()) { list, states ->
+        combine(
+            savedUserAppDao.observeAll(),
+            appUpdateStateDao.observeAll(),
+            preferencesRepository.settingsFlow
+        ) { list, states, settings ->
             val byPkg = states.associateBy { it.packageName }
-            list.map { entity -> mapToSavedApp(entity, byPkg[entity.packageName]) }
+            list.map { entity ->
+                val allowBeta = settings.storeIncludeBetaDev || entity.packageName in settings.storeBetaOptInPackages
+                mapToSavedApp(entity, byPkg[entity.packageName], allowBeta)
+            }
         }.flowOn(Dispatchers.IO)
 
     fun observeUpdateCheckLogs(): Flow<List<UpdateCheckLogEntity>> =
@@ -303,7 +413,8 @@ class StoreRepository @Inject constructor(
     private fun mapToStoreApp(
         entity: CatalogAppEntity,
         state: AppUpdateStateEntity? = null,
-        buildRecord: InstalledBuildRecordEntity? = null
+        buildRecord: InstalledBuildRecordEntity? = null,
+        allowBetaDev: Boolean = false
     ): StoreAppItem {
         val inspection = PackageSignatureHelper.inspect(context, entity.packageName)
         val installed = inspection.versionName
@@ -352,6 +463,17 @@ class StoreRepository @Inject constructor(
                 )
         }
 
+        // Strict stable-only gate: reject any prerelease/nightly/beta/dev/Brave-Nightly candidate before evaluating
+        val safeCandidate = ReleaseChannelFilter.isSafeUpdateCandidate(
+            packageName = entity.packageName,
+            installedVersion = installed,
+            remoteVersion = entity.latestVersion,
+            remoteBuildTag = entity.remoteBuildTag,
+            assetName = entity.apkFileName,
+            isPrerelease = entity.isPrerelease,
+            allowBetaDev = allowBetaDev
+        )
+
         val eval = VersionComparator.evaluate(
             installedRaw = installed,
             remoteRaw = entity.latestVersion,
@@ -359,13 +481,18 @@ class StoreRepository @Inject constructor(
             remoteVersionCode = entity.remoteVersionCode,
             versionSourceUsed = entity.versionSourceUsed ?: entity.versionSource,
             installedBuildTag = matchingBuildRecord?.buildTag,
-            remoteBuildTag = entity.remoteBuildTag
+            remoteBuildTag = entity.remoteBuildTag,
+            packageName = entity.packageName,
+            assetName = entity.apkFileName,
+            allowBetaDev = allowBetaDev
         )
 
-        val status = when (eval.decision) {
-            VersionDecision.UPDATE_AVAILABLE -> AppInstallStatus.UPDATE_AVAILABLE
-            VersionDecision.UP_TO_DATE -> AppInstallStatus.INSTALLED
-            VersionDecision.UNKNOWN -> AppInstallStatus.VERSION_UNKNOWN
+        val status = when {
+            eval.decision == VersionDecision.UPDATE_AVAILABLE && !safeCandidate -> AppInstallStatus.INSTALLED
+            eval.decision == VersionDecision.UPDATE_AVAILABLE && entity.apkDownloadUrl.isNullOrBlank() -> AppInstallStatus.INSTALLED
+            eval.decision == VersionDecision.UPDATE_AVAILABLE -> AppInstallStatus.UPDATE_AVAILABLE
+            eval.decision == VersionDecision.UP_TO_DATE -> AppInstallStatus.INSTALLED
+            else -> AppInstallStatus.VERSION_UNKNOWN
         }
 
         return StoreAppItem(
@@ -375,14 +502,22 @@ class StoreRepository @Inject constructor(
             installedBuildTag = matchingBuildRecord?.buildTag,
             installedBuildDate = matchingBuildRecord?.buildDate?.takeIf { it.isNotBlank() },
             status = status,
-            versionParseReason = eval.reason,
+            versionParseReason = if (!safeCandidate && eval.decision == VersionDecision.UPDATE_AVAILABLE) {
+                "Filtered out unstable/mismatched release (${entity.latestVersion ?: entity.apkFileName})"
+            } else {
+                eval.reason
+            },
             isMuted = state?.muted ?: false,
             ignoredVersion = state?.ignoredVersion,
             isVersionIgnored = isIgnored
         )
     }
 
-    private fun mapToSavedApp(entity: SavedUserAppEntity, state: AppUpdateStateEntity? = null): SavedUserAppItem {
+    private fun mapToSavedApp(
+        entity: SavedUserAppEntity,
+        state: AppUpdateStateEntity? = null,
+        allowBetaDev: Boolean = false
+    ): SavedUserAppItem {
         if (entity.packageName.startsWith("github.")) {
             val latestNorm = entity.latestVersion?.let { VersionComparator.normalize(it) }
             val ignoredNorm = state?.ignoredVersion?.let { VersionComparator.normalize(it) }
@@ -399,6 +534,15 @@ class StoreRepository @Inject constructor(
 
         val inspection = PackageSignatureHelper.inspect(context, entity.packageName)
         val installed = inspection.versionName
+        val safeCandidate = ReleaseChannelFilter.isSafeUpdateCandidate(
+            packageName = entity.packageName,
+            installedVersion = installed,
+            remoteVersion = entity.latestVersion,
+            remoteBuildTag = null,
+            assetName = entity.apkFileName,
+            isPrerelease = false,
+            allowBetaDev = allowBetaDev
+        )
         val status = when {
             inspection.hasSystemConflict -> AppInstallStatus.SYSTEM_CONFLICT
             !inspection.isInstalled || installed == null -> AppInstallStatus.NOT_INSTALLED
@@ -406,10 +550,13 @@ class StoreRepository @Inject constructor(
                 VersionComparator.evaluate(
                     installedRaw = installed,
                     remoteRaw = entity.latestVersion,
-                    installedVersionCode = inspection.versionCode
+                    installedVersionCode = inspection.versionCode,
+                    packageName = entity.packageName,
+                    assetName = entity.apkFileName,
+                    allowBetaDev = allowBetaDev
                 ).decision
             ) {
-                VersionDecision.UPDATE_AVAILABLE -> AppInstallStatus.UPDATE_AVAILABLE
+                VersionDecision.UPDATE_AVAILABLE -> if (safeCandidate) AppInstallStatus.UPDATE_AVAILABLE else AppInstallStatus.INSTALLED
                 VersionDecision.UP_TO_DATE -> AppInstallStatus.INSTALLED
                 VersionDecision.UNKNOWN -> AppInstallStatus.VERSION_UNKNOWN
             }
@@ -576,13 +723,21 @@ class StoreRepository @Inject constructor(
         val cacheTtlMs = 20 * 60_000L
         val repoFetchCache = ConcurrentHashMap<String, Deferred<List<GitHubReleaseDto>>>()
 
+        val settings = preferencesRepository.getSnapshot()
         coroutineScope {
             apps.map { app ->
                 async {
-                    if (!forceAll && app.latestVersion != null && !app.sourceUnavailable && (now - app.lastSyncedEpochMs) < cacheTtlMs) {
+                    val allowBeta = settings.storeIncludeBetaDev || app.packageName in settings.storeBetaOptInPackages
+                    val cachedIsUnstable = !allowBeta && (
+                        app.isPrerelease ||
+                            ReleaseChannelFilter.isUnstableVersionString(app.latestVersion) ||
+                            ReleaseChannelFilter.isUnstableText(app.apkFileName) ||
+                            ReleaseChannelFilter.isUnstableText(app.remoteBuildTag)
+                        )
+                    if (!forceAll && !cachedIsUnstable && app.latestVersion != null && !app.sourceUnavailable && (now - app.lastSyncedEpochMs) < cacheTtlMs) {
                         return@async app
                     }
-                    syncSingleApp(app, repoFetchCache)
+                    syncSingleApp(app, repoFetchCache, allowBetaDev = allowBeta)
                 }
             }.awaitAll()
         }
@@ -594,7 +749,10 @@ class StoreRepository @Inject constructor(
         val builds = installedBuildRecordDao.getAll().associateBy { it.packageName }
         val allMapped = catalogDao.getAll()
             .filterNot { it.hiddenFromMainList || (it.id == "microg-gmscore" && gmsPresent) }
-            .map { mapToStoreApp(it, states[it.packageName], builds[it.packageName]) }
+            .map { entity ->
+                val allowBeta = settings.storeIncludeBetaDev || entity.packageName in settings.storeBetaOptInPackages
+                mapToStoreApp(entity, states[entity.packageName], builds[entity.packageName], allowBeta)
+            }
         val microGPref = microGPreferenceDao.getPreference() ?: MicroGPreferenceEntity()
         val activeMicroGId = MicroGSelector.resolveActiveId(allMapped, microGPref).first
 
@@ -603,6 +761,7 @@ class StoreRepository @Inject constructor(
                 (item.entity.id == "revanced-gmscore" || item.entity.id == "morphe-microg-re") &&
                     item.entity.id != activeMicroGId
             }
+            .distinctBy { it.entity.packageName }
             .count { it.hasActiveUpdate }
 
         val savedUpdates = syncSavedAppsUpdates()
@@ -610,13 +769,17 @@ class StoreRepository @Inject constructor(
     }
 
     suspend fun recordUpdateCheckLogs() = withContext(Dispatchers.IO) {
+        val settings = preferencesRepository.getSnapshot()
         val apps = catalogDao.getAll().filterNot { it.hiddenFromMainList }
         val states = appUpdateStateDao.getAll().associateBy { it.packageName }
         val builds = installedBuildRecordDao.getAll().associateBy { it.packageName }
         val gmsPresent = isGooglePlayServicesPresent()
         val allMapped = apps
             .filterNot { it.id == "microg-gmscore" && gmsPresent }
-            .map { mapToStoreApp(it, states[it.packageName], builds[it.packageName]) }
+            .map { entity ->
+                val allowBeta = settings.storeIncludeBetaDev || entity.packageName in settings.storeBetaOptInPackages
+                mapToStoreApp(entity, states[entity.packageName], builds[entity.packageName], allowBeta)
+            }
         val microGPref = microGPreferenceDao.getPreference() ?: MicroGPreferenceEntity()
         val activeMicroGId = MicroGSelector.resolveActiveId(allMapped, microGPref).first
         val now = System.currentTimeMillis()
@@ -730,6 +893,7 @@ class StoreRepository @Inject constructor(
                 )
             }
 
+            val allowBeta = settings.storeIncludeBetaDev || app.packageName in settings.storeBetaOptInPackages
             val eval = VersionComparator.evaluate(
                 installedRaw = inspection.versionName,
                 remoteRaw = app.latestVersion,
@@ -737,7 +901,10 @@ class StoreRepository @Inject constructor(
                 remoteVersionCode = app.remoteVersionCode,
                 versionSourceUsed = app.versionSourceUsed ?: app.versionSource,
                 installedBuildTag = buildRecord?.buildTag,
-                remoteBuildTag = app.remoteBuildTag
+                remoteBuildTag = app.remoteBuildTag,
+                packageName = app.packageName,
+                assetName = app.apkFileName,
+                allowBetaDev = allowBeta
             )
 
             val latestNorm = app.latestVersion?.let { VersionComparator.normalize(it) }
@@ -780,14 +947,16 @@ class StoreRepository @Inject constructor(
     suspend fun syncSavedAppsUpdates(): Int = withContext(Dispatchers.IO) {
         val saved = savedUserAppDao.getAll()
         if (saved.isEmpty()) return@withContext 0
+        val settings = preferencesRepository.getSnapshot()
         coroutineScope {
             saved.map { item ->
                 async {
-                    val refreshed = onlineAppSearchRepository.refreshSavedApp(item)
+                    val allowBeta = settings.storeIncludeBetaDev || item.packageName in settings.storeBetaOptInPackages
+                    val refreshed = onlineAppSearchRepository.refreshSavedApp(item, allowBetaDev = allowBeta)
                     if (refreshed != item) {
                         savedUserAppDao.upsert(refreshed)
                     }
-                    mapToSavedApp(refreshed)
+                    mapToSavedApp(refreshed, allowBetaDev = allowBeta)
                 }
             }.awaitAll().count { it.status == AppInstallStatus.UPDATE_AVAILABLE }
         }
@@ -802,20 +971,26 @@ class StoreRepository @Inject constructor(
 
     suspend fun syncSingleApp(
         app: CatalogAppEntity,
-        repoFetchCache: ConcurrentHashMap<String, Deferred<List<GitHubReleaseDto>>>? = null
+        repoFetchCache: ConcurrentHashMap<String, Deferred<List<GitHubReleaseDto>>>? = null,
+        allowBetaDev: Boolean? = null
     ): CatalogAppEntity = withContext(Dispatchers.IO) {
         val repoSlug = app.effectiveRepo
         val parts = repoSlug.split("/")
         if (parts.size != 2) return@withContext app.copy(sourceUnavailable = true)
         val (owner, repo) = parts
+        val effectiveAllowBeta = allowBetaDev ?: run {
+            val s = preferencesRepository.getSnapshot()
+            s.storeIncludeBetaDev || app.packageName in s.storeBetaOptInPackages
+        }
 
         val updated = runCatching {
-            val selection = inspectLatestReleasesForApp(owner, repo, app, repoFetchCache)
-                ?: throw IllegalStateException("No matching release found for $repoSlug")
+            val selection = inspectLatestReleasesForApp(owner, repo, app, repoFetchCache, effectiveAllowBeta)
+                ?: throw IllegalStateException("No matching stable release found for $repoSlug")
             val release = selection.selectedRelease
             val bestApk = selection.bestAsset
             val extracted = selection.extracted
             val expectedSha = VersionComparator.extractSha256(release.body, bestApk?.name)
+            val cleanedNotes = ReleaseChannelFilter.cleanChangelogText(release.body).ifBlank { release.body }
 
             app.copy(
                 latestVersion = extracted.version ?: app.latestVersion,
@@ -823,7 +998,7 @@ class StoreRepository @Inject constructor(
                 remoteVersionCode = extracted.versionCode ?: app.remoteVersionCode,
                 isPrerelease = release.prerelease,
                 versionSourceUsed = extracted.sourceUsed,
-                releaseNotes = release.body ?: app.releaseNotes,
+                releaseNotes = cleanedNotes ?: app.releaseNotes,
                 apkDownloadUrl = bestApk?.browserDownloadUrl ?: app.apkDownloadUrl,
                 apkFileName = bestApk?.name ?: app.apkFileName,
                 apkSizeBytes = bestApk?.size ?: app.apkSizeBytes,
@@ -835,12 +1010,21 @@ class StoreRepository @Inject constructor(
                 latestFiveDiagnostics = selection.diagnosticsText
             )
         }.getOrElse { err ->
+            val purgeStaleUnstable = !effectiveAllowBeta && (
+                app.isPrerelease ||
+                    ReleaseChannelFilter.isUnstableVersionString(app.latestVersion) ||
+                    ReleaseChannelFilter.isUnstableText(app.apkFileName) ||
+                    ReleaseChannelFilter.isUnstableText(app.remoteBuildTag)
+                )
             app.copy(
+                latestVersion = if (purgeStaleUnstable) null else app.latestVersion,
+                remoteBuildTag = if (purgeStaleUnstable) null else app.remoteBuildTag,
+                isPrerelease = if (purgeStaleUnstable) false else app.isPrerelease,
+                apkDownloadUrl = if (purgeStaleUnstable) null else app.apkDownloadUrl,
+                apkFileName = if (purgeStaleUnstable) null else app.apkFileName,
                 lastSyncedEpochMs = System.currentTimeMillis(),
-                sourceUnavailable = app.apkDownloadUrl.isNullOrBlank(),
-                latestFiveDiagnostics = app.latestFiveDiagnostics.ifBlank {
-                    "Sync error for $repoSlug: ${err.localizedMessage ?: "network unavailable"}"
-                }
+                sourceUnavailable = app.apkDownloadUrl.isNullOrBlank() || purgeStaleUnstable,
+                latestFiveDiagnostics = "Sync note for $repoSlug: ${err.localizedMessage ?: "no stable release found"}"
             )
         }
 
@@ -1005,24 +1189,25 @@ class StoreRepository @Inject constructor(
         owner: String,
         repo: String,
         app: CatalogAppEntity,
-        repoFetchCache: ConcurrentHashMap<String, Deferred<List<GitHubReleaseDto>>>? = null
+        repoFetchCache: ConcurrentHashMap<String, Deferred<List<GitHubReleaseDto>>>? = null,
+        allowBetaDev: Boolean = false
     ): InspectedReleaseSelection? {
+        val perPage = if (app.packageName == ReleaseChannelFilter.BRAVE_PACKAGE) 30 else 20
         val recentRaw = fetchReleasesWithFallback(
             owner = owner,
             repo = repo,
-            perPage = 15,
+            perPage = perPage,
             repoFetchCache = repoFetchCache
         )
 
         val candidates = if (recentRaw.isNotEmpty()) {
-            val needStable = app.channel.equals("stable", ignoreCase = true) &&
-                recentRaw.none { !it.prerelease }
+            val needStable = !allowBetaDev && recentRaw.none { !it.prerelease && !it.draft }
             if (needStable) {
                 val latestStable = runCatching { gitHubApiService.getLatestRelease(owner, repo) }
                     .getOrNull()
                     ?.takeIf { !it.draft && !it.prerelease }
                 if (latestStable != null && recentRaw.none { it.tagName == latestStable.tagName }) {
-                    (listOf(latestStable) + recentRaw).take(15)
+                    (listOf(latestStable) + recentRaw).take(perPage)
                 } else {
                     recentRaw
                 }
@@ -1034,13 +1219,6 @@ class StoreRepository @Inject constructor(
         }
 
         if (candidates.isEmpty()) return null
-
-        val channelLower = app.channel.lowercase()
-        val channelOrdered = when (channelLower) {
-            "prerelease" -> candidates.filter { it.prerelease }.ifEmpty { candidates }
-            "both" -> candidates
-            else -> candidates.filterNot { it.prerelease }.ifEmpty { candidates }
-        }
 
         var selectedRelease: GitHubReleaseDto? = null
         var selectedAsset: GitHubAssetDto? = null
@@ -1061,7 +1239,16 @@ class StoreRepository @Inject constructor(
                 allAssets = rel.assets,
                 assetNameRegexPattern = app.assetNameRegex
             )
-            val isChannelEligible = rel in channelOrdered
+            val isChannelEligible = ReleaseChannelFilter.isReleaseAllowedForPackage(
+                packageName = app.packageName,
+                tagName = rel.tagName,
+                releaseName = rel.name,
+                assetName = asset?.name,
+                extractedVersion = ext.version,
+                prerelease = rel.prerelease,
+                draft = rel.draft,
+                allowBetaDev = allowBetaDev
+            )
             val isSelected = selectedRelease == null && isChannelEligible && asset != null
             if (isSelected) {
                 selectedRelease = rel
@@ -1069,13 +1256,13 @@ class StoreRepository @Inject constructor(
                 selectedExtract = ext
             }
 
-            if (diagnosticLines.size < 6 || isSelected) {
+            if (diagnosticLines.size < 8 || isSelected) {
                 val tagLabel = rel.tagName.ifBlank { "untagged" }
                 val titleLabel = rel.name?.trim()?.ifBlank { null } ?: "no title"
-                val channelTag = if (rel.prerelease) "pre" else "stable"
+                val channelTag = if (rel.prerelease || ReleaseChannelFilter.isUnstableText(rel.tagName)) "pre/unstable" else "stable"
                 val outcome = when {
                     isSelected -> "SELECTED (${ext.sourceUsed} -> ${ext.version ?: "none"})"
-                    !isChannelEligible -> "SKIPPED (channel=${app.channel}, release=$channelTag)"
+                    !isChannelEligible -> "SKIPPED (filtered channel=$channelTag, allowBeta=$allowBetaDev)"
                     asset == null -> "SKIPPED (no asset matching assetNameRegex)"
                     else -> "CHECKED (parsed=${ext.version ?: "none"} via ${ext.sourceUsed})"
                 }
@@ -1083,20 +1270,10 @@ class StoreRepository @Inject constructor(
             }
         }
 
-        val finalRelease = selectedRelease ?: channelOrdered.firstOrNull() ?: candidates.first()
-        val finalAsset = selectedAsset ?: VersionComparator.selectBestApkAsset(
-            assets = finalRelease.assets,
-            keyword = app.apkFilterKeyword,
-            assetNameRegex = app.assetNameRegex
-        )
-        val finalExtract = selectedExtract ?: VersionComparator.extractVersionFromSource(
-            release = finalRelease,
-            bestAsset = finalAsset,
-            versionSource = app.versionSource,
-            versionRegexPattern = app.effectiveAppVersionRegex,
-            allAssets = finalRelease.assets,
-            assetNameRegexPattern = app.assetNameRegex
-        )
+        // Strict guarantee: never fall back to a Nightly/Beta/Dev release when allowBetaDev is false
+        val finalRelease = selectedRelease ?: return null
+        val finalAsset = selectedAsset ?: return null
+        val finalExtract = selectedExtract ?: return null
 
         return InspectedReleaseSelection(
             selectedRelease = finalRelease,
@@ -1109,30 +1286,39 @@ class StoreRepository @Inject constructor(
     private suspend fun selectReleaseForChannel(
         owner: String,
         repo: String,
+        packageName: String,
         channel: String,
         apkKeyword: String?,
-        assetNameRegex: String = ""
+        assetNameRegex: String = "",
+        allowBetaDev: Boolean = false
     ): GitHubReleaseDto? {
-        val recent = fetchReleasesWithFallback(owner, repo, perPage = 15)
+        val perPage = if (packageName == ReleaseChannelFilter.BRAVE_PACKAGE) 30 else 20
+        val recent = fetchReleasesWithFallback(owner, repo, perPage = perPage)
         if (recent.isEmpty()) return null
-        return when (channel.lowercase()) {
-            "prerelease" -> {
-                val pool = recent.filter { it.prerelease }.ifEmpty { recent }
-                pool.firstOrNull {
-                    VersionComparator.selectBestApkAsset(it.assets, apkKeyword, assetNameRegex = assetNameRegex) != null
-                } ?: pool.firstOrNull()
-            }
-            "both" -> {
-                recent.firstOrNull {
-                    VersionComparator.selectBestApkAsset(it.assets, apkKeyword, assetNameRegex = assetNameRegex) != null
-                } ?: recent.firstOrNull()
-            }
-            else -> {
-                val stablePool = recent.filterNot { it.prerelease }.ifEmpty { recent }
-                stablePool.firstOrNull {
-                    VersionComparator.selectBestApkAsset(it.assets, apkKeyword, assetNameRegex = assetNameRegex) != null
-                } ?: stablePool.firstOrNull()
-            }
+        return recent.firstOrNull { rel ->
+            val asset = VersionComparator.selectBestApkAsset(
+                assets = rel.assets,
+                keyword = apkKeyword,
+                assetNameRegex = assetNameRegex
+            ) ?: return@firstOrNull false
+            val extracted = VersionComparator.extractVersionFromSource(
+                release = rel,
+                bestAsset = asset,
+                versionSource = "asset_name",
+                versionRegexPattern = "",
+                allAssets = rel.assets,
+                assetNameRegexPattern = assetNameRegex
+            )
+            ReleaseChannelFilter.isReleaseAllowedForPackage(
+                packageName = packageName,
+                tagName = rel.tagName,
+                releaseName = rel.name,
+                assetName = asset.name,
+                extractedVersion = extracted.version,
+                prerelease = rel.prerelease,
+                draft = rel.draft,
+                allowBetaDev = allowBetaDev || channel.equals("prerelease", ignoreCase = true)
+            )
         }
     }
 
@@ -1143,16 +1329,12 @@ class StoreRepository @Inject constructor(
     suspend fun fetchOlderReleases(app: CatalogAppEntity): Result<List<RollbackReleaseOption>> =
         withContext(Dispatchers.IO) {
             runCatching {
+                val settings = preferencesRepository.getSnapshot()
+                val allowBeta = settings.storeIncludeBetaDev || app.packageName in settings.storeBetaOptInPackages
                 val parts = app.effectiveRepo.split("/")
                 require(parts.size == 2) { "Invalid GitHub repo" }
-                val releases = fetchReleasesWithFallback(parts[0], parts[1], perPage = 15)
-                    .let { list ->
-                        when (app.channel.lowercase()) {
-                            "stable" -> list.filterNot { it.prerelease }.ifEmpty { list }
-                            "prerelease" -> list.filter { it.prerelease }.ifEmpty { list }
-                            else -> list
-                        }
-                    }
+                val perPage = if (app.packageName == ReleaseChannelFilter.BRAVE_PACKAGE) 30 else 20
+                val releases = fetchReleasesWithFallback(parts[0], parts[1], perPage = perPage)
                 releases.mapNotNull { rel ->
                     val asset = VersionComparator.selectBestApkAsset(
                         assets = rel.assets,
@@ -1167,6 +1349,19 @@ class StoreRepository @Inject constructor(
                         allAssets = rel.assets,
                         assetNameRegexPattern = app.assetNameRegex
                     )
+                    if (!ReleaseChannelFilter.isReleaseAllowedForPackage(
+                            packageName = app.packageName,
+                            tagName = rel.tagName,
+                            releaseName = rel.name,
+                            assetName = asset.name,
+                            extractedVersion = extracted.version,
+                            prerelease = rel.prerelease,
+                            draft = rel.draft,
+                            allowBetaDev = allowBeta
+                        )
+                    ) {
+                        return@mapNotNull null
+                    }
                     RollbackReleaseOption(
                         tag = extracted.version ?: rel.name?.takeIf { it.isNotBlank() } ?: asset.name,
                         buildTag = rel.tagName.ifBlank { rel.name },
@@ -1183,15 +1378,19 @@ class StoreRepository @Inject constructor(
 
     suspend fun fetchRankedApkAssets(app: CatalogAppEntity): List<CandidateApkAsset> =
         withContext(Dispatchers.IO) {
+            val settings = preferencesRepository.getSnapshot()
+            val allowBeta = settings.storeIncludeBetaDev || app.packageName in settings.storeBetaOptInPackages
             val parts = app.effectiveRepo.split("/")
             if (parts.size != 2) return@withContext emptyList()
             runCatching {
                 val release = selectReleaseForChannel(
                     owner = parts[0],
                     repo = parts[1],
+                    packageName = app.packageName,
                     channel = app.channel,
                     apkKeyword = app.apkFilterKeyword,
-                    assetNameRegex = app.assetNameRegex
+                    assetNameRegex = app.assetNameRegex,
+                    allowBetaDev = allowBeta
                 ) ?: return@runCatching emptyList()
                 VersionComparator.rankApkAssets(
                     assets = release.assets,
@@ -1307,7 +1506,7 @@ class StoreRepository @Inject constructor(
                 packageName = "app.revanced.android.gms",
                 githubRepo = "ReVanced/GmsCore",
                 repo = "ReVanced/GmsCore",
-                channel = "both",
+                channel = "stable",
                 versionSource = "asset_name",
                 assetNameRegex = "(?i).*\\.apk$",
                 appVersionRegex = SEMVER_REGEX,
@@ -1325,7 +1524,7 @@ class StoreRepository @Inject constructor(
                 packageName = "app.revanced.android.gms",
                 githubRepo = "MorpheApp/MicroG-RE",
                 repo = "MorpheApp/MicroG-RE",
-                channel = "both",
+                channel = "stable",
                 versionSource = "asset_name",
                 assetNameRegex = "(?i).*\\.apk$",
                 appVersionRegex = SEMVER_REGEX,
@@ -1447,9 +1646,9 @@ class StoreRepository @Inject constructor(
                 repo = "brave/brave-browser",
                 channel = "stable",
                 versionSource = "release_name",
-                assetNameRegex = "(?i).*brave.*\\.apk$",
-                appVersionRegex = "(?i)(?<!\\d\\.)(?:release\\s+|brave\\s+)?v?(\\d+\\.\\d+\\.\\d+)(?!\\.\\d)",
-                versionRegex = "(?i)(?<!\\d\\.)(?:release\\s+|brave\\s+)?v?(\\d+\\.\\d+\\.\\d+)(?!\\.\\d)",
+                assetNameRegex = "(?i)^brave(?:mono)?(?:arm64|arm|x86|x64|universal)[^/]*\\.apk$",
+                appVersionRegex = "(?i)(?<!\\d\\.)(?:release\\s+|brave\\s+)?v?(1\\.\\d+\\.\\d+)(?!\\.\\d)",
+                versionRegex = "(?i)(?<!\\d\\.)(?:release\\s+|brave\\s+)?v?(1\\.\\d+\\.\\d+)(?!\\.\\d)",
                 category = "Browsers",
                 group = "ESSENTIALS",
                 description = "Fast private browser with built-in ad, tracker and script blocking.",

@@ -157,8 +157,21 @@ class DashboardViewModel @Inject constructor(
         val updatesCount = visibleCatalog.count { it.hasActiveUpdate } + savedApps.count { it.hasActiveUpdate }
         val q = query.trim().lowercase()
 
-        val matchedTools = if (q.isBlank()) emptyList() else ToolRegistry.allTools.filter {
-            it.matchesQuery(q)
+        val pinnedSet = settings.quickAccessIds.toSet()
+        val recentIndexById = settings.recentToolIds.withIndex().associate { it.value to it.index }
+        val matchedTools = if (q.isBlank()) emptyList() else {
+            ToolRegistry.allTools.mapNotNull { entry ->
+                val isPinned = entry.id in pinnedSet ||
+                    (entry.id == "transfer_hub" && "transfer" in pinnedSet) ||
+                    (entry.id == "apps_store" && "apps" in pinnedSet)
+                val score = entry.searchScore(
+                    normalizedQuery = q,
+                    isPinned = isPinned,
+                    isFavorite = entry.id in settings.favoriteToolIds,
+                    recentRankIndex = recentIndexById[entry.id] ?: -1
+                )
+                if (score > 0) entry to score else null
+            }.sortedByDescending { it.second }.map { it.first }
         }
         val matchedApps = if (q.isBlank()) emptyList() else visibleCatalog.filter {
             it.entity.name.lowercase().contains(q) ||

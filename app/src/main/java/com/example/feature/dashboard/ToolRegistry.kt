@@ -96,19 +96,91 @@ data class ToolRegistryEntry(
     val shortHint: String = "",
     val keywords: String = ""
 ) {
-    fun matchesQuery(normalizedQuery: String): Boolean {
-        if (normalizedQuery.isBlank()) return true
-        val tokens = normalizedQuery.split(" ").filter { it.isNotBlank() }
-        val haystack = buildString {
-            append(name.lowercase()).append(' ')
-            append(description.lowercase()).append(' ')
-            append(keywords.lowercase()).append(' ')
-            append(shortHint.lowercase()).append(' ')
-            append(subCategory.lowercase()).append(' ')
-            append(category.title.lowercase()).append(' ')
-            append(dashboardCategorySubtitle(category).lowercase())
+    fun matchesQuery(normalizedQuery: String): Boolean = searchScore(normalizedQuery) > 0
+
+    fun searchScore(
+        normalizedQuery: String,
+        isPinned: Boolean = false,
+        isFavorite: Boolean = false,
+        recentRankIndex: Int = -1
+    ): Int {
+        val q = normalizedQuery.trim().lowercase()
+        if (q.isBlank()) return 1
+        val rawTokens = q.split(Regex("\\s+")).filter { it.isNotBlank() }
+        if (rawTokens.isEmpty()) return 1
+
+        val nameL = name.lowercase()
+        val hintL = shortHint.lowercase()
+        val keywordsL = keywords.lowercase()
+        val descL = description.lowercase()
+        val subL = subCategory.lowercase()
+        val catL = category.title.lowercase()
+        val catSubL = dashboardCategorySubtitle(category).lowercase()
+        val haystack = "$nameL $hintL $keywordsL $descL $subL $catL $catSubL"
+
+        var score = 0
+        for (tok in rawTokens) {
+            val candidates = ToolSearchSynonyms.expand(tok)
+            val matchedBest = candidates.maxOf { term ->
+                when {
+                    nameL == term -> 120
+                    nameL.startsWith(term) -> 90
+                    nameL.contains(term) -> 70
+                    hintL.contains(term) -> 55
+                    keywordsL.contains(term) -> 45
+                    subL.contains(term) || catL.contains(term) -> 30
+                    descL.contains(term) || catSubL.contains(term) -> 20
+                    else -> 0
+                }
+            }
+            if (matchedBest == 0 && !haystack.contains(tok)) return 0
+            score += matchedBest
         }
-        return tokens.all { haystack.contains(it) }
+
+        if (nameL.contains(q)) score += 60
+        if (isPopular) score += 8
+        if (isFavorite) score += 18
+        if (isPinned) score += 26
+        if (recentRankIndex in 0..9) score += (14 - recentRankIndex).coerceAtLeast(1)
+        return score
+    }
+}
+
+object ToolSearchSynonyms {
+    private val synonymGroups: List<Set<String>> = listOf(
+        setOf("share", "send", "transfer", "airdrop", "nearby", "beam", "quickshare"),
+        setOf("clone", "migrate", "switch", "move", "transfer"),
+        setOf("pc", "computer", "laptop", "desktop", "ftp", "browser", "web"),
+        setOf("clean", "cleaner", "junk", "cache", "trash", "storage", "free", "space"),
+        setOf("ad", "ads", "adblock", "blocker", "tracker", "privacy", "dns"),
+        setOf("wifi", "wi-fi", "network", "lan", "router", "hotspot"),
+        setOf("battery", "charge", "charger", "power", "watt", "drain", "mah"),
+        setOf("temp", "thermal", "heat", "hot", "overheat", "cool"),
+        setOf("apk", "app", "apps", "sideload", "install", "installer"),
+        setOf("qr", "barcode", "scan", "scanner"),
+        setOf("pass", "password", "lock", "pin", "vault", "hide", "secret"),
+        setOf("speed", "ping", "latency", "fps", "hz", "refresh", "lag"),
+        setOf("pdf", "doc", "document", "ocr", "scan"),
+        setOf("pic", "photo", "image", "compress", "resize", "shrink"),
+        setOf("vid", "video", "reel", "reels", "mp4", "mp3", "download", "save"),
+        setOf("debloat", "bloat", "bloatware", "freeze", "hibernate", "disable"),
+        setOf("wall", "wallpaper", "amoled", "theme", "dark", "color"),
+        setOf("root", "magisk", "kernelsu", "lsposed", "su", "module")
+    )
+
+    private val lookup: Map<String, Set<String>> = buildMap {
+        for (group in synonymGroups) {
+            for (term in group) {
+                val existing = this[term]
+                this[term] = if (existing == null) group else (existing + group)
+            }
+        }
+    }
+
+    fun expand(token: String): Set<String> {
+        val clean = token.trim().lowercase()
+        if (clean.isBlank()) return emptySet()
+        return lookup[clean] ?: setOf(clean)
     }
 }
 

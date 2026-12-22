@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -74,6 +75,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -81,6 +84,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -96,6 +100,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -126,7 +131,9 @@ fun AppDetailScreen(
 
     var menuExpanded by remember { mutableStateOf(false) }
     var expandNotes by rememberSaveable(appId) { mutableStateOf(true) }
+    var expandAbout by rememberSaveable(appId) { mutableStateOf(false) }
     var expandVersionsAndVariants by rememberSaveable(appId) { mutableStateOf(false) }
+    var viewerScreenshotIndex by rememberSaveable(appId) { mutableIntStateOf(-1) }
 
     var hasNotifPerm by remember {
         mutableStateOf(
@@ -166,9 +173,12 @@ fun AppDetailScreen(
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
     }
 
-    LaunchedEffect(appId) {
+    LaunchedEffect(appId, item?.entity?.id) {
         viewModel.loadDynamicDetail(appId)
-        item?.let { viewModel.loadApkAssetsForDetail(it) }
+        item?.let {
+            viewModel.loadApkAssetsForDetail(it)
+            viewModel.loadCatalogScreenshots(it)
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -329,10 +339,41 @@ fun AppDetailScreen(
             dynamicBundle?.categories?.firstOrNull()?.takeIf { it.isNotBlank() }
                 ?: resolvePlayStoreCategory(item)
         }
-        val sourceLabel = dynamicBundle?.sourceLabel ?: "GitHub"
-        val screenshots = dynamicBundle?.screenshots.orEmpty()
+        val sourceLabel = dynamicBundle?.sourceLabel ?: when (item.entity.group) {
+            AppSource.FDROID.name -> "F-Droid"
+            AppSource.IZZYONDROID.name -> "IzzyOnDroid"
+            else -> "GitHub"
+        }
+        val screenshots = remember(dynamicBundle?.screenshots, state.catalogScreenshotsByAppId, item.entity.id) {
+            dynamicBundle?.screenshots?.takeIf { it.isNotEmpty() }
+                ?: state.catalogScreenshotsByAppId[item.entity.id].orEmpty()
+        }
+        val packageBetaEnabled = item.entity.packageName in state.storeBetaOptInPackages
+        val effectiveAllowBeta = state.storeIncludeBetaDev || packageBetaEnabled
+        val cleanedNotes = remember(item.entity.releaseNotes) {
+            ReleaseChannelFilter.cleanChangelogText(item.entity.releaseNotes)
+        }
+        val developerLabel = remember(item.entity.githubRepo, sourceLabel) {
+            if (item.entity.githubRepo.contains("/")) {
+                item.entity.githubRepo.substringBefore("/")
+            } else {
+                sourceLabel
+            }
+        }
+        val sourceUrl = dynamicBundle?.sourceUrl?.takeIf { it.isNotBlank() }
+            ?: item.entity.releaseHtmlUrl
+            ?: if (item.entity.githubRepo.contains("/")) "https://github.com/${item.entity.githubRepo}" else null
         val rankedAssets = state.detailAssetsByAppId[item.entity.id].orEmpty()
         val isLoadingAssets = state.loadingDetailAssetsAppId == item.entity.id
+
+        if (viewerScreenshotIndex >= 0 && screenshots.isNotEmpty()) {
+            FullscreenScreenshotViewer(
+                screenshots = screenshots,
+                initialIndex = viewerScreenshotIndex,
+                appName = item.entity.name,
+                onDismiss = { viewerScreenshotIndex = -1 }
+            )
+        }
 
         LazyColumn(
             modifier = Modifier
@@ -361,41 +402,42 @@ fun AppDetailScreen(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (dynamicBundle?.iconUrl != null) {
-                                PlayStoreAnimatedUrlIcon(
-                                    iconUrl = dynamicBundle.iconUrl,
-                                    fallbackText = item.entity.name.take(2).uppercase(),
-                                    downloadFlow = downloadFlow,
-                                    size = 68.dp,
-                                    cornerRadius = 16.dp
-                                )
-                            } else {
-                                PlayStoreAnimatedBrandIcon(
-                                    item = item,
-                                    downloadFlow = downloadFlow,
-                                    size = 68.dp,
-                                    cornerRadius = 16.dp
-                                )
-                            }
+                            StoreAnimatedRealIcon(
+                                packageName = item.entity.packageName,
+                                appName = item.entity.name,
+                                downloadState = download,
+                                iconUrl = dynamicBundle?.iconUrl,
+                                githubRepo = item.entity.githubRepo,
+                                size = 76.dp,
+                                cornerRadius = 18.dp
+                            )
                             Spacer(Modifier.width(16.dp))
                             Column(
                                 modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Text(
                                     text = item.entity.name,
-                                    style = MaterialTheme.typography.headlineSmall,
+                                    fontSize = 22.sp,
+                                    lineHeight = 26.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = PlayStoreColors.TextPrimary
+                                    color = PlayStoreColors.TextPrimary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable(enabled = sourceUrl != null) {
+                                            sourceUrl?.let { openUrl(context, it) }
+                                        }
                                 ) {
                                     Text(
-                                        text = "Open Source • $sourceLabel • ${item.entity.githubRepo}",
+                                        text = developerLabel,
                                         style = MaterialTheme.typography.labelLarge,
-                                        color = PlayStoreColors.PrimaryBlue,
+                                        color = PlayStoreColors.AccentBlue,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f, fill = false)
@@ -403,71 +445,74 @@ fun AppDetailScreen(
                                     Icon(
                                         imageVector = Icons.Rounded.VerifiedUser,
                                         contentDescription = "Verified source",
-                                        tint = PlayStoreColors.PrimaryBlue,
-                                        modifier = Modifier.size(16.dp)
+                                        tint = PlayStoreColors.AccentEmerald,
+                                        modifier = Modifier.size(15.dp)
                                     )
                                 }
-                                Text(
-                                    text = item.entity.packageName,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = PlayStoreColors.TextSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (effectiveAllowBeta) PlayStoreColors.AccentAmber.copy(alpha = 0.14f) else PlayStoreColors.AccentEmeraldSoft,
+                                    border = BorderStroke(
+                                        0.75.dp,
+                                        if (effectiveAllowBeta) PlayStoreColors.AccentAmber.copy(alpha = 0.4f) else PlayStoreColors.AccentEmerald.copy(alpha = 0.35f)
+                                    )
+                                ) {
+                                    Text(
+                                        text = if (effectiveAllowBeta) "$sourceLabel • Beta/Dev enabled" else "$sourceLabel • Stable",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = if (effectiveAllowBeta) PlayStoreColors.AccentAmber else PlayStoreColors.AccentEmerald,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                                    )
+                                }
                             }
                         }
 
-                        // 2. 3-Column Play Store Info Strip: Version | Size | Category / License
+                        // 2. 4-Column Play Store Metrics Strip: Version | Size | License | Source
                         Surface(
                             shape = RoundedCornerShape(14.dp),
-                            color = PlayStoreColors.SurfaceHigh.copy(alpha = 0.65f),
+                            color = PlayStoreColors.SurfaceHigh.copy(alpha = 0.7f),
+                            border = BorderStroke(0.75.dp, PlayStoreColors.Border),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(vertical = 10.dp, horizontal = 8.dp),
+                                    .padding(vertical = 10.dp, horizontal = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 val versionDisplay = item.entity.latestVersion?.let { "v${VersionComparator.normalize(it)}" }
                                     ?: item.installedVersion?.let { "v${VersionComparator.normalize(it)}" }
                                     ?: "Latest"
                                 val sizeDisplay = if (item.entity.apkSizeBytes > 0L) {
-                                    formatBytes(item.entity.apkSizeBytes)
+                                    formatCompactSizeMb(item.entity.apkSizeBytes)
                                 } else {
-                                    "Auto ABI"
+                                    "Auto"
                                 }
+                                val licenseDisplay = dynamicBundle?.license?.takeIf { it.isNotBlank() }?.take(12) ?: "FOSS"
 
                                 PlayStoreInfoColumn(
                                     value = versionDisplay,
-                                    label = if (item.installedVersion != null) {
-                                        "Installed v${VersionComparator.normalize(item.installedVersion)}"
-                                    } else {
-                                        "Version"
-                                    },
-                                    modifier = Modifier.weight(1f)
+                                    label = if (item.installedVersion != null) "Installed v${VersionComparator.normalize(item.installedVersion)}" else "Version",
+                                    modifier = Modifier.weight(1.1f)
                                 )
-                                Box(
-                                    modifier = Modifier
-                                        .width(1.dp)
-                                        .height(28.dp)
-                                        .background(PlayStoreColors.Divider)
-                                )
+                                Box(Modifier.width(1.dp).height(26.dp).background(PlayStoreColors.Divider))
                                 PlayStoreInfoColumn(
                                     value = sizeDisplay,
-                                    label = "Download size",
-                                    modifier = Modifier.weight(1f)
+                                    label = "Size",
+                                    modifier = Modifier.weight(0.9f)
                                 )
-                                Box(
-                                    modifier = Modifier
-                                        .width(1.dp)
-                                        .height(28.dp)
-                                        .background(PlayStoreColors.Divider)
-                                )
+                                Box(Modifier.width(1.dp).height(26.dp).background(PlayStoreColors.Divider))
                                 PlayStoreInfoColumn(
-                                    value = dynamicBundle?.license?.ifBlank { categoryLabel } ?: categoryLabel,
-                                    label = "$sourceLabel • Verified",
-                                    modifier = Modifier.weight(1f)
+                                    value = licenseDisplay,
+                                    label = "License",
+                                    modifier = Modifier.weight(0.9f)
+                                )
+                                Box(Modifier.width(1.dp).height(26.dp).background(PlayStoreColors.Divider))
+                                PlayStoreInfoColumn(
+                                    value = sourceLabel,
+                                    label = "Source",
+                                    modifier = Modifier.weight(0.9f)
                                 )
                             }
                         }
@@ -612,16 +657,30 @@ fun AppDetailScreen(
                             modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text(
-                                text = "Preview screenshots",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = PlayStoreColors.TextPrimary
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Screenshots",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = PlayStoreColors.TextPrimary
+                                )
+                                Text(
+                                    text = "Tap to zoom",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = PlayStoreColors.TextTertiary
+                                )
+                            }
                             LazyRow(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                items(screenshots, key = { "shot_$it" }) { shotUrl ->
+                                itemsIndexed(
+                                    items = screenshots,
+                                    key = { idx, shotUrl -> "shot_${idx}_$shotUrl" }
+                                ) { idx, shotUrl ->
                                     val shotRequest = remember(shotUrl, context) {
                                         ImageRequest.Builder(context)
                                             .data(shotUrl)
@@ -632,13 +691,15 @@ fun AppDetailScreen(
                                     }
                                     AsyncImage(
                                         model = shotRequest,
-                                        contentDescription = "${item.entity.name} screenshot",
+                                        contentDescription = "${item.entity.name} screenshot ${idx + 1}",
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier
-                                            .height(210.dp)
-                                            .width(120.dp)
-                                            .clip(RoundedCornerShape(12.dp))
+                                            .height(220.dp)
+                                            .width(128.dp)
+                                            .clip(RoundedCornerShape(14.dp))
                                             .background(PlayStoreColors.SurfaceHigh)
+                                            .clickable { viewerScreenshotIndex = idx }
+                                            .testTag("detail_screenshot_$idx")
                                     )
                                 }
                             }
@@ -704,8 +765,9 @@ fun AppDetailScreen(
                         }
                         AnimatedVisibility(visible = expandNotes) {
                             Text(
-                                text = item.entity.releaseNotes?.takeIf { it.isNotBlank() }
-                                    ?: "Direct release asset verified from $sourceLabel (${item.entity.githubRepo}).",
+                                text = cleanedNotes.ifBlank {
+                                    "Verified stable release from $sourceLabel (${item.entity.githubRepo})."
+                                },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = PlayStoreColors.TextSecondary,
                                 modifier = Modifier.padding(top = 6.dp)
@@ -715,7 +777,7 @@ fun AppDetailScreen(
                 }
             }
 
-            // 3. About this app
+            // 3. About this app (Summary + Expandable full description + Category chips)
             item(key = "detail_about") {
                 Surface(
                     shape = RoundedCornerShape(16.dp),
@@ -724,50 +786,171 @@ fun AppDetailScreen(
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { expandAbout = !expandAbout },
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "About this app",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = PlayStoreColors.TextPrimary
+                            )
+                            Icon(
+                                imageVector = if (expandAbout) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                contentDescription = if (expandAbout) "Show less" else "Show more",
+                                tint = PlayStoreColors.TextSecondary
+                            )
+                        }
+                        Text(
+                            text = item.entity.description,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = PlayStoreColors.TextSecondary,
+                            maxLines = if (expandAbout) Int.MAX_VALUE else 3,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val tagChips = (dynamicBundle?.categories.orEmpty().ifEmpty { listOf(categoryLabel, "Open Source") })
+                            .distinct()
+                            .take(4)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            tagChips.forEach { chip ->
+                                Surface(
+                                    shape = CircleShape,
+                                    color = PlayStoreColors.SurfaceHigh,
+                                    border = BorderStroke(0.75.dp, PlayStoreColors.Border)
+                                ) {
+                                    Text(
+                                        text = chip,
+                                        fontSize = 11.sp,
+                                        color = PlayStoreColors.TextSecondary,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 4. App Info & Controls Card (Exact Package ID, ABI, View Source, Mute, Opt-In Beta/Dev Switch)
+            item(key = "detail_info_controls") {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = PlayStoreColors.Surface,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            text = "About this app",
+                            text = "App Info & Controls",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = PlayStoreColors.TextPrimary
                         )
-                        Text(
-                            text = item.entity.description,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = PlayStoreColors.TextSecondary
+                        DetailMetadataRow("Package ID", item.entity.packageName)
+                        DetailMetadataRow(
+                            "Matched ABI",
+                            Build.SUPPORTED_ABIS.firstOrNull() ?: "universal"
                         )
-                        HorizontalDivider(
-                            modifier = Modifier.padding(vertical = 4.dp),
-                            color = PlayStoreColors.Divider
-                        )
-                        val installedSummary = if (item.installedVersion != null) {
-                            buildString {
-                                append("v${VersionComparator.normalize(item.installedVersion)}")
-                                item.installedBuildTag?.takeIf { it.isNotBlank() }?.let {
-                                    append(" • Build ${VersionComparator.normalize(it)}")
-                                }
-                            }
-                        } else {
-                            "Not installed"
-                        }
-                        val remoteSummary = buildString {
-                            append("v${item.entity.latestVersion?.let { VersionComparator.normalize(it) } ?: "—"}")
-                            if (buildDate != null) append(" • $buildDate")
-                        }
-                        DetailMetadataRow("Source", sourceLabel)
-                        DetailMetadataRow("Category", categoryLabel)
-                        if (!dynamicBundle?.license.isNullOrBlank()) {
-                            DetailMetadataRow("License", dynamicBundle?.license.orEmpty())
-                        }
-                        DetailMetadataRow("Installed build", installedSummary)
-                        DetailMetadataRow("Latest release", remoteSummary)
-                        DetailMetadataRow("Identifier", item.entity.githubRepo)
+                        DetailMetadataRow("Source", "$sourceLabel (${item.entity.githubRepo})")
                         DetailMetadataRow(
                             "Verification",
                             item.entity.expectedSha256?.let { "SHA-256 ${it.take(12)}…${it.takeLast(6)}" }
                                 ?: "HTTPS Verified ($sourceLabel)"
                         )
+                        sourceUrl?.let { url ->
+                            TextButton(
+                                onClick = { openUrl(context, url) },
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                                modifier = Modifier.testTag("detail_view_source_btn")
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Rounded.OpenInNew,
+                                    contentDescription = null,
+                                    tint = PlayStoreColors.AccentBlue,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("View Source Code", color = PlayStoreColors.AccentBlue)
+                            }
+                        }
+
+                        HorizontalDivider(color = PlayStoreColors.Divider)
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                Text(
+                                    text = "Include Beta / Nightly / Dev updates",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = PlayStoreColors.TextPrimary
+                                )
+                                Text(
+                                    text = if (state.storeIncludeBetaDev) {
+                                        "Enabled globally in Store settings"
+                                    } else {
+                                        "Off by default — only genuine stable releases are suggested"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = PlayStoreColors.TextSecondary
+                                )
+                            }
+                            Switch(
+                                checked = packageBetaEnabled,
+                                enabled = !state.storeIncludeBetaDev,
+                                onCheckedChange = { enabled ->
+                                    viewModel.setPackageBetaOptIn(item.entity.packageName, item.entity.name, enabled)
+                                },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = PlayStoreColors.OnPrimaryBlue,
+                                    checkedTrackColor = PlayStoreColors.AccentAmber
+                                ),
+                                modifier = Modifier.testTag("detail_beta_opt_in_switch")
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                Text(
+                                    text = "Mute update notifications",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = PlayStoreColors.TextPrimary
+                                )
+                                Text(
+                                    text = "Hide this app from the Updates tab and alerts",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = PlayStoreColors.TextSecondary
+                                )
+                            }
+                            Switch(
+                                checked = item.isMuted,
+                                onCheckedChange = { viewModel.toggleMuteUpdates(item) },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = PlayStoreColors.OnPrimaryBlue,
+                                    checkedTrackColor = PlayStoreColors.AccentBlue
+                                ),
+                                modifier = Modifier.testTag("detail_mute_updates_switch")
+                            )
+                        }
                     }
                 }
             }

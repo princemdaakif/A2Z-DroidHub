@@ -96,6 +96,7 @@ class AppUpdateNotificationManager @Inject constructor(
     }
 
     suspend fun collectPendingUpdates(): List<PendingAppUpdate> = withContext(Dispatchers.IO) {
+        val settings = preferencesRepository.getSnapshot()
         val states = appUpdateStateDao.getAll().associateBy { it.packageName }
         val builds = installedBuildRecordDao.getAll().associateBy { it.packageName }
         val gmsPresent = PackageSignatureHelper.isGooglePlayServicesPresent(context)
@@ -136,6 +137,20 @@ class AppUpdateNotificationManager @Inject constructor(
             val inspection = PackageSignatureHelper.inspect(context, app.packageName)
             if (inspection.hasSystemConflict || !inspection.isInstalled || inspection.versionName == null) continue
 
+            val allowBeta = settings.storeIncludeBetaDev || app.packageName in settings.storeBetaOptInPackages
+            if (!ReleaseChannelFilter.isSafeUpdateCandidate(
+                    packageName = app.packageName,
+                    installedVersion = inspection.versionName,
+                    remoteVersion = latest,
+                    remoteBuildTag = app.remoteBuildTag,
+                    assetName = app.apkFileName,
+                    isPrerelease = app.isPrerelease,
+                    allowBetaDev = allowBeta
+                )
+            ) {
+                continue
+            }
+
             val buildRecord = builds[app.packageName]?.takeIf { rec ->
                 val sameAppIfSharedPkg = app.group != "MICROG" || rec.appId == app.id
                 val instVer = VersionComparator.normalize(inspection.versionName)
@@ -153,7 +168,10 @@ class AppUpdateNotificationManager @Inject constructor(
                 remoteVersionCode = app.remoteVersionCode,
                 versionSourceUsed = app.versionSourceUsed ?: app.versionSource,
                 installedBuildTag = buildRecord?.buildTag,
-                remoteBuildTag = app.remoteBuildTag
+                remoteBuildTag = app.remoteBuildTag,
+                packageName = app.packageName,
+                assetName = app.apkFileName,
+                allowBetaDev = allowBeta
             )
             if (eval.decision != VersionDecision.UPDATE_AVAILABLE) continue
 
@@ -181,10 +199,27 @@ class AppUpdateNotificationManager @Inject constructor(
             val inspection = PackageSignatureHelper.inspect(context, saved.packageName)
             if (inspection.hasSystemConflict || !inspection.isInstalled || inspection.versionName == null) continue
 
+            val allowBeta = settings.storeIncludeBetaDev || saved.packageName in settings.storeBetaOptInPackages
+            if (!ReleaseChannelFilter.isSafeUpdateCandidate(
+                    packageName = saved.packageName,
+                    installedVersion = inspection.versionName,
+                    remoteVersion = latest,
+                    remoteBuildTag = null,
+                    assetName = saved.apkFileName,
+                    isPrerelease = false,
+                    allowBetaDev = allowBeta
+                )
+            ) {
+                continue
+            }
+
             val eval = VersionComparator.evaluate(
                 installedRaw = inspection.versionName,
                 remoteRaw = latest,
-                installedVersionCode = inspection.versionCode
+                installedVersionCode = inspection.versionCode,
+                packageName = saved.packageName,
+                assetName = saved.apkFileName,
+                allowBetaDev = allowBeta
             )
             if (eval.decision != VersionDecision.UPDATE_AVAILABLE) continue
 

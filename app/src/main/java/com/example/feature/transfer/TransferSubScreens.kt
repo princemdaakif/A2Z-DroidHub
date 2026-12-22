@@ -1039,7 +1039,7 @@ fun RadarDiscoveryScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "Open Receive on the other phone (same Wi-Fi or local phone Hotspot), or scan its QR code below.",
+                        text = "Open Receive on the other phone (same Wi-Fi or local Hotspot). If your router hides nearby devices, use Scan QR Code, Enter PIN, or Direct Wi-Fi below.",
                         color = ObsidianPalette.TextSecondary,
                         fontSize = 12.5.sp,
                         textAlign = TextAlign.Center,
@@ -1098,13 +1098,13 @@ fun RadarDiscoveryScreen(
                     onClick = onEnterCode,
                     modifier = Modifier
                         .weight(1f)
-                        .height(46.dp)
+                        .height(48.dp)
                         .testTag("radar_enter_code_btn"),
                     shape = RoundedCornerShape(14.dp)
                 ) {
                     Icon(Icons.Rounded.Dialpad, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Enter 4-Digit Code", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Enter PIN", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 if (!isReceiver) {
                     FilledTonalButton(
@@ -1112,7 +1112,7 @@ fun RadarDiscoveryScreen(
                         enabled = !isCreatingDirectLink,
                         modifier = Modifier
                             .weight(1f)
-                            .height(46.dp)
+                            .height(48.dp)
                             .testTag("radar_direct_wifi_btn"),
                         shape = RoundedCornerShape(14.dp)
                     ) {
@@ -1383,6 +1383,38 @@ fun TransferProgressRingScreen(
 
                     AnimatedTransferWaveBar(accent = accentColor, isPaused = isPaused)
 
+                    val laneText = if (progress.activeLanes > 1) {
+                        "${progress.activeLanes} parallel lanes · AES-256 + SHA-256"
+                    } else {
+                        "Direct stream · AES-256 + SHA-256"
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = accentColor.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.35f)),
+                        modifier = Modifier.testTag("transfer_lane_integrity_badge")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Security,
+                                contentDescription = "Encryption and SHA-256 integrity",
+                                tint = accentColor,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = laneText,
+                                color = accentColor,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                        }
+                    }
+
                     val verb = when {
                         progress.isVerifying -> "Verifying SHA-256"
                         isSending -> "Sending"
@@ -1497,12 +1529,32 @@ fun TransferDoneScreen(
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = if (isSender) "Verified with SHA-256 · Everything arrived safely."
-                        else "Saved to ${state.lastSaveDirDisplay}",
+                        text = if (isSender) {
+                            val avgSpeed = if (state.progress.speedMbps > 0.05) " · ${"%.1f".format(state.progress.speedMbps)} MB/s" else ""
+                            "Verified with SHA-256$avgSpeed · Everything arrived safely."
+                        } else {
+                            "SHA-256 verified · Saved to ${state.lastSaveDirDisplay}"
+                        },
                         color = ObsidianPalette.TextSecondary,
                         fontSize = 13.sp,
                         textAlign = TextAlign.Center
                     )
+                    if (state.progress.verificationFailed > 0) {
+                        Spacer(Modifier.height(6.dp))
+                        Surface(
+                            shape = CircleShape,
+                            color = ObsidianPalette.CatMedia.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, ObsidianPalette.CatMedia.copy(alpha = 0.35f))
+                        ) {
+                            Text(
+                                text = "${state.progress.verificationFailed} file(s) failed integrity check and were skipped",
+                                color = ObsidianPalette.CatMedia,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
                 }
             }
         }

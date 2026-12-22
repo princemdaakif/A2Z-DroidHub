@@ -87,6 +87,7 @@ data class LiveTransferProgress(
     val verifiedOk: Int = 0,
     val verificationFailed: Int = 0,
     val isVerifying: Boolean = false,
+    val activeLanes: Int = 1,
     val completedFileNames: List<String> = emptyList(),
     val queuedFileNames: List<String> = emptyList(),
     val completedCategories: Set<String> = emptySet()
@@ -156,6 +157,9 @@ class TransferConnectionManager @Inject constructor(
     private var nsdDiscListener: NsdManager.DiscoveryListener? = null
     private var registeredNsdName: String? = null
     private val nsdResolveMutex = Mutex()
+    private val resolvedNsdPeerIdByName = ConcurrentHashMap<String, String>()
+    @Volatile private var cachedBroadcastAddrs: List<InetAddress> = emptyList()
+    @Volatile private var cachedBroadcastAtMs: Long = 0L
     private var quickShareWebBridge: LocalShareHttpServer? = null
 
     val isPaused = AtomicBoolean(false)
@@ -342,7 +346,7 @@ class TransferConnectionManager @Inject constructor(
             transport = transport
         )
 
-        // 2. Broadcast UDP discovery beacon every 1.1s
+        // 2. Broadcast UDP discovery beacon with fast initial burst (0ms, 250ms, 650ms) then 1.1s heartbeat
         beaconBroadcastJob = scope.launch(Dispatchers.IO) {
             val payload = JSONObject().apply {
                 put("magic", "DROIDHUB_PEER_V3")
@@ -361,15 +365,29 @@ class TransferConnectionManager @Inject constructor(
             runCatching {
                 DatagramSocket().use { socket ->
                     socket.broadcast = true
+                    var tick = 0
                     while (isActive && !isCancelled.get()) {
-                        val broadcastAddrs = resolveBroadcastAddresses()
+                        val nowMs = System.currentTimeMillis()
+                        val broadcastAddrs = if (cachedBroadcastAddrs.isEmpty() || (nowMs - cachedBroadcastAtMs) > 5_000L) {
+                            resolveBroadcastAddresses().also {
+                                cachedBroadcastAddrs = it
+                                cachedBroadcastAtMs = nowMs
+                            }
+                        } else {
+                            cachedBroadcastAddrs
+                        }
                         for (addr in broadcastAddrs) {
                             runCatching {
                                 val packet = DatagramPacket(payload, payload.size, addr, discoveryPort)
                                 socket.send(packet)
                             }
                         }
-                        delay(1100L)
+                        val nextDelayMs = when (tick++) {
+                            0 -> 250L
+                            1 -> 400L
+                            else -> 1100L
+                        }
+                        delay(nextDelayMs)
                     }
                 }
             }
@@ -385,12 +403,14 @@ class TransferConnectionManager @Inject constructor(
         scope: CoroutineScope,
         expectedRole: String,
         myPinToIgnore: String = "",
+        onPeerLost: (peerId: String) -> Unit = {},
         onPeerDiscovered: (NearbyTransferPeer) -> Unit
     ) {
         beaconListenJob?.cancel()
         runCatching { udpListenSocket?.close() }
         udpListenSocket = null
         stopNsdDiscovery()
+        resolvedNsdPeerIdByName.clear()
 
         acquireMulticastLock()
 
@@ -399,6 +419,7 @@ class TransferConnectionManager @Inject constructor(
             scope = scope,
             expectedRole = expectedRole,
             myPinToIgnore = myPinToIgnore,
+            onPeerLost = onPeerLost,
             onPeerDiscovered = onPeerDiscovered
         )
 
@@ -516,6 +537,7 @@ class TransferConnectionManager @Inject constructor(
         scope: CoroutineScope,
         expectedRole: String,
         myPinToIgnore: String,
+        onPeerLost: (peerId: String) -> Unit,
         onPeerDiscovered: (NearbyTransferPeer) -> Unit
     ) {
         runCatching {
@@ -567,11 +589,17 @@ class TransferConnectionManager @Inject constructor(
                                 transport = attr("tx").ifBlank { "SAME_WIFI" },
                                 lastSeenMs = System.currentTimeMillis()
                             )
+                            resolvedNsdPeerIdByName[si.serviceName] = peer.id
                             onPeerDiscovered(peer)
                         }
                     }
                 }
-                override fun onServiceLost(serviceInfo: NsdServiceInfo) {}
+                override fun onServiceLost(serviceInfo: NsdServiceInfo) {
+                    val lostId = resolvedNsdPeerIdByName.remove(serviceInfo.serviceName)
+                    if (!lostId.isNullOrBlank()) {
+                        onPeerLost(lostId)
+                    }
+                }
                 override fun onDiscoveryStopped(serviceType: String) {}
                 override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {}
                 override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {}
@@ -751,7 +779,10 @@ class TransferConnectionManager @Inject constructor(
         wm.startLocalOnlyHotspot(object : WifiManager.LocalOnlyHotspotCallback() {
             override fun onStarted(reservation: WifiManager.LocalOnlyHotspotReservation) {
                 hotspotReservation = reservation
-                val ssid = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val ssid = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    reservation.softApConfiguration.wifiSsid?.toString()?.trim('"').orEmpty()
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    @Suppress("DEPRECATION")
                     reservation.softApConfiguration.ssid.orEmpty()
                 } else {
                     @Suppress("DEPRECATION")
@@ -812,165 +843,26 @@ class TransferConnectionManager @Inject constructor(
         onTransferStarted: () -> Unit,
         onProgress: (LiveTransferProgress) -> Unit,
         onFileVerified: (relativePath: String, sizeBytes: Long, sha256: String) -> Unit = { _, _, _ -> }
-    ): LiveTransferProgress {
-        val pending = items.filter { item ->
-            val ledgerKey = "${item.relativePath}:${item.sizeBytes}"
-            !completedLedger.containsKey(ledgerKey) && item.file.exists() && item.file.canRead()
-        }
-        val totalBytes = pending.sumOf { it.sizeBytes }.coerceAtLeast(1L)
-        val sentBytes = AtomicLong(0L)
-        val completedCount = AtomicLong(0L)
-
-        // Pre-hash all pending files in background across 3 parallel streams before streaming
-        val hashesByPath = preHashParallel(pending.map { it.file })
-
-        socket.use { sock ->
-            sock.tcpNoDelay = true
-            sock.sendBufferSize = defaultChunkSize
-            sock.receiveBufferSize = defaultChunkSize
-
-            onAwaitingApproval()
-
-            val out = DataOutputStream(BufferedOutputStream(sock.getOutputStream(), defaultChunkSize))
-            val input = DataInputStream(BufferedInputStream(sock.getInputStream(), 16 * 1024))
-
-            // 1. Send encrypted handshake + manifest summary (appVersion, deviceName, freeSpace, count, totalBytes)
-            val offerJson = JSONObject().apply {
-                put("appVersion", BuildConfig.VERSION_NAME)
-                put("senderName", senderFriendlyName)
-                put("deviceModel", Build.MODEL.orEmpty())
-                put("freeSpaceBytes", getAvailableStorageBytes(context.filesDir))
-                put("fileCount", pending.size)
-                put("totalBytes", totalBytes)
-                put("mode", mode)
-                put("pin", verificationPin)
-            }.toString()
-            val offerBytes = offerJson.toByteArray(Charsets.UTF_8)
-            TransferCrypto.writeEncryptedFrame(out, offerBytes, offerBytes.size, key)
-            out.flush()
-
-            // 2. Wait for receiver decision ("ACCEPT" or "DECLINE")
-            val decisionBytes = TransferCrypto.readEncryptedFrame(input, key)
-            val decision = String(decisionBytes, Charsets.UTF_8).trim()
-            if (decision != "ACCEPT") {
-                throw IllegalStateException("DECLINED")
-            }
-
-            onTransferStarted()
-            val startNs = System.nanoTime()
-
-            // 3. Stream manifest count + encrypted adaptive chunks (1 MB default, 256 KB..2 MB adaptive)
-            out.writeInt(pending.size)
-            out.writeLong(totalBytes)
-            out.flush()
-
-            var adaptiveChunkSize = defaultChunkSize
-            var buf = ByteArray(adaptiveChunkSize)
-            val allFileNames = pending.map { it.file.name }
-            val doneFileNames = mutableListOf<String>()
-            val doneCategories = mutableSetOf<String>()
-            val remainingByCategory = pending.groupingBy { it.category }.eachCount().toMutableMap()
-
-            for ((itemIndex, item) in pending.withIndex()) {
-                if (isCancelled.get()) break
-                while (isPaused.get() && !isCancelled.get()) delay(200L)
-                if (isCancelled.get()) break
-
-                val sha = hashesByPath[item.file.absolutePath] ?: TransferCrypto.sha256File(item.file)
-                val headerJson = "${item.relativePath}\n${item.category}\n${item.sizeBytes}\n$sha"
-                val headerBytes = headerJson.toByteArray(Charsets.UTF_8)
-                TransferCrypto.writeEncryptedFrame(out, headerBytes, headerBytes.size, key)
-
-                FileInputStream(item.file).use { fis ->
-                    var read: Int
-                    while (fis.read(buf, 0, adaptiveChunkSize).also { read = it } != -1) {
-                        if (isCancelled.get()) break
-                        while (isPaused.get() && !isCancelled.get()) delay(200L)
-                        val chunkStartNs = System.nanoTime()
-                        TransferCrypto.writeEncryptedFrame(out, buf, read, key)
-                        val chunkElapsedMs = ((System.nanoTime() - chunkStartNs) / 1_000_000L).coerceAtLeast(1L)
-
-                        // Adaptive chunk sizing: ramp up on fast 5 GHz links, scale down on slow links
-                        val targetSize = when {
-                            chunkElapsedMs < 40L && adaptiveChunkSize < maxChunkSize -> (adaptiveChunkSize * 2).coerceAtMost(maxChunkSize)
-                            chunkElapsedMs > 450L && adaptiveChunkSize > minChunkSize -> (adaptiveChunkSize / 2).coerceAtLeast(minChunkSize)
-                            else -> adaptiveChunkSize
-                        }
-                        if (targetSize != adaptiveChunkSize) {
-                            adaptiveChunkSize = targetSize
-                            if (buf.size < adaptiveChunkSize) buf = ByteArray(adaptiveChunkSize)
-                        }
-
-                        val curSent = sentBytes.addAndGet(read.toLong())
-                        val elapsedSec = ((System.nanoTime() - startNs) / 1_000_000_000.0).coerceAtLeast(0.1)
-                        val mbps = (curSent / (1024.0 * 1024.0)) / elapsedSec
-                        val remainingBytes = (totalBytes - curSent).coerceAtLeast(0L)
-                        val eta = if (mbps > 0.05) ((remainingBytes / (1024.0 * 1024.0)) / mbps).toLong() else 0L
-                        onProgress(
-                            LiveTransferProgress(
-                                transferredBytes = curSent,
-                                totalBytes = totalBytes,
-                                completedFiles = completedCount.toInt(),
-                                totalFiles = pending.size,
-                                speedMbps = mbps,
-                                etaSeconds = eta,
-                                currentFileName = item.file.name,
-                                currentCategory = item.category,
-                                verifiedOk = completedCount.toInt(),
-                                isVerifying = false,
-                                completedFileNames = doneFileNames.takeLast(16),
-                                queuedFileNames = allFileNames.drop(itemIndex + 1).take(12),
-                                completedCategories = doneCategories.toSet()
-                            )
-                        )
-                    }
-                }
-                TransferCrypto.writeEncryptedFrame(out, ByteArray(0), 0, key)
-                out.flush()
-                completedLedger["${item.relativePath}:${item.sizeBytes}"] = sha
-                completedCount.incrementAndGet()
-                doneFileNames += item.file.name
-                val remCat = (remainingByCategory[item.category] ?: 1) - 1
-                remainingByCategory[item.category] = remCat
-                if (remCat <= 0) doneCategories += item.category
-                val elapsedNow = ((System.nanoTime() - startNs) / 1_000_000_000.0).coerceAtLeast(0.1)
-                onProgress(
-                    LiveTransferProgress(
-                        transferredBytes = sentBytes.get(),
-                        totalBytes = totalBytes,
-                        completedFiles = completedCount.toInt(),
-                        totalFiles = pending.size,
-                        speedMbps = (sentBytes.get() / (1024.0 * 1024.0)) / elapsedNow,
-                        etaSeconds = 0L,
-                        currentFileName = item.file.name,
-                        currentCategory = item.category,
-                        verifiedOk = completedCount.toInt(),
-                        isVerifying = completedCount.toInt() >= pending.size,
-                        completedFileNames = doneFileNames.takeLast(16),
-                        queuedFileNames = allFileNames.drop(itemIndex + 1).take(12),
-                        completedCategories = doneCategories.toSet()
-                    )
-                )
-                onFileVerified(item.relativePath, item.sizeBytes, sha)
-            }
-
-            runCatching { out.flush() }
-
-            val elapsedSec = ((System.nanoTime() - startNs) / 1_000_000_000.0).coerceAtLeast(0.1)
-            return LiveTransferProgress(
-                transferredBytes = sentBytes.get(),
-                totalBytes = totalBytes,
-                completedFiles = completedCount.toInt(),
-                totalFiles = pending.size,
-                speedMbps = (sentBytes.get() / (1024.0 * 1024.0)) / elapsedSec,
-                verifiedOk = completedCount.toInt(),
-                isVerifying = false,
-                completedFileNames = doneFileNames.takeLast(16),
-                queuedFileNames = emptyList(),
-                completedCategories = doneCategories.toSet()
-            )
-        }
-    }
+    ): LiveTransferProgress = TransferStreamEngine.runSenderStream(
+        socket = socket,
+        key = key,
+        senderFriendlyName = senderFriendlyName,
+        deviceModel = Build.MODEL.orEmpty(),
+        appVersion = BuildConfig.VERSION_NAME,
+        freeSpaceBytes = getAvailableStorageBytes(context.filesDir),
+        mode = mode,
+        verificationPin = verificationPin,
+        items = items,
+        maxParallelStreams = parallelStreams,
+        isPaused = isPaused,
+        isCancelled = isCancelled,
+        completedLedger = completedLedger,
+        workerSocketFactory = { boundNetwork?.socketFactory?.createSocket() ?: Socket() },
+        onAwaitingApproval = onAwaitingApproval,
+        onTransferStarted = onTransferStarted,
+        onProgress = onProgress,
+        onFileVerified = onFileVerified
+    )
 
     private suspend fun runReceiverStreamOnSocket(
         socket: Socket,
@@ -981,162 +873,22 @@ class TransferConnectionManager @Inject constructor(
         onTransferStarted: () -> Unit,
         onProgress: (LiveTransferProgress) -> Unit,
         onFileVerified: (relativePath: String, sizeBytes: Long, sha256: String) -> Unit = { _, _, _ -> }
-    ): Triple<List<File>, LiveTransferProgress, String> {
-        val receivedFiles = mutableListOf<File>()
-        val recvBytes = AtomicLong(0L)
-        var verifiedOk = 0
-        var verifiedFail = 0
-
-        socket.use { sock ->
-            sock.tcpNoDelay = true
-            sock.receiveBufferSize = defaultChunkSize
-            sock.sendBufferSize = defaultChunkSize
-
-            val input = DataInputStream(BufferedInputStream(sock.getInputStream(), defaultChunkSize))
-            val out = DataOutputStream(BufferedOutputStream(sock.getOutputStream(), 16 * 1024))
-
-            // 1. Read offer frame
-            val offerRaw = String(TransferCrypto.readEncryptedFrame(input, key), Charsets.UTF_8)
-            val offerObj = JSONObject(offerRaw)
-            val offerMode = offerObj.optString("mode", defaultMode).ifBlank { defaultMode }
-            val offerBytes = offerObj.optLong("totalBytes", 0L)
-            val saveDir = saveDirResolver(offerMode)
-            if (!saveDir.exists()) saveDir.mkdirs()
-
-            val freeSpace = getAvailableStorageBytes(saveDir)
-            val offer = IncomingTransferOffer(
-                senderName = offerObj.optString("senderName").ifBlank { "Nearby phone" },
-                fileCount = offerObj.optInt("fileCount", 0),
-                totalBytes = offerBytes,
-                mode = offerMode,
-                freeSpaceBytes = freeSpace,
-                hasEnoughSpace = freeSpace > offerBytes + (32L * 1024 * 1024),
-                verificationPin = offerObj.optString("pin")
-            )
-
-            // 2. Ask UI for approval
-            val approved = onAwaitApproval(offer)
-            val replyBytes = (if (approved) "ACCEPT" else "DECLINE").toByteArray(Charsets.UTF_8)
-            TransferCrypto.writeEncryptedFrame(out, replyBytes, replyBytes.size, key)
-            out.flush()
-            if (!approved) {
-                throw IllegalStateException("DECLINED_BY_ME")
-            }
-
-            onTransferStarted()
-            val startNs = System.nanoTime()
-
-            // 3. Receive encrypted files into ".part" temporary files and rename atomically ONLY after SHA-256 matches
-            val fileCount = input.readInt()
-            val totalBytes = input.readLong().coerceAtLeast(1L)
-            val doneFileNames = mutableListOf<String>()
-            val seenCategories = mutableSetOf<String>()
-            var lastCategory = ""
-
-            for (idx in 0 until fileCount) {
-                if (isCancelled.get()) break
-                while (isPaused.get() && !isCancelled.get()) delay(200L)
-
-                val headerBytes = TransferCrypto.readEncryptedFrame(input, key)
-                val headerLines = String(headerBytes, Charsets.UTF_8).lines()
-                val relPath = headerLines.getOrNull(0)?.trimStart('/') ?: "file_$idx"
-                val category = headerLines.getOrNull(1) ?: "Files"
-                val expectedSha = headerLines.getOrNull(3).orEmpty()
-                if (lastCategory.isNotBlank() && lastCategory != category) {
-                    seenCategories += lastCategory
-                }
-                lastCategory = category
-
-                val outFile = resolveCategorizedSaveFile(saveDir, relPath, category, offerMode)
-                outFile.parentFile?.mkdirs()
-                val partFile = File(outFile.parentFile, "${outFile.name}.part")
-
-                FileOutputStream(partFile).use { fos ->
-                    while (true) {
-                        val chunk = TransferCrypto.readEncryptedFrame(input, key)
-                        if (chunk.isEmpty()) break
-                        fos.write(chunk)
-                        val curRecv = recvBytes.addAndGet(chunk.size.toLong())
-                        val elapsedSec = ((System.nanoTime() - startNs) / 1_000_000_000.0).coerceAtLeast(0.1)
-                        val mbps = (curRecv / (1024.0 * 1024.0)) / elapsedSec
-                        val remBytes = (totalBytes - curRecv).coerceAtLeast(0L)
-                        val eta = if (mbps > 0.05) ((remBytes / (1024.0 * 1024.0)) / mbps).toLong() else 0L
-                        onProgress(
-                            LiveTransferProgress(
-                                transferredBytes = curRecv,
-                                totalBytes = totalBytes,
-                                completedFiles = idx,
-                                totalFiles = fileCount,
-                                speedMbps = mbps,
-                                etaSeconds = eta,
-                                currentFileName = outFile.name,
-                                currentCategory = category,
-                                verifiedOk = verifiedOk,
-                                verificationFailed = verifiedFail,
-                                isVerifying = false,
-                                completedFileNames = doneFileNames.takeLast(16),
-                                completedCategories = seenCategories.toSet()
-                            )
-                        )
-                    }
-                    fos.flush()
-                }
-
-                // Notify verifying step while hashing SHA-256
-                val elapsedPreVerify = ((System.nanoTime() - startNs) / 1_000_000_000.0).coerceAtLeast(0.1)
-                onProgress(
-                    LiveTransferProgress(
-                        transferredBytes = recvBytes.get(),
-                        totalBytes = totalBytes,
-                        completedFiles = idx,
-                        totalFiles = fileCount,
-                        speedMbps = (recvBytes.get() / (1024.0 * 1024.0)) / elapsedPreVerify,
-                        etaSeconds = 0L,
-                        currentFileName = outFile.name,
-                        currentCategory = category,
-                        verifiedOk = verifiedOk,
-                        verificationFailed = verifiedFail,
-                        isVerifying = true,
-                        completedFileNames = doneFileNames.takeLast(16),
-                        completedCategories = seenCategories.toSet()
-                    )
-                )
-
-                val actualSha = TransferCrypto.sha256File(partFile)
-                if (expectedSha.isBlank() || actualSha.equals(expectedSha, ignoreCase = true)) {
-                    if (outFile.exists()) outFile.delete()
-                    if (!partFile.renameTo(outFile)) {
-                        partFile.copyTo(outFile, overwrite = true)
-                        partFile.delete()
-                    }
-                    verifiedOk++
-                    receivedFiles += outFile
-                    doneFileNames += outFile.name
-                    completedLedger["$relPath:${outFile.length()}"] = actualSha
-                    onFileVerified(relPath, outFile.length(), actualSha)
-                } else {
-                    verifiedFail++
-                    partFile.delete()
-                }
-            }
-            if (lastCategory.isNotBlank()) seenCategories += lastCategory
-
-            val elapsedSec = ((System.nanoTime() - startNs) / 1_000_000_000.0).coerceAtLeast(0.1)
-            val summary = LiveTransferProgress(
-                transferredBytes = recvBytes.get(),
-                totalBytes = totalBytes,
-                completedFiles = verifiedOk,
-                totalFiles = fileCount,
-                speedMbps = (recvBytes.get() / (1024.0 * 1024.0)) / elapsedSec,
-                verifiedOk = verifiedOk,
-                verificationFailed = verifiedFail,
-                isVerifying = false,
-                completedFileNames = doneFileNames.takeLast(16),
-                completedCategories = seenCategories.toSet()
-            )
-            return Triple(receivedFiles, summary, offerMode)
-        }
-    }
+    ): Triple<List<File>, LiveTransferProgress, String> = TransferStreamEngine.runReceiverStream(
+        socket = socket,
+        key = key,
+        defaultMode = defaultMode,
+        saveDirResolver = saveDirResolver,
+        saveFileResolver = ::resolveCategorizedSaveFile,
+        availableSpaceProvider = ::getAvailableStorageBytes,
+        maxParallelStreams = parallelStreams,
+        isPaused = isPaused,
+        isCancelled = isCancelled,
+        completedLedger = completedLedger,
+        onAwaitApproval = onAwaitApproval,
+        onTransferStarted = onTransferStarted,
+        onProgress = onProgress,
+        onFileVerified = onFileVerified
+    )
 
     // ==================== 4 Entry Points: Both Quick Share Push & Pull/QR ====================
 

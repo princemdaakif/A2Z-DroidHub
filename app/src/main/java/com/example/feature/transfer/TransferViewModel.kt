@@ -1080,7 +1080,8 @@ class TransferViewModel @Inject constructor(
             connectionManager.startListeningForPeers(
                 scope = viewModelScope,
                 expectedRole = "RECEIVER",
-                myPinToIgnore = pin
+                myPinToIgnore = pin,
+                onPeerLost = { lostId -> removePeerById(lostId) }
             ) { peer ->
                 addOrUpdatePeer(peer)
             }
@@ -1357,7 +1358,8 @@ class TransferViewModel @Inject constructor(
         connectionManager.startListeningForPeers(
             scope = viewModelScope,
             expectedRole = "SENDER",
-            myPinToIgnore = pin
+            myPinToIgnore = pin,
+            onPeerLost = { lostId -> removePeerById(lostId) }
         ) { peer ->
             addOrUpdatePeer(peer)
         }
@@ -1813,10 +1815,10 @@ class TransferViewModel @Inject constructor(
         peerCleanupJob?.cancel()
         peerCleanupJob = viewModelScope.launch {
             while (isActive) {
-                delay(4000L)
+                delay(3_000L)
                 val now = System.currentTimeMillis()
                 _uiState.update { s ->
-                    val fresh = s.nearbyPeers.filter { (now - it.lastSeenMs) < 12_000L }
+                    val fresh = PeerRadarStateHelper.pruneStale(s.nearbyPeers, now)
                     if (fresh.size == s.nearbyPeers.size) s else s.copy(nearbyPeers = fresh)
                 }
             }
@@ -1824,11 +1826,16 @@ class TransferViewModel @Inject constructor(
     }
 
     private fun addOrUpdatePeer(peer: NearbyTransferPeer) {
+        val now = System.currentTimeMillis()
         _uiState.update { s ->
-            val now = System.currentTimeMillis()
-            val updated = s.nearbyPeers
-                .filter { it.hostIp != peer.hostIp && it.id != peer.id && (now - it.lastSeenMs) < 12_000L } + peer
-            s.copy(nearbyPeers = updated)
+            s.copy(nearbyPeers = PeerRadarStateHelper.upsert(s.nearbyPeers, peer, now))
+        }
+    }
+
+    private fun removePeerById(lostId: String) {
+        _uiState.update { s ->
+            val updated = PeerRadarStateHelper.removeById(s.nearbyPeers, lostId)
+            if (updated.size == s.nearbyPeers.size) s else s.copy(nearbyPeers = updated)
         }
     }
 

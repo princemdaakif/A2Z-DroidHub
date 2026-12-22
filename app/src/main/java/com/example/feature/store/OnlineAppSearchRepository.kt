@@ -182,6 +182,58 @@ class OnlineAppSearchRepository @Inject constructor(
         }
     }
 
+    suspend fun findIndexedAppsByPackages(packageNames: List<String>): List<OnlineSearchAppResult> =
+        withContext(Dispatchers.IO) {
+            if (packageNames.isEmpty()) return@withContext emptyList()
+            val results = mutableListOf<OnlineSearchAppResult>()
+            packageNames.distinct().chunked(400).forEach { chunk ->
+                val rows = runCatching { fdroidAppDao.getByPackages(chunk) }.getOrDefault(emptyList())
+                rows.forEach { results += it.toOnlineSearchResult() }
+            }
+            // Prefer IzzyOnDroid or F-Droid entries with screenshots/icon and higher versionCode per package
+            results.groupBy { it.packageName }.values.mapNotNull { group ->
+                group.maxWithOrNull(
+                    compareBy<OnlineSearchAppResult> { it.versionCode }
+                        .thenBy { if (it.screenshots.isNotEmpty()) 1 else 0 }
+                        .thenBy { if (!it.iconUrl.isNullOrBlank()) 1 else 0 }
+                        .thenBy { if (it.source == AppSource.FDROID) 1 else 0 }
+                )
+            }
+        }
+
+    suspend fun fetchReadmeScreenshots(owner: String, repo: String): List<String> =
+        withContext(Dispatchers.IO) {
+            val cleanOwner = owner.trim()
+            val cleanRepo = repo.trim()
+            if (cleanOwner.isBlank() || cleanRepo.isBlank()) return@withContext emptyList()
+            val urls = listOf(
+                "https://api.github.com/repos/$cleanOwner/$cleanRepo/readme" to "application/vnd.github.raw+json",
+                "https://raw.githubusercontent.com/$cleanOwner/$cleanRepo/HEAD/README.md" to "text/plain"
+            )
+            for ((url, accept) in urls) {
+                val md = runCatching {
+                    val req = Request.Builder()
+                        .url(url)
+                        .header("User-Agent", "A2Z-DroidHub-Android")
+                        .header("Accept", accept)
+                        .build()
+                    okHttpClient.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) "" else resp.body?.string().orEmpty()
+                    }
+                }.getOrDefault("")
+                if (md.isNotBlank()) {
+                    val shots = ReleaseChannelFilter.extractReadmeScreenshots(
+                        markdown = md,
+                        owner = cleanOwner,
+                        repo = cleanRepo,
+                        maxCount = 8
+                    )
+                    if (shots.isNotEmpty()) return@withContext shots
+                }
+            }
+            emptyList()
+        }
+
     private data class GitHubSearchOutcome(
         val items: List<OnlineSearchAppResult>,
         val rateLimited: Boolean,
@@ -242,35 +294,78 @@ class OnlineAppSearchRepository @Inject constructor(
         description: String? = null,
         avatarUrl: String? = null,
         stars: Int = 0,
+        allowBetaDev: Boolean = false,
+        targetPackageName: String = "",
         onRateLimited: (() -> Unit)? = null
     ): OnlineSearchAppResult? {
         val fullName = "$owner/$repoName"
-        val release: GitHubReleaseDto? = try {
-            gitHubApiService.getLatestRelease(owner, repoName)
+        val effectivePkg = targetPackageName.ifBlank { "github.${owner.lowercase()}.${repoName.lowercase()}" }
+
+        fun pickAllowedAsset(rel: GitHubReleaseDto): GitHubAssetDto? {
+            if (rel.draft) return null
+            val asset = VersionComparator.selectBestApkAsset(rel.assets) ?: return null
+            val extracted = VersionComparator.extractVersionFromSource(
+                release = rel,
+                bestAsset = asset,
+                versionSource = "asset_name",
+                versionRegexPattern = "",
+                allAssets = rel.assets,
+                assetNameRegexPattern = ""
+            )
+            val allowed = ReleaseChannelFilter.isReleaseAllowedForPackage(
+                packageName = effectivePkg,
+                tagName = rel.tagName,
+                releaseName = rel.name,
+                assetName = asset.name,
+                extractedVersion = extracted.version,
+                prerelease = rel.prerelease,
+                draft = rel.draft,
+                allowBetaDev = allowBetaDev
+            )
+            return if (allowed) asset else null
+        }
+
+        val releaseCandidate: Pair<GitHubReleaseDto, GitHubAssetDto>? = try {
+            val latest = gitHubApiService.getLatestRelease(owner, repoName)
+            val latestAsset = pickAllowedAsset(latest)
+            if (latestAsset != null) {
+                latest to latestAsset
+            } else {
+                val perPage = if (effectivePkg == ReleaseChannelFilter.BRAVE_PACKAGE) 30 else 15
+                runCatching {
+                    gitHubApiService.getRecentReleases(owner, repoName, perPage = perPage)
+                        .firstNotNullOfOrNull { rel -> pickAllowedAsset(rel)?.let { rel to it } }
+                }.getOrNull()
+            }
         } catch (he: HttpException) {
             if (he.code() == 403 || he.code() == 429) {
                 onRateLimited?.invoke()
-                fetchLatestGitHubReleaseViaWeb(owner, repoName)
+                fetchLatestGitHubReleaseViaWeb(owner, repoName)?.let { rel ->
+                    pickAllowedAsset(rel)?.let { rel to it }
+                }
             } else {
-                // Fallback to recent releases / web Atom if no explicit /latest tag exists (e.g. prerelease only)
+                val perPage = if (effectivePkg == ReleaseChannelFilter.BRAVE_PACKAGE) 30 else 15
                 runCatching {
-                    gitHubApiService.getRecentReleases(owner, repoName, perPage = 5)
-                        .firstOrNull { !it.draft && VersionComparator.selectBestApkAsset(it.assets) != null }
-                }.getOrNull() ?: fetchLatestGitHubReleaseViaWeb(owner, repoName)
+                    gitHubApiService.getRecentReleases(owner, repoName, perPage = perPage)
+                        .firstNotNullOfOrNull { rel -> pickAllowedAsset(rel)?.let { rel to it } }
+                }.getOrNull() ?: fetchLatestGitHubReleaseViaWeb(owner, repoName)?.let { rel ->
+                    pickAllowedAsset(rel)?.let { rel to it }
+                }
             }
         } catch (_: Exception) {
-            fetchLatestGitHubReleaseViaWeb(owner, repoName)
+            fetchLatestGitHubReleaseViaWeb(owner, repoName)?.let { rel ->
+                pickAllowedAsset(rel)?.let { rel to it }
+            }
         }
 
-        val resolvedRelease = release ?: return null
-        val apkAsset = VersionComparator.selectBestApkAsset(resolvedRelease.assets) ?: return null
+        val (resolvedRelease, apkAsset) = releaseCandidate ?: return null
         val tag = resolvedRelease.tagName.ifBlank { resolvedRelease.name ?: "Latest" }
         val sha = VersionComparator.extractSha256(resolvedRelease.body, apkAsset.name)
         return OnlineSearchAppResult(
             id = "gh:${fullName.lowercase()}",
             source = AppSource.GITHUB,
             name = displayName?.ifBlank { repoName } ?: repoName,
-            packageName = "github.${owner.lowercase()}.${repoName.lowercase()}",
+            packageName = effectivePkg,
             repoOrPkg = fullName,
             description = description?.trim()?.take(220)
                 ?: "Open-source Android release from $fullName",
@@ -284,7 +379,7 @@ class OnlineAppSearchRepository @Inject constructor(
             categories = listOf("Open Source"),
             license = "Open Source",
             sourceUrl = "https://github.com/$fullName",
-            releaseNotes = resolvedRelease.body.orEmpty()
+            releaseNotes = ReleaseChannelFilter.cleanChangelogText(resolvedRelease.body.orEmpty())
         )
     }
 
@@ -524,12 +619,20 @@ class OnlineAppSearchRepository @Inject constructor(
     /**
      * Refreshes latest version & APK download link for a user's saved app (GitHub, F-Droid, or IzzyOnDroid).
      */
-    suspend fun refreshSavedApp(saved: SavedUserAppEntity): SavedUserAppEntity = withContext(Dispatchers.IO) {
+    suspend fun refreshSavedApp(
+        saved: SavedUserAppEntity,
+        allowBetaDev: Boolean = false
+    ): SavedUserAppEntity = withContext(Dispatchers.IO) {
         if (saved.source == AppSource.GITHUB.name) {
             val parts = saved.repoOrPkg.split("/")
             if (parts.size != 2) return@withContext saved
             val resolved = runCatching {
-                resolveDirectGitHubRepo(parts[0], parts[1])
+                resolveDirectGitHubRepo(
+                    owner = parts[0],
+                    repoName = parts[1],
+                    allowBetaDev = allowBetaDev,
+                    targetPackageName = saved.packageName
+                )
             }.getOrNull() ?: return@withContext saved
             saved.copy(
                 latestVersion = resolved.latestVersion,
@@ -547,6 +650,9 @@ class OnlineAppSearchRepository @Inject constructor(
                 ensureFDroidIndexFresh(force = false)
             }
             val fresh = fdroidAppDao.getByPackage(saved.repoOrPkg) ?: return@withContext saved
+            if (!allowBetaDev && ReleaseChannelFilter.isUnstableVersionString(fresh.versionName)) {
+                return@withContext saved
+            }
             saved.copy(
                 latestVersion = fresh.versionName,
                 apkDownloadUrl = fresh.apkUrl,

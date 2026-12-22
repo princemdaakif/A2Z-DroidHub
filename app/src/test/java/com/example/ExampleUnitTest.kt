@@ -493,7 +493,11 @@ class ExampleUnitTest {
         assertEquals("7.4.1-dev.8", extracted.version)
         assertEquals(
             com.example.feature.store.VersionDecision.UPDATE_AVAILABLE,
-            VersionComparator.evaluate(installedRaw = "7.4.1-dev.6", remoteRaw = extracted.version).decision
+            VersionComparator.evaluate(
+                installedRaw = "7.4.1-dev.6",
+                remoteRaw = extracted.version,
+                allowBetaDev = true
+            ).decision
         )
         assertEquals(
             com.example.feature.store.VersionDecision.UP_TO_DATE,

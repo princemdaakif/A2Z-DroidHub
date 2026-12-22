@@ -145,7 +145,10 @@ data class UserSettings(
     val wallpaperAutoChangeHours: Int = 24, // 1, 6, 24
     val wallpaperAutoChangeCategoriesCsv: String = "",
     val wallpaperReportedIds: Set<String> = emptySet(),
-    val wallpaperGuardVersionCleaned: Int = 0
+    val wallpaperGuardVersionCleaned: Int = 0,
+    // App Store channel controls (strictly stable-only by default)
+    val storeIncludeBetaDev: Boolean = false,
+    val storeBetaOptInPackages: Set<String> = emptySet()
 ) {
     companion object {
         val DEFAULT_QUICK_ACCESS_IDS = listOf(
@@ -276,6 +279,8 @@ class PreferencesRepository @Inject constructor(
         val WP_AUTO_CHANGE_CATS_CSV = stringPreferencesKey("wp_auto_change_cats_csv")
         val WP_REPORTED_IDS = stringSetPreferencesKey("wp_reported_ids")
         val WP_GUARD_VERSION_CLEANED = intPreferencesKey("wp_guard_version_cleaned")
+        val STORE_INCLUDE_BETA_DEV = booleanPreferencesKey("store_include_beta_dev")
+        val STORE_BETA_OPT_IN_PKGS = stringSetPreferencesKey("store_beta_opt_in_packages")
     }
 
     val settingsFlow: Flow<UserSettings> = context.settingsDataStore.data.map { prefs ->
@@ -397,7 +402,9 @@ class PreferencesRepository @Inject constructor(
             wallpaperAutoChangeHours = (prefs[Keys.WP_AUTO_CHANGE_HOURS] ?: 24).takeIf { it in setOf(1, 6, 24) } ?: 24,
             wallpaperAutoChangeCategoriesCsv = prefs[Keys.WP_AUTO_CHANGE_CATS_CSV] ?: "",
             wallpaperReportedIds = prefs[Keys.WP_REPORTED_IDS] ?: emptySet(),
-            wallpaperGuardVersionCleaned = prefs[Keys.WP_GUARD_VERSION_CLEANED] ?: 0
+            wallpaperGuardVersionCleaned = prefs[Keys.WP_GUARD_VERSION_CLEANED] ?: 0,
+            storeIncludeBetaDev = prefs[Keys.STORE_INCLUDE_BETA_DEV] ?: false,
+            storeBetaOptInPackages = prefs[Keys.STORE_BETA_OPT_IN_PKGS] ?: emptySet()
         )
     }
 
@@ -581,6 +588,22 @@ class PreferencesRepository @Inject constructor(
     suspend fun setWallpaperGuardVersionCleaned(version: Int) {
         context.settingsDataStore.edit { p ->
             p[Keys.WP_GUARD_VERSION_CLEANED] = version
+        }
+    }
+
+    suspend fun setStoreIncludeBetaDev(enabled: Boolean) {
+        context.settingsDataStore.edit { p ->
+            p[Keys.STORE_INCLUDE_BETA_DEV] = enabled
+        }
+    }
+
+    suspend fun setPackageBetaOptIn(packageName: String, enabled: Boolean) {
+        val clean = packageName.trim()
+        if (clean.isEmpty()) return
+        context.settingsDataStore.edit { p ->
+            val current = (p[Keys.STORE_BETA_OPT_IN_PKGS] ?: emptySet()).toMutableSet()
+            if (enabled) current.add(clean) else current.remove(clean)
+            p[Keys.STORE_BETA_OPT_IN_PKGS] = current
         }
     }
     suspend fun clearToolHistory() {
