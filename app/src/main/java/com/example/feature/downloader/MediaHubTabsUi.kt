@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -195,12 +194,13 @@ internal fun MediaPresetStrip(
             DownloadPresetSpec.AUDIO_MP3_320
         )
     }
-    LazyRow(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        contentPadding = PaddingValues(horizontal = 2.dp)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        items(items = quickPresets, key = { it.id }) { preset ->
+        quickPresets.forEach { preset ->
             val selected = preset == selectedPreset
             val accent = if (preset.mediaType == "AUDIO") DlProPalette.Amber else DlProPalette.Cyan
             Surface(
@@ -234,36 +234,34 @@ internal fun MediaPresetStrip(
                 }
             }
         }
-        item(key = "batch_paste_btn") {
-            Surface(
-                shape = CircleShape,
-                color = DlProPalette.Indigo.copy(alpha = 0.16f),
-                border = BorderStroke(1.dp, DlProPalette.BorderIndigo),
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .clip(CircleShape)
-                    .clickable(onClick = onOpenBatchPaste)
-                    .testTag("downloader_batch_paste_btn")
+        Surface(
+            shape = CircleShape,
+            color = DlProPalette.Indigo.copy(alpha = 0.16f),
+            border = BorderStroke(1.dp, DlProPalette.BorderIndigo),
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .clip(CircleShape)
+                .clickable(onClick = onOpenBatchPaste)
+                .testTag("downloader_batch_paste_btn")
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PlaylistAdd,
-                        contentDescription = "Batch Links",
-                        tint = DlProPalette.Indigo,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Text(
-                        text = "Batch",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = DlProPalette.Indigo,
-                        maxLines = 1
-                    )
-                }
+                Icon(
+                    imageVector = Icons.Rounded.PlaylistAdd,
+                    contentDescription = "Batch Links",
+                    tint = DlProPalette.Indigo,
+                    modifier = Modifier.size(15.dp)
+                )
+                Text(
+                    text = "Batch",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = DlProPalette.Indigo,
+                    maxLines = 1
+                )
             }
         }
     }

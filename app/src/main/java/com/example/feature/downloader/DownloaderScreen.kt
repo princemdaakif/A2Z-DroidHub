@@ -15,15 +15,12 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -45,7 +42,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -1485,18 +1481,18 @@ fun DownloaderScreen(
             containerColor = DlProPalette.Card,
             title = { Text("1000+ Supported Platforms", style = DsType.titleMedium, color = DlProPalette.TextPrimary) },
             text = {
-                LazyColumn(modifier = Modifier.height(320.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item {
-                        Text(
-                            "Powered by yt-dlp, FFmpeg & aria2c for fast video, reel, audio, and direct stream downloads:",
-                            style = DsType.bodySmall,
-                            color = DlProPalette.TextSecondary
-                        )
-                    }
-                    items(
-                        items = MediaPlatformDetector.popularPlatforms,
-                        key = { "platform_${it.name}" }
-                    ) { p ->
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        "Powered by yt-dlp, FFmpeg & aria2c for fast video, reel, audio, and direct stream downloads:",
+                        style = DsType.bodySmall,
+                        color = DlProPalette.TextSecondary
+                    )
+                    MediaPlatformDetector.popularPlatforms.forEach { p ->
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = DlProPalette.CardElevated,
@@ -1710,21 +1706,15 @@ fun DownloaderScreen(
                                     val activeClip = clipboardUrl?.takeIf {
                                         it != state.urlInput && it != dismissedClipboardUrl
                                     }
-                                    AnimatedVisibility(
-                                        visible = activeClip != null,
-                                        enter = fadeIn(),
-                                        exit = fadeOut()
-                                    ) {
-                                        if (activeClip != null) {
-                                            SmartClipboardBanner(
-                                                clipboardUrl = activeClip,
-                                                onPasteAndFetch = {
-                                                    viewModel.onUrlChange(activeClip)
-                                                    viewModel.fetchPreview(activeClip)
-                                                },
-                                                onDismiss = { dismissedClipboardUrl = activeClip }
-                                            )
-                                        }
+                                    if (activeClip != null) {
+                                        SmartClipboardBanner(
+                                            clipboardUrl = activeClip,
+                                            onPasteAndFetch = {
+                                                viewModel.onUrlChange(activeClip)
+                                                viewModel.fetchPreview(activeClip)
+                                            },
+                                            onDismiss = { dismissedClipboardUrl = activeClip }
+                                        )
                                     }
 
                                     // URL Input Field
@@ -2309,7 +2299,7 @@ private fun PlaylistManagerCard(
             )
         }
 
-        AnimatedVisibility(visible = showAdvancedRange) {
+        if (showAdvancedRange) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -2348,6 +2338,11 @@ private fun PlaylistManagerCard(
             }
         }
 
+        var visibleLimit by remember(searchQuery, items.size) { mutableIntStateOf(40) }
+        val displayedItems = remember(filteredItems, visibleLimit) {
+            filteredItems.take(visibleLimit)
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2366,8 +2361,13 @@ private fun PlaylistManagerCard(
                     Text("No playlist items match \"$searchQuery\"", style = DsType.bodySmall, color = DlProPalette.TextSecondary)
                 }
             } else {
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    items(filteredItems, key = { "${it.index}_${it.id}" }) { entry ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    displayedItems.forEach { entry ->
                         val durLabel = LargePlaylistBatchPlanner.formatDurationCompact(entry.durationSec)
                         Row(
                             modifier = Modifier
@@ -2426,6 +2426,23 @@ private fun PlaylistManagerCard(
                                     )
                                 }
                             }
+                        }
+                    }
+                    if (filteredItems.size > visibleLimit) {
+                        val remaining = filteredItems.size - visibleLimit
+                        OutlinedButton(
+                            onClick = { visibleLimit += 40 },
+                            border = BorderStroke(1.dp, DlProPalette.BorderIndigo),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp)
+                                .heightIn(min = 48.dp)
+                                .testTag("playlist_show_more_btn")
+                        ) {
+                            Text(
+                                text = "Show next ${remaining.coerceAtMost(40)} ($remaining more)",
+                                color = DlProPalette.Cyan
+                            )
                         }
                     }
                 }

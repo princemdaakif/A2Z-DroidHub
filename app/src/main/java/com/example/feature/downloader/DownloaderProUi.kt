@@ -7,17 +7,13 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,8 +29,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -162,12 +158,13 @@ internal fun ProFormatPresetsLazyRow(
     onSelect: (QuickFormatPreset) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    LazyRow(
-        modifier = modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 2.dp),
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        items(QuickFormatPreset.entries, key = { it.id }) { preset ->
+        QuickFormatPreset.entries.forEach { preset ->
             val isSelected = selectedPreset == preset
             Surface(
                 shape = RoundedCornerShape(12.dp),
@@ -177,12 +174,13 @@ internal fun ProFormatPresetsLazyRow(
                     if (isSelected) preset.accent.copy(alpha = 0.72f) else DlProPalette.Border
                 ),
                 modifier = Modifier
+                    .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .clickable { onSelect(preset) }
                     .testTag("downloader_preset_${preset.id}")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -496,9 +494,10 @@ internal fun ProErrorCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .clickable { showDetails = !showDetails }
-                    .padding(vertical = 2.dp)
+                    .padding(vertical = 4.dp)
                     .testTag("downloader_error_details_toggle"),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -516,7 +515,7 @@ internal fun ProErrorCard(
                 )
             }
 
-            AnimatedVisibility(visible = showDetails) {
+            if (showDetails) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
@@ -538,7 +537,9 @@ internal fun ProErrorCard(
                                 cm?.setPrimaryClip(ClipData.newPlainText("Video Downloader Log", error.rawLog))
                                 Toast.makeText(context, "Technical log copied", Toast.LENGTH_SHORT).show()
                             },
-                            modifier = Modifier.testTag("downloader_error_copy_log_btn")
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("downloader_error_copy_log_btn")
                         ) {
                             Icon(Icons.Rounded.ContentCopy, contentDescription = null, tint = DlProPalette.Cyan, modifier = Modifier.size(15.dp))
                             Spacer(Modifier.width(5.dp))
@@ -837,99 +838,96 @@ internal fun ProMediaPreviewCard(
                     currentOptions.firstOrNull { it.id == selectedQualityId } ?: currentOptions.firstOrNull()
                 }
 
-                AnimatedContent(
-                    targetState = activeTab,
-                    transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
-                    label = "media_tab_options_anim"
-                ) { tab ->
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = when (tab) {
-                                DownloaderMediaTab.VIDEO -> if (preview.isPlaylist) "Video Quality (applies to selected videos)" else "Select Video Quality"
-                                DownloaderMediaTab.AUDIO -> if (preview.isPlaylist) "Audio Format (extracts audio for each video)" else "Select Audio Format"
-                                DownloaderMediaTab.PHOTOS -> if (preview.isPlaylist) "Photo / Thumbnail Format (JPG)" else "Select Cover Photo"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = DlProPalette.TextSecondary
-                        )
-                        LazyRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            items(currentOptions, key = { "${tab.name}_${it.id}" }) { opt ->
-                                val isSelected = selectedOption?.id == opt.id
-                                val sizeLabel = if (opt.estimatedBytes > 0L) formatBytes(opt.estimatedBytes) else ""
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = if (isSelected) DlProPalette.Cyan.copy(alpha = 0.16f) else DlProPalette.PillTrack,
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (isSelected) DlProPalette.Cyan.copy(alpha = 0.78f) else DlProPalette.Border
-                                    ),
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .clickable { onSelectQuality(opt.id) }
-                                        .testTag("downloader_quality_${opt.id}")
+                // Interactive Quality & Format Selector Chips (lookahead-safe direct Row)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = when (activeTab) {
+                            DownloaderMediaTab.VIDEO -> if (preview.isPlaylist) "Video Quality (applies to selected videos)" else "Select Video Quality"
+                            DownloaderMediaTab.AUDIO -> if (preview.isPlaylist) "Audio Format (extracts audio for each video)" else "Select Audio Format"
+                            DownloaderMediaTab.PHOTOS -> if (preview.isPlaylist) "Photo / Thumbnail Format (JPG)" else "Select Cover Photo"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = DlProPalette.TextSecondary
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        currentOptions.forEach { opt ->
+                            val isSelected = selectedOption?.id == opt.id
+                            val sizeLabel = if (opt.estimatedBytes > 0L) formatBytes(opt.estimatedBytes) else ""
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isSelected) DlProPalette.Cyan.copy(alpha = 0.16f) else DlProPalette.PillTrack,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isSelected) DlProPalette.Cyan.copy(alpha = 0.78f) else DlProPalette.Border
+                                ),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { onSelectQuality(opt.id) }
+                                    .testTag("downloader_quality_${opt.id}")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
-                                    Column(
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                                    ) {
-                                        Text(
-                                            text = opt.label,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                            color = if (isSelected) DlProPalette.TextPrimary else DlProPalette.TextSecondary
-                                        )
-                                        Text(
-                                            text = if (sizeLabel.isNotBlank()) {
-                                                "${opt.extension.uppercase()} · ~$sizeLabel"
-                                            } else {
-                                                opt.extension.uppercase()
-                                            },
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = if (isSelected) DlProPalette.Cyan else DlProPalette.TextSecondary.copy(alpha = 0.78f)
-                                        )
-                                    }
+                                    Text(
+                                        text = opt.label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isSelected) DlProPalette.TextPrimary else DlProPalette.TextSecondary
+                                    )
+                                    Text(
+                                        text = if (sizeLabel.isNotBlank()) {
+                                            "${opt.extension.uppercase()} · ~$sizeLabel"
+                                        } else {
+                                            opt.extension.uppercase()
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isSelected) DlProPalette.Cyan else DlProPalette.TextSecondary.copy(alpha = 0.78f)
+                                    )
                                 }
                             }
                         }
+                    }
 
-                        if (tab == DownloaderMediaTab.VIDEO) {
+                    if (activeTab == DownloaderMediaTab.VIDEO) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Subtitles,
-                                        contentDescription = null,
-                                        tint = DlProPalette.TextSecondary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Text(
-                                        text = "Include English / auto subtitles",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = DlProPalette.TextSecondary
-                                    )
-                                }
-                                Switch(
-                                    checked = includeSubtitles,
-                                    onCheckedChange = onToggleSubtitles,
-                                    colors = SwitchDefaults.colors(
-                                        checkedThumbColor = Color.White,
-                                        checkedTrackColor = DlProPalette.IndigoSolid
-                                    )
+                                Icon(
+                                    imageVector = Icons.Rounded.Subtitles,
+                                    contentDescription = null,
+                                    tint = DlProPalette.TextSecondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Include English / auto subtitles",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = DlProPalette.TextSecondary
                                 )
                             }
+                            Switch(
+                                checked = includeSubtitles,
+                                onCheckedChange = onToggleSubtitles,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = DlProPalette.IndigoSolid
+                                )
+                            )
                         }
                     }
                 }
@@ -1039,87 +1037,81 @@ internal fun StickyLiveQueueBanner(
     onOpenQueue: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    AnimatedVisibility(
-        visible = summary.hasActiveWork,
-        enter = fadeIn(tween(200)),
-        exit = fadeOut(tween(180)),
+    if (!summary.hasActiveWork) return
+    val animatedPct by animateFloatAsState(
+        targetValue = summary.overallProgress,
+        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+        label = "sticky_live_queue_pct"
+    )
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = DlProPalette.Card,
+        border = BorderStroke(1.dp, DlProPalette.Cyan.copy(alpha = 0.52f)),
         modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onOpenQueue)
+            .testTag("downloader_sticky_live_queue_banner")
     ) {
-        val animatedPct by animateFloatAsState(
-            targetValue = summary.overallProgress,
-            animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
-            label = "sticky_live_queue_pct"
-        )
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = DlProPalette.Card,
-            border = BorderStroke(1.dp, DlProPalette.Cyan.copy(alpha = 0.52f)),
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .clickable(onClick = onOpenQueue)
-                .testTag("downloader_sticky_live_queue_banner")
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(DlProPalette.Indigo.copy(alpha = 0.14f), DlProPalette.Cyan.copy(alpha = 0.08f))
+                    )
+                )
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(
-                        Brush.horizontalGradient(
-                            listOf(DlProPalette.Indigo.copy(alpha = 0.14f), DlProPalette.Cyan.copy(alpha = 0.08f))
-                        )
-                    )
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Downloading,
-                        contentDescription = null,
-                        tint = DlProPalette.Cyan,
-                        modifier = Modifier.size(18.dp)
+                Icon(
+                    imageVector = Icons.Rounded.Downloading,
+                    contentDescription = null,
+                    tint = DlProPalette.Cyan,
+                    modifier = Modifier.size(18.dp)
+                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        text = "Queue: ${summary.completedCount}/${summary.totalCount} done • ${(animatedPct * 100f).toInt()}%",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = DlProPalette.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    if (summary.activeTitle.isNotBlank()) {
                         Text(
-                            text = "Queue: ${summary.completedCount}/${summary.totalCount} done • ${(animatedPct * 100f).toInt()}%",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = DlProPalette.TextPrimary,
+                            text = summary.activeTitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = DlProPalette.Cyan,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        if (summary.activeTitle.isNotBlank()) {
-                            Text(
-                                text = summary.activeTitle,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = DlProPalette.Cyan,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
                     }
-                    Text(
-                        text = "View Queue",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = DlProPalette.Cyan
-                    )
                 }
-                LinearProgressIndicator(
-                    progress = { animatedPct },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(5.dp)
-                        .clip(CircleShape),
-                    color = DlProPalette.Cyan,
-                    trackColor = DlProPalette.Border,
-                    strokeCap = StrokeCap.Round
+                Text(
+                    text = "View Queue",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = DlProPalette.Cyan
                 )
             }
+            LinearProgressIndicator(
+                progress = { animatedPct },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(5.dp)
+                    .clip(CircleShape),
+                color = DlProPalette.Cyan,
+                trackColor = DlProPalette.Border,
+                strokeCap = StrokeCap.Round
+            )
         }
     }
 }
@@ -1193,16 +1185,30 @@ internal fun SmartClipboardBanner(
                 shape = RoundedCornerShape(10.dp),
                 color = DlProPalette.IndigoSolid,
                 modifier = Modifier
+                    .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .clickable(onClick = onPasteAndFetch)
                     .testTag("downloader_paste_and_fetch_btn")
             ) {
-                Text(
-                    text = "Paste & Fetch",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = "Paste & Fetch",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                    )
+                }
+            }
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("downloader_clipboard_dismiss_btn")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Cancel,
+                    contentDescription = "Dismiss clipboard suggestion",
+                    tint = DlProPalette.TextSecondary,
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }
@@ -1221,16 +1227,19 @@ internal fun ProPlatformChipsRow(
             fontWeight = FontWeight.SemiBold,
             color = DlProPalette.TextSecondary
         )
-        LazyRow(
-            modifier = Modifier.fillMaxWidth(),
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            items(PRO_PLATFORM_CHIPS, key = { it.name }) { chip ->
+            PRO_PLATFORM_CHIPS.forEach { chip ->
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = DlProPalette.Card,
                     border = BorderStroke(1.dp, DlProPalette.Border),
                     modifier = Modifier
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .clickable {
                             if (chip.isMore) onShowAllPlatforms()
@@ -1239,7 +1248,7 @@ internal fun ProPlatformChipsRow(
                         .testTag("platform_chip_${chip.name.lowercase().replace(" ", "_")}")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
@@ -1465,11 +1474,13 @@ internal fun ProQueueAndHistoryTab(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item(key = "queue_filter_chips") {
-            LazyRow(
-                modifier = Modifier.fillMaxWidth(),
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(QueueFilter.entries, key = { it.name }) { filter ->
+                QueueFilter.entries.forEach { filter ->
                     val selected = selectedFilter == filter
                     Surface(
                         shape = CircleShape,
