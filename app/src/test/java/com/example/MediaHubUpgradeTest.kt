@@ -1,12 +1,19 @@
 package com.example
 
+import com.example.data.local.DownloadItemEntity
 import com.example.feature.downloader.DownloadPresetSpec
 import com.example.feature.downloader.DownloadServiceSignal
 import com.example.feature.downloader.DownloaderErrorKind
 import com.example.feature.downloader.DownloaderRetryPolicy
+import com.example.feature.downloader.LargePlaylistBatchPlanner
+import com.example.feature.downloader.PlaylistEntryItem
+import com.example.feature.downloader.PlaylistUrlNormalizer
 import com.example.feature.downloader.RetryRoute
+import com.example.feature.downloader.YoutubePlaylistParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -151,5 +158,180 @@ class MediaHubUpgradeTest {
         val before = DownloadServiceSignal.stopAllSeq.value
         DownloadServiceSignal.emitStopAll()
         assertEquals(before + 1L, DownloadServiceSignal.stopAllSeq.value)
+    }
+
+    @Test
+    fun playlistUrlNormalizer_detectsExtractsAndCanonicalizesStandardAndMixPlaylists() {
+        val watchWithList = "https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL1234567890&index=3"
+        val radioMix = "https://www.youtube.com/watch?v=abc12345678&list=RDabc12345678"
+        val musicList = "https://music.youtube.com/watch?v=xyz98765432&list=OLAK5uy_abc123"
+        val plainVideo = "https://youtu.be/dQw4w9WgXcQ"
+
+        assertTrue(PlaylistUrlNormalizer.isPlaylistOrChannelUrl(watchWithList))
+        assertTrue(PlaylistUrlNormalizer.hasSingleVideoAndPlaylist(watchWithList))
+        assertEquals("https://www.youtube.com/watch?v=dQw4w9WgXcQ", PlaylistUrlNormalizer.extractSingleVideoUrl(watchWithList))
+        assertEquals("https://www.youtube.com/playlist?list=PL1234567890", PlaylistUrlNormalizer.toCanonicalPlaylistUrl(watchWithList))
+
+        // Radio Mix keeps seed video ID
+        assertEquals("https://www.youtube.com/watch?v=abc12345678&list=RDabc12345678", PlaylistUrlNormalizer.toCanonicalPlaylistUrl(radioMix))
+
+        // YouTube Music preserves host
+        assertEquals("https://music.youtube.com/watch?v=xyz98765432", PlaylistUrlNormalizer.extractSingleVideoUrl(musicList))
+        assertEquals("https://music.youtube.com/playlist?list=OLAK5uy_abc123", PlaylistUrlNormalizer.toCanonicalPlaylistUrl(musicList))
+
+        assertFalse(PlaylistUrlNormalizer.isPlaylistOrChannelUrl(plainVideo))
+        assertFalse(PlaylistUrlNormalizer.hasSingleVideoAndPlaylist(plainVideo))
+    }
+
+    @Test
+    fun youtubePlaylistParser_parsesWarningsSkipsUnavailableAndReconstructsUrls() {
+        val stdout = """
+            WARNING: [youtube:tab] Some minor extractor notice
+            {"_type":"playlist","title":"Kotlin Masterclass","uploader":"DevChannel","entries":[
+              {"id":"vid00000001","title":"Intro to Coroutines","url":"vid00000001","duration":185,"uploader":"DevChannel"},
+              {"id":"priv0000002","title":"[Private video]","url":"priv0000002"},
+              {"id":"del00000003","title":"[Deleted video]","availability":"private"},
+              {"id":"vid00000004","title":"Flow Deep Dive","webpage_url":"https://www.youtube.com/watch?v=vid00000004","duration":420,"thumbnails":[{"url":"https://i.ytimg.com/vi/vid00000004/hqdefault.jpg","width":480,"height":360},{"url":"https://i.ytimg.com/vi/vid00000004/maxresdefault.jpg","width":1280,"height":720}]}
+            ]}
+        """.trimIndent()
+
+        val parsed = YoutubePlaylistParser.parseFlatPlaylistJson(
+            stdout,
+            "https://www.youtube.com/playlist?list=PLkotlin123"
+        )
+        assertNotNull(parsed)
+        parsed!!
+        assertTrue(parsed.isPlaylist)
+        assertEquals("Kotlin Masterclass", parsed.title)
+        assertEquals("DevChannel", parsed.uploader)
+        assertEquals(2, parsed.skippedUnavailableCount)
+        assertEquals(4, parsed.totalRawEntries)
+        assertEquals(2, parsed.entries.size)
+        assertEquals(605L, parsed.totalDurationSec)
+
+        val first = parsed.entries[0]
+        assertEquals(1, first.index)
+        assertEquals("https://www.youtube.com/watch?v=vid00000001", first.url)
+        assertEquals("https://i.ytimg.com/vi/vid00000001/hqdefault.jpg", first.thumbnailUrl)
+
+        val second = parsed.entries[1]
+        assertEquals(2, second.index)
+        assertEquals("https://i.ytimg.com/vi/vid00000004/maxresdefault.jpg", second.thumbnailUrl)
+    }
+
+    @Test
+    fun youtubePlaylistParser_handlesLargePlaylistAndSingleVideoDistinction() {
+        val entriesJson = (1..250).joinToString(",") { idx ->
+            """{"id":"vid_%05d","title":"Episode $idx","url":"vid_%05d","duration":60}""".format(idx, idx)
+        }
+        val largeJson = """{"_type":"playlist","title":"Large Course","entries":[$entriesJson]}"""
+        val parsedLarge = YoutubePlaylistParser.parseFlatPlaylistJson(
+            largeJson,
+            "https://www.youtube.com/playlist?list=PLlarge250"
+        )
+        assertNotNull(parsedLarge)
+        parsedLarge!!
+        assertTrue(parsedLarge.isPlaylist)
+        assertEquals(250, parsedLarge.entries.size)
+        assertEquals(1, parsedLarge.entries.first().index)
+        assertEquals(250, parsedLarge.entries.last().index)
+        assertEquals(250L * 60L, parsedLarge.totalDurationSec)
+
+        val singleJson = """{"id":"solo1234567","title":"Single Track","webpage_url":"https://www.youtube.com/watch?v=solo1234567","duration":210,"uploader":"Artist"}"""
+        val parsedSingle = YoutubePlaylistParser.parseFlatPlaylistJson(
+            singleJson,
+            "https://www.youtube.com/watch?v=solo1234567"
+        )
+        assertNotNull(parsedSingle)
+        parsedSingle!!
+        assertFalse(parsedSingle.isPlaylist)
+        assertEquals(1, parsedSingle.entries.size)
+        assertEquals("Single Track", parsedSingle.title)
+        assertNull(YoutubePlaylistParser.parseFlatPlaylistJson("no json here", "https://www.youtube.com"))
+    }
+
+    @Test
+    fun largePlaylistBatchPlanner_filtersSelectsAndComputesBatchProgress() {
+        val entries = listOf(
+            PlaylistEntryItem(id = "1", title = "Compose Basics", url = "u1", index = 1, durationSec = 90, uploader = "Android"),
+            PlaylistEntryItem(id = "2", title = "State & Flow", url = "u2", index = 2, durationSec = 3665, uploader = "Kotlin"),
+            PlaylistEntryItem(id = "3", title = "Room Database", url = "u3", index = 3, durationSec = 240, uploader = "Android")
+        )
+
+        assertEquals(listOf(entries[1]), LargePlaylistBatchPlanner.filterEntries(entries, "kotlin"))
+        assertEquals(listOf(entries[2]), LargePlaylistBatchPlanner.filterEntries(entries, "#3"))
+        assertEquals(entries, LargePlaylistBatchPlanner.filterEntries(entries, "   "))
+
+        val firstTwo = LargePlaylistBatchPlanner.applyQuickSelection(entries, 2)
+        assertEquals(listOf(true, true, false), firstTwo.map { it.selected })
+        val selectAll = LargePlaylistBatchPlanner.applyQuickSelection(firstTwo, null)
+        assertEquals(listOf(true, true, true), selectAll.map { it.selected })
+
+        assertEquals("1:30", LargePlaylistBatchPlanner.formatDurationCompact(90L))
+        assertEquals("1:01:05", LargePlaylistBatchPlanner.formatDurationCompact(3665L))
+
+        fun entity(id: String, status: String, title: String = id, dl: Long = 0L, total: Long = 1000L) =
+            DownloadItemEntity(
+                id = id,
+                sourceUrl = "https://youtube.com/watch?v=$id",
+                resolvedMediaUrl = "",
+                platform = "YOUTUBE",
+                title = title,
+                thumbnailUrl = null,
+                mediaType = "VIDEO",
+                qualityLabel = "1080p MP4",
+                fileName = "$id.mp4",
+                relativeFolder = "Download/A2Z-DroidHub/Videos",
+                savedPath = null,
+                savedUri = null,
+                totalBytes = total,
+                downloadedBytes = dl,
+                status = status
+            )
+
+        val items = listOf(
+            entity("a", "COMPLETED", dl = 1000L, total = 1000L),
+            entity("b", "DOWNLOADING", title = "Active Episode", dl = 200L, total = 1000L),
+            entity("c", "WAITING_WIFI", dl = 0L, total = 1000L),
+            entity("d", "FAILED", dl = 0L, total = 1000L),
+            entity("e", "CANCELLED", dl = 0L, total = 1000L) // ignored in summary
+        )
+        val summary = LargePlaylistBatchPlanner.computeBatchSummary(
+            items = items,
+            progressPctOverrides = mapOf("b" to 60f)
+        )
+        assertEquals(4, summary.totalCount)
+        assertEquals(1, summary.completedCount)
+        assertEquals(1, summary.downloadingCount)
+        assertEquals(1, summary.waitingCount)
+        assertEquals(1, summary.failedCount)
+        assertEquals("Active Episode", summary.activeTitle)
+        assertTrue(summary.hasActiveWork)
+        assertFalse(summary.isAllDone)
+        // (1.0 + 0.6 + 0.0 + 0.0) / 4 = 0.40
+        assertEquals(0.40f, summary.overallProgress, 0.005f)
+    }
+
+    @Test
+    fun cleanupStaleDownloadCache_cleansStaleWorkDirectories() {
+        val tempRoot = Files.createTempDirectory("a2z_dl_work_test").toFile()
+        try {
+            val now = 2_000_000_000L
+            val staleWork = File(tempRoot, "dl_work_old123").apply { mkdirs() }
+            val workFile = File(staleWork, "video.part").apply {
+                writeBytes(ByteArray(1536))
+                setLastModified(now - DownloaderRetryPolicy.STALE_CACHE_MAX_AGE_MS - 2_000L)
+            }
+            staleWork.setLastModified(now - DownloaderRetryPolicy.STALE_CACHE_MAX_AGE_MS - 2_000L)
+
+            assertEquals(1536L, DownloaderRetryPolicy.computeTempCacheBytes(tempRoot))
+            val freed = DownloaderRetryPolicy.cleanupStaleDownloadCache(tempRoot, nowMs = now)
+            assertEquals(1536L, freed)
+            assertFalse(staleWork.exists())
+            assertFalse(workFile.exists())
+            assertEquals(0L, DownloaderRetryPolicy.computeTempCacheBytes(tempRoot))
+        } finally {
+            tempRoot.deleteRecursively()
+        }
     }
 }

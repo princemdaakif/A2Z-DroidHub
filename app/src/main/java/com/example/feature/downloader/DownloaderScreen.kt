@@ -25,6 +25,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,6 +36,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -48,6 +50,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Download
@@ -55,8 +58,11 @@ import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Login
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SystemUpdateAlt
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -94,12 +100,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import coil.compose.AsyncImage
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -185,6 +193,8 @@ class DownloaderViewModel @Inject constructor(
     private val speedMap = ConcurrentHashMap<String, String>()
     private val etaMap = ConcurrentHashMap<String, String>()
     private val maxPctMap = ConcurrentHashMap<String, Float>()
+    private val _progressPcts = MutableStateFlow<Map<String, Float>>(emptyMap())
+    val progressPcts: StateFlow<Map<String, Float>> = _progressPcts.asStateFlow()
 
     private val _uiState = MutableStateFlow(
         DownloaderUiState(
@@ -203,6 +213,16 @@ class DownloaderViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val diagnostics: StateFlow<DownloaderDiagnosticsSnapshot> = engine.diagnostics
+
+    fun getProgressPct(id: String): Float? = _progressPcts.value[id]
+
+    private fun updateItemProgressPct(id: String, pct: Float?) {
+        _progressPcts.update { current ->
+            val next = current.toMutableMap()
+            if (pct == null) next.remove(id) else next[id] = pct
+            next
+        }
+    }
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
@@ -333,7 +353,24 @@ class DownloaderViewModel @Inject constructor(
     }
 
     fun setTab(tab: DownloaderMediaTab) {
-        _uiState.update { it.copy(activeTab = tab) }
+        val state = _uiState.value
+        val preview = state.preview
+        val autoQuality = when (tab) {
+            DownloaderMediaTab.VIDEO -> preview?.videoOptions?.firstOrNull { it.id == state.selectedQualityId }?.id
+                ?: preview?.videoOptions?.firstOrNull { it.id == state.defaultQuality }?.id
+                ?: preview?.videoOptions?.firstOrNull()?.id
+                ?: "best"
+            DownloaderMediaTab.AUDIO -> preview?.audioOptions?.firstOrNull { it.id == state.selectedQualityId }?.id
+                ?: preview?.audioOptions?.firstOrNull { it.id == state.audioFormat }?.id
+                ?: preview?.audioOptions?.firstOrNull()?.id
+                ?: "mp3"
+            DownloaderMediaTab.PHOTOS -> if (preview?.isPlaylist == true && preview.playlistItems.size > 1) {
+                "photo_each"
+            } else {
+                "photo_0"
+            }
+        }
+        _uiState.update { it.copy(activeTab = tab, selectedQualityId = autoQuality) }
     }
 
     fun setSelectedQualityId(id: String) {
@@ -378,6 +415,33 @@ class DownloaderViewModel @Inject constructor(
         val current = _uiState.value.preview ?: return
         val updated = current.playlistItems.map { it.copy(selected = selectAll) }
         _uiState.update { it.copy(preview = current.copy(playlistItems = updated)) }
+    }
+
+    fun applyPlaylistQuickPreset(firstN: Int?) {
+        val current = _uiState.value.preview ?: return
+        val updated = LargePlaylistBatchPlanner.applyQuickSelection(current.playlistItems, firstN)
+        val selectedIndices = updated.mapIndexedNotNull { i, item -> if (item.selected) i + 1 else null }
+        _uiState.update {
+            it.copy(
+                preview = current.copy(playlistItems = updated),
+                playlistRangeStart = selectedIndices.firstOrNull() ?: 1,
+                playlistRangeEnd = selectedIndices.lastOrNull() ?: 1
+            )
+        }
+    }
+
+    fun switchPlaylistMode(singleVideoOnly: Boolean) {
+        val state = _uiState.value
+        val preview = state.preview
+        val targetUrl = if (singleVideoOnly) {
+            preview?.singleVideoFallbackUrl?.takeIf { it.isNotBlank() } ?: state.urlInput
+        } else {
+            preview?.singleVideoFallbackUrl?.takeIf { PlaylistUrlNormalizer.isPlaylistOrChannelUrl(it) }
+                ?: state.urlInput
+        }
+        if (targetUrl.isNotBlank()) {
+            fetchPreview(overrideUrl = targetUrl, forceAlternateClient = false, singleVideoOnly = singleVideoOnly)
+        }
     }
 
     fun setQuickPreset(preset: DownloadPresetSpec) {
@@ -549,7 +613,11 @@ class DownloaderViewModel @Inject constructor(
         }
     }
 
-    fun fetchPreview(overrideUrl: String? = null, forceAlternateClient: Boolean = false) {
+    fun fetchPreview(
+        overrideUrl: String? = null,
+        forceAlternateClient: Boolean = false,
+        singleVideoOnly: Boolean = false
+    ) {
         val raw = (overrideUrl ?: _uiState.value.urlInput).trim()
         val url = MediaPlatformDetector.extractFirstUrl(raw) ?: raw
         if (!MediaPlatformDetector.isValidHttpUrl(url)) {
@@ -570,6 +638,7 @@ class DownloaderViewModel @Inject constructor(
         }
 
         val detected = MediaPlatformDetector.detectLinkType(url)
+        val isPl = !singleVideoOnly && PlaylistUrlNormalizer.isPlaylistOrChannelUrl(url)
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -579,39 +648,53 @@ class DownloaderViewModel @Inject constructor(
                     analysisStep = 1,
                     engineError = false,
                     classifiedError = null,
-                    engineStatus = if (forceAlternateClient) "Connecting via Alternate Mode..." else "Reading link...",
+                    engineStatus = when {
+                        forceAlternateClient -> "Connecting via Alternate Mode..."
+                        isPl -> "Reading playlist link..."
+                        else -> "Reading link..."
+                    },
                     showSiteChangedPrompt = false,
                     preview = null
                 )
             }
 
-            delay(220)
+            delay(180)
             _uiState.update {
                 it.copy(
                     analysisStep = 2,
-                    engineStatus = if (forceAlternateClient) "Extracting streams via Alternate Mode..." else "Finding qualities & formats..."
+                    engineStatus = when {
+                        forceAlternateClient -> "Extracting streams via Alternate Mode..."
+                        isPl -> "Loading playlist videos, audio & cover art..."
+                        else -> "Finding qualities & formats..."
+                    }
                 )
             }
 
             val res = engine.fetchPreview(
                 url = url,
                 forceAlternateClient = forceAlternateClient,
+                singleVideoOnly = singleVideoOnly,
                 onStatusUpdate = { statusMsg ->
                     _uiState.update { it.copy(engineStatus = statusMsg) }
                 }
             )
             res.onSuccess { preview ->
-                _uiState.update {
-                    it.copy(
+                _uiState.update { cur ->
+                    val resolvedQualityId = when (cur.activeTab) {
+                        DownloaderMediaTab.AUDIO -> preview.audioOptions.firstOrNull { it.id == cur.audioFormat }?.id
+                            ?: preview.audioOptions.firstOrNull()?.id ?: "mp3"
+                        DownloaderMediaTab.PHOTOS -> if (preview.isPlaylist && preview.playlistItems.size > 1) "photo_each" else "photo_0"
+                        DownloaderMediaTab.VIDEO -> preview.videoOptions.firstOrNull { opt -> opt.id == cur.defaultQuality }?.id
+                            ?: preview.videoOptions.firstOrNull()?.id ?: "best"
+                    }
+                    cur.copy(
                         isFetchingPreview = false,
                         analysisStep = 3,
                         preview = preview,
                         engineError = false,
                         classifiedError = null,
                         engineStatus = "",
-                        selectedQualityId = preview.videoOptions.firstOrNull { opt -> opt.id == it.defaultQuality }?.id
-                            ?: preview.videoOptions.firstOrNull()?.id
-                            ?: "best",
+                        selectedQualityId = resolvedQualityId,
                         playlistRangeStart = 1,
                         playlistRangeEnd = preview.playlistItems.size
                     )
@@ -649,9 +732,17 @@ class DownloaderViewModel @Inject constructor(
                     ?: preview.audioOptions.firstOrNull()
             }
             DownloaderMediaTab.PHOTOS -> {
-                preview.photoUrls.firstOrNull()?.let {
-                    MediaFormatOption("photo_1", "Original Photo", it, "jpg", 0L)
+                val photoOptions = buildList {
+                    if (preview.isPlaylist && preview.playlistItems.size > 1) {
+                        add(MediaFormatOption("photo_each", "Each Video Cover", preview.thumbnailUrl, "jpg", 180_000L))
+                    }
+                    preview.photoUrls.forEachIndexed { idx, photoUrl ->
+                        add(MediaFormatOption("photo_$idx", "Cover Photo", photoUrl, "jpg", 180_000L))
+                    }
                 }
+                photoOptions.firstOrNull { it.id == state.selectedQualityId }
+                    ?: photoOptions.firstOrNull()
+                    ?: MediaFormatOption("photo_each", "Cover Photo", preview.thumbnailUrl, "jpg", 180_000L)
             }
         } ?: return
         enqueueDownload(option)
@@ -660,39 +751,61 @@ class DownloaderViewModel @Inject constructor(
     fun enqueueDownload(option: MediaFormatOption) {
         val preview = _uiState.value.preview ?: return
         val selectedItems = preview.playlistItems.filter { it.selected }.ifEmpty {
-            listOf(PlaylistEntryItem(UUID.randomUUID().toString(), preview.title, preview.sourceUrl, true))
+            listOf(PlaylistEntryItem(UUID.randomUUID().toString(), preview.title, preview.sourceUrl, true, 1, preview.durationSec, preview.thumbnailUrl, preview.uploader))
         }
         val mediaType = _uiState.value.activeTab.name
         val includeSubs = _uiState.value.includeSubtitles
         val baseFolder = _uiState.value.saveFolder
         val useAlt = preview.usedAlternateClient
-
-        selectedItems.forEach { entry ->
+        val folder = when (mediaType) {
+            "AUDIO" -> "$baseFolder/Audio"
+            "PHOTOS" -> "$baseFolder/Photos"
+            else -> "$baseFolder/Video"
+        }
+        val baseTime = System.currentTimeMillis()
+        val entities = selectedItems.mapIndexed { idx, entry ->
             val id = UUID.randomUUID().toString()
-            val folder = when (mediaType) {
-                "AUDIO" -> "$baseFolder/Audio"
-                "PHOTOS" -> "$baseFolder/Photos"
-                else -> "$baseFolder/Video"
+            val entryThumb = entry.thumbnailUrl.ifBlank { preview.thumbnailUrl }
+            val resolvedMediaSelector = if (mediaType == "PHOTOS") {
+                if (option.id == "photo_each" || preview.isPlaylist) {
+                    entryThumb.ifBlank { option.formatSelector }
+                } else {
+                    option.formatSelector.ifBlank { entryThumb }
+                }
+            } else {
+                option.formatSelector
             }
-            val entity = DownloadItemEntity(
+            val safeExt = if (mediaType == "PHOTOS") "jpg" else option.extension
+            val titleWithIndex = if (selectedItems.size > 1 && entry.index > 0) {
+                "${entry.index}. ${entry.title}"
+            } else {
+                entry.title
+            }
+            DownloadItemEntity(
                 id = id,
                 sourceUrl = entry.url,
-                resolvedMediaUrl = option.formatSelector,
+                resolvedMediaUrl = resolvedMediaSelector,
                 platform = MediaPlatformDetector.detectPlatform(entry.url),
-                title = entry.title,
-                thumbnailUrl = preview.thumbnailUrl,
+                title = titleWithIndex,
+                thumbnailUrl = entryThumb,
                 mediaType = mediaType,
                 qualityLabel = option.label,
-                fileName = "${entry.title.take(40).replace(Regex("[^a-zA-Z0-9._ -]"), "_")}.${option.extension}",
+                fileName = "${entry.title.take(40).replace(Regex("[^a-zA-Z0-9._ -]"), "_")}.$safeExt",
                 relativeFolder = folder,
                 savedPath = null,
                 savedUri = null,
                 totalBytes = option.estimatedBytes,
-                status = "QUEUED"
+                status = "QUEUED",
+                createdAtMs = baseTime + idx,
+                updatedAtMs = baseTime + idx
             )
-            viewModelScope.launch {
-                downloadDao.upsert(entity)
-                startDownloadWorker(entity, option.extension, includeSubs, useAlt)
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            downloadDao.upsertAll(entities)
+            entities.forEach { entity ->
+                val ext = if (mediaType == "PHOTOS") "jpg" else option.extension
+                startDownloadWorker(entity, ext, includeSubs, useAlt)
             }
         }
     }
@@ -726,13 +839,15 @@ class DownloaderViewModel @Inject constructor(
         setRetryMessage(item.id, null)
         activeJobs[item.id]?.cancel()
         maxPctMap[item.id] = 0f
+        updateItemProgressPct(item.id, 0f)
         val job = viewModelScope.launch(Dispatchers.IO) {
             parallelLimiter.withPermit {
                 com.example.feature.selfupdate.ActiveOperationGuard.setDownloadActive(true)
                 try {
                     downloadDao.updateStatus(item.id, "DOWNLOADING", null)
                     DownloadForegroundService.update(context, item.title, "Starting download...", 0)
-                    var lastProgressTime = System.currentTimeMillis()
+                    var lastProgressTime = 0L
+                    var lastUiPctTime = 0L
 
                     val res = engine.downloadToMediaStore(
                         processId = item.id,
@@ -742,18 +857,23 @@ class DownloaderViewModel @Inject constructor(
                         extension = ext,
                         includeSubtitles = includeSubs,
                         useAlternateClient = useAlternateClient,
+                        preferredTitle = item.title,
                         onProgress = { pct, line ->
                             val prevMax = maxPctMap[item.id] ?: 0f
                             val smoothPct = pct.coerceAtLeast(prevMax).coerceIn(0f, 99.5f)
                             maxPctMap[item.id] = smoothPct
-                            val estTotal = item.totalBytes.coerceAtLeast(100L)
-                            val downloaded = (estTotal * (smoothPct / 100f)).toLong()
                             parseDownloadTelemetry(item.id, line)
                             val now = System.currentTimeMillis()
+                            if (now - lastUiPctTime > 120 || pct >= 99f) {
+                                lastUiPctTime = now
+                                updateItemProgressPct(item.id, smoothPct)
+                            }
                             if (now - lastProgressTime > 450 || pct >= 100f) {
                                 lastProgressTime = now
+                                val knownTotal = item.totalBytes.coerceAtLeast(0L)
+                                val downloaded = if (knownTotal > 0L) (knownTotal * (smoothPct / 100f)).toLong() else 0L
                                 viewModelScope.launch {
-                                    downloadDao.updateProgress(item.id, downloaded, estTotal, 0L, "DOWNLOADING")
+                                    downloadDao.updateProgress(item.id, downloaded, knownTotal, 0L, "DOWNLOADING")
                                 }
                                 val spd = speedMap[item.id] ?: ""
                                 val eta = etaMap[item.id] ?: ""
@@ -771,6 +891,7 @@ class DownloaderViewModel @Inject constructor(
                         speedMap.remove(item.id)
                         etaMap.remove(item.id)
                         maxPctMap.remove(item.id)
+                        updateItemProgressPct(item.id, null)
                         retryAttemptMap.remove(item.id)
                         setRetryMessage(item.id, null)
                         downloadDao.markCompleted(item.id, file.absolutePath, uriStr, file.length())
@@ -780,6 +901,7 @@ class DownloaderViewModel @Inject constructor(
                         speedMap.remove(item.id)
                         etaMap.remove(item.id)
                         maxPctMap.remove(item.id)
+                        updateItemProgressPct(item.id, null)
                         val realErr = buildRealErrorText(err)
                         val classified = MediaPlatformDetector.classifyError(realErr, item.sourceUrl)
                         if (classified.kind == DownloaderErrorKind.ENGINE_UPDATE_NEEDED) {
@@ -859,6 +981,27 @@ class DownloaderViewModel @Inject constructor(
         viewModelScope.launch { downloadDao.updateStatus(id, "PAUSED", "Paused by user") }
     }
 
+    fun pauseAllActiveDownloads() {
+        val ids = (activeJobs.keys + retryJobs.keys).toSet()
+        retryJobs.values.forEach { it.cancel() }
+        retryJobs.clear()
+        activeJobs.values.forEach { it.cancel() }
+        activeJobs.clear()
+        speedMap.clear()
+        etaMap.clear()
+        ids.forEach { id ->
+            engine.cancelProcess(id)
+            viewModelScope.launch { downloadDao.updateStatus(id, "PAUSED", "Paused by user") }
+        }
+        val queuedOnly = items.value.filter { it.status == "QUEUED" && it.id !in ids }
+        viewModelScope.launch(Dispatchers.IO) {
+            queuedOnly.forEach { downloadDao.updateStatus(it.id, "PAUSED", "Paused by user") }
+        }
+        _uiState.update { it.copy(retryMessages = emptyMap()) }
+        DownloadForegroundService.stop(context)
+        com.example.feature.selfupdate.ActiveOperationGuard.setDownloadActive(false)
+    }
+
     fun cancelDownload(id: String) {
         retryJobs.remove(id)?.cancel()
         retryAttemptMap.remove(id)
@@ -868,6 +1011,7 @@ class DownloaderViewModel @Inject constructor(
         speedMap.remove(id)
         etaMap.remove(id)
         maxPctMap.remove(id)
+        updateItemProgressPct(id, null)
         engine.cancelProcess(id)
         viewModelScope.launch { downloadDao.updateStatus(id, "CANCELLED", "Cancelled") }
     }
@@ -881,9 +1025,14 @@ class DownloaderViewModel @Inject constructor(
         speedMap.clear()
         etaMap.clear()
         maxPctMap.clear()
+        _progressPcts.value = emptyMap()
         ids.forEach { id ->
             engine.cancelProcess(id)
             viewModelScope.launch { downloadDao.updateStatus(id, "PAUSED", "Stopped") }
+        }
+        val queuedOnly = items.value.filter { it.status == "QUEUED" && it.id !in ids }
+        viewModelScope.launch(Dispatchers.IO) {
+            queuedOnly.forEach { downloadDao.updateStatus(it.id, "PAUSED", "Stopped") }
         }
         _uiState.update { it.copy(retryMessages = emptyMap()) }
         DownloadForegroundService.stop(context)
@@ -903,8 +1052,13 @@ class DownloaderViewModel @Inject constructor(
     }
 
     fun retryOrResume(item: DownloadItemEntity) {
-        val ext = item.fileName.substringAfterLast('.', "mp4")
+        val ext = item.fileName.substringAfterLast('.', if (item.mediaType == "PHOTOS") "jpg" else "mp4")
         startDownloadWorker(item, ext, _uiState.value.includeSubtitles)
+    }
+
+    fun retryWithAlternateClient(item: DownloadItemEntity) {
+        val ext = item.fileName.substringAfterLast('.', if (item.mediaType == "PHOTOS") "jpg" else "mp4")
+        startDownloadWorker(item, ext, _uiState.value.includeSubtitles, useAlternateClient = true)
     }
 
     fun deleteItem(item: DownloadItemEntity) {
@@ -991,6 +1145,7 @@ fun DownloaderScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val items by viewModel.items.collectAsStateWithLifecycle()
     val diag by viewModel.diagnostics.collectAsStateWithLifecycle()
+    val progressPcts by viewModel.progressPcts.collectAsStateWithLifecycle()
 
     var selectedHubTab by remember { mutableStateOf(MediaHubTab.DOWNLOAD) }
     var clipboardUrl by remember { mutableStateOf<String?>(null) }
@@ -1000,7 +1155,10 @@ fun DownloaderScreen(
     var showAllPlatformsDialog by remember { mutableStateOf(false) }
     var showBatchPasteDialog by remember { mutableStateOf(false) }
 
-    val activeCount = items.count { it.status == "DOWNLOADING" || it.status == "QUEUED" || it.status == "WAITING_WIFI" || it.status == "WAITING_NETWORK" }
+    val batchSummary = remember(items, progressPcts) {
+        LargePlaylistBatchPlanner.computeBatchSummary(items, progressPcts)
+    }
+    val activeCount = batchSummary.downloadingCount + batchSummary.queuedCount + batchSummary.waitingCount
     val libraryCount = items.count { it.status == "COMPLETED" }
 
     val cookieFilePicker = rememberLauncherForActivityResult(
@@ -1035,15 +1193,14 @@ fun DownloaderScreen(
         }
     }
 
-    // Apply selected DownloadPresetSpec automatically once preview arrives
-    LaunchedEffect(state.preview, state.selectedQuickPreset) {
+    // Only apply quick preset automatically when a brand-new URL preview loads (not when toggling playlist items or tabs)
+    var lastAppliedPreviewKey by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(state.preview?.sourceUrl, state.preview?.isPlaylist) {
         val preview = state.preview ?: return@LaunchedEffect
-        viewModel.setQuickPreset(state.selectedQuickPreset)
-        if (state.selectedQuickPreset.mediaType == "AUDIO") {
-            preview.audioOptions.firstOrNull {
-                it.id.contains(state.selectedQuickPreset.extension, ignoreCase = true)
-            }?.let { viewModel.setSelectedQualityId(it.id) }
-                ?: preview.audioOptions.firstOrNull()?.let { viewModel.setSelectedQualityId(it.id) }
+        val previewKey = "${preview.sourceUrl}|${preview.isPlaylist}"
+        if (lastAppliedPreviewKey != previewKey) {
+            lastAppliedPreviewKey = previewKey
+            viewModel.setQuickPreset(state.selectedQuickPreset)
         }
     }
 
@@ -1541,6 +1698,16 @@ fun DownloaderScreen(
                             }
                         }
 
+                        // Sticky live animated queue bar when playlist/batch downloads are running
+                        if (batchSummary.hasActiveWork) {
+                            item(key = "sticky_live_queue_banner") {
+                                StickyLiveQueueBanner(
+                                    summary = batchSummary,
+                                    onOpenQueue = { selectedHubTab = MediaHubTab.QUEUE }
+                                )
+                            }
+                        }
+
                         // 2. Supported Platforms Row
                         item(key = "platform_chips_row") {
                             ProPlatformChipsRow(
@@ -1571,7 +1738,7 @@ fun DownloaderScreen(
                             }
                         }
 
-                        // 5. Rich Media Details Preview Card
+                        // 5. Rich Media Details Preview Card (Single Video OR Full YouTube Playlist)
                         state.preview?.let { preview ->
                             item(key = "preview_result_card") {
                                 val folderSub = when (state.activeTab) {
@@ -1592,14 +1759,19 @@ fun DownloaderScreen(
                                         viewModel.enqueueDownloadCurrentSelection()
                                         selectedHubTab = MediaHubTab.QUEUE
                                     },
+                                    onSwitchPlaylistMode = { singleOnly ->
+                                        viewModel.switchPlaylistMode(singleOnly)
+                                    },
                                     playlistSlot = if (preview.playlistItems.size > 1) {
                                         {
                                             PlaylistManagerCard(
                                                 items = preview.playlistItems,
+                                                skippedUnavailableCount = preview.skippedUnavailableCount,
                                                 rangeStart = state.playlistRangeStart,
                                                 rangeEnd = state.playlistRangeEnd,
                                                 onToggleItem = viewModel::togglePlaylistItem,
                                                 onSelectAll = viewModel::selectAllPlaylist,
+                                                onQuickPreset = viewModel::applyPlaylistQuickPreset,
                                                 onApplyRange = viewModel::applyPlaylistRange,
                                                 onApplyExpression = { expr ->
                                                     val picked = viewModel.applyPlaylistRangeExpression(expr)
@@ -1634,9 +1806,14 @@ fun DownloaderScreen(
                         QueueControlBannerCard(
                             items = items,
                             retryMessages = state.retryMessages,
+                            progressPctOverrides = progressPcts,
+                            onPauseAll = {
+                                viewModel.pauseAllActiveDownloads()
+                                scope.launch { snackbarHostState.showSnackbar("Paused active downloads") }
+                            },
                             onRetryAll = {
                                 viewModel.retryAllWaitingOrFailed()
-                                scope.launch { snackbarHostState.showSnackbar("Retrying waiting and paused downloads") }
+                                scope.launch { snackbarHostState.showSnackbar("Resuming waiting & paused downloads") }
                             },
                             onStopAll = {
                                 viewModel.stopAllActiveDownloads()
@@ -1787,97 +1964,254 @@ private fun DownloaderLoadingStepCard(step: Int, statusText: String) {
 @Composable
 private fun PlaylistManagerCard(
     items: List<PlaylistEntryItem>,
+    skippedUnavailableCount: Int = 0,
     rangeStart: Int,
     rangeEnd: Int,
     onToggleItem: (String) -> Unit,
     onSelectAll: (Boolean) -> Unit,
+    onQuickPreset: (Int?) -> Unit = {},
     onApplyRange: (Int, Int) -> Unit,
     onApplyExpression: (String) -> Unit = {}
 ) {
+    var searchQuery by remember { mutableStateOf("") }
+    var showAdvancedRange by remember { mutableStateOf(false) }
     var rangeFromText by remember(rangeStart) { mutableStateOf(rangeStart.toString()) }
     var rangeToText by remember(rangeEnd) { mutableStateOf(rangeEnd.toString()) }
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val selectedCount = remember(items) { items.count { it.selected } }
+    val filteredItems = remember(items, searchQuery) {
+        LargePlaylistBatchPlanner.filterEntries(items, searchQuery)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("playlist_manager_card"),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                "Playlist (${items.count { it.selected }}/${items.size} selected)",
-                style = DsType.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = DlProPalette.TextPrimary
-            )
-            Row {
-                TextButton(onClick = { onSelectAll(true) }) { Text("All", color = DlProPalette.Cyan) }
-                TextButton(onClick = { onSelectAll(false) }) { Text("None", color = DlProPalette.TextSecondary) }
-            }
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text("Range", style = DsType.bodySmall, color = DlProPalette.TextSecondary)
-            OutlinedTextField(
-                value = rangeFromText,
-                onValueChange = { rangeFromText = it.filter { ch -> ch.isDigit() } },
-                singleLine = true,
-                modifier = Modifier.width(60.dp).height(50.dp)
-            )
-            Text("to", style = DsType.bodySmall, color = DlProPalette.TextSecondary)
-            OutlinedTextField(
-                value = rangeToText,
-                onValueChange = { rangeToText = it.filter { ch -> ch.isDigit() } },
-                singleLine = true,
-                modifier = Modifier.width(60.dp).height(50.dp)
-            )
-            FilledTonalButton(
-                onClick = {
-                    val s = rangeFromText.toIntOrNull() ?: 1
-                    val e = rangeToText.toIntOrNull() ?: items.size
-                    onApplyRange(s, e)
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    "Playlist ($selectedCount / ${items.size} selected)",
+                    style = DsType.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = DlProPalette.TextPrimary
+                )
+                if (skippedUnavailableCount > 0) {
+                    Text(
+                        "$skippedUnavailableCount private or deleted entries filtered cleanly",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = DlProPalette.Amber
+                    )
                 }
+            }
+            TextButton(
+                onClick = { showAdvancedRange = !showAdvancedRange },
+                modifier = Modifier.heightIn(min = 48.dp)
             ) {
-                Text("Apply")
+                Icon(Icons.Rounded.Tune, contentDescription = "Toggle custom range", tint = DlProPalette.Cyan, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(if (showAdvancedRange) "Hide Range" else "Custom", color = DlProPalette.Cyan)
             }
         }
 
-        PlaylistRangeExpressionBar(
-            totalItems = items.size,
-            onApplyExpression = onApplyExpression
-        )
+        // One-tap batch quick presets for large playlists
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            val quickPills = buildList {
+                add("All (${items.size})" to { onQuickPreset(null) })
+                if (items.size > 10) add("First 10" to { onQuickPreset(10) })
+                if (items.size > 25) add("First 25" to { onQuickPreset(25) })
+                if (items.size > 50) add("First 50" to { onQuickPreset(50) })
+                add("None" to { onSelectAll(false) })
+            }
+            quickPills.forEach { (label, action) ->
+                Surface(
+                    shape = CircleShape,
+                    color = DlProPalette.PillTrack,
+                    border = BorderStroke(1.dp, DlProPalette.Border),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(CircleShape)
+                        .clickable { action() }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = DlProPalette.Cyan,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Live search inside playlist (essential for 50–500 item playlists)
+        if (items.size > 8) {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = {
+                    Text(
+                        "Search ${items.size} items by title or #...",
+                        color = DlProPalette.TextSecondary,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                },
+                leadingIcon = {
+                    Icon(Icons.Rounded.Search, contentDescription = null, tint = DlProPalette.Cyan, modifier = Modifier.size(18.dp))
+                },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(Icons.Rounded.Clear, contentDescription = "Clear search", tint = DlProPalette.TextSecondary)
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = DlProPalette.PillTrack,
+                    unfocusedContainerColor = DlProPalette.PillTrack,
+                    focusedTextColor = DlProPalette.TextPrimary,
+                    unfocusedTextColor = DlProPalette.TextPrimary,
+                    focusedBorderColor = DlProPalette.Cyan,
+                    unfocusedBorderColor = DlProPalette.Border
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("playlist_search_input")
+            )
+        }
+
+        AnimatedVisibility(visible = showAdvancedRange) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("Range", style = DsType.bodySmall, color = DlProPalette.TextSecondary)
+                    OutlinedTextField(
+                        value = rangeFromText,
+                        onValueChange = { rangeFromText = it.filter { ch -> ch.isDigit() } },
+                        singleLine = true,
+                        modifier = Modifier.width(64.dp).heightIn(min = 48.dp)
+                    )
+                    Text("to", style = DsType.bodySmall, color = DlProPalette.TextSecondary)
+                    OutlinedTextField(
+                        value = rangeToText,
+                        onValueChange = { rangeToText = it.filter { ch -> ch.isDigit() } },
+                        singleLine = true,
+                        modifier = Modifier.width(64.dp).heightIn(min = 48.dp)
+                    )
+                    FilledTonalButton(
+                        onClick = {
+                            val s = rangeFromText.toIntOrNull() ?: 1
+                            val e = rangeToText.toIntOrNull() ?: items.size
+                            onApplyRange(s, e)
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Text("Apply")
+                    }
+                }
+                PlaylistRangeExpressionBar(
+                    totalItems = items.size,
+                    onApplyExpression = onApplyExpression
+                )
+            }
+        }
 
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(160.dp)
+                .heightIn(min = 120.dp, max = 290.dp)
                 .clip(DsRadius.shapeSm)
                 .background(DlProPalette.PillTrack)
                 .padding(8.dp)
         ) {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                items(items, key = { it.id }) { entry ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onToggleItem(entry.id) },
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Checkbox(
-                            checked = entry.selected,
-                            onCheckedChange = { onToggleItem(entry.id) }
-                        )
-                        Text(
-                            text = entry.title,
-                            style = DsType.bodySmall,
-                            color = DlProPalette.TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
+            if (filteredItems.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(100.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("No playlist items match \"$searchQuery\"", style = DsType.bodySmall, color = DlProPalette.TextSecondary)
+                }
+            } else {
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    items(filteredItems, key = { "${it.index}_${it.id}" }) { entry ->
+                        val durLabel = LargePlaylistBatchPlanner.formatDurationCompact(entry.durationSec)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (entry.selected) DlProPalette.Indigo.copy(alpha = 0.09f) else Color.Transparent)
+                                .clickable { onToggleItem(entry.id) }
+                                .padding(horizontal = 6.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Checkbox(
+                                checked = entry.selected,
+                                onCheckedChange = { onToggleItem(entry.id) }
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .width(46.dp)
+                                    .height(30.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(DlProPalette.CardElevated),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (entry.thumbnailUrl.isNotBlank()) {
+                                    AsyncImage(
+                                        model = entry.thumbnailUrl,
+                                        contentDescription = entry.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    Icon(Icons.Rounded.Movie, contentDescription = null, tint = DlProPalette.Cyan, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                Text(
+                                    text = "#${entry.index}  ${entry.title}",
+                                    style = DsType.bodySmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = DlProPalette.TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val sub = listOfNotNull(
+                                    durLabel.takeIf { it.isNotBlank() },
+                                    entry.uploader.takeIf { it.isNotBlank() }
+                                ).joinToString(" · ")
+                                if (sub.isNotBlank()) {
+                                    Text(
+                                        text = sub,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = DlProPalette.TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

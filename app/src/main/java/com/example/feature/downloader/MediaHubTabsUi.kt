@@ -4,6 +4,9 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -31,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentCut
@@ -42,6 +46,7 @@ import androidx.compose.material.icons.rounded.Downloading
 import androidx.compose.material.icons.rounded.HealthAndSafety
 import androidx.compose.material.icons.rounded.LayersClear
 import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Send
@@ -56,6 +61,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -74,6 +80,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -409,32 +416,113 @@ internal fun PlaylistRangeExpressionBar(
 internal fun QueueControlBannerCard(
     items: List<DownloadItemEntity>,
     retryMessages: Map<String, String>,
+    progressPctOverrides: Map<String, Float> = emptyMap(),
+    onPauseAll: () -> Unit = {},
     onRetryAll: () -> Unit,
     onStopAll: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val active = items.count { it.status == "DOWNLOADING" || it.status == "QUEUED" }
-    val waiting = items.count { it.status == "WAITING_WIFI" || it.status == "WAITING_NETWORK" }
-    val failed = items.count { it.status == "FAILED" || it.status == "PAUSED" }
+    val summary = remember(items, progressPctOverrides) {
+        LargePlaylistBatchPlanner.computeBatchSummary(items, progressPctOverrides)
+    }
+    val active = summary.downloadingCount + summary.queuedCount
+    val waiting = summary.waitingCount
+    val failedOrPaused = summary.failedCount + summary.pausedCount
     val activeRetryNote = retryMessages.values.firstOrNull()
+
+    val animatedOverall by animateFloatAsState(
+        targetValue = summary.overallProgress,
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        label = "queue_overall_progress"
+    )
 
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = DlProPalette.Card,
         border = BorderStroke(1.dp, DlProPalette.BorderIndigo),
-        modifier = modifier.fillMaxWidth()
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("queue_control_banner_card")
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            if (summary.totalCount > 0) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = if (summary.isAllDone) Icons.Rounded.CheckCircle else Icons.Rounded.Downloading,
+                            contentDescription = null,
+                            tint = if (summary.isAllDone) DlProPalette.Emerald else DlProPalette.Cyan,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Text(
+                                text = when {
+                                    summary.hasActiveWork -> "Downloading ${summary.completedCount}/${summary.totalCount}"
+                                    summary.isAllDone -> "All ${summary.completedCount} Completed"
+                                    else -> "Batch Queue (${summary.totalCount} items)"
+                                },
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = DlProPalette.TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (summary.activeTitle.isNotBlank()) {
+                                Text(
+                                    text = summary.activeTitle,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = DlProPalette.Cyan,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = (if (summary.isAllDone) DlProPalette.Emerald else DlProPalette.Cyan).copy(alpha = 0.16f)
+                    ) {
+                        Text(
+                            text = "${(animatedOverall * 100f).toInt()}%",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (summary.isAllDone) DlProPalette.Emerald else DlProPalette.Cyan,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                LinearProgressIndicator(
+                    progress = { animatedOverall },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(7.dp)
+                        .clip(CircleShape),
+                    color = if (summary.isAllDone) DlProPalette.Emerald else DlProPalette.Cyan,
+                    trackColor = DlProPalette.Border,
+                    strokeCap = StrokeCap.Round
+                )
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 StatusStatPill("Active", active, DlProPalette.Cyan, Modifier.weight(1f))
+                StatusStatPill("Done", summary.completedCount, DlProPalette.Emerald, Modifier.weight(1f))
                 StatusStatPill("Waiting", waiting, DlProPalette.Amber, Modifier.weight(1f))
-                StatusStatPill("Paused/Fail", failed, DlProPalette.Rose, Modifier.weight(1f))
+                StatusStatPill("Paused/Fail", failedOrPaused, DlProPalette.Rose, Modifier.weight(1f))
             }
             if (!activeRetryNote.isNullOrBlank()) {
                 Text(
@@ -448,9 +536,22 @@ internal fun QueueControlBannerCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                OutlinedButton(
+                    onClick = onPauseAll,
+                    enabled = active > 0,
+                    border = BorderStroke(1.dp, DlProPalette.Border),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("queue_pause_all_btn")
+                ) {
+                    Icon(Icons.Rounded.Pause, contentDescription = null, tint = DlProPalette.TextPrimary, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Pause", color = DlProPalette.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
                 Button(
                     onClick = onRetryAll,
-                    enabled = waiting + failed > 0,
+                    enabled = waiting + failedOrPaused > 0,
                     colors = ButtonDefaults.buttonColors(containerColor = DlProPalette.IndigoSolid, contentColor = Color.White),
                     modifier = Modifier
                         .weight(1f)
@@ -458,8 +559,8 @@ internal fun QueueControlBannerCard(
                         .testTag("queue_retry_all_btn")
                 ) {
                     Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Retry All", maxLines = 1)
+                    Spacer(Modifier.width(4.dp))
+                    Text("Resume", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 OutlinedButton(
                     onClick = onStopAll,
@@ -471,8 +572,8 @@ internal fun QueueControlBannerCard(
                         .testTag("queue_stop_all_btn")
                 ) {
                     Icon(Icons.Rounded.StopCircle, contentDescription = null, tint = DlProPalette.Rose, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Stop All", color = DlProPalette.Rose, maxLines = 1)
+                    Spacer(Modifier.width(4.dp))
+                    Text("Stop", color = DlProPalette.Rose, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

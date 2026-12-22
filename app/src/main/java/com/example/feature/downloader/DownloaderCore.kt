@@ -627,14 +627,21 @@ data class MediaPreviewResult(
     val viewCountText: String = "",
     val uploadDateText: String = "",
     val platformBadge: String = "",
-    val usedAlternateClient: Boolean = false
+    val usedAlternateClient: Boolean = false,
+    val isPlaylist: Boolean = false,
+    val skippedUnavailableCount: Int = 0,
+    val singleVideoFallbackUrl: String = ""
 )
 
 data class PlaylistEntryItem(
     val id: String,
     val title: String,
     val url: String,
-    val selected: Boolean = true
+    val selected: Boolean = true,
+    val index: Int = 1,
+    val durationSec: Long = 0L,
+    val thumbnailUrl: String = "",
+    val uploader: String = ""
 )
 
 data class DownloaderDiagnosticsSnapshot(
@@ -897,6 +904,7 @@ class DownloaderEngine @Inject constructor(
     suspend fun fetchPreview(
         url: String,
         forceAlternateClient: Boolean = false,
+        singleVideoOnly: Boolean = false,
         onStatusUpdate: (String) -> Unit = {}
     ): Result<MediaPreviewResult> = withContext(Dispatchers.IO) {
         val resolvedUrl = MediaPlatformDetector.resolveShortLink(url)
@@ -944,44 +952,62 @@ class DownloaderEngine @Inject constructor(
         }
 
         val cookieFile = cookieStore.writeDecryptedTempCookieFile()
-        val isPlaylistUrl = resolvedUrl.contains("list=") ||
-            resolvedUrl.contains("/playlist") ||
-            resolvedUrl.contains("/channel/") ||
-            resolvedUrl.contains("/@") ||
-            resolvedUrl.contains("/c/")
+        val isPlaylistUrl = !singleVideoOnly && PlaylistUrlNormalizer.isPlaylistOrChannelUrl(resolvedUrl)
+        val singleFallback = if (PlaylistUrlNormalizer.hasSingleVideoAndPlaylist(resolvedUrl)) {
+            PlaylistUrlNormalizer.extractSingleVideoUrl(resolvedUrl).orEmpty()
+        } else {
+            ""
+        }
         val isYt = MediaPlatformDetector.isYouTubeUrl(resolvedUrl)
 
-        fun buildRequest(extractorArgs: String? = null): YoutubeDLRequest = YoutubeDLRequest(resolvedUrl).apply {
-            if (!isPlaylistUrl) addOption("--no-playlist")
-            addOption("--no-mtime")
-            addOption("--retries", "3")
-            addOption("--fragment-retries", "3")
-            if (cookieFile != null && cookieFile.exists()) {
-                addOption("--cookies", cookieFile.absolutePath)
+        fun buildRequest(targetUrl: String = resolvedUrl, extractorArgs: String? = null): YoutubeDLRequest =
+            YoutubeDLRequest(targetUrl).apply {
+                addOption("--no-playlist")
+                addOption("--no-mtime")
+                addOption("--retries", "3")
+                addOption("--fragment-retries", "3")
+                if (cookieFile != null && cookieFile.exists()) {
+                    addOption("--cookies", cookieFile.absolutePath)
+                }
+                if (!extractorArgs.isNullOrBlank()) {
+                    addOption("--extractor-args", extractorArgs)
+                }
             }
-            if (!extractorArgs.isNullOrBlank()) {
-                addOption("--extractor-args", extractorArgs)
-            }
-        }
 
         try {
-            appendLog("Analyzing URL: $resolvedUrl (alternate=$forceAlternateClient)")
+            appendLog("Analyzing URL: $resolvedUrl (playlist=$isPlaylistUrl, singleOnly=$singleVideoOnly, alt=$forceAlternateClient)")
+
+            if (isPlaylistUrl) {
+                onStatusUpdate("Scanning playlist entries & metadata...")
+                val playlistRes = fetchPlaylistPreview(
+                    resolvedUrl = resolvedUrl,
+                    singleVideoFallbackUrl = singleFallback,
+                    cookieFile = cookieFile,
+                    forceAlternateClient = forceAlternateClient,
+                    onStatusUpdate = onStatusUpdate
+                )
+                if (playlistRes != null && playlistRes.playlistItems.isNotEmpty()) {
+                    appendLog("Playlist Preview OK: ${playlistRes.title} (${playlistRes.playlistItems.size} items, skipped=${playlistRes.skippedUnavailableCount})")
+                    return@withContext Result.success(playlistRes)
+                }
+                appendLog("Playlist returned 0 entries; falling back to single-item analysis.")
+            }
+
+            val singleTargetUrl = if (singleVideoOnly && singleFallback.isNotBlank()) singleFallback else resolvedUrl
             onStatusUpdate("Reading media metadata & formats...")
 
             var usedAlternate = forceAlternateClient
             var info: VideoInfo? = null
             var lastThrowable: Throwable? = null
 
-            // Attempt 1: Primary (or forced alternate)
             val firstArgs = if (forceAlternateClient && isYt) ALT_YT_EXTRACTOR_ARGS else null
             try {
-                info = YoutubeDL.getInstance().getInfo(buildRequest(firstArgs))
+                info = YoutubeDL.getInstance().getInfo(buildRequest(singleTargetUrl, firstArgs))
             } catch (t1: Throwable) {
                 lastThrowable = t1
                 val err1 = formatError(t1)
                 appendLog("Primary extraction failed: $err1")
 
-                // If YouTube Precondition / HTTP 400 and we haven't updated yt-dlp this session, update & retry!
                 if (!autoUpdatedThisSession && MediaPlatformDetector.isPreconditionOrApiError(err1)) {
                     onStatusUpdate("Updating yt-dlp engine...")
                     appendLog("Precondition/400 error detected; auto-updating yt-dlp nightly & retrying...")
@@ -990,7 +1016,7 @@ class DownloaderEngine @Inject constructor(
                     if (updRes?.isSuccess == true) {
                         onStatusUpdate("Retrying analysis with updated yt-dlp...")
                         try {
-                            info = YoutubeDL.getInstance().getInfo(buildRequest(null))
+                            info = YoutubeDL.getInstance().getInfo(buildRequest(singleTargetUrl, null))
                             usedAlternate = false
                         } catch (t2: Throwable) {
                             lastThrowable = t2
@@ -999,7 +1025,6 @@ class DownloaderEngine @Inject constructor(
                     }
                 }
 
-                // Fallback client pipeline for YouTube 400 / 403 / Precondition / Sign-in / empty formats
                 if (info == null && isYt) {
                     val lastErrStr = lastThrowable?.let(::formatError).orEmpty()
                     val shouldTryAlt = forceAlternateClient ||
@@ -1012,7 +1037,7 @@ class DownloaderEngine @Inject constructor(
                             onStatusUpdate("Trying alternate extraction client...")
                             appendLog("Retrying with --extractor-args \"$args\"")
                             try {
-                                info = YoutubeDL.getInstance().getInfo(buildRequest(args))
+                                info = YoutubeDL.getInstance().getInfo(buildRequest(singleTargetUrl, args))
                                 usedAlternate = true
                                 break
                             } catch (tAlt: Throwable) {
@@ -1025,7 +1050,12 @@ class DownloaderEngine @Inject constructor(
             }
 
             val resolvedInfo = info ?: throw (lastThrowable ?: IllegalStateException("Extraction failed"))
-            val built = buildPreviewFromVideoInfo(resolvedUrl, resolvedInfo, isPlaylistUrl, usedAlternate)
+            val built = buildPreviewFromVideoInfo(
+                resolvedUrl = singleTargetUrl,
+                originalUrl = resolvedUrl,
+                info = resolvedInfo,
+                usedAlternate = usedAlternate
+            )
             appendLog("Preview OK: ${built.title} (${built.videoOptions.size} qualities)")
             Result.success(built)
         } catch (t: Throwable) {
@@ -1038,10 +1068,174 @@ class DownloaderEngine @Inject constructor(
         }
     }
 
+    private fun fetchPlaylistPreview(
+        resolvedUrl: String,
+        singleVideoFallbackUrl: String,
+        cookieFile: File?,
+        forceAlternateClient: Boolean,
+        onStatusUpdate: (String) -> Unit
+    ): MediaPreviewResult? {
+        val canonicalPlaylistUrl = PlaylistUrlNormalizer.toCanonicalPlaylistUrl(resolvedUrl)
+        val isYt = MediaPlatformDetector.isYouTubeUrl(resolvedUrl)
+
+        fun buildPlaylistRequest(extractorArgs: String? = null): YoutubeDLRequest =
+            YoutubeDLRequest(canonicalPlaylistUrl).apply {
+                addOption("--flat-playlist")
+                addOption("--dump-single-json")
+                addOption("--ignore-errors")
+                addOption("--no-warnings")
+                addOption("--yes-playlist")
+                addOption("--playlist-end", "500")
+                addOption("--retries", "3")
+                if (cookieFile != null && cookieFile.exists()) {
+                    addOption("--cookies", cookieFile.absolutePath)
+                }
+                if (!extractorArgs.isNullOrBlank()) {
+                    addOption("--extractor-args", extractorArgs)
+                }
+            }
+
+        var usedAlternate = forceAlternateClient
+        var parsed: ParsedPlaylistResult? = null
+        val firstArgs = if (forceAlternateClient && isYt) ALT_YT_EXTRACTOR_ARGS else null
+
+        val attempts = buildList {
+            add(firstArgs to false)
+            if (isYt) {
+                if (firstArgs != ALT_YT_EXTRACTOR_ARGS) add(ALT_YT_EXTRACTOR_ARGS to true)
+                if (firstArgs != ALT_YT_EXTRACTOR_ARGS_SECONDARY) add(ALT_YT_EXTRACTOR_ARGS_SECONDARY to true)
+            }
+        }
+
+        for ((idx, pair) in attempts.withIndex()) {
+            val (args, isAlt) = pair
+            if (idx > 0) {
+                onStatusUpdate("Trying alternate playlist loader...")
+            }
+            val execId = "pl_preview_${System.currentTimeMillis()}_$idx"
+            val result = runCatching {
+                YoutubeDL.getInstance().execute(buildPlaylistRequest(args), execId)
+            }
+            val stdout = result.getOrNull()?.out.orEmpty()
+            if (stdout.isNotBlank()) {
+                val candidate = YoutubePlaylistParser.parseFlatPlaylistJson(stdout, resolvedUrl)
+                if (candidate != null && candidate.entries.isNotEmpty()) {
+                    parsed = candidate
+                    usedAlternate = isAlt
+                    break
+                }
+            }
+            result.exceptionOrNull()?.let { err ->
+                val msg = formatError(err)
+                appendLog("Playlist attempt #${idx + 1} error: $msg")
+                if (!autoUpdatedThisSession && MediaPlatformDetector.isPreconditionOrApiError(msg)) {
+                    onStatusUpdate("Updating yt-dlp for playlist support...")
+                    runCatching {
+                        YoutubeDL.getInstance().updateYoutubeDL(context, YoutubeDL.UpdateChannel.NIGHTLY)
+                    }
+                    autoUpdatedThisSession = true
+                }
+            }
+        }
+
+        val playlist = parsed ?: return null
+        val entryCount = playlist.entries.size.coerceAtLeast(1)
+        val avgDurationSec = if (playlist.totalDurationSec > 0L) {
+            (playlist.totalDurationSec / entryCount).coerceIn(45L, 7200L)
+        } else {
+            210L
+        }
+        val basePerItemTotal = avgDurationSec * 1_400_000L / 8L
+
+        val videoOptions = listOf(
+            MediaFormatOption(
+                id = "best",
+                label = "Best Video",
+                formatSelector = "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best[ext=mp4]/best",
+                extension = "mp4",
+                estimatedBytes = basePerItemTotal,
+                height = 1080
+            ),
+            MediaFormatOption(
+                id = "2160p",
+                label = "4K UHD",
+                formatSelector = "bestvideo[height<=2160][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=2160]+bestaudio/best[height<=2160]/best",
+                extension = "mp4",
+                estimatedBytes = (basePerItemTotal * 2.2).toLong(),
+                height = 2160
+            ),
+            MediaFormatOption(
+                id = "1080p",
+                label = "1080p HD",
+                formatSelector = "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=1080]+bestaudio/best[height<=1080]/best",
+                extension = "mp4",
+                estimatedBytes = (basePerItemTotal * 0.85).toLong().coerceAtLeast(512_000L),
+                height = 1080
+            ),
+            MediaFormatOption(
+                id = "720p",
+                label = "720p HD",
+                formatSelector = "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=720]+bestaudio/best[height<=720]/best",
+                extension = "mp4",
+                estimatedBytes = (basePerItemTotal * 0.50).toLong().coerceAtLeast(384_000L),
+                height = 720
+            ),
+            MediaFormatOption(
+                id = "480p",
+                label = "480p",
+                formatSelector = "bestvideo[height<=480][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=480]+bestaudio/best[height<=480]/best",
+                extension = "mp4",
+                estimatedBytes = (basePerItemTotal * 0.28).toLong().coerceAtLeast(256_000L),
+                height = 480
+            ),
+            MediaFormatOption(
+                id = "360p",
+                label = "360p",
+                formatSelector = "bestvideo[height<=360][ext=mp4]+bestaudio[ext=m4a]/best[height<=360]/best",
+                extension = "mp4",
+                estimatedBytes = (basePerItemTotal * 0.18).toLong().coerceAtLeast(180_000L),
+                height = 360
+            )
+        )
+
+        val mp3Est = (avgDurationSec * 320_000L / 8L).coerceAtLeast(128_000L)
+        val audioOptions = listOf(
+            MediaFormatOption("mp3", "MP3 320k", "bestaudio/best", "mp3", mp3Est),
+            MediaFormatOption("m4a", "M4A AAC", "bestaudio[ext=m4a]/bestaudio/best", "m4a", (mp3Est * 0.82).toLong().coerceAtLeast(96_000L)),
+            MediaFormatOption("opus", "Opus HQ", "bestaudio/best", "opus", (mp3Est * 0.65).toLong().coerceAtLeast(64_000L))
+        )
+
+        val distinctPhotos = buildList {
+            if (playlist.thumbnailUrl.isNotBlank()) add(playlist.thumbnailUrl)
+            playlist.entries.forEach { entry ->
+                if (entry.thumbnailUrl.isNotBlank()) add(entry.thumbnailUrl)
+            }
+        }.distinct().take(12)
+
+        return MediaPreviewResult(
+            sourceUrl = resolvedUrl,
+            title = playlist.title,
+            uploader = playlist.uploader,
+            durationSec = playlist.totalDurationSec,
+            thumbnailUrl = playlist.thumbnailUrl,
+            videoOptions = videoOptions,
+            audioOptions = audioOptions,
+            photoUrls = distinctPhotos,
+            playlistItems = playlist.entries,
+            viewCountText = "${playlist.entries.size} videos",
+            uploadDateText = if (playlist.skippedUnavailableCount > 0) "${playlist.skippedUnavailableCount} unavailable skipped" else "",
+            platformBadge = if (playlist.isPlaylist) "YouTube Playlist • ${playlist.entries.size}" else MediaPlatformDetector.detectLinkType(resolvedUrl).badgeText,
+            usedAlternateClient = usedAlternate,
+            isPlaylist = true,
+            skippedUnavailableCount = playlist.skippedUnavailableCount,
+            singleVideoFallbackUrl = singleVideoFallbackUrl
+        )
+    }
+
     private fun buildPreviewFromVideoInfo(
         resolvedUrl: String,
+        originalUrl: String,
         info: VideoInfo,
-        isPlaylistUrl: Boolean,
         usedAlternate: Boolean
     ): MediaPreviewResult {
         val formats = info.formats.orEmpty()
@@ -1133,13 +1327,26 @@ class DownloaderEngine @Inject constructor(
             MediaFormatOption("opus", "Opus HQ", "bestaudio/best", "opus", (mp3Est * 0.65).toLong().coerceAtLeast(96_000L))
         )
 
-        val photos = listOfNotNull(info.thumbnail?.takeIf { it.isNotBlank() }).distinct()
+        val ytId = info.id?.takeIf { it.isNotBlank() } ?: PlaylistUrlNormalizer.extractYouTubeVideoId(resolvedUrl).orEmpty()
+        val photos = buildList {
+            info.thumbnail?.takeIf { it.isNotBlank() }?.let { add(it) }
+            if (MediaPlatformDetector.isYouTubeUrl(resolvedUrl) && ytId.isNotBlank()) {
+                addAll(PlaylistUrlNormalizer.youtubeThumbnailCandidates(ytId))
+            }
+        }.distinct()
+
+        val thumb = info.thumbnail.orEmpty().ifBlank { photos.firstOrNull().orEmpty() }
+        val entryTitle = info.title?.takeIf { it.isNotBlank() } ?: "Media Download"
         val playlistItems = listOf(
             PlaylistEntryItem(
-                id = info.id ?: resolvedUrl.hashCode().toString(),
-                title = info.title?.takeIf { it.isNotBlank() } ?: "Media Download",
+                id = ytId.ifBlank { resolvedUrl.hashCode().toString() },
+                title = entryTitle,
                 url = resolvedUrl,
-                selected = true
+                selected = true,
+                index = 1,
+                durationSec = durationSec,
+                thumbnailUrl = thumb,
+                uploader = info.uploader.orEmpty()
             )
         )
 
@@ -1149,10 +1356,10 @@ class DownloaderEngine @Inject constructor(
 
         return MediaPreviewResult(
             sourceUrl = resolvedUrl,
-            title = info.title?.takeIf { it.isNotBlank() } ?: "Media Download",
+            title = entryTitle,
             uploader = info.uploader.orEmpty(),
             durationSec = durationSec,
-            thumbnailUrl = info.thumbnail.orEmpty(),
+            thumbnailUrl = thumb,
             videoOptions = videoOptions,
             audioOptions = audioOptions,
             photoUrls = photos,
@@ -1160,7 +1367,9 @@ class DownloaderEngine @Inject constructor(
             viewCountText = viewCountText,
             uploadDateText = uploadDateText,
             platformBadge = detected.badgeText,
-            usedAlternateClient = usedAlternate
+            usedAlternateClient = usedAlternate,
+            isPlaylist = false,
+            singleVideoFallbackUrl = if (PlaylistUrlNormalizer.isPlaylistOrChannelUrl(originalUrl)) originalUrl else ""
         )
     }
 
@@ -1210,17 +1419,40 @@ class DownloaderEngine @Inject constructor(
         extension: String,
         includeSubtitles: Boolean,
         useAlternateClient: Boolean = false,
+        preferredTitle: String = "",
         onProgress: (Float, String) -> Unit
     ): Result<Pair<File, String>> = withContext(Dispatchers.IO) {
         if (formatSelector == "direct_file" || MediaPlatformDetector.isDirectDownloadFileUrl(url)) {
             return@withContext downloadDirectHttpToMediaStore(processId, url, extension, onProgress)
         }
-        ensureInitialized().getOrElse { return@withContext Result.failure(it) }
-        val tmpDir = File(context.cacheDir, "dl_work_$processId").apply { mkdirs() }
         val cookieFile = cookieStore.writeDecryptedTempCookieFile()
+        if (mediaType.equals("PHOTOS", ignoreCase = true)) {
+            return@withContext try {
+                downloadPhotoToMediaStore(
+                    processId = processId,
+                    sourceUrl = url,
+                    imageUrl = formatSelector,
+                    preferredTitle = preferredTitle,
+                    cookieFile = cookieFile,
+                    onProgress = onProgress
+                )
+            } finally {
+                runCatching { cookieFile?.delete() }
+            }
+        }
+
+        ensureInitialized().getOrElse {
+            runCatching { cookieFile?.delete() }
+            return@withContext Result.failure(it)
+        }
+        val tmpDir = File(context.cacheDir, "dl_work_$processId").apply { mkdirs() }
         val isYt = MediaPlatformDetector.isYouTubeUrl(url)
 
-        fun buildDownloadRequest(useAria2c: Boolean, extractorArgs: String?): YoutubeDLRequest =
+        fun buildDownloadRequest(
+            useAria2c: Boolean,
+            extractorArgs: String?,
+            embedThumbInAudio: Boolean = true
+        ): YoutubeDLRequest =
             YoutubeDLRequest(url).apply {
                 addOption("-o", "${tmpDir.absolutePath}/%(title).80B.%(ext)s")
                 addOption("--no-mtime")
@@ -1242,7 +1474,7 @@ class DownloaderEngine @Inject constructor(
                         addOption("-x")
                         addOption("--audio-format", extension.ifBlank { "mp3" })
                         addOption("--audio-quality", "0")
-                        addOption("--embed-thumbnail")
+                        if (embedThumbInAudio) addOption("--embed-thumbnail")
                         addOption("-f", formatSelector.ifBlank { "bestaudio/best" })
                     }
                     else -> {
@@ -1276,10 +1508,14 @@ class DownloaderEngine @Inject constructor(
             } catch (firstErr: Throwable) {
                 val errMsg = formatError(firstErr)
                 appendLog("Primary download attempt failed: $errMsg")
-                // Clean any partial debris before retry
                 tmpDir.listFiles()?.forEach { runCatching { it.delete() } }
 
-                if (tryAriaFirst && (errMsg.contains("aria2", true) || errMsg.contains("exit", true) || errMsg.contains("external downloader", true))) {
+                if (mediaType == "AUDIO" && (errMsg.contains("thumbnail", true) || errMsg.contains("mutagen", true) || errMsg.contains("AtomicParsley", true))) {
+                    appendLog("Retrying audio extraction without embedded thumbnail...")
+                    YoutubeDL.getInstance().execute(buildDownloadRequest(useAria2c = false, extractorArgs = initialArgs, embedThumbInAudio = false), processId) { pct, _, line ->
+                        onProgress(pct.coerceIn(0f, 100f), line.orEmpty())
+                    }
+                } else if (tryAriaFirst && (errMsg.contains("aria2", true) || errMsg.contains("exit", true) || errMsg.contains("external downloader", true))) {
                     appendLog("Falling back from aria2c to native yt-dlp downloader...")
                     YoutubeDL.getInstance().execute(buildDownloadRequest(useAria2c = false, extractorArgs = initialArgs), processId) { pct, _, line ->
                         onProgress(pct.coerceIn(0f, 100f), line.orEmpty())
@@ -1316,6 +1552,113 @@ class DownloaderEngine @Inject constructor(
             Result.failure(t)
         } finally {
             runCatching { cookieFile?.delete() }
+        }
+    }
+
+    private suspend fun downloadPhotoToMediaStore(
+        processId: String,
+        sourceUrl: String,
+        imageUrl: String,
+        preferredTitle: String,
+        cookieFile: File?,
+        onProgress: (Float, String) -> Unit
+    ): Result<Pair<File, String>> {
+        val tmpDir = File(context.cacheDir, "dl_work_$processId").apply { mkdirs() }
+        return try {
+            val safeTitle = preferredTitle.ifBlank { "photo_${processId.take(6)}" }
+                .replace(Regex("[^a-zA-Z0-9._ -]"), "_")
+                .trim('_')
+                .take(56)
+                .ifBlank { "photo_${processId.take(6)}" }
+
+            val ytVid = PlaylistUrlNormalizer.extractYouTubeVideoId(sourceUrl)
+            val candidates = buildList {
+                if (imageUrl.startsWith("http://") || imageUrl.startsWith("https://")) add(imageUrl)
+                if (!ytVid.isNullOrBlank()) addAll(PlaylistUrlNormalizer.youtubeThumbnailCandidates(ytVid))
+            }.distinct()
+
+            val client = okhttp3.OkHttpClient.Builder()
+                .followRedirects(true)
+                .followSslRedirects(true)
+                .build()
+
+            var downloadedFile: File? = null
+            for (candidateUrl in candidates) {
+                val attempt = runCatching {
+                    val req = okhttp3.Request.Builder()
+                        .url(candidateUrl)
+                        .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
+                        .get()
+                        .build()
+                    client.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                        val body = resp.body ?: error("Empty image body")
+                        val contentType = resp.header("Content-Type").orEmpty().lowercase(Locale.US)
+                        val ext = when {
+                            contentType.contains("png") -> "png"
+                            contentType.contains("webp") -> "webp"
+                            else -> "jpg"
+                        }
+                        val target = File(tmpDir, "$safeTitle.$ext")
+                        val total = body.contentLength().coerceAtLeast(1L)
+                        var copied = 0L
+                        val buf = ByteArray(16 * 1024)
+                        body.byteStream().use { ins ->
+                            target.outputStream().use { out ->
+                                while (true) {
+                                    val n = ins.read(buf)
+                                    if (n <= 0) break
+                                    out.write(buf, 0, n)
+                                    copied += n
+                                    val pct = ((copied.toFloat() / total.toFloat()) * 100f).coerceIn(0f, 100f)
+                                    onProgress(pct, "[photo] ${pct.toInt()}%")
+                                }
+                            }
+                        }
+                        if (target.length() <= 0L) error("Zero-byte photo")
+                        target
+                    }
+                }.getOrNull()
+                if (attempt != null) {
+                    downloadedFile = attempt
+                    break
+                }
+            }
+
+            // Fallback via yt-dlp --write-thumbnail if direct URL wasn't reachable
+            if (downloadedFile == null) {
+                ensureInitialized().getOrElse { return Result.failure(it) }
+                onProgress(15f, "[photo] Fetching cover art...")
+                val req = YoutubeDLRequest(sourceUrl).apply {
+                    addOption("-o", "${tmpDir.absolutePath}/%(title).60B.%(ext)s")
+                    addOption("--skip-download")
+                    addOption("--write-thumbnail")
+                    addOption("--convert-thumbnails", "jpg")
+                    addOption("--no-playlist")
+                    if (cookieFile != null && cookieFile.exists()) {
+                        addOption("--cookies", cookieFile.absolutePath)
+                    }
+                }
+                YoutubeDL.getInstance().execute(req, processId) { pct, _, line ->
+                    onProgress(pct.coerceIn(0f, 100f), line.orEmpty())
+                }
+                downloadedFile = tmpDir.listFiles()
+                    ?.filter { it.isFile && (it.extension.equals("jpg", true) || it.extension.equals("jpeg", true) || it.extension.equals("png", true) || it.extension.equals("webp", true)) }
+                    ?.maxByOrNull { it.length() }
+            }
+
+            val finalImage = downloadedFile ?: error("Could not download photo or thumbnail for this item.")
+            onProgress(100f, "[photo] Saving...")
+            val saved = persistToDownloadsMediaStore(finalImage, "Download/A2Z-DroidHub/Photos", "PHOTOS")
+            runCatching { tmpDir.deleteRecursively() }
+            appendLog("Photo saved: ${saved.first.name}")
+            Result.success(saved)
+        } catch (t: Throwable) {
+            val errText = formatError(t)
+            appendLog("Photo download FAILED: $errText")
+            _diagnostics.value = _diagnostics.value.copy(lastError = errText)
+            runCatching { tmpDir.deleteRecursively() }
+            Result.failure(t)
         }
     }
 

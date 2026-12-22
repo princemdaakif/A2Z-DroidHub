@@ -7,10 +7,14 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -24,6 +28,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -40,6 +45,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Downloading
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -47,11 +53,13 @@ import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Hd
 import androidx.compose.material.icons.rounded.HighQuality
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
@@ -554,6 +562,7 @@ internal fun ProMediaPreviewCard(
     onSelectQuality: (String) -> Unit,
     onToggleSubtitles: (Boolean) -> Unit,
     onDownloadNow: () -> Unit,
+    onSwitchPlaylistMode: ((singleVideoOnly: Boolean) -> Unit)? = null,
     playlistSlot: (@Composable () -> Unit)? = null
 ) {
     Surface(
@@ -597,16 +606,16 @@ internal fun ProMediaPreviewCard(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(64.dp)
+                        .height(68.dp)
                         .align(Alignment.BottomCenter)
                         .background(
                             Brush.verticalGradient(
-                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))
+                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))
                             )
                         )
                 )
 
-                // Top-left platform pill (+ Alternate Mode pill if used)
+                // Top-left platform pill (+ Alternate Mode / Playlist pill)
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopStart)
@@ -616,7 +625,7 @@ internal fun ProMediaPreviewCard(
                     if (preview.platformBadge.isNotBlank()) {
                         Surface(
                             shape = CircleShape,
-                            color = Color.Black.copy(alpha = 0.72f),
+                            color = Color.Black.copy(alpha = 0.76f),
                             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
                         ) {
                             Text(
@@ -654,7 +663,7 @@ internal fun ProMediaPreviewCard(
                             .padding(10.dp)
                     ) {
                         Text(
-                            text = formatPreviewDuration(preview.durationSec),
+                            text = if (preview.isPlaylist) "Total ${formatPreviewDuration(preview.durationSec)}" else formatPreviewDuration(preview.durationSec),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = Color.White,
@@ -670,7 +679,7 @@ internal fun ProMediaPreviewCard(
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Title + channel + views/date metadata
+                // Title + channel + views/date metadata + optional Playlist/Single Video switch
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         text = preview.title,
@@ -694,128 +703,234 @@ internal fun ProMediaPreviewCard(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                }
-
-                HorizontalDivider(color = DlProPalette.Border)
-
-                // Media Type Switcher (Video / Audio / Photos)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    DownloaderMediaTab.entries.forEach { tab ->
-                        val selected = activeTab == tab
+                    if (preview.singleVideoFallbackUrl.isNotBlank() && onSwitchPlaylistMode != null) {
                         Surface(
                             shape = CircleShape,
-                            color = if (selected) DlProPalette.Indigo.copy(alpha = 0.22f) else DlProPalette.PillTrack,
-                            border = BorderStroke(
-                                1.dp,
-                                if (selected) DlProPalette.Indigo.copy(alpha = 0.7f) else DlProPalette.Border
-                            ),
+                            color = DlProPalette.PillTrack,
+                            border = BorderStroke(1.dp, DlProPalette.BorderIndigo),
                             modifier = Modifier
+                                .padding(top = 4.dp)
+                                .heightIn(min = 48.dp)
                                 .clip(CircleShape)
-                                .clickable { onSelectTab(tab) }
-                                .testTag("downloader_media_tab_${tab.name.lowercase()}")
+                                .clickable { onSwitchPlaylistMode(preview.isPlaylist) }
+                                .testTag("downloader_playlist_mode_toggle")
                         ) {
-                            Text(
-                                text = tab.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (selected) DlProPalette.TextPrimary else DlProPalette.TextSecondary,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (preview.isPlaylist) Icons.Rounded.Movie else Icons.Rounded.PlaylistPlay,
+                                    contentDescription = null,
+                                    tint = DlProPalette.Cyan,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = if (preview.isPlaylist) "Switch to this single video only" else "Load full YouTube playlist instead",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = DlProPalette.Cyan
+                                )
+                            }
                         }
                     }
                 }
 
-                // Interactive Quality & Format Selector Chips (LazyRow so nothing clips)
-                val currentOptions = when (activeTab) {
-                    DownloaderMediaTab.VIDEO -> preview.videoOptions
-                    DownloaderMediaTab.AUDIO -> preview.audioOptions
-                    DownloaderMediaTab.PHOTOS -> preview.photoUrls.mapIndexed { idx, url ->
-                        MediaFormatOption("photo_$idx", "Thumbnail #${idx + 1}", url, "jpg", 0L)
+                HorizontalDivider(color = DlProPalette.Border)
+
+                // Unified Media Type Switcher (Video / Audio / Photos) — identical UX for single videos & playlists
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    DownloaderMediaTab.entries.forEach { tab ->
+                        val selected = activeTab == tab
+                        val tabIcon = when (tab) {
+                            DownloaderMediaTab.VIDEO -> Icons.Rounded.Movie
+                            DownloaderMediaTab.AUDIO -> Icons.Rounded.MusicNote
+                            DownloaderMediaTab.PHOTOS -> Icons.Rounded.Image
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (selected) DlProPalette.Indigo.copy(alpha = 0.22f) else DlProPalette.PillTrack,
+                            border = BorderStroke(
+                                1.dp,
+                                if (selected) DlProPalette.Cyan.copy(alpha = 0.72f) else DlProPalette.Border
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { onSelectTab(tab) }
+                                .testTag("downloader_media_tab_${tab.name.lowercase()}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = tabIcon,
+                                    contentDescription = null,
+                                    tint = if (selected) DlProPalette.Cyan else DlProPalette.TextSecondary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = tab.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) DlProPalette.TextPrimary else DlProPalette.TextSecondary,
+                                    maxLines = 1
+                                )
+                            }
+                        }
                     }
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = "Select Quality & Format",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = DlProPalette.TextSecondary
-                    )
-                    LazyRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(currentOptions, key = { it.id }) { opt ->
-                            val isSelected = selectedQualityId == opt.id
-                            val sizeLabel = if (opt.estimatedBytes > 0L) formatBytes(opt.estimatedBytes) else ""
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (isSelected) DlProPalette.Cyan.copy(alpha = 0.16f) else DlProPalette.PillTrack,
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (isSelected) DlProPalette.Cyan.copy(alpha = 0.75f) else DlProPalette.Border
-                                ),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable { onSelectQuality(opt.id) }
-                                    .testTag("downloader_quality_${opt.id}")
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    Text(
-                                        text = opt.label,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (isSelected) DlProPalette.TextPrimary else DlProPalette.TextSecondary
+                // Interactive Quality & Format Selector Chips with smooth AnimatedContent
+                val currentOptions = remember(preview, activeTab) {
+                    when (activeTab) {
+                        DownloaderMediaTab.VIDEO -> preview.videoOptions
+                        DownloaderMediaTab.AUDIO -> preview.audioOptions
+                        DownloaderMediaTab.PHOTOS -> {
+                            if (preview.isPlaylist && preview.playlistItems.size > 1) {
+                                buildList {
+                                    add(
+                                        MediaFormatOption(
+                                            id = "photo_each",
+                                            label = "Each Video Cover",
+                                            formatSelector = preview.thumbnailUrl.ifBlank { preview.photoUrls.firstOrNull().orEmpty() },
+                                            extension = "jpg",
+                                            estimatedBytes = 180_000L
+                                        )
                                     )
-                                    Text(
-                                        text = if (sizeLabel.isNotBlank()) {
-                                            "${opt.extension.uppercase()} · ~$sizeLabel"
-                                        } else {
-                                            opt.extension.uppercase()
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (isSelected) DlProPalette.Cyan else DlProPalette.TextSecondary.copy(alpha = 0.78f)
-                                    )
+                                    preview.photoUrls.take(5).forEachIndexed { idx, url ->
+                                        add(
+                                            MediaFormatOption(
+                                                id = "photo_$idx",
+                                                label = if (idx == 0) "Playlist Cover" else "Cover #${idx + 1}",
+                                                formatSelector = url,
+                                                extension = "jpg",
+                                                estimatedBytes = 180_000L
+                                            )
+                                        )
+                                    }
+                                }
+                            } else {
+                                preview.photoUrls.mapIndexed { idx, url ->
+                                    val label = when {
+                                        url.contains("maxresdefault") -> "Max HD Cover"
+                                        url.contains("sddefault") -> "SD Cover"
+                                        url.contains("hqdefault") -> "HQ Cover"
+                                        else -> "Photo #${idx + 1}"
+                                    }
+                                    MediaFormatOption("photo_$idx", label, url, "jpg", 180_000L)
                                 }
                             }
                         }
                     }
                 }
 
-                // Optional Subtitle Toggle for Video
-                if (activeTab == DownloaderMediaTab.VIDEO) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
+                val selectedOption = remember(currentOptions, selectedQualityId) {
+                    currentOptions.firstOrNull { it.id == selectedQualityId } ?: currentOptions.firstOrNull()
+                }
+
+                AnimatedContent(
+                    targetState = activeTab,
+                    transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+                    label = "media_tab_options_anim"
+                ) { tab ->
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = when (tab) {
+                                DownloaderMediaTab.VIDEO -> if (preview.isPlaylist) "Video Quality (applies to selected videos)" else "Select Video Quality"
+                                DownloaderMediaTab.AUDIO -> if (preview.isPlaylist) "Audio Format (extracts audio for each video)" else "Select Audio Format"
+                                DownloaderMediaTab.PHOTOS -> if (preview.isPlaylist) "Photo / Thumbnail Format (JPG)" else "Select Cover Photo"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = DlProPalette.TextSecondary
+                        )
+                        LazyRow(
+                            modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Subtitles,
-                                contentDescription = null,
-                                tint = DlProPalette.TextSecondary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = "Include English / auto subtitles",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = DlProPalette.TextSecondary
-                            )
+                            items(currentOptions, key = { "${tab.name}_${it.id}" }) { opt ->
+                                val isSelected = selectedOption?.id == opt.id
+                                val sizeLabel = if (opt.estimatedBytes > 0L) formatBytes(opt.estimatedBytes) else ""
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (isSelected) DlProPalette.Cyan.copy(alpha = 0.16f) else DlProPalette.PillTrack,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isSelected) DlProPalette.Cyan.copy(alpha = 0.78f) else DlProPalette.Border
+                                    ),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { onSelectQuality(opt.id) }
+                                        .testTag("downloader_quality_${opt.id}")
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = opt.label,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (isSelected) DlProPalette.TextPrimary else DlProPalette.TextSecondary
+                                        )
+                                        Text(
+                                            text = if (sizeLabel.isNotBlank()) {
+                                                "${opt.extension.uppercase()} · ~$sizeLabel"
+                                            } else {
+                                                opt.extension.uppercase()
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (isSelected) DlProPalette.Cyan else DlProPalette.TextSecondary.copy(alpha = 0.78f)
+                                        )
+                                    }
+                                }
+                            }
                         }
-                        Switch(
-                            checked = includeSubtitles,
-                            onCheckedChange = onToggleSubtitles,
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color.White,
-                                checkedTrackColor = DlProPalette.IndigoSolid
-                            )
-                        )
+
+                        if (tab == DownloaderMediaTab.VIDEO) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Subtitles,
+                                        contentDescription = null,
+                                        tint = DlProPalette.TextSecondary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "Include English / auto subtitles",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = DlProPalette.TextSecondary
+                                    )
+                                }
+                                Switch(
+                                    checked = includeSubtitles,
+                                    onCheckedChange = onToggleSubtitles,
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = Color.White,
+                                        checkedTrackColor = DlProPalette.IndigoSolid
+                                    )
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -824,34 +939,58 @@ internal fun ProMediaPreviewCard(
                     playlistSlot()
                 }
 
-                // Save Destination Label
+                val selectedCount = preview.playlistItems.count { it.selected }
+                val totalEstBytes = (selectedOption?.estimatedBytes ?: 0L) * selectedCount.coerceAtLeast(1)
+
+                // Save Destination + Batch Estimate
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.FolderOpen,
-                        contentDescription = null,
-                        tint = DlProPalette.TextSecondary,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Text(
-                        text = "Saves to $saveFolderLabel",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = DlProPalette.TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FolderOpen,
+                            contentDescription = null,
+                            tint = DlProPalette.TextSecondary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = "Saves to $saveFolderLabel",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = DlProPalette.TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (selectedCount > 1 && totalEstBytes > 0L) {
+                        Text(
+                            text = "Est. ~${formatBytes(totalEstBytes)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = DlProPalette.Cyan
+                        )
+                    }
                 }
 
                 // Prominent 1-Tap Download Now CTA
-                val selectedCount = preview.playlistItems.count { it.selected }
-                val downloadLabel = if (preview.playlistItems.size > 1) {
-                    "Download $selectedCount Selected"
-                } else {
-                    "Download Now"
+                val noun = when (activeTab) {
+                    DownloaderMediaTab.VIDEO -> if (selectedCount == 1) "Video" else "Videos"
+                    DownloaderMediaTab.AUDIO -> if (selectedCount == 1) "Audio" else "Audios"
+                    DownloaderMediaTab.PHOTOS -> if (selectedCount == 1) "Photo" else "Photos"
                 }
+                val qualShort = selectedOption?.label?.substringBefore(" (")?.take(12).orEmpty()
+                val downloadLabel = when {
+                    preview.playlistItems.size > 1 && selectedCount == 0 -> "Select Playlist Items First"
+                    preview.playlistItems.size > 1 -> "Download $selectedCount $noun ($qualShort)"
+                    qualShort.isNotBlank() -> "Download $noun ($qualShort)"
+                    else -> "Download Now"
+                }
+                val canStartDownload = preview.playlistItems.size <= 1 || selectedCount > 0
 
                 Box(
                     modifier = Modifier
@@ -859,11 +998,13 @@ internal fun ProMediaPreviewCard(
                         .height(52.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .background(
-                            Brush.horizontalGradient(
-                                listOf(DlProPalette.IndigoSolid, DlProPalette.Cyan)
-                            )
+                            if (canStartDownload) {
+                                Brush.horizontalGradient(listOf(DlProPalette.IndigoSolid, DlProPalette.Cyan))
+                            } else {
+                                Brush.horizontalGradient(listOf(DlProPalette.CardElevated, DlProPalette.CardElevated))
+                            }
                         )
-                        .clickable(onClick = onDownloadNow)
+                        .clickable(enabled = canStartDownload, onClick = onDownloadNow)
                         .testTag("downloader_big_download_btn"),
                     contentAlignment = Alignment.Center
                 ) {
@@ -874,17 +1015,110 @@ internal fun ProMediaPreviewCard(
                         Icon(
                             imageVector = Icons.Rounded.Download,
                             contentDescription = null,
-                            tint = Color.White,
+                            tint = if (canStartDownload) Color.White else DlProPalette.TextSecondary,
                             modifier = Modifier.size(20.dp)
                         )
                         Text(
                             text = downloadLabel,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
-                            color = Color.White
+                            color = if (canStartDownload) Color.White else DlProPalette.TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun StickyLiveQueueBanner(
+    summary: PlaylistBatchSummary,
+    onOpenQueue: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    AnimatedVisibility(
+        visible = summary.hasActiveWork,
+        enter = fadeIn(tween(200)),
+        exit = fadeOut(tween(180)),
+        modifier = modifier
+    ) {
+        val animatedPct by animateFloatAsState(
+            targetValue = summary.overallProgress,
+            animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+            label = "sticky_live_queue_pct"
+        )
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = DlProPalette.Card,
+            border = BorderStroke(1.dp, DlProPalette.Cyan.copy(alpha = 0.52f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .clickable(onClick = onOpenQueue)
+                .testTag("downloader_sticky_live_queue_banner")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(DlProPalette.Indigo.copy(alpha = 0.14f), DlProPalette.Cyan.copy(alpha = 0.08f))
+                        )
+                    )
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Downloading,
+                        contentDescription = null,
+                        tint = DlProPalette.Cyan,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text(
+                            text = "Queue: ${summary.completedCount}/${summary.totalCount} done • ${(animatedPct * 100f).toInt()}%",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = DlProPalette.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (summary.activeTitle.isNotBlank()) {
+                            Text(
+                                text = summary.activeTitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = DlProPalette.Cyan,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Text(
+                        text = "View Queue",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = DlProPalette.Cyan
+                    )
+                }
+                LinearProgressIndicator(
+                    progress = { animatedPct },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(5.dp)
+                        .clip(CircleShape),
+                    color = DlProPalette.Cyan,
+                    trackColor = DlProPalette.Border,
+                    strokeCap = StrokeCap.Round
+                )
             }
         }
     }
@@ -1232,7 +1466,8 @@ internal enum class QueueFilter(val label: String) {
     ALL("All"),
     ACTIVE("Active"),
     COMPLETED("Completed"),
-    AUDIO("Audio")
+    AUDIO("Audio"),
+    PHOTOS("Photos")
 }
 
 @Composable
@@ -1250,13 +1485,18 @@ internal fun ProQueueAndHistoryTab(
         when (selectedFilter) {
             QueueFilter.ALL -> items
             QueueFilter.ACTIVE -> items.filter {
-                it.status == "DOWNLOADING" || it.status == "QUEUED" || it.status == "PAUSED"
+                it.status == "DOWNLOADING" || it.status == "QUEUED" || it.status == "PAUSED" ||
+                    it.status == "WAITING_WIFI" || it.status == "WAITING_NETWORK"
             }
             QueueFilter.COMPLETED -> items.filter { it.status == "COMPLETED" }
             QueueFilter.AUDIO -> items.filter {
                 it.mediaType.equals("AUDIO", ignoreCase = true) ||
                     it.qualityLabel.contains("mp3", ignoreCase = true) ||
                     it.qualityLabel.contains("audio", ignoreCase = true)
+            }
+            QueueFilter.PHOTOS -> items.filter {
+                it.mediaType.equals("PHOTOS", ignoreCase = true) ||
+                    it.mediaType.equals("PHOTO", ignoreCase = true)
             }
         }
     }
@@ -1283,17 +1523,20 @@ internal fun ProQueueAndHistoryTab(
                             if (selected) DlProPalette.Cyan.copy(alpha = 0.65f) else DlProPalette.Border
                         ),
                         modifier = Modifier
+                            .heightIn(min = 48.dp)
                             .clip(CircleShape)
                             .clickable { selectedFilter = filter }
                             .testTag("queue_filter_${filter.name.lowercase()}")
                     ) {
-                        Text(
-                            text = filter.label,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (selected) DlProPalette.Cyan else DlProPalette.TextSecondary,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                        )
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = filter.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (selected) DlProPalette.Cyan else DlProPalette.TextSecondary,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -1336,7 +1579,7 @@ internal fun ProQueueAndHistoryTab(
         } else {
             items(filteredItems, key = { it.id }) { item ->
                 when (item.status) {
-                    "DOWNLOADING", "QUEUED", "PAUSED" -> {
+                    "DOWNLOADING", "QUEUED", "PAUSED", "WAITING_WIFI", "WAITING_NETWORK" -> {
                         ProActiveDownloadCard(item = item, viewModel = viewModel)
                     }
                     "COMPLETED" -> {
@@ -1364,19 +1607,37 @@ private fun ProActiveDownloadCard(
 ) {
     val speed = viewModel.getSpeed(item.id)
     val eta = viewModel.getEta(item.id)
-    val rawFrac = if (item.totalBytes > 0L) {
-        (item.downloadedBytes.toFloat() / item.totalBytes.toFloat()).coerceIn(0f, 1f)
-    } else 0f
+    val pctOverride = viewModel.getProgressPct(item.id)
+    val rawFrac = when {
+        pctOverride != null && pctOverride > 0f -> (pctOverride / 100f).coerceIn(0f, 1f)
+        item.totalBytes > 0L -> (item.downloadedBytes.toFloat() / item.totalBytes.toFloat()).coerceIn(0f, 1f)
+        else -> 0f
+    }
     val animatedProgress by animateFloatAsState(
         targetValue = rawFrac,
-        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
         label = "dl_pro_progress_60fps"
     )
+
+    val statusColor = when (item.status) {
+        "DOWNLOADING" -> DlProPalette.Cyan
+        "QUEUED" -> DlProPalette.Indigo
+        "WAITING_WIFI", "WAITING_NETWORK" -> DlProPalette.Amber
+        else -> DlProPalette.TextSecondary
+    }
+    val statusBadge = when (item.status) {
+        "DOWNLOADING" -> "Downloading"
+        "QUEUED" -> "Queued"
+        "WAITING_WIFI" -> "Waiting Wi-Fi"
+        "WAITING_NETWORK" -> "Retrying"
+        "PAUSED" -> "Paused"
+        else -> item.status
+    }
 
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = DlProPalette.Card,
-        border = BorderStroke(1.dp, DlProPalette.BorderIndigo),
+        border = BorderStroke(1.dp, statusColor.copy(alpha = 0.42f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -1404,18 +1665,23 @@ private fun ProActiveDownloadCard(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(6.dp),
-                            color = DlProPalette.Indigo.copy(alpha = 0.20f)
+                            color = statusColor.copy(alpha = 0.18f)
                         ) {
                             Text(
-                                text = item.qualityLabel.ifBlank { item.mediaType },
+                                text = "$statusBadge · ${item.qualityLabel.ifBlank { item.mediaType }}",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
-                                color = DlProPalette.Indigo,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                color = statusColor,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
                         Text(
-                            text = "${formatBytes(item.downloadedBytes)} / ${if (item.totalBytes > 0L) formatBytes(item.totalBytes) else "Calculating…"}",
+                            text = if (item.totalBytes > 0L) {
+                                "${formatBytes(item.downloadedBytes)} / ${formatBytes(item.totalBytes)}"
+                            } else {
+                                "Preparing…"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = DlProPalette.TextSecondary,
                             maxLines = 1,
@@ -1425,14 +1691,16 @@ private fun ProActiveDownloadCard(
                     val telemetry = listOfNotNull(
                         speed.takeIf { it.isNotBlank() },
                         eta.takeIf { it.isNotBlank() }?.let { "ETA $it" },
-                        if (item.status == "PAUSED") "Paused" else if (item.status == "QUEUED") "Queued" else null
+                        item.errorMessage?.takeIf { item.status == "WAITING_WIFI" || item.status == "WAITING_NETWORK" }
                     ).joinToString(" • ")
                     if (telemetry.isNotBlank()) {
                         Text(
                             text = telemetry,
                             style = MaterialTheme.typography.labelSmall,
-                            color = DlProPalette.Cyan,
-                            fontWeight = FontWeight.SemiBold
+                            color = statusColor,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -1441,7 +1709,7 @@ private fun ProActiveDownloadCard(
                         IconButton(onClick = { viewModel.pauseDownload(item.id) }) {
                             Icon(Icons.Rounded.Pause, contentDescription = "Pause download", tint = DlProPalette.TextPrimary)
                         }
-                    } else if (item.status == "PAUSED") {
+                    } else {
                         IconButton(onClick = { viewModel.retryOrResume(item) }) {
                             Icon(Icons.Rounded.PlayArrow, contentDescription = "Resume download", tint = DlProPalette.Cyan)
                         }
@@ -1463,7 +1731,7 @@ private fun ProActiveDownloadCard(
                         .weight(1f)
                         .height(7.dp)
                         .clip(CircleShape),
-                    color = DlProPalette.Cyan,
+                    color = statusColor,
                     trackColor = DlProPalette.Border,
                     strokeCap = StrokeCap.Round
                 )
@@ -1471,7 +1739,7 @@ private fun ProActiveDownloadCard(
                     text = "${(animatedProgress * 100f).toInt()}%",
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
-                    color = DlProPalette.Cyan
+                    color = statusColor
                 )
             }
         }
@@ -1598,6 +1866,9 @@ private fun ProFailedDownloadCard(
             }
             IconButton(onClick = { viewModel.retryOrResume(item) }) {
                 Icon(Icons.Rounded.Refresh, contentDescription = "Retry", tint = DlProPalette.Cyan)
+            }
+            IconButton(onClick = { viewModel.retryWithAlternateClient(item) }) {
+                Icon(Icons.Rounded.SwapHoriz, contentDescription = "Retry in Alternate Mode", tint = DlProPalette.Indigo)
             }
             IconButton(onClick = { viewModel.deleteItem(item) }) {
                 Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove", tint = DlProPalette.Rose)

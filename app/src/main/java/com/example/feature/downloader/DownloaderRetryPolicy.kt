@@ -166,7 +166,7 @@ object DownloaderRetryPolicy {
     fun computeTempCacheBytes(cacheDir: File): Long {
         if (!cacheDir.exists() || !cacheDir.isDirectory) return 0L
         return cacheDir.listFiles().orEmpty()
-            .filter { it.name.startsWith("dl_tmp_") || it.name.startsWith("dl_direct_") }
+            .filter { it.name.startsWith("dl_tmp_") || it.name.startsWith("dl_work_") || it.name.startsWith("dl_direct_") }
             .sumOf { entry ->
                 if (entry.isDirectory) entry.walkTopDown().filter { it.isFile }.sumOf { it.length() }
                 else entry.length()
@@ -185,7 +185,7 @@ object DownloaderRetryPolicy {
         if (!cacheDir.exists() || !cacheDir.isDirectory) return 0L
         var freedBytes = 0L
         cacheDir.listFiles().orEmpty()
-            .filter { it.name.startsWith("dl_tmp_") || it.name.startsWith("dl_direct_") }
+            .filter { it.name.startsWith("dl_tmp_") || it.name.startsWith("dl_work_") || it.name.startsWith("dl_direct_") }
             .forEach { entry ->
                 val ageMs = (nowMs - entry.lastModified()).coerceAtLeast(0L)
                 if (ageMs >= maxAgeMs) {

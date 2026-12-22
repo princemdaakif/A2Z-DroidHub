@@ -524,6 +524,9 @@ interface DownloadItemDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(item: DownloadItemEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(items: List<DownloadItemEntity>)
+
     @Query(
         "UPDATE download_items SET downloadedBytes = :downloaded, totalBytes = :total, " +
             "speedBytesPerSec = :speed, status = :status, updatedAtMs = :updatedAtMs WHERE id = :id"
