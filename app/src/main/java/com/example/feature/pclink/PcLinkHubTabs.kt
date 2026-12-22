@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.HealthAndSafety
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Send
+import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.AlertDialog
@@ -38,6 +39,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
@@ -64,6 +66,8 @@ import com.example.core.network.LanPermissionBanner
 import com.example.core.network.LanRequestLogEntry
 import com.example.core.network.LanServerControlCard
 import com.example.core.network.LanServerRegistry
+import com.example.core.network.NetworkAddressResolver
+import com.example.core.network.SubnetCheckStatus
 import com.example.core.ui.DsSpace
 import com.example.core.ui.DsType
 import com.example.feature.transfer.TransferCrypto
@@ -75,10 +79,13 @@ import java.util.Locale
 internal fun LazyListScope.pcLinkOverviewItems(
     context: Context,
     state: PcLinkState,
+    activeIp: String,
+    wifiSsid: String,
     hasStorageAccess: Boolean,
     missingLanPerms: List<String>,
     onRequestLanPerms: () -> Unit,
     onRequestStoragePerm: () -> Unit,
+    onCopy: (String, String) -> Unit,
     onNotify: (String) -> Unit
 ) {
     if (missingLanPerms.isNotEmpty()) {
@@ -140,6 +147,176 @@ internal fun LazyListScope.pcLinkOverviewItems(
                 extraUrlSuffix = if (state.pinLockEnabled) "/?pin=${state.pin4}" else "",
                 onNotify = onNotify
             )
+        }
+
+        item(key = "pclink_ethernet_usb_helper") {
+            val effectiveIp = activeIp.ifBlank { state.hostIp }
+            val adbCmd = PcLinkLogic.buildUsbReverseCommand(state.httpPort)
+            val usbLocalUrl = PcLinkLogic.buildUsbLocalhostUrl(state.httpPort, state.pin4, state.pinLockEnabled)
+            var pcIpDraft by remember { mutableStateOf("") }
+            val subnetCheck = remember(effectiveIp, pcIpDraft) {
+                NetworkAddressResolver.analyzeSubnetCompatibility(effectiveIp, pcIpDraft)
+            }
+
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("pclink_troubleshoot_card"),
+                shape = RoundedCornerShape(18.dp),
+                color = PcLinkColors.Card,
+                border = BorderStroke(1.dp, PcLinkColors.Border)
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.Usb, contentDescription = null, tint = PcLinkColors.Emerald, modifier = Modifier.size(20.dp))
+                            Text(
+                                "Timed Out? Ethernet & USB Fix",
+                                style = DsType.titleSmall,
+                                color = PcLinkColors.TextPrimary,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        if (state.selfCheckOk != null) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = (if (state.selfCheckOk) PcLinkColors.Emerald else PcLinkColors.Amber).copy(alpha = 0.14f),
+                                border = BorderStroke(
+                                    1.dp,
+                                    (if (state.selfCheckOk) PcLinkColors.Emerald else PcLinkColors.Amber).copy(alpha = 0.4f)
+                                )
+                            ) {
+                                Text(
+                                    text = if (state.selfCheckOk) "HTTP Ready" else "Check Port",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (state.selfCheckOk) PcLinkColors.Emerald else PcLinkColors.Amber,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = if (state.isUsbOnlyMode) {
+                            "Phone is in USB Cable mode (127.0.0.1). Run the ADB command below on your PC or turn on Wi-Fi / Hotspot."
+                        } else {
+                            val ssidLabel = wifiSsid.takeIf { it.isNotBlank() }?.let { "Wi-Fi $it" } ?: "same Wi-Fi"
+                            "If your desktop PC uses Ethernet cable (often 172.x or 10.x) while your phone is on $ssidLabel ($effectiveIp), routers block the connection. Use Wi-Fi on PC or USB Cable Mode below."
+                        },
+                        style = DsType.bodySmall,
+                        color = PcLinkColors.TextSecondary
+                    )
+
+                    if (!state.isUsbOnlyMode && effectiveIp.isNotBlank()) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = pcIpDraft,
+                                onValueChange = { pcIpDraft = it },
+                                singleLine = true,
+                                label = { Text("Check PC IP (e.g. 172.21.12.65)") },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("pclink_pc_ip_check_input")
+                            )
+                            OutlinedButton(
+                                onClick = { pcIpDraft = "172.21.12.10" },
+                                border = BorderStroke(1.dp, PcLinkColors.Border),
+                                modifier = Modifier.height(48.dp)
+                            ) {
+                                Text("172.x?", color = PcLinkColors.Amber, fontSize = 12.sp)
+                            }
+                        }
+
+                        if (subnetCheck.status != SubnetCheckStatus.EMPTY) {
+                            val diagTint = when (subnetCheck.status) {
+                                SubnetCheckStatus.SAME_SUBNET -> PcLinkColors.Emerald
+                                SubnetCheckStatus.SUBNET_MISMATCH, SubnetCheckStatus.INVALID -> PcLinkColors.Rose
+                                else -> PcLinkColors.Amber
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = diagTint.copy(alpha = 0.11f),
+                                border = BorderStroke(1.dp, diagTint.copy(alpha = 0.4f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("pclink_subnet_diagnosis")
+                            ) {
+                                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(subnetCheck.headline, style = DsType.titleSmall, color = diagTint, fontWeight = FontWeight.Bold)
+                                    Text(subnetCheck.advice, style = DsType.bodySmall, color = PcLinkColors.TextPrimary)
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = PcLinkColors.Border)
+
+                    Text(
+                        "USB Cable Mode (Works Without Same Wi-Fi)",
+                        style = DsType.labelMedium,
+                        color = PcLinkColors.Emerald,
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    CredentialRow(
+                        label = "Step 1 · Run on PC terminal (ADB)",
+                        value = adbCmd,
+                        copyTag = "pclink_copy_adb_cmd_btn",
+                        onCopy = onCopy
+                    )
+                    CredentialRow(
+                        label = "Step 2 · Open on PC Chrome / Edge",
+                        value = usbLocalUrl,
+                        copyTag = "pclink_copy_localhost_url_btn",
+                        onCopy = onCopy
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                runCatching { context.startActivity(LanServerRegistry.buildTetheringSettingsIntent(context)) }
+                            },
+                            border = BorderStroke(1.dp, PcLinkColors.Border),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("pclink_usb_tether_btn")
+                        ) {
+                            Text("USB Tethering", color = PcLinkColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                PcLinkController.refreshInterfaces(context)
+                                onNotify("Network interfaces refreshed")
+                            },
+                            border = BorderStroke(1.dp, PcLinkColors.Border),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("pclink_refresh_ip_btn")
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, tint = PcLinkColors.Blue, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Refresh IP", color = PcLinkColors.Blue, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
         }
 
         item(key = "pclink_pin_status") {

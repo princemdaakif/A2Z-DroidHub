@@ -239,25 +239,42 @@ fun LanServerControlCard(
                     )
                 }
 
-                Spacer(Modifier.width(8.dp))
-
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = (if (isConnected) emerald else amber).copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, (if (isConnected) emerald else amber).copy(alpha = 0.38f)),
-                    modifier = Modifier.testTag("${serviceId}_connection_status_pill")
-                ) {
-                    Text(
-                        text = if (isConnected) "Connected" else if (expanded) "Hide" else "Show QR",
-                        style = DsType.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = if (isConnected) emerald else amber,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        IconButton(
+                            onClick = {
+                                LanServerRegistry.refreshNetworkSnapshot(context)
+                                onNotify("Network links refreshed")
+                            },
+                            modifier = Modifier.testTag("${serviceId}_refresh_ip_btn")
+                        ) {
+                            Icon(
+                                Icons.Rounded.Refresh,
+                                contentDescription = "Refresh IP addresses",
+                                tint = cyan,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = (if (isConnected) emerald else amber).copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, (if (isConnected) emerald else amber).copy(alpha = 0.38f)),
+                            modifier = Modifier.testTag("${serviceId}_connection_status_pill")
+                        ) {
+                            Text(
+                                text = if (isConnected) "Connected" else if (expanded) "Hide" else "Show QR",
+                                style = DsType.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isConnected) emerald else amber,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
                 }
-            }
 
-            if (expanded) {
+                if (expanded) {
                 if (snapshot.isExternalVpnActive) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
@@ -295,7 +312,7 @@ fun LanServerControlCard(
                         ) {
                             Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = amber, modifier = Modifier.size(18.dp))
                             Text(
-                                text = "Local HTTP check delayed. If your router blocks devices, tap Direct Hotspot below.",
+                                text = "Local HTTP check delayed. If your router blocks devices, tap Direct Hotspot or USB Mode below.",
                                 style = DsType.bodySmall,
                                 color = ObsidianPalette.TextPrimary,
                                 modifier = Modifier.weight(1f)
@@ -383,8 +400,13 @@ fun LanServerControlCard(
                             ) {
                                 Column(Modifier.weight(1f)) {
                                     selectedUrlEntry?.entry?.let { entry ->
+                                        val prefix = NetworkAddressResolver.ipv4Prefix24(entry.ipAddress)
                                         Text(
-                                            entry.displayTitle,
+                                            text = if (prefix != null) {
+                                                "${entry.displayTitle} · Subnet ${prefix}.x"
+                                            } else {
+                                                entry.displayTitle
+                                            },
                                             style = DsType.labelSmall,
                                             color = ObsidianPalette.TextSecondary
                                         )
@@ -411,6 +433,25 @@ fun LanServerControlCard(
                             }
                         }
 
+                        selectedUrlEntry?.entry?.let { entry ->
+                            val prefix = NetworkAddressResolver.ipv4Prefix24(entry.ipAddress)
+                            if (prefix != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = cyan.copy(alpha = 0.08f),
+                                    border = BorderStroke(1.dp, cyan.copy(alpha = 0.25f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "Type exact IP ${entry.ipAddress}:$activePort — if your PC is on Ethernet (e.g. 172.x or 10.x), connect PC to ${snapshot.wifiSsid.ifBlank { "this Wi-Fi" }} or use USB Cable below.",
+                                        style = DsType.bodySmall,
+                                        color = ObsidianPalette.TextPrimary,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                    )
+                                }
+                            }
+                        }
+
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -432,7 +473,7 @@ fun LanServerControlCard(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            "No active Wi-Fi or Hotspot link found. Connect to Wi-Fi or tap Auto Direct Hotspot below.",
+                            "No active Wi-Fi or Hotspot link found. Connect to Wi-Fi, tap Hotspot, or plug USB Cable below.",
                             style = DsType.bodySmall,
                             color = rose,
                             modifier = Modifier.padding(12.dp)
@@ -440,30 +481,51 @@ fun LanServerControlCard(
                     }
                 }
 
-                OutlinedButton(
-                    onClick = {
-                        if (onRequestDirectHotspot != null) {
-                            onRequestDirectHotspot()
-                        } else {
-                            runCatching { context.startActivity(LanServerRegistry.buildHotspotSettingsIntent()) }
-                        }
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("${serviceId}_use_hotspot_btn")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Rounded.WifiTethering, contentDescription = null, modifier = Modifier.size(16.dp), tint = emerald)
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = if (onRequestDirectHotspot != null) {
-                            "Router blocked? Tap for Auto Direct Hotspot"
-                        } else {
-                            "Router blocked? Open Hotspot"
+                    OutlinedButton(
+                        onClick = {
+                            if (onRequestDirectHotspot != null) {
+                                onRequestDirectHotspot()
+                            } else {
+                                runCatching { context.startActivity(LanServerRegistry.buildHotspotSettingsIntent()) }
+                            }
                         },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("${serviceId}_use_hotspot_btn")
+                    ) {
+                        Icon(Icons.Rounded.WifiTethering, contentDescription = null, modifier = Modifier.size(16.dp), tint = emerald)
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (onRequestDirectHotspot != null) {
+                                "Direct Hotspot"
+                            } else {
+                                "Hotspot"
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            runCatching { context.startActivity(LanServerRegistry.buildTetheringSettingsIntent(context)) }
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("${serviceId}_use_usb_tether_btn")
+                    ) {
+                        Text(
+                            text = "USB Tethering",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }

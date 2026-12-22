@@ -34,7 +34,7 @@ class PcLinkHttpServer(
         val methodName = session.method?.name ?: "GET"
         val clientIp = session.remoteIpAddress
 
-        if (uri == "/health") {
+        if (uri == "/health" || uri == "/api/ping") {
             recordLanEvent(clientIp, methodName, uri, 200)
             return newFixedLengthResponse(
                 Response.Status.OK,
@@ -47,6 +47,7 @@ class PcLinkHttpServer(
             if (requirePin) {
                 val cookiePin = session.cookies.read("droidhub_pin")
                 val queryPin = session.parameters["pin"]?.firstOrNull()?.trim()
+                val headerPin = (session.headers["x-droidhub-pin"] ?: session.headers["X-DroidHub-Pin"])?.trim()
 
                 if (uri == "/login" && session.method == Method.POST) {
                     val files = HashMap<String, String>()
@@ -65,7 +66,7 @@ class PcLinkHttpServer(
                     }
                 }
 
-                if (cookiePin != pin4 && queryPin != pin4) {
+                if (cookiePin != pin4 && queryPin != pin4 && headerPin != pin4) {
                     return@run if (uri.startsWith("/api/")) {
                         newFixedLengthResponse(
                             Response.Status.UNAUTHORIZED,
@@ -80,7 +81,9 @@ class PcLinkHttpServer(
                         )
                     }
                 }
-                if (queryPin == pin4) session.cookies.set("droidhub_pin", pin4, 1)
+                if (queryPin == pin4 || headerPin == pin4) {
+                    session.cookies.set("droidhub_pin", pin4, 1)
+                }
             }
 
             when {

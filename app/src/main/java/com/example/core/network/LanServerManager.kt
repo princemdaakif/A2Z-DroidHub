@@ -442,16 +442,49 @@ object LanServerRegistry {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 
+    fun buildTetheringSettingsIntent(context: Context): Intent {
+        val aospTether = Intent().apply {
+            setClassName("com.android.settings", "com.android.settings.TetherSettings")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val canResolve = runCatching {
+            context.packageManager.resolveActivity(aospTether, 0) != null
+        }.getOrDefault(false)
+        return if (canResolve) aospTether else buildHotspotSettingsIntent()
+    }
+
     fun buildWifiSettingsIntent(): Intent {
         return Intent(Settings.ACTION_WIFI_SETTINGS)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+
+    fun buildAdbReverseCommand(port: Int): String = "adb reverse tcp:$port tcp:$port"
+
+    fun buildUsbLocalhostUrl(port: Int, pathSuffix: String = ""): String {
+        val normalized = when {
+            pathSuffix.isBlank() -> ""
+            pathSuffix.startsWith("/") || pathSuffix.startsWith("?") -> pathSuffix
+            else -> "/$pathSuffix"
+        }
+        return "http://localhost:$port$normalized"
+    }
+
+    fun isUsbCableConnected(context: Context): Boolean {
+        return runCatching {
+            val intent = context.applicationContext.registerReceiver(
+                null,
+                android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+            )
+            val plugged = intent?.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0) ?: 0
+            (plugged and android.os.BatteryManager.BATTERY_PLUGGED_USB) != 0
+        }.getOrDefault(false)
     }
 
     fun performHttpHealthProbe(urlString: String, timeoutMs: Int = 2500): Pair<Boolean, String> {
         val startMs = System.currentTimeMillis()
         return runCatching {
             val url = URL(urlString)
-            val conn = (url.openConnection() as HttpURLConnection).apply {
+            val conn = (url.openConnection(java.net.Proxy.NO_PROXY) as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = timeoutMs
                 readTimeout = timeoutMs
@@ -489,6 +522,7 @@ object LanServerRegistry {
             ?: snap.addresses.firstOrNull { it.ipAddress == status?.selectedIp }
             ?: snap.preferred
         val targetIp = targetEntry?.ipAddress.orEmpty()
+        val usbPlugged = isUsbCableConnected(context)
 
         val batteryExempt = isBatteryOptimizationExempt(context)
         val missingPerms = missingLanPermissions(context)
@@ -504,16 +538,19 @@ object LanServerRegistry {
                 if (snap.wifiSsid.isNotBlank()) "Connected to ${snap.wifiSsid}" else "Wi-Fi active"
             } else if (snap.isHotspotActive) {
                 "Using Phone Hotspot instead of router Wi-Fi"
+            } else if (snap.isUsbTetherActive) {
+                "Using USB Tethering instead of Wi-Fi"
             } else {
                 "No Wi-Fi network detected"
             },
             detail = if (snap.isWifiConnected) {
-                "Your phone is connected to a local Wi-Fi network."
+                "Your phone is connected to a local Wi-Fi network. If your PC uses Ethernet cable, ensure it isn't on a different subnet (like 172.x vs 192.168.x)."
             } else {
-                "Connect both this phone and the other device to the same Wi-Fi, or turn on your phone's hotspot."
+                "Connect both this phone and the other device to the same Wi-Fi, turn on your phone's hotspot, or use USB Cable Mode."
             }
         )
 
+        val phonePrefix = NetworkAddressResolver.ipv4Prefix24(targetIp)
         checks += ConnectionDoctorCheck(
             id = "ip_subnet",
             title = "Phone IP & Subnet Mask",
@@ -521,12 +558,31 @@ object LanServerRegistry {
             summary = if (targetEntry != null) {
                 "${targetEntry.ipAddress} / ${targetEntry.subnetMask} (${targetEntry.displayTitle})"
             } else {
-                "No local Wi-Fi or Hotspot IPv4 address"
+                "No local Wi-Fi, Hotspot, or USB Tethering IPv4 address"
             },
             detail = if (snap.addresses.size > 1) {
                 "Active interfaces: " + snap.addresses.joinToString { "${it.displayTitle}: ${it.ipAddress}" }
+            } else if (phonePrefix != null) {
+                "Your PC's IP must also start with $phonePrefix.x to connect wirelessly. If PC is 172.x or 10.x on Ethernet, connect PC to Wi-Fi or use USB Cable Mode."
             } else {
                 "Loopback, VPN tunnel (tun), and cellular (rmnet) addresses are excluded so only reachable LAN links appear."
+            }
+        )
+
+        checks += ConnectionDoctorCheck(
+            id = "usb_cable",
+            title = "USB Cable & Tethering Fallback",
+            passed = snap.isUsbTetherActive || usbPlugged,
+            isWarningOnly = !snap.isUsbTetherActive && !usbPlugged,
+            summary = when {
+                snap.isUsbTetherActive -> "USB Tethering active (${snap.addresses.firstOrNull { it.type == LanInterfaceType.USB_TETHER }?.ipAddress.orEmpty()})"
+                usbPlugged -> "USB cable detected — USB Tethering or ADB localhost ready"
+                else -> "No USB cable plugged in"
+            },
+            detail = if (port > 0) {
+                "When Ethernet and Wi-Fi are on separate subnets, plug in USB and either turn on USB Tethering or run '${buildAdbReverseCommand(port)}' and open ${buildUsbLocalhostUrl(port)}."
+            } else {
+                "USB Tethering or ADB reverse bypasses router firewalls and Ethernet/Wi-Fi subnet mismatches."
             }
         )
 
@@ -579,7 +635,7 @@ object LanServerRegistry {
             title = "Safe Browser Ports ($PORT_MIN–$PORT_MAX)",
             passed = port in SAFE_HTTP_PORT_RANGE || freePortSample != null,
             summary = if (port in SAFE_HTTP_PORT_RANGE) {
-                "Bound on 0.0.0.0:$port"
+                "Bound on 0.0.0.0:$port (all interfaces)"
             } else if (freePortSample != null) {
                 "Port $freePortSample is free and ready (binds on 0.0.0.0)"
             } else {
@@ -611,9 +667,9 @@ object LanServerRegistry {
         )
 
         val causes = listOf(
-            "AP Isolation / Client Isolation: Router prevents Wi-Fi devices from talking to each other (very common on office, hotel, or guest Wi-Fi). Fix: Use your phone's hotspot.",
-            "Guest Network: Guest SSIDs isolate connected devices from your main LAN.",
-            "Different Subnets / Band Isolation: PC is on 192.168.1.x Ethernet while phone is on 192.168.0.x or a separate mesh/extender subnet.",
+            "PC on Ethernet vs Phone on Wi-Fi (Cross-Subnet): Desktop PC on Ethernet (e.g. 172.21.12.x or 10.x.x.x) while phone is on Wi-Fi (192.168.1.x) — routers often block traffic between wired and wireless subnets even under the same network name. Fix: Connect PC to Wi-Fi, turn on Phone Hotspot, or use USB Cable Mode.",
+            "Different Prefix Typed in Browser: Never replace the first numbers of the phone's IP (e.g. opening 172.21.12.65 instead of 192.168.1.65 will always time out).",
+            "AP Isolation / Client Isolation: Router prevents Wi-Fi devices from talking to each other (very common on office, shop, hotel, or guest Wi-Fi). Fix: Use your phone's hotspot or USB Cable Mode.",
             "Browser HTTPS Auto-Upgrade: Browser silently rewrote http:// to https:// and failed TLS. Always type the full link starting with http://.",
             "VPN Enabled on Phone or PC: Turn off VPN on both devices or enable 'Allow local network (LAN)' in your VPN settings.",
             "PC Firewall Blocking: Windows Defender or Linux ufw blocking outbound/inbound local connections."
@@ -621,21 +677,21 @@ object LanServerRegistry {
 
         val steps = buildList {
             if (targetIp.isNotBlank() && port > 0) {
-                add("1. Connect your PC or second phone to the exact same Wi-Fi (${snap.wifiSsid.ifBlank { "or Phone Hotspot" }}).")
-                add("2. Open Chrome, Edge, or Firefox and type the FULL link: http://$targetIp:$port")
+                add("1. Connect your PC to the exact same Wi-Fi (${snap.wifiSsid.ifBlank { "or Phone Hotspot" }}) — if PC is plugged into Ethernet, connect PC Wi-Fi too or unplug/bypass VLAN isolation.")
+                add("2. Type the EXACT IP shown on this phone: http://$targetIp:$port (never change the first 3 IP segments).")
                 add("3. Make sure it starts with http:// (NOT https://).")
-                add("4. If the page times out, switch this phone's Wi-Fi off, turn on Phone Hotspot, connect your PC to it, and use the new link.")
+                add("4. Still timed out? Plug in a USB cable and turn on USB Tethering, OR run '${buildAdbReverseCommand(port)}' on the PC and open ${buildUsbLocalhostUrl(port)}.")
             } else {
                 add("1. Start the server first so an active IP and port appear.")
-                add("2. Connect your PC or second device to the same Wi-Fi or this phone's Hotspot.")
-                add("3. Type the full http:// link shown on screen.")
+                add("2. Connect your PC or second device to the same Wi-Fi, Phone Hotspot, or USB Tethering.")
+                add("3. Type the exact http:// link shown on screen.")
             }
         }
 
         ConnectionDoctorReport(
             serviceLabel = serviceLabel,
             testedUrl = probeUrl,
-            overallReachable = (probeUrl.isNotBlank() && selfOk) && !snap.isExternalVpnActive && targetEntry != null,
+            overallReachable = (probeUrl.isNotBlank() && selfOk) && !snap.isExternalVpnActive && (targetEntry != null || usbPlugged),
             selfTestLatencyMs = latency,
             checks = checks,
             commonCauses = causes,

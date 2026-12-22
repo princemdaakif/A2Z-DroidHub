@@ -1,5 +1,9 @@
 package com.example
 
+import com.example.core.network.LanInterfaceType
+import com.example.core.network.NetworkAddressResolver
+import com.example.core.network.RawInterfaceIp
+import com.example.core.network.SubnetCheckStatus
 import com.example.feature.pclink.PcLinkClipboardItem
 import com.example.feature.pclink.PcLinkHttpServer
 import com.example.feature.pclink.PcLinkLogic
@@ -166,5 +170,79 @@ class PcLinkHubUpgradeTest {
     private fun readBody(conn: HttpURLConnection): String {
         val stream = if (conn.responseCode in 200..399) conn.inputStream else conn.errorStream
         return stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+    }
+
+    @Test
+    fun subnetCheck_detectsEthernetCrossSubnetMismatchAndSameSubnet() {
+        val mismatch = NetworkAddressResolver.analyzeSubnetCompatibility("192.168.1.65", "172.21.12.65:8080")
+        assertEquals(SubnetCheckStatus.SUBNET_MISMATCH, mismatch.status)
+        assertEquals("192.168.1", mismatch.phonePrefix)
+        assertEquals("172.21.12", mismatch.pcPrefix)
+        assertTrue(mismatch.advice.contains("Ethernet"))
+
+        val same = NetworkAddressResolver.analyzeSubnetCompatibility("192.168.1.65", "http://192.168.1.42:8080")
+        assertEquals(SubnetCheckStatus.SAME_SUBNET, same.status)
+
+        val selfIp = NetworkAddressResolver.analyzeSubnetCompatibility("192.168.1.65", "192.168.1.65")
+        assertEquals(SubnetCheckStatus.EXACT_SAME_IP, selfIp.status)
+
+        val invalid = NetworkAddressResolver.analyzeSubnetCompatibility("192.168.1.65", "999.1.2.3")
+        assertEquals(SubnetCheckStatus.INVALID, invalid.status)
+    }
+
+    @Test
+    fun interfaceClassification_recognizesNcmUsbTetheringAndExcludesCellular() {
+        val raw = listOf(
+            RawInterfaceIp(interfaceName = "rmnet_data0", ipAddress = "10.220.4.5"),
+            RawInterfaceIp(interfaceName = "tun0", ipAddress = "10.0.0.2"),
+            RawInterfaceIp(interfaceName = "ncm0", ipAddress = "192.168.42.129"),
+            RawInterfaceIp(interfaceName = "ap0", ipAddress = "192.168.43.1"),
+            RawInterfaceIp(interfaceName = "wlan0", ipAddress = "192.168.1.65")
+        )
+        val ranked = NetworkAddressResolver.buildEntriesFromRaw(raw)
+        assertEquals(3, ranked.size)
+        assertEquals(LanInterfaceType.WIFI, ranked[0].type)
+        assertEquals("192.168.1.65", ranked[0].ipAddress)
+        assertEquals(LanInterfaceType.HOTSPOT, ranked[1].type)
+        assertEquals(LanInterfaceType.USB_TETHER, ranked[2].type)
+        assertEquals("ncm0", ranked[2].interfaceName)
+    }
+
+    @Test
+    fun usbReverseHelpers_buildExactCommandAndLocalhostUrl() {
+        assertEquals("adb reverse tcp:8080 tcp:8080", PcLinkLogic.buildUsbReverseCommand(8080))
+        assertEquals("http://localhost:8080/?pin=6652", PcLinkLogic.buildUsbLocalhostUrl(8080, "6652", requirePin = true))
+        assertEquals("http://localhost:8080", PcLinkLogic.buildUsbLocalhostUrl(8080, "6652", requirePin = false))
+    }
+
+    @Test
+    fun httpServer_pingAndHeaderPinAuthWorkOverWildcardAndLoopback() {
+        val rootDir = Files.createTempDirectory("pclink_ping_test").toFile()
+        File(rootDir, "check.txt").writeText("ok")
+        val server = PcLinkHttpServer(
+            context = null,
+            port = 0,
+            rootDir = rootDir,
+            rootLabel = "Ping Root",
+            pin4 = "6652",
+            requirePin = true
+        )
+        try {
+            server.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
+            val base = "http://127.0.0.1:${server.listeningPort}"
+
+            val pingConn = open("$base/api/ping")
+            assertEquals(200, pingConn.responseCode)
+            assertTrue(readBody(pingConn).contains("PC Link"))
+
+            val headerAuthConn = open("$base/api/list").apply {
+                setRequestProperty("X-DroidHub-Pin", "6652")
+            }
+            assertEquals(200, headerAuthConn.responseCode)
+            assertTrue(readBody(headerAuthConn).contains("check.txt"))
+        } finally {
+            runCatching { server.stop() }
+            rootDir.deleteRecursively()
+        }
     }
 }

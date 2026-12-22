@@ -108,6 +108,7 @@ fun PcLinkScreen(modifier: Modifier = Modifier) {
 
     val state by PcLinkController.state.collectAsStateWithLifecycle()
     val lanStatuses by LanServerRegistry.toolStatuses.collectAsStateWithLifecycle()
+    val networkSnapshot by LanServerRegistry.networkSnapshot.collectAsStateWithLifecycle()
     val requestLogs by LanServerRegistry.requestLogs.collectAsStateWithLifecycle()
     val lanStatus = lanStatuses[LanServerRegistry.SERVICE_PC_LINK]
 
@@ -136,7 +137,7 @@ fun PcLinkScreen(modifier: Modifier = Modifier) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 storagePermRevision++
-                LanServerRegistry.refreshNetworkSnapshot(context)
+                PcLinkController.refreshInterfaces(context)
                 PcLinkController.refreshPhoneClipboard(context)
             }
         }
@@ -332,10 +333,13 @@ fun PcLinkScreen(modifier: Modifier = Modifier) {
             WirelessHubTab.PC_LINK -> pcLinkOverviewItems(
                 context = context,
                 state = state,
+                activeIp = activeIp,
+                wifiSsid = networkSnapshot.wifiSsid,
                 hasStorageAccess = hasStorageAccess,
                 missingLanPerms = missingLanPerms,
                 onRequestLanPerms = { lanPermLauncher.launch(missingLanPerms.toTypedArray()) },
                 onRequestStoragePerm = { requestStoragePerm() },
+                onCopy = { label, value -> copyText(label, value) },
                 onNotify = { statusBanner = it }
             )
             WirelessHubTab.FTP -> ftpHubItems(

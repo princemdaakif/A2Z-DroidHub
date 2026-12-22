@@ -142,7 +142,11 @@ class LocalFtpServer(
                                 passiveServer = ps
                                 val p1 = ps.localPort / 256
                                 val p2 = ps.localPort % 256
-                                reply(FTPReply.ENTERING_PASSIVE_MODE, "Entering Passive Mode (${hostIp.replace('.', ',')},$p1,$p2)")
+                                val activeIp = controlSocket.localAddress?.hostAddress
+                                    ?.removePrefix("::ffff:")
+                                    ?.takeIf { it.isNotBlank() && it != "0.0.0.0" && !it.startsWith("127.") && it.contains('.') }
+                                    ?: hostIp
+                                reply(FTPReply.ENTERING_PASSIVE_MODE, "Entering Passive Mode (${activeIp.replace('.', ',')},$p1,$p2)")
                             }
                             "EPSV" -> {
                                 runCatching { passiveServer?.close() }

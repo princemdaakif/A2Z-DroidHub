@@ -48,6 +48,11 @@ data class PcLinkState(
     val readOnlyEnabled: Boolean = false,
     val pin4: String = "",
     val hostIp: String = "",
+    val isUsbConnected: Boolean = false,
+    val isUsbOnlyMode: Boolean = false,
+    val mDnsServiceName: String = "",
+    val selfCheckOk: Boolean? = null,
+    val selfCheckSummary: String = "",
     val rootPreset: PcLinkRootPreset = PcLinkRootPreset.INTERNAL_STORAGE,
     val customRootPath: String = "",
     val rootPath: String = "",
@@ -310,5 +315,12 @@ object PcLinkLogic {
             m > 0 -> "${m}m ${s.toString().padStart(2, '0')}s"
             else -> "${s}s"
         }
+    }
+
+    fun buildUsbReverseCommand(port: Int): String = "adb reverse tcp:$port tcp:$port"
+
+    fun buildUsbLocalhostUrl(port: Int, pin4: String, requirePin: Boolean): String {
+        val suffix = if (requirePin && pin4.isNotBlank()) "/?pin=$pin4" else ""
+        return "http://localhost:$port$suffix"
     }
 }

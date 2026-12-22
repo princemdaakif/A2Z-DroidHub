@@ -62,11 +62,28 @@ data class RawInterfaceIp(
     val isLoopback: Boolean = false
 )
 
+enum class SubnetCheckStatus {
+    EMPTY,
+    SAME_SUBNET,
+    EXACT_SAME_IP,
+    SUBNET_MISMATCH,
+    INVALID
+}
+
+data class SubnetCheckResult(
+    val status: SubnetCheckStatus,
+    val phonePrefix: String,
+    val pcPrefix: String,
+    val headline: String,
+    val advice: String
+)
+
 data class LanNetworkSnapshot(
     val addresses: List<LanAddressEntry> = emptyList(),
     val preferred: LanAddressEntry? = addresses.firstOrNull(),
     val isWifiConnected: Boolean = false,
     val isHotspotActive: Boolean = false,
+    val isUsbTetherActive: Boolean = addresses.any { it.type == LanInterfaceType.USB_TETHER },
     val isExternalVpnActive: Boolean = false,
     val isOwnDnsVpnActive: Boolean = false,
     val wifiSsid: String = "",
@@ -146,12 +163,14 @@ class NetworkAddressResolver @Inject constructor(
 
         val hasWifiIp = entries.any { it.type == LanInterfaceType.WIFI }
         val hotspotActive = entries.any { it.type == LanInterfaceType.HOTSPOT } || isWifiApEnabledSafe()
+        val usbTetherActive = entries.any { it.type == LanInterfaceType.USB_TETHER }
 
         val newSnapshot = LanNetworkSnapshot(
             addresses = entries,
             preferred = entries.firstOrNull(),
             isWifiConnected = wifiConnected || hasWifiIp,
             isHotspotActive = hotspotActive,
+            isUsbTetherActive = usbTetherActive,
             isExternalVpnActive = vpnActive,
             isOwnDnsVpnActive = com.example.feature.tools.network.LocalAdBlockVpnService.isRunning.value,
             wifiSsid = resolveWifiSsidSafe(),
@@ -311,7 +330,7 @@ class NetworkAddressResolver @Inject constructor(
             return when {
                 lower.startsWith("wlan") || lower.startsWith("wifi") -> LanInterfaceType.WIFI
                 lower.startsWith("ap") || lower.startsWith("swlan") || lower.startsWith("softap") -> LanInterfaceType.HOTSPOT
-                lower.startsWith("rndis") || lower.startsWith("usb") -> LanInterfaceType.USB_TETHER
+                lower.startsWith("rndis") || lower.startsWith("usb") || lower.startsWith("ncm") -> LanInterfaceType.USB_TETHER
                 lower.startsWith("p2p") -> LanInterfaceType.WIFI_DIRECT
                 lower.startsWith("eth") || lower.startsWith("en") -> LanInterfaceType.ETHERNET
                 else -> LanInterfaceType.OTHER
@@ -345,12 +364,102 @@ class NetworkAddressResolver @Inject constructor(
             return "${(mask ushr 24) and 0xFF}.${(mask ushr 16) and 0xFF}.${(mask ushr 8) and 0xFF}.${mask and 0xFF}"
         }
 
+        fun ipv4Prefix24(ip: String): String? {
+            val parts = ip.trim().split('.')
+            if (parts.size < 3) return null
+            val a = parts[0].toIntOrNull()?.takeIf { it in 0..255 } ?: return null
+            val b = parts[1].toIntOrNull()?.takeIf { it in 0..255 } ?: return null
+            val c = parts[2].toIntOrNull()?.takeIf { it in 0..255 } ?: return null
+            return "$a.$b.$c"
+        }
+
         fun isSameSubnet(ipA: String, ipB: String, prefixLength: Short = 24): Boolean {
             val a = ipv4ToInt(ipA) ?: return false
             val b = ipv4ToInt(ipB) ?: return false
             val clamped = prefixLength.toInt().coerceIn(0, 32)
             val mask = if (clamped == 0) 0 else (-1 shl (32 - clamped))
             return (a and mask) == (b and mask)
+        }
+
+        fun analyzeSubnetCompatibility(
+            phoneIp: String,
+            pcIpInput: String,
+            prefixLength: Short = 24
+        ): SubnetCheckResult {
+            val cleanPhone = phoneIp.trim()
+            val cleanPc = pcIpInput.trim()
+                .removePrefix("http://")
+                .removePrefix("https://")
+                .substringBefore('/')
+                .substringBefore(':')
+                .trim()
+            val phonePref = ipv4Prefix24(cleanPhone) ?: cleanPhone
+            if (cleanPc.isBlank()) {
+                return SubnetCheckResult(
+                    status = SubnetCheckStatus.EMPTY,
+                    phonePrefix = phonePref,
+                    pcPrefix = "",
+                    headline = "Enter your PC's IP (optional)",
+                    advice = "Run 'ipconfig' on Windows to check if your PC is on the same ${phonePref}.x subnet."
+                )
+            }
+            if (cleanPc == cleanPhone) {
+                return SubnetCheckResult(
+                    status = SubnetCheckStatus.EXACT_SAME_IP,
+                    phonePrefix = phonePref,
+                    pcPrefix = phonePref,
+                    headline = "That is this phone's IP address",
+                    advice = "Open http://$cleanPhone in your PC browser, or run 'ipconfig' on PC to see your PC's own IPv4."
+                )
+            }
+            val parsedParts = cleanPc.trimEnd('.').split('.')
+            val octets = parsedParts.mapNotNull { it.toIntOrNull()?.takeIf { n -> n in 0..255 } }
+            if (octets.size != parsedParts.size || octets.isEmpty() || octets.size > 4) {
+                return SubnetCheckResult(
+                    status = SubnetCheckStatus.INVALID,
+                    phonePrefix = phonePref,
+                    pcPrefix = cleanPc,
+                    headline = "Invalid IPv4 address",
+                    advice = "Enter an IP like 172.21.12.5 or 192.168.1.20."
+                )
+            }
+
+            val fullPcIp = if (octets.size == 4) octets.joinToString(".") else null
+            val pcPref = when {
+                octets.size >= 3 -> "${octets[0]}.${octets[1]}.${octets[2]}"
+                octets.size == 2 -> "${octets[0]}.${octets[1]}"
+                else -> "${octets[0]}"
+            }
+
+            val phoneOctets = cleanPhone.split('.').mapNotNull { it.toIntOrNull() }
+            val prefixMatched = when {
+                fullPcIp != null -> isSameSubnet(cleanPhone, fullPcIp, prefixLength)
+                octets.size == 3 && phoneOctets.size == 4 ->
+                    octets[0] == phoneOctets[0] && octets[1] == phoneOctets[1] && octets[2] == phoneOctets[2]
+                octets.size == 2 && phoneOctets.size == 4 ->
+                    octets[0] == phoneOctets[0] && octets[1] == phoneOctets[1]
+                octets.size == 1 && phoneOctets.size == 4 ->
+                    octets[0] == phoneOctets[0]
+                else -> false
+            }
+
+            return if (prefixMatched) {
+                SubnetCheckResult(
+                    status = SubnetCheckStatus.SAME_SUBNET,
+                    phonePrefix = phonePref,
+                    pcPrefix = pcPref,
+                    headline = "Same subnet ($phonePref.x)",
+                    advice = "Your PC and phone are in the same subnet! Open the exact phone IP ($cleanPhone) — if it still times out, check router AP Isolation, Windows Firewall, or use USB Cable Mode."
+                )
+            } else {
+                SubnetCheckResult(
+                    status = SubnetCheckStatus.SUBNET_MISMATCH,
+                    phonePrefix = phonePref,
+                    pcPrefix = pcPref,
+                    headline = "Subnet mismatch: Phone $phonePref.x vs PC $pcPref.x",
+                    advice = "Your PC and phone are on different subnets (very common when PC uses Ethernet cable and phone uses Wi-Fi). Connect PC to the same Wi-Fi, use Phone Hotspot, or use USB Cable Mode below."
+                )
+            }
         }
 
         private fun ipv4ToInt(ip: String): Int? {

@@ -6,6 +6,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -43,6 +45,12 @@ object PcLinkController {
 
     @Volatile
     private var ftpServer: LocalFtpServer? = null
+
+    @Volatile
+    private var nsdManager: NsdManager? = null
+
+    @Volatile
+    private var nsdRegListener: NsdManager.RegistrationListener? = null
 
     @Volatile
     private var initializedFromPrefs = false
@@ -317,8 +325,11 @@ object PcLinkController {
         val prefs = PcLinkPrefs.read(appCtx)
         val resolver = LanServerRegistry.getOrCreateResolver(appCtx)
         val snap = resolver.refresh()
-        val hostIp = snap.preferred?.ipAddress
-            ?: throw IllegalStateException("Connect to Wi-Fi, turn on Hotspot, or plug in USB tethering first.")
+        val usbPlugged = LanServerRegistry.isUsbCableConnected(appCtx)
+        val lanIp = snap.preferred?.ipAddress
+        val isUsbOnly = lanIp == null && usbPlugged
+        val hostIp = lanIp ?: if (usbPlugged) "127.0.0.1"
+            else throw IllegalStateException("Connect to Wi-Fi, turn on Hotspot, or plug in a USB cable first.")
         val (rootDir, rootLabel) = PcLinkLogic.resolveRootDirectory(appCtx, prefs.rootPreset, prefs.customRootPath)
         val pin = TransferCrypto.generateFourDigitCode()
         val now = System.currentTimeMillis()
@@ -373,6 +384,8 @@ object PcLinkController {
             preferredIp = hostIp
         )
 
+        val mdnsName = registerMdns(appCtx, boundHttpPort)
+
         var ftpUrl = ""
         var boundFtpPort = 2121
         if (enableFtp) {
@@ -394,7 +407,11 @@ object PcLinkController {
             ftpUrl = "ftp://$hostIp:$boundFtpPort"
         }
 
-        val httpUrl = "http://$hostIp:$boundHttpPort"
+        val httpUrl = if (isUsbOnly) {
+            PcLinkLogic.buildUsbLocalhostUrl(boundHttpPort, pin, enablePin)
+        } else {
+            "http://$hostIp:$boundHttpPort"
+        }
         val idleSec = PcLinkLogic.computeIdleRemainingSeconds(now, now, prefs.idleTimeoutMinutes)
         val prev = _state.value
         val activeState = prev.copy(
@@ -410,6 +427,11 @@ object PcLinkController {
             readOnlyEnabled = readOnly,
             pin4 = pin,
             hostIp = hostIp,
+            isUsbConnected = usbPlugged,
+            isUsbOnlyMode = isUsbOnly,
+            mDnsServiceName = mdnsName,
+            selfCheckOk = null,
+            selfCheckSummary = "",
             rootPreset = prefs.rootPreset,
             customRootPath = prefs.customRootPath,
             rootPath = rootDir.absolutePath,
@@ -423,6 +445,23 @@ object PcLinkController {
         _state.value = activeState
         appendActivity("server", "Started PC Link ($rootLabel) on $httpUrl")
         PcLinkQuickTileService.requestSync(appCtx)
+
+        // Immediately verify local socket loopback & active host reachability
+        ioScope.launch {
+            val loopbackProbe = LanServerRegistry.performHttpHealthProbe("http://127.0.0.1:$boundHttpPort/health")
+            val lanProbe = if (!isUsbOnly) {
+                LanServerRegistry.performHttpHealthProbe("http://$hostIp:$boundHttpPort/health")
+            } else loopbackProbe
+            val ok = loopbackProbe.first && lanProbe.first
+            val detail = if (ok) lanProbe.second else "${loopbackProbe.second} / ${lanProbe.second}"
+            LanServerRegistry.recordSelfCheckResult(LanServerRegistry.SERVICE_PC_LINK, ok, detail)
+            _state.update { st ->
+                if (st.isRunning && st.httpPort == boundHttpPort) {
+                    st.copy(selfCheckOk = ok, selfCheckSummary = detail)
+                } else st
+            }
+        }
+
         activeState
     }.onFailure { err ->
         stopServersOnly(context)
@@ -434,6 +473,35 @@ object PcLinkController {
             )
         }
         PcLinkQuickTileService.requestSync(context)
+    }
+
+    fun refreshInterfaces(context: Context) {
+        val appCtx = context.applicationContext
+        val snap = LanServerRegistry.refreshNetworkSnapshot(appCtx)
+        val usbPlugged = LanServerRegistry.isUsbCableConnected(appCtx)
+        _state.update { st ->
+            if (!st.isRunning || st.httpPort <= 0) {
+                st.copy(isUsbConnected = usbPlugged)
+            } else {
+                val selectedFromRegistry = LanServerRegistry.toolStatuses.value[LanServerRegistry.SERVICE_PC_LINK]
+                    ?.selectedIp?.takeIf { it.isNotBlank() }
+                val newHostIp = selectedFromRegistry ?: snap.preferred?.ipAddress ?: st.hostIp
+                val usbOnly = snap.preferred == null && usbPlugged && newHostIp == "127.0.0.1"
+                val newHttpUrl = if (usbOnly) {
+                    PcLinkLogic.buildUsbLocalhostUrl(st.httpPort, st.pin4, st.pinLockEnabled)
+                } else {
+                    "http://$newHostIp:${st.httpPort}"
+                }
+                val newFtpUrl = if (st.ftpEnabled && newHostIp.isNotBlank()) "ftp://$newHostIp:${st.ftpPort}" else st.ftpUrl
+                st.copy(
+                    hostIp = newHostIp,
+                    httpUrl = newHttpUrl,
+                    ftpUrl = newFtpUrl,
+                    isUsbConnected = usbPlugged,
+                    isUsbOnlyMode = usbOnly
+                )
+            }
+        }
     }
 
     internal fun reportError(message: String) {
@@ -543,7 +611,43 @@ object PcLinkController {
         PcLinkQuickTileService.requestSync(context)
     }
 
+    private fun registerMdns(context: Context, port: Int): String {
+        unregisterMdns()
+        return runCatching {
+            val mgr = context.getSystemService(Context.NSD_SERVICE) as? NsdManager ?: return ""
+            val info = NsdServiceInfo().apply {
+                serviceName = "A2Z-DroidHub-PCLink"
+                serviceType = "_http._tcp."
+                setPort(port)
+            }
+            val listener = object : NsdManager.RegistrationListener {
+                override fun onServiceRegistered(serviceInfo: NsdServiceInfo) {
+                    val regName = serviceInfo.serviceName.orEmpty()
+                    _state.update { it.copy(mDnsServiceName = regName) }
+                }
+                override fun onRegistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {}
+                override fun onServiceUnregistered(serviceInfo: NsdServiceInfo) {}
+                override fun onUnregistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {}
+            }
+            nsdManager = mgr
+            nsdRegListener = listener
+            mgr.registerService(info, NsdManager.PROTOCOL_DNS_SD, listener)
+            info.serviceName
+        }.getOrDefault("")
+    }
+
+    private fun unregisterMdns() {
+        val mgr = nsdManager
+        val listener = nsdRegListener
+        nsdManager = null
+        nsdRegListener = null
+        if (mgr != null && listener != null) {
+            runCatching { mgr.unregisterService(listener) }
+        }
+    }
+
     private fun stopServersOnly(context: Context) {
+        unregisterMdns()
         runCatching { httpServer?.stop() }
         runCatching { ftpServer?.stop() }
         httpServer = null
