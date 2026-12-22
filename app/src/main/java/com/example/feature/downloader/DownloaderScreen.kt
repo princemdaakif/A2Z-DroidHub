@@ -191,14 +191,14 @@ class DownloaderViewModel @Inject constructor(
     private val prefs = context.getSharedPreferences("a2z_downloader_prefs", Context.MODE_PRIVATE)
     private val initialUltraSpeed = prefs.getBoolean("ultra_speed_mode", true)
     private val initialParallel: Int = run {
-        val migrated = prefs.getBoolean("speed_upgraded_v2", false)
-        val saved = prefs.getInt("parallel_downloads", if (initialUltraSpeed) 4 else 2)
-        if (!migrated && saved <= 2 && initialUltraSpeed) {
-            prefs.edit().putBoolean("speed_upgraded_v2", true).putInt("parallel_downloads", 4).apply()
-            4
+        val migrated = prefs.getBoolean("speed_upgraded_v3", false)
+        val saved = prefs.getInt("parallel_downloads", if (initialUltraSpeed) 6 else 2)
+        if (!migrated && initialUltraSpeed && saved < 6) {
+            prefs.edit().putBoolean("speed_upgraded_v3", true).putInt("parallel_downloads", 6).apply()
+            6
         } else {
-            if (!migrated) prefs.edit().putBoolean("speed_upgraded_v2", true).apply()
-            saved.coerceIn(1, 6)
+            if (!migrated) prefs.edit().putBoolean("speed_upgraded_v3", true).apply()
+            saved.coerceIn(1, 8)
         }
     }
 
@@ -419,13 +419,13 @@ class DownloaderViewModel @Inject constructor(
     }
 
     fun updateSettings(defaultQual: String, audioFmt: String, folder: String, parallel: Int) {
-        val clamped = parallel.coerceIn(1, 6)
+        val clamped = parallel.coerceIn(1, 8)
         prefs.edit()
             .putString("default_quality", defaultQual)
             .putString("audio_format", audioFmt)
             .putString("save_folder", folder)
             .putInt("parallel_downloads", clamped)
-            .putBoolean("speed_upgraded_v2", true)
+            .putBoolean("speed_upgraded_v3", true)
             .apply()
         parallelLimiter = Semaphore(clamped)
         _uiState.update {
@@ -441,14 +441,14 @@ class DownloaderViewModel @Inject constructor(
 
     fun toggleUltraSpeedMode(enabled: Boolean) {
         val nextParallel = if (enabled) {
-            maxOf(_uiState.value.parallelDownloads, 5).coerceIn(1, 6)
+            maxOf(_uiState.value.parallelDownloads, 6).coerceIn(1, 8)
         } else {
             2
         }
         prefs.edit()
             .putBoolean("ultra_speed_mode", enabled)
             .putInt("parallel_downloads", nextParallel)
-            .putBoolean("speed_upgraded_v2", true)
+            .putBoolean("speed_upgraded_v3", true)
             .apply()
         parallelLimiter = Semaphore(nextParallel)
         _uiState.update {
@@ -857,6 +857,14 @@ class DownloaderViewModel @Inject constructor(
 
         viewModelScope.launch(Dispatchers.IO) {
             downloadDao.upsertAll(entities)
+            entities.firstOrNull()?.let { first ->
+                DownloadForegroundService.update(
+                    context,
+                    if (entities.size > 1) "Starting ${entities.size} Downloads" else "Starting Download",
+                    first.title,
+                    0
+                )
+            }
             entities.forEach { entity ->
                 val ext = if (mediaType == "PHOTOS") "jpg" else option.extension
                 startDownloadWorker(entity, ext, includeSubs, useAlt)
@@ -895,12 +903,14 @@ class DownloaderViewModel @Inject constructor(
         pendingWorkerIds.add(item.id)
         maxPctMap[item.id] = 0f
         updateItemProgressPct(item.id, 0f)
-        DownloadForegroundService.update(
-            context,
-            "Starting Downloads (${pendingWorkerIds.size})",
-            item.title,
-            0
-        )
+        if (pendingWorkerIds.size <= 1) {
+            DownloadForegroundService.update(
+                context,
+                "Starting Download",
+                item.title,
+                0
+            )
+        }
         val job = viewModelScope.launch(Dispatchers.IO) {
             try {
                 parallelLimiter.withPermit {
@@ -1208,6 +1218,12 @@ class DownloaderViewModel @Inject constructor(
         startDownloadWorker(item, ext, _uiState.value.includeSubtitles, useAlternateClient = true)
     }
 
+    fun clearOldQueueItems() {
+        viewModelScope.launch(Dispatchers.IO) {
+            downloadDao.clearStoppedAndDone()
+        }
+    }
+
     fun deleteItem(item: DownloadItemEntity) {
         cancelDownload(item.id)
         viewModelScope.launch(Dispatchers.IO) {
@@ -1307,14 +1323,26 @@ fun DownloaderScreen(
     }
     val notifPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        hasNotifPermission = granted
+    ) { _ ->
+        hasNotifPermission = DownloadForegroundService.hasNotificationPermission(context)
     }
     val ensureNotifPermissionPrompt: () -> Unit = {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            !DownloadForegroundService.hasNotificationPermission(context)
-        ) {
+        val runtimeOk = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            androidx.core.content.ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!runtimeOk && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             runCatching { notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
+        } else if (!DownloadForegroundService.hasNotificationPermission(context)) {
+            runCatching {
+                context.startActivity(
+                    android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                        putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+                        addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                )
+            }
         } else {
             hasNotifPermission = true
         }
@@ -1874,12 +1902,14 @@ fun DownloaderScreen(
                             }
                         }
 
-                        // 2. Supported Platforms Row
-                        item(key = "platform_chips_row") {
-                            ProPlatformChipsRow(
-                                onSelectDomain = { domainUrl -> viewModel.onUrlChange(domainUrl) },
-                                onShowAllPlatforms = { showAllPlatformsDialog = true }
-                            )
+                        // 2. Supported Platforms Row (collapsed once a link preview or fetch is active for a cleaner view)
+                        if (state.preview == null && !state.isFetchingPreview) {
+                            item(key = "platform_chips_row") {
+                                ProPlatformChipsRow(
+                                    onSelectDomain = { domainUrl -> viewModel.onUrlChange(domainUrl) },
+                                    onShowAllPlatforms = { showAllPlatformsDialog = true }
+                                )
+                            }
                         }
 
                         // 3. Loading Skeleton Card
@@ -1981,7 +2011,7 @@ fun DownloaderScreen(
                                 viewModel.toggleUltraSpeedMode(enabled)
                                 scope.launch {
                                     snackbarHostState.showSnackbar(
-                                        if (enabled) "Ultra Speed 16x enabled (5 parallel streams)"
+                                        if (enabled) "Fast mode enabled (6 parallel streams)"
                                         else "Switched to Standard download speed"
                                     )
                                 }
@@ -1994,11 +2024,15 @@ fun DownloaderScreen(
                             onRetryAll = {
                                 ensureNotifPermissionPrompt()
                                 viewModel.retryAllWaitingOrFailed()
-                                scope.launch { snackbarHostState.showSnackbar("Auto-fixing & resuming downloads") }
+                                scope.launch { snackbarHostState.showSnackbar("Resuming downloads") }
                             },
                             onStopAll = {
                                 viewModel.stopAllActiveDownloads()
                                 scope.launch { snackbarHostState.showSnackbar("Stopped active downloads") }
+                            },
+                            onClearOld = {
+                                viewModel.clearOldQueueItems()
+                                scope.launch { snackbarHostState.showSnackbar("Cleared finished & stopped items") }
                             },
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                         )
@@ -2467,7 +2501,7 @@ private fun DownloaderSettingsDialog(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    (1..6).forEach { num ->
+                    listOf(1, 2, 3, 4, 6, 8).forEach { num ->
                         FilterChip(
                             selected = parallel == num,
                             onClick = { parallel = num },

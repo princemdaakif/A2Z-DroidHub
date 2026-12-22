@@ -1287,20 +1287,9 @@ internal fun QuickStatsAndRecentStrip(
     onOpenQueueTab: () -> Unit
 ) {
     val completed = remember(items) { items.filter { it.status == "COMPLETED" } }
-    val active = remember(items) { items.count { it.status == "DOWNLOADING" || it.status == "QUEUED" } }
-    val totalSavedBytes = remember(completed) { completed.sumOf { it.totalBytes.coerceAtLeast(it.downloadedBytes) } }
     val recentThree = remember(completed) { completed.sortedByDescending { it.updatedAtMs }.take(3) }
 
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            StatMiniPill("Saved", "${completed.size} files", DlProPalette.Emerald, Modifier.weight(1f))
-            StatMiniPill("Active", "$active queued", DlProPalette.Cyan, Modifier.weight(1f))
-            StatMiniPill("Library", formatBytes(totalSavedBytes), DlProPalette.Indigo, Modifier.weight(1f))
-        }
-
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1312,8 +1301,10 @@ internal fun QuickStatsAndRecentStrip(
                 fontWeight = FontWeight.SemiBold,
                 color = DlProPalette.TextPrimary
             )
-            TextButton(onClick = onOpenQueueTab) {
-                Text("View all", color = DlProPalette.Cyan)
+            if (items.isNotEmpty()) {
+                TextButton(onClick = onOpenQueueTab) {
+                    Text("View queue", color = DlProPalette.Cyan)
+                }
             }
         }
 
@@ -1340,12 +1331,12 @@ internal fun QuickStatsAndRecentStrip(
                     }
                     Column(Modifier.weight(1f)) {
                         Text(
-                            "Your recent media appears here",
+                            "Paste any video, playlist, or audio link above",
                             style = MaterialTheme.typography.titleSmall,
                             color = DlProPalette.TextPrimary
                         )
                         Text(
-                            "Share directly from YouTube, Instagram, or TikTok to auto-fill and analyze instantly.",
+                            "Supports YouTube videos & playlists, Instagram Reels, TikTok, and 1000+ sites.",
                             style = MaterialTheme.typography.bodySmall,
                             color = DlProPalette.TextSecondary
                         )
@@ -1362,31 +1353,6 @@ internal fun QuickStatsAndRecentStrip(
                     )
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun StatMiniPill(label: String, value: String, accent: Color, modifier: Modifier = Modifier) {
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(14.dp),
-        color = DlProPalette.Card,
-        border = BorderStroke(1.dp, DlProPalette.Border)
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Text(label, style = MaterialTheme.typography.labelSmall, color = DlProPalette.TextSecondary)
-            Text(
-                value,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = accent,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
         }
     }
 }
@@ -1465,9 +1431,7 @@ private fun RecentDownloadCompactCard(
 internal enum class QueueFilter(val label: String) {
     ALL("All"),
     ACTIVE("Active"),
-    COMPLETED("Completed"),
-    AUDIO("Audio"),
-    PHOTOS("Photos")
+    COMPLETED("Done")
 }
 
 @Composable
@@ -1482,23 +1446,15 @@ internal fun ProQueueAndHistoryTab(
     var selectedFilter by remember { mutableStateOf(QueueFilter.ALL) }
 
     val filteredItems = remember(items, selectedFilter) {
-        when (selectedFilter) {
+        val base = when (selectedFilter) {
             QueueFilter.ALL -> items
             QueueFilter.ACTIVE -> items.filter {
                 it.status == "DOWNLOADING" || it.status == "QUEUED" || it.status == "PAUSED" ||
-                    it.status == "WAITING_WIFI" || it.status == "WAITING_NETWORK"
+                    it.status == "WAITING_WIFI" || it.status == "WAITING_NETWORK" || it.status == "FAILED"
             }
             QueueFilter.COMPLETED -> items.filter { it.status == "COMPLETED" }
-            QueueFilter.AUDIO -> items.filter {
-                it.mediaType.equals("AUDIO", ignoreCase = true) ||
-                    it.qualityLabel.contains("mp3", ignoreCase = true) ||
-                    it.qualityLabel.contains("audio", ignoreCase = true)
-            }
-            QueueFilter.PHOTOS -> items.filter {
-                it.mediaType.equals("PHOTOS", ignoreCase = true) ||
-                    it.mediaType.equals("PHOTO", ignoreCase = true)
-            }
         }
+        LargePlaylistBatchPlanner.sortQueueItemsForDisplay(base)
     }
 
     LazyColumn(

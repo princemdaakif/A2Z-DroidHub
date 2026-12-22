@@ -370,4 +370,42 @@ class MediaHubUpgradeTest {
         DownloadServiceSignal.emitPauseAll()
         assertEquals(beforePause + 1L, DownloadServiceSignal.pauseAllSeq.value)
     }
+
+    @Test
+    fun sortQueueItemsForDisplay_pinsDownloadingFirstAndOrdersQueuedAsc() {
+        fun item(id: String, status: String, createdAt: Long, updatedAt: Long = createdAt) =
+            DownloadItemEntity(
+                id = id,
+                sourceUrl = "https://youtube.com/watch?v=$id",
+                resolvedMediaUrl = "",
+                platform = "YOUTUBE",
+                title = id,
+                thumbnailUrl = null,
+                mediaType = "AUDIO",
+                qualityLabel = "MP3 320k",
+                fileName = "$id.mp3",
+                relativeFolder = "Download/A2Z-DroidHub/Audio",
+                savedPath = null,
+                savedUri = null,
+                status = status,
+                createdAtMs = createdAt,
+                updatedAtMs = updatedAt
+            )
+
+        val unsorted = listOf(
+            item("q_last", "QUEUED", createdAt = 300L),
+            item("done_old", "COMPLETED", createdAt = 10L, updatedAt = 50L),
+            item("paused_1", "PAUSED", createdAt = 20L, updatedAt = 80L),
+            item("active_dl", "DOWNLOADING", createdAt = 250L),
+            item("q_first", "QUEUED", createdAt = 100L),
+            item("wait_1", "WAITING_WIFI", createdAt = 150L),
+            item("fail_1", "FAILED", createdAt = 90L, updatedAt = 90L)
+        )
+
+        val sortedIds = LargePlaylistBatchPlanner.sortQueueItemsForDisplay(unsorted).map { it.id }
+        assertEquals(
+            listOf("active_dl", "wait_1", "q_first", "q_last", "fail_1", "paused_1", "done_old"),
+            sortedIds
+        )
+    }
 }

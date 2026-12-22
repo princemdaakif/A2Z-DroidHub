@@ -188,12 +188,19 @@ internal fun MediaPresetStrip(
     onOpenBatchPaste: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val quickPresets = remember {
+        listOf(
+            DownloadPresetSpec.VIDEO_1080P,
+            DownloadPresetSpec.VIDEO_720P,
+            DownloadPresetSpec.AUDIO_MP3_320
+        )
+    }
     LazyRow(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         contentPadding = PaddingValues(horizontal = 2.dp)
     ) {
-        items(items = DownloadPresetSpec.entries, key = { it.id }) { preset ->
+        items(items = quickPresets, key = { it.id }) { preset ->
             val selected = preset == selectedPreset
             val accent = if (preset.mediaType == "AUDIO") DlProPalette.Amber else DlProPalette.Cyan
             Surface(
@@ -245,12 +252,12 @@ internal fun MediaPresetStrip(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.PlaylistAdd,
-                        contentDescription = "Batch Paste Links",
+                        contentDescription = "Batch Links",
                         tint = DlProPalette.Indigo,
                         modifier = Modifier.size(15.dp)
                     )
                     Text(
-                        text = "Batch Paste",
+                        text = "Batch",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = DlProPalette.Indigo,
@@ -425,6 +432,7 @@ internal fun QueueControlBannerCard(
     onPauseAll: () -> Unit = {},
     onRetryAll: () -> Unit,
     onStopAll: () -> Unit,
+    onClearOld: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val summary = remember(items, progressPctOverrides) {
@@ -471,7 +479,7 @@ internal fun QueueControlBannerCard(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "Notifications blocked — tap to show live progress bar",
+                            text = "Notifications blocked — tap to show progress bar",
                             style = MaterialTheme.typography.labelMedium,
                             color = DlProPalette.Amber,
                             fontWeight = FontWeight.SemiBold,
@@ -509,7 +517,7 @@ internal fun QueueControlBannerCard(
                                 text = when {
                                     summary.hasActiveWork -> "Downloading ${summary.completedCount}/${summary.totalCount}"
                                     summary.isAllDone -> "All ${summary.completedCount} Completed"
-                                    else -> "Batch Queue (${summary.totalCount} items)"
+                                    else -> "Queue (${summary.totalCount})"
                                 },
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
@@ -551,7 +559,7 @@ internal fun QueueControlBannerCard(
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Text(
-                                    text = if (ultraSpeedEnabled) "⚡ Ultra 16x" else "Standard",
+                                    text = if (ultraSpeedEnabled) "⚡ Fast" else "Standard",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = if (ultraSpeedEnabled) DlProPalette.Emerald else DlProPalette.TextSecondary,
@@ -578,29 +586,63 @@ internal fun QueueControlBannerCard(
                     progress = { animatedOverall },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(7.dp)
+                        .height(6.dp)
                         .clip(CircleShape),
                     color = if (summary.isAllDone) DlProPalette.Emerald else DlProPalette.Cyan,
                     trackColor = DlProPalette.Border,
                     strokeCap = StrokeCap.Round
                 )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val statusParts = buildList {
+                        if (active > 0) add("$active active")
+                        if (summary.completedCount > 0) add("${summary.completedCount} done")
+                        if (waiting > 0) add("$waiting waiting")
+                        if (failedOrPaused > 0) add("$failedOrPaused stopped")
+                    }
+                    Text(
+                        text = statusParts.joinToString(" · ").ifBlank { "Ready" },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = DlProPalette.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (summary.completedCount + failedOrPaused > 0) {
+                        Surface(
+                            shape = CircleShape,
+                            color = DlProPalette.PillTrack,
+                            border = BorderStroke(1.dp, DlProPalette.Border),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(CircleShape)
+                                .clickable(onClick = onClearOld)
+                                .testTag("queue_clear_old_btn")
+                        ) {
+                            Text(
+                                text = "Clear Done",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = DlProPalette.TextSecondary,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                StatusStatPill("Active", active, DlProPalette.Cyan, Modifier.weight(1f))
-                StatusStatPill("Done", summary.completedCount, DlProPalette.Emerald, Modifier.weight(1f))
-                StatusStatPill("Waiting", waiting, DlProPalette.Amber, Modifier.weight(1f))
-                StatusStatPill("Paused/Fail", failedOrPaused, DlProPalette.Rose, Modifier.weight(1f))
-            }
             if (!activeRetryNote.isNullOrBlank()) {
                 Text(
                     text = activeRetryNote,
                     style = MaterialTheme.typography.labelSmall,
                     color = DlProPalette.Amber,
-                    fontWeight = FontWeight.Medium
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
             Row(
@@ -610,6 +652,7 @@ internal fun QueueControlBannerCard(
                 OutlinedButton(
                     onClick = onPauseAll,
                     enabled = active > 0,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                     border = BorderStroke(1.dp, DlProPalette.Border),
                     modifier = Modifier
                         .weight(1f)
@@ -618,11 +661,12 @@ internal fun QueueControlBannerCard(
                 ) {
                     Icon(Icons.Rounded.Pause, contentDescription = null, tint = DlProPalette.TextPrimary, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Pause", color = DlProPalette.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Pause", color = DlProPalette.TextPrimary, maxLines = 1)
                 }
                 Button(
                     onClick = onRetryAll,
                     enabled = waiting + failedOrPaused > 0,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = DlProPalette.IndigoSolid, contentColor = Color.White),
                     modifier = Modifier
                         .weight(1f)
@@ -632,14 +676,14 @@ internal fun QueueControlBannerCard(
                     Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
                     Text(
-                        if (summary.failedCount > 0) "Fix & Resume" else "Resume",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        if (summary.failedCount > 0) "Retry" else "Resume",
+                        maxLines = 1
                     )
                 }
                 OutlinedButton(
                     onClick = onStopAll,
                     enabled = active > 0 || retryMessages.isNotEmpty(),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                     border = BorderStroke(1.dp, DlProPalette.Rose.copy(alpha = 0.6f)),
                     modifier = Modifier
                         .weight(1f)
@@ -648,37 +692,9 @@ internal fun QueueControlBannerCard(
                 ) {
                     Icon(Icons.Rounded.StopCircle, contentDescription = null, tint = DlProPalette.Rose, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Stop", color = DlProPalette.Rose, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Stop", color = DlProPalette.Rose, maxLines = 1)
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun StatusStatPill(label: String, count: Int, accent: Color, modifier: Modifier = Modifier) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = accent.copy(alpha = 0.12f),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.3f)),
-        modifier = modifier
-    ) {
-        Column(
-            modifier = Modifier.padding(vertical = 8.dp, horizontal = 10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(
-                text = count.toString(),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = accent
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = DlProPalette.TextSecondary,
-                maxLines = 1
-            )
         }
     }
 }

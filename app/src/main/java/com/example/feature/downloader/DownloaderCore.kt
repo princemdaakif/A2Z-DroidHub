@@ -488,6 +488,7 @@ class DownloadForegroundService : Service() {
         when (intent?.action) {
             ACTION_STOP -> {
                 isRunning.set(false)
+                startRequested.set(false)
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
@@ -495,6 +496,7 @@ class DownloadForegroundService : Service() {
             ACTION_PAUSE_ALL -> {
                 DownloadServiceSignal.emitPauseAll()
                 isRunning.set(false)
+                startRequested.set(false)
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
@@ -505,6 +507,7 @@ class DownloadForegroundService : Service() {
                     DownloaderRetryPolicy.cleanupStaleDownloadCache(applicationContext.cacheDir)
                 }
                 isRunning.set(false)
+                startRequested.set(false)
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
@@ -524,8 +527,14 @@ class DownloadForegroundService : Service() {
                 startForeground(NOTIF_ID, notif)
             }
             isRunning.set(true)
+            startRequested.set(false)
         }.onFailure {
             isRunning.set(false)
+            startRequested.set(false)
+            if (hasNotificationPermission(this)) {
+                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                nm.notify(NOTIF_ID, notif)
+            }
             stopSelf()
         }
         return START_NOT_STICKY
@@ -533,18 +542,20 @@ class DownloadForegroundService : Service() {
 
     override fun onDestroy() {
         isRunning.set(false)
+        startRequested.set(false)
         super.onDestroy()
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
         DownloadServiceSignal.emitStopAll()
         isRunning.set(false)
+        startRequested.set(false)
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         stopSelf()
     }
 
     companion object {
-        private const val CHANNEL_ID = "a2z_downloader_live_v2"
+        private const val CHANNEL_ID = "a2z_downloader_live_v3"
         private const val COMPLETE_CHANNEL_ID = "a2z_downloader_done_v1"
         private const val NOTIF_ID = 7120
         private const val COMPLETE_NOTIF_ID = 7121
@@ -556,6 +567,9 @@ class DownloadForegroundService : Service() {
         private const val EXTRA_PROGRESS = "progress"
 
         private val isRunning = java.util.concurrent.atomic.AtomicBoolean(false)
+        private val startRequested = java.util.concurrent.atomic.AtomicBoolean(false)
+        @Volatile
+        private var lastNotifyMs = 0L
 
         private fun ensureChannel(context: Context) {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -609,7 +623,7 @@ class DownloadForegroundService : Service() {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
             val builder = NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_stat_droidhub)
+                .setSmallIcon(android.R.drawable.stat_sys_download)
                 .setContentTitle(title)
                 .setContentText(text)
                 .setSubText("Media Hub")
@@ -622,8 +636,8 @@ class DownloadForegroundService : Service() {
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
                 .setContentIntent(openPi)
-                .addAction(R.drawable.ic_stat_droidhub, "Pause", pausePi)
-                .addAction(R.drawable.ic_stat_droidhub, "Stop", stopPi)
+                .addAction(android.R.drawable.ic_media_pause, "Pause", pausePi)
+                .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", stopPi)
 
             if (progress in 0..100) {
                 builder.setProgress(100, progress, false)
@@ -634,28 +648,42 @@ class DownloadForegroundService : Service() {
         }
 
         fun hasNotificationPermission(context: Context): Boolean {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
-            return ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
+            val runtimeGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+            } else {
+                true
+            }
+            if (!runtimeGranted) return false
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            return nm?.areNotificationsEnabled() ?: true
         }
 
         fun update(context: Context, title: String, text: String, progress: Int = -1) {
             runCatching {
                 ensureChannel(context)
-                if (isRunning.get()) {
-                    if (hasNotificationPermission(context)) {
+                val notif = buildProgressNotification(context, title, text, progress)
+                if (hasNotificationPermission(context)) {
+                    val now = System.currentTimeMillis()
+                    if (!isRunning.get() || now - lastNotifyMs >= 300L || progress >= 100) {
+                        lastNotifyMs = now
                         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                        nm.notify(NOTIF_ID, buildProgressNotification(context, title, text, progress))
+                        nm.notify(NOTIF_ID, notif)
                     }
-                    return
                 }
-                val i = Intent(context, DownloadForegroundService::class.java)
-                    .putExtra(EXTRA_TITLE, title)
-                    .putExtra(EXTRA_TEXT, text)
-                    .putExtra(EXTRA_PROGRESS, progress)
-                ContextCompat.startForegroundService(context, i)
+                if (!isRunning.get() && startRequested.compareAndSet(false, true)) {
+                    val i = Intent(context, DownloadForegroundService::class.java)
+                        .putExtra(EXTRA_TITLE, title)
+                        .putExtra(EXTRA_TEXT, text)
+                        .putExtra(EXTRA_PROGRESS, progress)
+                    runCatching {
+                        ContextCompat.startForegroundService(context, i)
+                    }.onFailure {
+                        startRequested.set(false)
+                    }
+                }
             }
         }
 
@@ -671,7 +699,7 @@ class DownloadForegroundService : Service() {
                 )
                 val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                 val notif = NotificationCompat.Builder(context, COMPLETE_CHANNEL_ID)
-                    .setSmallIcon(R.drawable.ic_stat_droidhub)
+                    .setSmallIcon(android.R.drawable.stat_sys_download_done)
                     .setContentTitle(title)
                     .setContentText(text)
                     .setAutoCancel(true)
@@ -685,6 +713,7 @@ class DownloadForegroundService : Service() {
 
         fun stop(context: Context) {
             isRunning.set(false)
+            startRequested.set(false)
             runCatching {
                 context.startService(Intent(context, DownloadForegroundService::class.java).setAction(ACTION_STOP))
             }
@@ -1588,15 +1617,19 @@ class DownloaderEngine @Inject constructor(
                 addOption("-o", "${tmpDir.absolutePath}/%(title).80B.%(ext)s")
                 addOption("--no-mtime")
                 addOption("--no-playlist")
-                addOption("--retries", "4")
-                addOption("--fragment-retries", "4")
-                addOption("--extractor-retries", "3")
-                addOption("--socket-timeout", "15")
+                addOption("--no-check-formats")
+                addOption("--no-write-comments")
+                addOption("--no-write-info-json")
+                addOption("--no-write-description")
+                addOption("--retries", "2")
+                addOption("--fragment-retries", "2")
+                addOption("--extractor-retries", "2")
+                addOption("--socket-timeout", "10")
                 addOption("--geo-bypass")
                 addOption("--concurrent-fragments", if (ultraSpeed) "8" else "4")
-                addOption("--buffer-size", "32K")
+                addOption("--buffer-size", "64K")
                 if (!useAria2c) {
-                    // Breaks YouTube single-connection rate throttling on native HTTP streams
+                    // Breaks YouTube single-connection rate throttling on native HTTP streams without aria2c fork overhead
                     addOption("--http-chunk-size", "10M")
                 }
                 if (cookieFile != null && cookieFile.exists()) {
@@ -1610,15 +1643,21 @@ class DownloaderEngine @Inject constructor(
                     addOption("--downloader", "libaria2c.so")
                     addOption(
                         "--external-downloader-args",
-                        "aria2c:-x $conns -s $conns -k 1M --min-split-size=512K --file-allocation=none --max-tries=3 --retry-wait=1"
+                        "aria2c:-x $conns -s $conns -k 1M --min-split-size=512K --file-allocation=none --max-tries=2 --retry-wait=1"
                     )
                 }
                 val effSelector = selectorOverride?.takeIf { it.isNotBlank() } ?: formatSelector
                 when (mediaType) {
                     "AUDIO" -> {
+                        val fmt = extension.ifBlank { "mp3" }
                         addOption("-x")
-                        addOption("--audio-format", extension.ifBlank { "mp3" })
-                        addOption("--audio-quality", "0")
+                        addOption("--audio-format", fmt)
+                        if (fmt.equals("mp3", ignoreCase = true) && ultraSpeed) {
+                            addOption("--audio-quality", "320K")
+                        } else {
+                            addOption("--audio-quality", "0")
+                        }
+                        addOption("--postprocessor-args", "ffmpeg:-threads 4")
                         if (embedThumbInAudio) addOption("--embed-thumbnail")
                         addOption("-f", effSelector.ifBlank { "bestaudio/best" })
                     }
@@ -1664,6 +1703,9 @@ class DownloaderEngine @Inject constructor(
         try {
             appendLog("Starting download [$mediaType, ultra=$ultraSpeed]: $url (alt=$useAlternateClient)")
             val ariaReady = _diagnostics.value.aria2cReady
+            // Audio files (3–12MB) skip external aria2c fork & TLS setup overhead in Ultra mode
+            val useAriaPrimary = ariaReady && mediaType != "AUDIO"
+            val embedAudioThumbPrimary = mediaType == "AUDIO" && !ultraSpeed
             val primaryArgs = when {
                 useAlternateClient && isYt -> ALT_YT_EXTRACTOR_ARGS
                 isYt -> FAST_YT_EXTRACTOR_ARGS
@@ -1674,18 +1716,18 @@ class DownloaderEngine @Inject constructor(
                 add(
                     DownloadStage(
                         label = "primary",
-                        useAria2c = ariaReady,
+                        useAria2c = useAriaPrimary,
                         extractorArgs = primaryArgs,
-                        embedThumb = mediaType == "AUDIO"
+                        embedThumb = embedAudioThumbPrimary
                     )
                 )
-                if (ariaReady) {
+                if (useAriaPrimary) {
                     add(
                         DownloadStage(
                             label = "native-chunked",
                             useAria2c = false,
                             extractorArgs = primaryArgs,
-                            embedThumb = mediaType == "AUDIO"
+                            embedThumb = embedAudioThumbPrimary
                         )
                     )
                 }
@@ -1693,9 +1735,9 @@ class DownloaderEngine @Inject constructor(
                     add(
                         DownloadStage(
                             label = "alt-client-1",
-                            useAria2c = ariaReady,
+                            useAria2c = useAriaPrimary,
                             extractorArgs = ALT_YT_EXTRACTOR_ARGS,
-                            embedThumb = mediaType == "AUDIO"
+                            embedThumb = false
                         )
                     )
                     add(
@@ -1707,7 +1749,7 @@ class DownloaderEngine @Inject constructor(
                             selectorOverride = if (mediaType == "AUDIO") "bestaudio/best" else "best[ext=mp4]/best"
                         )
                     )
-                } else if (mediaType == "AUDIO") {
+                } else if (mediaType == "AUDIO" && embedAudioThumbPrimary) {
                     add(
                         DownloadStage(
                             label = "audio-no-thumb",
@@ -2013,8 +2055,8 @@ class DownloaderEngine @Inject constructor(
 
     companion object {
         private const val KEY_LAST_UPDATED_MS = "last_ytdlp_updated_ms"
-        private const val FAST_YT_EXTRACTOR_ARGS = "youtube:player_client=android_vr,web_safari,tv_simply"
-        private const val ALT_YT_EXTRACTOR_ARGS = "youtube:player_client=tv_simply,web_safari,mweb"
+        private const val FAST_YT_EXTRACTOR_ARGS = "youtube:player_client=android_vr"
+        private const val ALT_YT_EXTRACTOR_ARGS = "youtube:player_client=tv_simply,web_safari"
         private const val ALT_YT_EXTRACTOR_ARGS_SECONDARY = "youtube:player_client=ios,mweb,default"
     }
 }

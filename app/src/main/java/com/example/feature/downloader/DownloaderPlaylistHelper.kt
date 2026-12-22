@@ -480,4 +480,31 @@ object LargePlaylistBatchPlanner {
             isAllDone = !hasAnyActiveOrQueued && completed > 0
         )
     }
+
+    /**
+     * Orders queue cards so actively downloading items are always pinned at the top,
+     * followed by waiting, queued (in original batch order), failed/paused, and finished items.
+     */
+    fun sortQueueItemsForDisplay(items: List<DownloadItemEntity>): List<DownloadItemEntity> {
+        fun rank(status: String): Int = when (status) {
+            "DOWNLOADING" -> 0
+            "WAITING_WIFI", "WAITING_NETWORK" -> 1
+            "QUEUED" -> 2
+            "FAILED" -> 3
+            "PAUSED" -> 4
+            "COMPLETED" -> 5
+            else -> 6
+        }
+        return items.sortedWith { a, b ->
+            val ra = rank(a.status)
+            val rb = rank(b.status)
+            if (ra != rb) {
+                ra.compareTo(rb)
+            } else if (ra in 0..2) {
+                a.createdAtMs.compareTo(b.createdAtMs)
+            } else {
+                b.updatedAtMs.compareTo(a.updatedAtMs)
+            }
+        }
+    }
 }

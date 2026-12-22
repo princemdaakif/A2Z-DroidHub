@@ -570,6 +570,9 @@ interface DownloadItemDao {
     @Query("DELETE FROM download_items WHERE status IN ('COMPLETED', 'FAILED', 'CANCELLED')")
     suspend fun clearFinished()
 
+    @Query("DELETE FROM download_items WHERE status IN ('COMPLETED', 'FAILED', 'CANCELLED', 'PAUSED')")
+    suspend fun clearStoppedAndDone()
+
     @Query("SELECT * FROM download_items WHERE status IN ('WAITING_NETWORK', 'WAITING_WIFI', 'PAUSED') ORDER BY createdAtMs ASC")
     suspend fun getRetryableItems(): List<DownloadItemEntity>
 }
