@@ -153,6 +153,18 @@ object DownloaderRetryPolicy {
         }
     }
 
+    /**
+     * When a stream hits a transient API/bot-check/format error despite initial extraction,
+     * allow an automatic delayed recovery pass using an alternate client profile.
+     */
+    fun shouldAutoHealWithAlternateClient(
+        errorKind: DownloaderErrorKind,
+        attempt: Int
+    ): Boolean = attempt == 0 && (
+        errorKind == DownloaderErrorKind.ENGINE_UPDATE_NEEDED ||
+            errorKind == DownloaderErrorKind.SIGN_IN_REQUIRED
+        )
+
     fun resolveRetryRoute(
         wifiOnly: Boolean,
         isOnWifi: Boolean,
@@ -174,7 +186,7 @@ object DownloaderRetryPolicy {
     }
 
     /**
-     * Removes stale temporary downloader directories (`dl_tmp_*`, `dl_direct_*`) older than [maxAgeMs]
+     * Removes stale temporary downloader directories (`dl_tmp_*`, `dl_work_*`, `dl_direct_*`) older than [maxAgeMs]
      * while preserving active downloads and unrelated cache entries.
      */
     fun cleanupStaleDownloadCache(
@@ -201,5 +213,102 @@ object DownloaderRetryPolicy {
                 }
             }
         return freedBytes
+    }
+}
+
+data class DownloadTelemetrySample(
+    val speedLabel: String = "",
+    val speedBytesPerSec: Long = 0L,
+    val etaLabel: String = "",
+    val totalBytes: Long = 0L,
+    val downloadedBytes: Long = 0L
+)
+
+object DownloaderSpeedParser {
+    private val ytdlpLineRegex = Regex(
+        """of\s+~?\s*([\d.]+)\s*([KMG]?i?B)\s+at\s+([\d.]+)\s*([KMG]?i?B)/s(?:\s+ETA\s+(\S+))?""",
+        RegexOption.IGNORE_CASE
+    )
+    private val ytdlpSpeedOnlyRegex = Regex(
+        """at\s+([\d.]+)\s*([KMG]?i?B)/s(?:\s+ETA\s+(\S+))?""",
+        RegexOption.IGNORE_CASE
+    )
+    // aria2c line: [#123abc 4.2MiB/10.7MiB(39%) CN:16 DL:6.4MiB ETA:1s]
+    private val aria2cRegex = Regex(
+        """([\d.]+)\s*([KMG]?i?B)/([\d.]+)\s*([KMG]?i?B).*?DL:\s*([\d.]+)\s*([KMG]?i?B)(?:.*?ETA:\s*([0-9a-zA-Z:]+))?""",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun parseProgressLine(line: String, fallbackPercent: Float = 0f): DownloadTelemetrySample {
+        if (line.isBlank()) return DownloadTelemetrySample()
+
+        aria2cRegex.find(line)?.let { m ->
+            val dlBytes = toBytes(m.groupValues[1], m.groupValues[2])
+            val totalBytes = toBytes(m.groupValues[3], m.groupValues[4])
+            val speedBps = toBytes(m.groupValues[5], m.groupValues[6])
+            val eta = m.groupValues[7].trim().takeIf { it.isNotBlank() && !it.equals("Unknown", true) }.orEmpty()
+            return DownloadTelemetrySample(
+                speedLabel = formatCompactSpeed(speedBps),
+                speedBytesPerSec = speedBps,
+                etaLabel = if (eta.isNotBlank()) "$eta left" else "",
+                totalBytes = totalBytes,
+                downloadedBytes = dlBytes
+            )
+        }
+
+        ytdlpLineRegex.find(line)?.let { m ->
+            val totalBytes = toBytes(m.groupValues[1], m.groupValues[2])
+            val speedBps = toBytes(m.groupValues[3], m.groupValues[4])
+            val eta = m.groupValues[5].trim().takeIf { it.isNotBlank() && !it.equals("Unknown", true) }.orEmpty()
+            val dlBytes = if (totalBytes > 0L && fallbackPercent > 0f) {
+                (totalBytes * (fallbackPercent.coerceIn(0f, 100f) / 100f)).toLong()
+            } else {
+                0L
+            }
+            return DownloadTelemetrySample(
+                speedLabel = formatCompactSpeed(speedBps),
+                speedBytesPerSec = speedBps,
+                etaLabel = if (eta.isNotBlank()) "$eta left" else "",
+                totalBytes = totalBytes,
+                downloadedBytes = dlBytes
+            )
+        }
+
+        ytdlpSpeedOnlyRegex.find(line)?.let { m ->
+            val speedBps = toBytes(m.groupValues[1], m.groupValues[2])
+            val eta = m.groupValues[3].trim().takeIf { it.isNotBlank() && !it.equals("Unknown", true) }.orEmpty()
+            return DownloadTelemetrySample(
+                speedLabel = formatCompactSpeed(speedBps),
+                speedBytesPerSec = speedBps,
+                etaLabel = if (eta.isNotBlank()) "$eta left" else ""
+            )
+        }
+
+        return DownloadTelemetrySample()
+    }
+
+    fun toBytes(valueStr: String, unitStr: String): Long {
+        val value = valueStr.toDoubleOrNull() ?: return 0L
+        val mult = when (unitStr.trim().lowercase(Locale.US)) {
+            "b" -> 1.0
+            "kb" -> 1_000.0
+            "kib" -> 1_024.0
+            "mb" -> 1_000_000.0
+            "mib" -> 1_048_576.0
+            "gb" -> 1_000_000_000.0
+            "gib" -> 1_073_741_824.0
+            else -> 1.0
+        }
+        return (value * mult).toLong().coerceAtLeast(0L)
+    }
+
+    fun formatCompactSpeed(bytesPerSec: Long): String {
+        if (bytesPerSec <= 0L) return ""
+        return when {
+            bytesPerSec >= 1_000_000_000L -> String.format(Locale.US, "%.1f GB/s", bytesPerSec / 1_000_000_000.0)
+            bytesPerSec >= 1_000_000L -> String.format(Locale.US, "%.1f MB/s", bytesPerSec / 1_000_000.0)
+            bytesPerSec >= 1_000L -> String.format(Locale.US, "%.0f KB/s", bytesPerSec / 1_000.0)
+            else -> "$bytesPerSec B/s"
+        }
     }
 }

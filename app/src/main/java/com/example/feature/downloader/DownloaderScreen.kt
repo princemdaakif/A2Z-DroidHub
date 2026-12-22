@@ -1,5 +1,6 @@
 package com.example.feature.downloader
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ClipboardManager
 import android.content.Context
@@ -7,6 +8,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
 import android.webkit.CookieManager
 import android.webkit.WebView
@@ -166,7 +168,8 @@ data class DownloaderUiState(
     val defaultQuality: String = "best",
     val audioFormat: String = "mp3",
     val saveFolder: String = "Downloads/A2Z-DroidHub",
-    val parallelDownloads: Int = 2,
+    val parallelDownloads: Int = 4,
+    val ultraSpeedMode: Boolean = true,
     // Playlist range state
     val playlistRangeStart: Int = 1,
     val playlistRangeEnd: Int = 1,
@@ -186,15 +189,38 @@ class DownloaderViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val prefs = context.getSharedPreferences("a2z_downloader_prefs", Context.MODE_PRIVATE)
-    private var parallelLimiter = Semaphore(prefs.getInt("parallel_downloads", 2).coerceIn(1, 4))
+    private val initialUltraSpeed = prefs.getBoolean("ultra_speed_mode", true)
+    private val initialParallel: Int = run {
+        val migrated = prefs.getBoolean("speed_upgraded_v2", false)
+        val saved = prefs.getInt("parallel_downloads", if (initialUltraSpeed) 4 else 2)
+        if (!migrated && saved <= 2 && initialUltraSpeed) {
+            prefs.edit().putBoolean("speed_upgraded_v2", true).putInt("parallel_downloads", 4).apply()
+            4
+        } else {
+            if (!migrated) prefs.edit().putBoolean("speed_upgraded_v2", true).apply()
+            saved.coerceIn(1, 6)
+        }
+    }
+
+    @Volatile
+    private var parallelLimiter = Semaphore(initialParallel)
     private val activeJobs = ConcurrentHashMap<String, Job>()
+    private val pendingWorkerIds = ConcurrentHashMap.newKeySet<String>()
     private val retryJobs = ConcurrentHashMap<String, Job>()
     private val retryAttemptMap = ConcurrentHashMap<String, Int>()
     private val speedMap = ConcurrentHashMap<String, String>()
+    private val speedBytesMap = ConcurrentHashMap<String, Long>()
+    private val liveTotalBytesMap = ConcurrentHashMap<String, Long>()
     private val etaMap = ConcurrentHashMap<String, String>()
     private val maxPctMap = ConcurrentHashMap<String, Float>()
+    @Volatile
+    private var lastBatchNotifMs = 0L
+
     private val _progressPcts = MutableStateFlow<Map<String, Float>>(emptyMap())
     val progressPcts: StateFlow<Map<String, Float>> = _progressPcts.asStateFlow()
+
+    private val _totalSpeedLabel = MutableStateFlow("")
+    val totalSpeedLabel: StateFlow<String> = _totalSpeedLabel.asStateFlow()
 
     private val _uiState = MutableStateFlow(
         DownloaderUiState(
@@ -204,7 +230,8 @@ class DownloaderViewModel @Inject constructor(
             defaultQuality = prefs.getString("default_quality", "best") ?: "best",
             audioFormat = prefs.getString("audio_format", "mp3") ?: "mp3",
             saveFolder = prefs.getString("save_folder", "Downloads/A2Z-DroidHub") ?: "Downloads/A2Z-DroidHub",
-            parallelDownloads = prefs.getInt("parallel_downloads", 2).coerceIn(1, 4)
+            parallelDownloads = initialParallel,
+            ultraSpeedMode = initialUltraSpeed
         )
     )
     val uiState: StateFlow<DownloaderUiState> = _uiState.asStateFlow()
@@ -243,6 +270,11 @@ class DownloaderViewModel @Inject constructor(
         viewModelScope.launch {
             DownloadServiceSignal.stopAllSeq.drop(1).collect {
                 stopAllActiveDownloads()
+            }
+        }
+        viewModelScope.launch {
+            DownloadServiceSignal.pauseAllSeq.drop(1).collect {
+                pauseAllActiveDownloads()
             }
         }
         viewModelScope.launch {
@@ -387,20 +419,42 @@ class DownloaderViewModel @Inject constructor(
     }
 
     fun updateSettings(defaultQual: String, audioFmt: String, folder: String, parallel: Int) {
+        val clamped = parallel.coerceIn(1, 6)
         prefs.edit()
             .putString("default_quality", defaultQual)
             .putString("audio_format", audioFmt)
             .putString("save_folder", folder)
-            .putInt("parallel_downloads", parallel)
+            .putInt("parallel_downloads", clamped)
+            .putBoolean("speed_upgraded_v2", true)
             .apply()
-        parallelLimiter = Semaphore(parallel)
+        parallelLimiter = Semaphore(clamped)
         _uiState.update {
             it.copy(
                 defaultQuality = defaultQual,
                 audioFormat = audioFmt,
                 saveFolder = folder,
-                parallelDownloads = parallel,
+                parallelDownloads = clamped,
                 selectedQualityId = defaultQual
+            )
+        }
+    }
+
+    fun toggleUltraSpeedMode(enabled: Boolean) {
+        val nextParallel = if (enabled) {
+            maxOf(_uiState.value.parallelDownloads, 5).coerceIn(1, 6)
+        } else {
+            2
+        }
+        prefs.edit()
+            .putBoolean("ultra_speed_mode", enabled)
+            .putInt("parallel_downloads", nextParallel)
+            .putBoolean("speed_upgraded_v2", true)
+            .apply()
+        parallelLimiter = Semaphore(nextParallel)
+        _uiState.update {
+            it.copy(
+                ultraSpeedMode = enabled,
+                parallelDownloads = nextParallel
             )
         }
     }
@@ -838,14 +892,20 @@ class DownloaderViewModel @Inject constructor(
         retryJobs.remove(item.id)?.cancel()
         setRetryMessage(item.id, null)
         activeJobs[item.id]?.cancel()
+        pendingWorkerIds.add(item.id)
         maxPctMap[item.id] = 0f
         updateItemProgressPct(item.id, 0f)
+        DownloadForegroundService.update(
+            context,
+            "Starting Downloads (${pendingWorkerIds.size})",
+            item.title,
+            0
+        )
         val job = viewModelScope.launch(Dispatchers.IO) {
-            parallelLimiter.withPermit {
-                com.example.feature.selfupdate.ActiveOperationGuard.setDownloadActive(true)
-                try {
+            try {
+                parallelLimiter.withPermit {
+                    com.example.feature.selfupdate.ActiveOperationGuard.setDownloadActive(true)
                     downloadDao.updateStatus(item.id, "DOWNLOADING", null)
-                    DownloadForegroundService.update(context, item.title, "Starting download...", 0)
                     var lastProgressTime = 0L
                     var lastUiPctTime = 0L
 
@@ -858,11 +918,12 @@ class DownloaderViewModel @Inject constructor(
                         includeSubtitles = includeSubs,
                         useAlternateClient = useAlternateClient,
                         preferredTitle = item.title,
+                        ultraSpeed = _uiState.value.ultraSpeedMode,
                         onProgress = { pct, line ->
                             val prevMax = maxPctMap[item.id] ?: 0f
                             val smoothPct = pct.coerceAtLeast(prevMax).coerceIn(0f, 99.5f)
                             maxPctMap[item.id] = smoothPct
-                            parseDownloadTelemetry(item.id, line)
+                            parseDownloadTelemetry(item.id, line, smoothPct)
                             val now = System.currentTimeMillis()
                             if (now - lastUiPctTime > 120 || pct >= 99f) {
                                 lastUiPctTime = now
@@ -870,38 +931,38 @@ class DownloaderViewModel @Inject constructor(
                             }
                             if (now - lastProgressTime > 450 || pct >= 100f) {
                                 lastProgressTime = now
-                                val knownTotal = item.totalBytes.coerceAtLeast(0L)
+                                val knownTotal = liveTotalBytesMap[item.id]?.takeIf { it > 0L }
+                                    ?: item.totalBytes.coerceAtLeast(0L)
                                 val downloaded = if (knownTotal > 0L) (knownTotal * (smoothPct / 100f)).toLong() else 0L
+                                val spdBytes = speedBytesMap[item.id] ?: 0L
                                 viewModelScope.launch {
-                                    downloadDao.updateProgress(item.id, downloaded, knownTotal, 0L, "DOWNLOADING")
+                                    downloadDao.updateProgress(item.id, downloaded, knownTotal, spdBytes, "DOWNLOADING")
                                 }
-                                val spd = speedMap[item.id] ?: ""
-                                val eta = etaMap[item.id] ?: ""
-                                val detail = listOfNotNull(spd.takeIf { it.isNotBlank() }, eta.takeIf { it.isNotBlank() }).joinToString(" · ")
-                                DownloadForegroundService.update(
-                                    context,
-                                    item.title,
-                                    if (detail.isNotBlank()) "${smoothPct.toInt()}% · $detail" else "${smoothPct.toInt()}% downloading",
-                                    smoothPct.toInt()
-                                )
+                                refreshBatchNotification(currentTitle = item.title, currentPct = smoothPct.toInt())
                             }
                         }
                     )
                     res.onSuccess { (file, uriStr) ->
                         speedMap.remove(item.id)
+                        speedBytesMap.remove(item.id)
+                        liveTotalBytesMap.remove(item.id)
                         etaMap.remove(item.id)
                         maxPctMap.remove(item.id)
                         updateItemProgressPct(item.id, null)
                         retryAttemptMap.remove(item.id)
                         setRetryMessage(item.id, null)
+                        recomputeTotalSpeedLabel()
                         downloadDao.markCompleted(item.id, file.absolutePath, uriStr, file.length())
-                        DownloadForegroundService.update(context, item.title, "Saved (${formatBytes(file.length())})", 100)
+                        refreshBatchNotification(currentTitle = item.title, currentPct = 100)
                         refreshTempCacheBytes()
                     }.onFailure { err ->
                         speedMap.remove(item.id)
+                        speedBytesMap.remove(item.id)
+                        liveTotalBytesMap.remove(item.id)
                         etaMap.remove(item.id)
                         maxPctMap.remove(item.id)
                         updateItemProgressPct(item.id, null)
+                        recomputeTotalSpeedLabel()
                         val realErr = buildRealErrorText(err)
                         val classified = MediaPlatformDetector.classifyError(realErr, item.sourceUrl)
                         if (classified.kind == DownloaderErrorKind.ENGINE_UPDATE_NEEDED) {
@@ -934,6 +995,16 @@ class DownloaderViewModel @Inject constructor(
                                     startDownloadWorker(item, ext, includeSubs, useAlternateClient)
                                 }
                             }
+                        } else if (DownloaderRetryPolicy.shouldAutoHealWithAlternateClient(classified.kind, attemptsDone)) {
+                            retryAttemptMap[item.id] = attemptsDone + 1
+                            val healMsg = "Auto-fixing stream via alternate client..."
+                            setRetryMessage(item.id, healMsg)
+                            downloadDao.updateStatus(item.id, "WAITING_NETWORK", healMsg)
+                            retryJobs[item.id] = viewModelScope.launch(Dispatchers.IO) {
+                                delay(1_500L)
+                                retryJobs.remove(item.id)
+                                startDownloadWorker(item, ext, includeSubs, useAlternateClient = true)
+                            }
                         } else {
                             retryAttemptMap.remove(item.id)
                             setRetryMessage(item.id, null)
@@ -945,25 +1016,80 @@ class DownloaderViewModel @Inject constructor(
                         }
                         refreshTempCacheBytes()
                     }
-                    activeJobs.remove(item.id)
-                    if (activeJobs.isEmpty()) DownloadForegroundService.stop(context)
-                } finally {
+                }
+            } finally {
+                pendingWorkerIds.remove(item.id)
+                activeJobs.remove(item.id)
+                speedBytesMap.remove(item.id)
+                recomputeTotalSpeedLabel()
+                if (pendingWorkerIds.isEmpty() && activeJobs.isEmpty() && retryJobs.isEmpty()) {
                     com.example.feature.selfupdate.ActiveOperationGuard.setDownloadActive(false)
+                    DownloadForegroundService.stop(context)
+                    val allItems = items.value
+                    val doneCount = allItems.count { it.status == "COMPLETED" }
+                    if (doneCount > 0) {
+                        DownloadForegroundService.showCompletedSummary(
+                            context,
+                            "Media Hub Downloads Complete",
+                            "$doneCount file${if (doneCount == 1) "" else "s"} saved to Downloads/A2Z-DroidHub"
+                        )
+                    }
                 }
             }
         }
         activeJobs[item.id] = job
     }
 
-    private fun parseDownloadTelemetry(id: String, line: String) {
-        if (line.isBlank()) return
-        if (line.contains(" at ") && line.contains("/s")) {
-            val speedPart = line.substringAfter(" at ").substringBefore(" ETA").trim()
-            if (speedPart.isNotBlank()) speedMap[id] = speedPart
+    private fun refreshBatchNotification(currentTitle: String, currentPct: Int) {
+        val now = System.currentTimeMillis()
+        if (now - lastBatchNotifMs < 450L && currentPct < 100) return
+        lastBatchNotifMs = now
+
+        val summary = LargePlaylistBatchPlanner.computeBatchSummary(items.value, _progressPcts.value)
+        val totalSpd = _totalSpeedLabel.value
+        if (summary.totalCount > 1) {
+            val doneOrActive = (summary.completedCount + 1).coerceAtMost(summary.totalCount)
+            val overallPct = (summary.overallProgress * 100f).toInt().coerceIn(0, 100)
+            val title = "Downloading $doneOrActive/${summary.totalCount} ($overallPct%)"
+            val detail = listOfNotNull(
+                currentTitle.takeIf { it.isNotBlank() },
+                totalSpd.takeIf { it.isNotBlank() } ?: speedMap.values.firstOrNull()
+            ).joinToString(" · ").ifBlank { "$overallPct% complete" }
+            DownloadForegroundService.update(context, title, detail, overallPct)
+        } else {
+            val detail = listOfNotNull(
+                if (currentPct in 0..100) "$currentPct%" else null,
+                totalSpd.takeIf { it.isNotBlank() } ?: speedMap.values.firstOrNull(),
+                etaMap.values.firstOrNull()
+            ).joinToString(" · ").ifBlank { "Downloading..." }
+            DownloadForegroundService.update(context, currentTitle, detail, currentPct.coerceIn(0, 100))
         }
-        if (line.contains("ETA ")) {
-            val etaPart = line.substringAfter("ETA ").trim().take(8)
-            if (etaPart.isNotBlank() && etaPart != "Unknown") etaMap[id] = "$etaPart left"
+    }
+
+    private fun recomputeTotalSpeedLabel() {
+        val totalBps = speedBytesMap.values.sum()
+        _totalSpeedLabel.value = DownloaderSpeedParser.formatCompactSpeed(totalBps)
+    }
+
+    private fun parseDownloadTelemetry(id: String, line: String, fallbackPercent: Float) {
+        if (line.isBlank()) return
+        if (line.startsWith("[auto-fix]", ignoreCase = true)) {
+            speedMap[id] = line.removePrefix("[auto-fix]").trim().ifBlank { "Auto-fixing..." }
+            return
+        }
+        val sample = DownloaderSpeedParser.parseProgressLine(line, fallbackPercent)
+        if (sample.speedLabel.isNotBlank()) {
+            speedMap[id] = sample.speedLabel
+        }
+        if (sample.speedBytesPerSec > 0L) {
+            speedBytesMap[id] = sample.speedBytesPerSec
+            recomputeTotalSpeedLabel()
+        }
+        if (sample.etaLabel.isNotBlank()) {
+            etaMap[id] = sample.etaLabel
+        }
+        if (sample.totalBytes > 0L) {
+            liveTotalBytesMap[id] = sample.totalBytes
         }
     }
 
@@ -975,20 +1101,27 @@ class DownloaderViewModel @Inject constructor(
         setRetryMessage(id, null)
         activeJobs[id]?.cancel()
         activeJobs.remove(id)
+        pendingWorkerIds.remove(id)
         speedMap.remove(id)
+        speedBytesMap.remove(id)
         etaMap.remove(id)
+        recomputeTotalSpeedLabel()
         engine.cancelProcess(id)
         viewModelScope.launch { downloadDao.updateStatus(id, "PAUSED", "Paused by user") }
     }
 
     fun pauseAllActiveDownloads() {
-        val ids = (activeJobs.keys + retryJobs.keys).toSet()
+        val ids = (activeJobs.keys + retryJobs.keys + pendingWorkerIds).toSet()
         retryJobs.values.forEach { it.cancel() }
         retryJobs.clear()
         activeJobs.values.forEach { it.cancel() }
         activeJobs.clear()
+        pendingWorkerIds.clear()
         speedMap.clear()
+        speedBytesMap.clear()
+        liveTotalBytesMap.clear()
         etaMap.clear()
+        _totalSpeedLabel.value = ""
         ids.forEach { id ->
             engine.cancelProcess(id)
             viewModelScope.launch { downloadDao.updateStatus(id, "PAUSED", "Paused by user") }
@@ -1008,23 +1141,31 @@ class DownloaderViewModel @Inject constructor(
         setRetryMessage(id, null)
         activeJobs[id]?.cancel()
         activeJobs.remove(id)
+        pendingWorkerIds.remove(id)
         speedMap.remove(id)
+        speedBytesMap.remove(id)
+        liveTotalBytesMap.remove(id)
         etaMap.remove(id)
         maxPctMap.remove(id)
         updateItemProgressPct(id, null)
+        recomputeTotalSpeedLabel()
         engine.cancelProcess(id)
         viewModelScope.launch { downloadDao.updateStatus(id, "CANCELLED", "Cancelled") }
     }
 
     fun stopAllActiveDownloads() {
-        val ids = (activeJobs.keys + retryJobs.keys).toSet()
+        val ids = (activeJobs.keys + retryJobs.keys + pendingWorkerIds).toSet()
         retryJobs.values.forEach { it.cancel() }
         retryJobs.clear()
         activeJobs.values.forEach { it.cancel() }
         activeJobs.clear()
+        pendingWorkerIds.clear()
         speedMap.clear()
+        speedBytesMap.clear()
+        liveTotalBytesMap.clear()
         etaMap.clear()
         maxPctMap.clear()
+        _totalSpeedLabel.value = ""
         _progressPcts.value = emptyMap()
         ids.forEach { id ->
             engine.cancelProcess(id)
@@ -1046,14 +1187,20 @@ class DownloaderViewModel @Inject constructor(
             }
             targets.forEach { item ->
                 retryAttemptMap.remove(item.id)
-                retryOrResume(item)
+                val ext = item.fileName.substringAfterLast('.', if (item.mediaType == "PHOTOS") "jpg" else "mp4")
+                startDownloadWorker(
+                    item = item,
+                    ext = ext,
+                    includeSubs = _uiState.value.includeSubtitles,
+                    useAlternateClient = (item.status == "FAILED")
+                )
             }
         }
     }
 
     fun retryOrResume(item: DownloadItemEntity) {
         val ext = item.fileName.substringAfterLast('.', if (item.mediaType == "PHOTOS") "jpg" else "mp4")
-        startDownloadWorker(item, ext, _uiState.value.includeSubtitles)
+        startDownloadWorker(item, ext, _uiState.value.includeSubtitles, useAlternateClient = (item.status == "FAILED"))
     }
 
     fun retryWithAlternateClient(item: DownloadItemEntity) {
@@ -1146,6 +1293,7 @@ fun DownloaderScreen(
     val items by viewModel.items.collectAsStateWithLifecycle()
     val diag by viewModel.diagnostics.collectAsStateWithLifecycle()
     val progressPcts by viewModel.progressPcts.collectAsStateWithLifecycle()
+    val totalSpeedLabel by viewModel.totalSpeedLabel.collectAsStateWithLifecycle()
 
     var selectedHubTab by remember { mutableStateOf(MediaHubTab.DOWNLOAD) }
     var clipboardUrl by remember { mutableStateOf<String?>(null) }
@@ -1154,6 +1302,23 @@ fun DownloaderScreen(
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showAllPlatformsDialog by remember { mutableStateOf(false) }
     var showBatchPasteDialog by remember { mutableStateOf(false) }
+    var hasNotifPermission by remember {
+        mutableStateOf(DownloadForegroundService.hasNotificationPermission(context))
+    }
+    val notifPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasNotifPermission = granted
+    }
+    val ensureNotifPermissionPrompt: () -> Unit = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !DownloadForegroundService.hasNotificationPermission(context)
+        ) {
+            runCatching { notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
+        } else {
+            hasNotifPermission = true
+        }
+    }
 
     val batchSummary = remember(items, progressPcts) {
         LargePlaylistBatchPlanner.computeBatchSummary(items, progressPcts)
@@ -1208,6 +1373,7 @@ fun DownloaderScreen(
         BatchPasteLinksDialog(
             initialPreset = state.selectedQuickPreset,
             onEnqueueBatch = { raw, preset ->
+                ensureNotifPermissionPrompt()
                 val count = viewModel.enqueueBatchUrls(raw, preset)
                 showBatchPasteDialog = false
                 if (count > 0) {
@@ -1756,6 +1922,7 @@ fun DownloaderScreen(
                                     onSelectQuality = viewModel::setSelectedQualityId,
                                     onToggleSubtitles = viewModel::setIncludeSubtitles,
                                     onDownloadNow = {
+                                        ensureNotifPermissionPrompt()
                                         viewModel.enqueueDownloadCurrentSelection()
                                         selectedHubTab = MediaHubTab.QUEUE
                                     },
@@ -1807,13 +1974,27 @@ fun DownloaderScreen(
                             items = items,
                             retryMessages = state.retryMessages,
                             progressPctOverrides = progressPcts,
+                            totalSpeedLabel = totalSpeedLabel,
+                            ultraSpeedEnabled = state.ultraSpeedMode,
+                            hasNotificationPermission = hasNotifPermission,
+                            onToggleUltraSpeed = { enabled ->
+                                viewModel.toggleUltraSpeedMode(enabled)
+                                scope.launch {
+                                    snackbarHostState.showSnackbar(
+                                        if (enabled) "Ultra Speed 16x enabled (5 parallel streams)"
+                                        else "Switched to Standard download speed"
+                                    )
+                                }
+                            },
+                            onRequestNotificationPermission = ensureNotifPermissionPrompt,
                             onPauseAll = {
                                 viewModel.pauseAllActiveDownloads()
                                 scope.launch { snackbarHostState.showSnackbar("Paused active downloads") }
                             },
                             onRetryAll = {
+                                ensureNotifPermissionPrompt()
                                 viewModel.retryAllWaitingOrFailed()
-                                scope.launch { snackbarHostState.showSnackbar("Resuming waiting & paused downloads") }
+                                scope.launch { snackbarHostState.showSnackbar("Auto-fixing & resuming downloads") }
                             },
                             onStopAll = {
                                 viewModel.stopAllActiveDownloads()
@@ -2282,8 +2463,11 @@ private fun DownloaderSettingsDialog(
                 }
 
                 Text("Parallel Downloads ($parallel simultaneously)", style = MaterialTheme.typography.labelMedium, color = DlProPalette.TextSecondary)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    (1..4).forEach { num ->
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    (1..6).forEach { num ->
                         FilterChip(
                             selected = parallel == num,
                             onClick = { parallel = num },

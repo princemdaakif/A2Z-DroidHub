@@ -5,6 +5,7 @@ import com.example.feature.downloader.DownloadPresetSpec
 import com.example.feature.downloader.DownloadServiceSignal
 import com.example.feature.downloader.DownloaderErrorKind
 import com.example.feature.downloader.DownloaderRetryPolicy
+import com.example.feature.downloader.DownloaderSpeedParser
 import com.example.feature.downloader.LargePlaylistBatchPlanner
 import com.example.feature.downloader.PlaylistEntryItem
 import com.example.feature.downloader.PlaylistUrlNormalizer
@@ -333,5 +334,40 @@ class MediaHubUpgradeTest {
         } finally {
             tempRoot.deleteRecursively()
         }
+    }
+
+    @Test
+    fun downloaderSpeedParser_parsesYtdlpAndAria2cLinesAccurately() {
+        val ytdlpSample = DownloaderSpeedParser.parseProgressLine(
+            "[download]  45.0% of ~ 10.00MiB at  4.50MiB/s ETA 00:02",
+            fallbackPercent = 45f
+        )
+        assertEquals("4.7 MB/s", ytdlpSample.speedLabel)
+        assertEquals(4_718_592L, ytdlpSample.speedBytesPerSec)
+        assertEquals(10_485_760L, ytdlpSample.totalBytes)
+        assertEquals("00:02 left", ytdlpSample.etaLabel)
+
+        val ariaSample = DownloaderSpeedParser.parseProgressLine(
+            "[#a1b2c3 4.0MiB/10.0MiB(40%) CN:16 DL:8.0MiB ETA:1s]"
+        )
+        assertEquals("8.4 MB/s", ariaSample.speedLabel)
+        assertEquals(8_388_608L, ariaSample.speedBytesPerSec)
+        assertEquals(4_194_304L, ariaSample.downloadedBytes)
+        assertEquals(10_485_760L, ariaSample.totalBytes)
+        assertEquals("1s left", ariaSample.etaLabel)
+
+        assertEquals("640 KB/s", DownloaderSpeedParser.formatCompactSpeed(640_000L))
+    }
+
+    @Test
+    fun autoHealWithAlternateClient_allowsOneAutoHealPassForApiAndSignInErrors() {
+        assertTrue(DownloaderRetryPolicy.shouldAutoHealWithAlternateClient(DownloaderErrorKind.ENGINE_UPDATE_NEEDED, 0))
+        assertTrue(DownloaderRetryPolicy.shouldAutoHealWithAlternateClient(DownloaderErrorKind.SIGN_IN_REQUIRED, 0))
+        assertFalse(DownloaderRetryPolicy.shouldAutoHealWithAlternateClient(DownloaderErrorKind.ENGINE_UPDATE_NEEDED, 1))
+        assertFalse(DownloaderRetryPolicy.shouldAutoHealWithAlternateClient(DownloaderErrorKind.PRIVATE_OR_INVALID, 0))
+
+        val beforePause = DownloadServiceSignal.pauseAllSeq.value
+        DownloadServiceSignal.emitPauseAll()
+        assertEquals(beforePause + 1L, DownloadServiceSignal.pauseAllSeq.value)
     }
 }

@@ -168,7 +168,7 @@ internal fun MediaHubTabBar(
                                 .padding(horizontal = 6.dp, vertical = 1.dp)
                         ) {
                             Text(
-                                text = badge.coerceAtMost(99).toString(),
+                                text = if (badge > 99) "99+" else badge.toString(),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color.White,
                                 fontWeight = FontWeight.Bold
@@ -417,6 +417,11 @@ internal fun QueueControlBannerCard(
     items: List<DownloadItemEntity>,
     retryMessages: Map<String, String>,
     progressPctOverrides: Map<String, Float> = emptyMap(),
+    totalSpeedLabel: String = "",
+    ultraSpeedEnabled: Boolean = true,
+    hasNotificationPermission: Boolean = true,
+    onToggleUltraSpeed: (Boolean) -> Unit = {},
+    onRequestNotificationPermission: () -> Unit = {},
     onPauseAll: () -> Unit = {},
     onRetryAll: () -> Unit,
     onStopAll: () -> Unit,
@@ -448,6 +453,40 @@ internal fun QueueControlBannerCard(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            if (!hasNotificationPermission) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = DlProPalette.Amber.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, DlProPalette.Amber.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(onClick = onRequestNotificationPermission)
+                        .testTag("queue_enable_notif_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Notifications blocked — tap to show live progress bar",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = DlProPalette.Amber,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = "Allow",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+
             if (summary.totalCount > 0) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -478,9 +517,13 @@ internal fun QueueControlBannerCard(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            if (summary.activeTitle.isNotBlank()) {
+                            val subLine = listOfNotNull(
+                                summary.activeTitle.takeIf { it.isNotBlank() },
+                                totalSpeedLabel.takeIf { it.isNotBlank() }
+                            ).joinToString(" · ")
+                            if (subLine.isNotBlank()) {
                                 Text(
-                                    text = summary.activeTitle,
+                                    text = subLine,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = DlProPalette.Cyan,
                                     maxLines = 1,
@@ -489,17 +532,45 @@ internal fun QueueControlBannerCard(
                             }
                         }
                     }
-                    Surface(
-                        shape = CircleShape,
-                        color = (if (summary.isAllDone) DlProPalette.Emerald else DlProPalette.Cyan).copy(alpha = 0.16f)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text(
-                            text = "${(animatedOverall * 100f).toInt()}%",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = if (summary.isAllDone) DlProPalette.Emerald else DlProPalette.Cyan,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
+                        Surface(
+                            shape = CircleShape,
+                            color = if (ultraSpeedEnabled) DlProPalette.Emerald.copy(alpha = 0.16f) else DlProPalette.PillTrack,
+                            border = BorderStroke(
+                                1.dp,
+                                if (ultraSpeedEnabled) DlProPalette.Emerald.copy(alpha = 0.55f) else DlProPalette.Border
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(CircleShape)
+                                .clickable { onToggleUltraSpeed(!ultraSpeedEnabled) }
+                                .testTag("queue_ultra_speed_toggle")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = if (ultraSpeedEnabled) "⚡ Ultra 16x" else "Standard",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (ultraSpeedEnabled) DlProPalette.Emerald else DlProPalette.TextSecondary,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = (if (summary.isAllDone) DlProPalette.Emerald else DlProPalette.Cyan).copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                text = "${(animatedOverall * 100f).toInt()}%",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (summary.isAllDone) DlProPalette.Emerald else DlProPalette.Cyan,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
                     }
                 }
 
@@ -560,7 +631,11 @@ internal fun QueueControlBannerCard(
                 ) {
                     Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Resume", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        if (summary.failedCount > 0) "Fix & Resume" else "Resume",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
                 OutlinedButton(
                     onClick = onStopAll,
