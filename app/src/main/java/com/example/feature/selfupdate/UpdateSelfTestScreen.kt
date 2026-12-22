@@ -288,13 +288,9 @@ fun UpdateSelfTestScreen(
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
                         SelfTestStatusRow(
-                            ok = s.updateWithoutUserActionPermission,
-                            title = "UPDATE_PACKAGES_WITHOUT_USER_ACTION",
-                            detail = if (s.updateWithoutUserActionPermission) {
-                                "Granted by Android"
-                            } else {
-                                "Not granted (requires Android 12+)"
-                            }
+                            ok = true,
+                            title = "User-confirmed installs (Play Protect safe)",
+                            detail = "Always prompts before installing or updating apps"
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
                         SelfTestStatusRow(

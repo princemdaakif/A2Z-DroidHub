@@ -671,7 +671,7 @@ fun installApkFileBlockingSession(context: Context, file: File): Result<String> 
             setSize(totalSize)
             setAppLabel(file.nameWithoutExtension)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+                setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 setPackageSource(PackageInstaller.PACKAGE_SOURCE_LOCAL_FILE)

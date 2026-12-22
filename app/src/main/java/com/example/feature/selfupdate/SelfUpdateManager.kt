@@ -1524,10 +1524,10 @@ class SelfUpdateManager @Inject constructor(
             val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
                 setAppPackageName(context.packageName)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+                    setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    setPackageSource(PackageInstaller.PACKAGE_SOURCE_STORE)
+                    setPackageSource(PackageInstaller.PACKAGE_SOURCE_DOWNLOADED_FILE)
                 }
             }
             val sessionId = installer.createSession(params)
@@ -1799,7 +1799,7 @@ class SelfUpdateManager @Inject constructor(
                 hasPendingUserAction = false,
                 failureType = failureType,
                 statusMessage = detail,
-                showPlayProtectSheet = false,
+                showPlayProtectSheet = failureType == SelfUpdateFailureType.PLAY_PROTECT_BLOCKED,
                 showMigrationAssistant = failureType == SelfUpdateFailureType.DIFFERENT_SIGNING_KEY
             )
         }

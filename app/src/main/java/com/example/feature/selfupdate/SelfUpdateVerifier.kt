@@ -1101,20 +1101,9 @@ object SelfUpdateVerifier {
 
     fun evaluateSilentUpdateSupport(context: Context, shizukuReady: Boolean): Pair<Boolean, String> {
         if (shizukuReady) {
-            return true to "Shizuku Pro installer is active — updates can install with zero prompts."
+            return true to "Shizuku Pro installer is active — updates can install via user-authorized Shizuku."
         }
-        val (installerPkg, _) = getInstallerInfo(context)
-        val canInstall = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            runCatching { context.packageManager.canRequestPackageInstalls() }.getOrDefault(false)
-        } else true
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-            installerPkg == context.packageName &&
-            canInstall
-        ) {
-            return true to "A2Z DroidHub is the installer-of-record on Android 12+; USER_ACTION_NOT_REQUIRED is enabled."
-        }
-        return false to "Standard Android 1-tap confirmation will be used (or enable Shizuku for silent updates)."
+        return false to "Standard Android confirmation prompt is always used (Play Protect safe)."
     }
 
     fun classifyInstallResult(status: Int, statusMessage: String?): SelfUpdateFailureType {
@@ -1122,9 +1111,13 @@ object SelfUpdateVerifier {
         val upper = msg.uppercase()
         return when {
             status == PackageInstaller.STATUS_SUCCESS -> SelfUpdateFailureType.NONE
-            status == PackageInstaller.STATUS_FAILURE_ABORTED ||
-                upper.contains("ABORTED") || upper.contains("CANCEL") ->
-                SelfUpdateFailureType.USER_CANCELLED
+            status == PackageInstaller.STATUS_FAILURE_BLOCKED ||
+                upper.contains("VERIFICATION") ||
+                upper.contains("PLAY_PROTECT") ||
+                upper.contains("INSTALL NOT ALLOWED") ||
+                upper.contains("HARMFUL") ||
+                upper.contains("BLOCKED") ->
+                SelfUpdateFailureType.PLAY_PROTECT_BLOCKED
             upper.contains("UPDATE_INCOMPATIBLE") ||
                 upper.contains("SIGNATURES_DO_NOT_MATCH") ||
                 upper.contains("INCONSISTENT_CERTIFICATES") ->
@@ -1142,11 +1135,9 @@ object SelfUpdateVerifier {
                 SelfUpdateFailureType.ABI_INCOMPATIBLE
             upper.contains("OLDER_SDK") ->
                 SelfUpdateFailureType.MIN_SDK_TOO_HIGH
-            status == PackageInstaller.STATUS_FAILURE_BLOCKED ||
-                upper.contains("VERIFICATION") ||
-                upper.contains("PLAY_PROTECT") ||
-                upper.contains("BLOCKED") ->
-                SelfUpdateFailureType.PLAY_PROTECT_BLOCKED
+            status == PackageInstaller.STATUS_FAILURE_ABORTED ||
+                upper.contains("ABORTED") || upper.contains("CANCEL") ->
+                SelfUpdateFailureType.USER_CANCELLED
             status == PackageInstaller.STATUS_FAILURE_INVALID ||
                 upper.contains("INVALID_APK") ||
                 upper.contains("PARSE_FAILED") ->
