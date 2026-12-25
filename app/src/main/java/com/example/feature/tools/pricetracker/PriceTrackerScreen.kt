@@ -645,11 +645,22 @@ private fun DashboardTabContent(
     val clipboard = LocalClipboardManager.current
     var quickUrl by remember { mutableStateOf("") }
 
-    val filteredProducts = remember(products, ui.selectedPlatformFilter, ui.searchQuery) {
+    var debouncedQuery by remember { mutableStateOf("") }
+    LaunchedEffect(ui.searchQuery) {
+        val q = ui.searchQuery.trim()
+        if (q.isEmpty()) {
+            debouncedQuery = ""
+        } else {
+            kotlinx.coroutines.delay(400L)
+            debouncedQuery = q
+        }
+    }
+
+    val filteredProducts = remember(products, ui.selectedPlatformFilter, debouncedQuery) {
         products.filter { p ->
             val matchPlatform = ui.selectedPlatformFilter == null ||
                 ShoppingPlatform.fromStored(p.platform) == ui.selectedPlatformFilter
-            val q = ui.searchQuery.trim()
+            val q = debouncedQuery
             val matchQuery = q.isBlank() ||
                 p.title.contains(q, ignoreCase = true) ||
                 p.platform.contains(q, ignoreCase = true) ||

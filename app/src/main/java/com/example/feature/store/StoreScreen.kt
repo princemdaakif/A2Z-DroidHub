@@ -103,7 +103,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -136,9 +138,11 @@ import coil.compose.AsyncImage
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import com.example.R
-import com.example.core.ui.CleanEmptyState
 import com.example.core.ui.DesignTokens
+import com.example.core.ui.DsEmptyState
 import com.example.core.ui.DsErrorState
+import com.example.core.ui.DsSkeletonList
+import com.example.core.ui.RememberAdaptiveLayoutSpec
 import com.example.core.ui.SubtleShimmerBox
 import com.example.core.ui.SubtleStatusChip
 import com.example.feature.home.formatBytes
@@ -267,6 +271,9 @@ fun StoreScreen(
     var sortMenuExpanded by remember { mutableStateOf(false) }
     var topMenuExpanded by remember { mutableStateOf(false) }
     var showDownloadsQueueSheet by rememberSaveable { mutableStateOf(false) }
+    var adaptiveGridColumns by remember { mutableIntStateOf(2) }
+    var rankedVisibleLimit by rememberSaveable(topChartsFilter) { mutableIntStateOf(30) }
+    var updatesVisibleLimit by rememberSaveable(updatesFilter) { mutableIntStateOf(30) }
 
     val notifPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -382,6 +389,14 @@ fun StoreScreen(
             )
         }
     ) { innerPadding ->
+        RememberAdaptiveLayoutSpec { layoutSpec ->
+            SideEffect {
+                val targetCols = layoutSpec.gridColumns.coerceAtLeast(2)
+                if (adaptiveGridColumns != targetCols) {
+                    adaptiveGridColumns = targetCols
+                }
+            }
+        }
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -481,8 +496,8 @@ fun StoreScreen(
 
                     when {
                         state.onlineSearch.isSearching -> {
-                            items(3, key = { "online_shimmer_$it" }) {
-                                SubtleShimmerBox(Modifier.fillMaxWidth().height(72.dp))
+                            item(key = "online_shimmer") {
+                                DsSkeletonList(count = 4, cardHeight = 76.dp)
                             }
                         }
                         state.onlineSearch.errorMessage != null -> {
@@ -495,10 +510,11 @@ fun StoreScreen(
                         }
                         state.onlineSearch.results.isEmpty() && unifiedApps.isEmpty() -> {
                             item(key = "online_empty") {
-                                CleanEmptyState(
+                                DsEmptyState(
                                     icon = Icons.Rounded.Search,
-                                    title = "No APK releases found",
-                                    subtitle = "No matching GitHub APK release or F-Droid/IzzyOnDroid package for \"${state.searchQuery.trim()}\"."
+                                    message = "No matching APK releases found for \"${state.searchQuery.trim()}\".",
+                                    actionLabel = "Clear search",
+                                    onAction = { viewModel.onQueryChange("") }
                                 )
                             }
                         }
@@ -530,7 +546,9 @@ fun StoreScreen(
                     }
                 }
             } else if (state.isLoading) {
-                items(count = 5, key = { "store_shimmer_$it" }) { SubtleShimmerBox(Modifier.fillMaxWidth().height(72.dp)) }
+                item(key = "store_shimmer") {
+                    DsSkeletonList(count = 5, cardHeight = 76.dp)
+                }
             } else {
                 // =========================================================================
                 // TAB 1: FOR YOU (Unified Play Store Home Feed)
@@ -814,10 +832,11 @@ fun StoreScreen(
                         if (topChartsFilter == "F-Droid & Izzy") {
                             if (state.fossDiscoveryApps.isEmpty()) {
                                 item(key = "top_charts_foss_empty") {
-                                    CleanEmptyState(
+                                    DsEmptyState(
                                         icon = Icons.Rounded.Explore,
-                                        title = "Syncing F-Droid & IzzyOnDroid...",
-                                        subtitle = "Pulling the latest verified open-source packages or search above anytime."
+                                        message = "Pulling the latest verified F-Droid and IzzyOnDroid packages.",
+                                        actionLabel = "Refresh index",
+                                        onAction = { viewModel.checkNow() }
                                     )
                                 }
                             } else {
@@ -844,6 +863,32 @@ fun StoreScreen(
                                         onToggleSave = { viewModel.toggleSaveOnlineApp(app) }
                                     )
                                 }
+                                if (state.hasMoreFossApps || state.isLoadingMoreFoss) {
+                                    item(key = "top_charts_foss_load_more") {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 8.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            if (state.isLoadingMoreFoss) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(22.dp),
+                                                    strokeWidth = 2.dp,
+                                                    color = PlayStoreColors.PrimaryBlue
+                                                )
+                                            } else {
+                                                FilledTonalButton(
+                                                    onClick = { viewModel.loadMoreFossApps() },
+                                                    shape = CircleShape,
+                                                    modifier = Modifier.testTag("store_foss_load_more_btn")
+                                                ) {
+                                                    Text("Load more F-Droid apps")
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         } else {
                             val rankedList = when (topChartsFilter) {
@@ -860,14 +905,16 @@ fun StoreScreen(
 
                             if (rankedList.isEmpty()) {
                                 item(key = "top_charts_empty") {
-                                    CleanEmptyState(
+                                    DsEmptyState(
                                         icon = Icons.Rounded.GetApp,
-                                        title = "No apps in this chart",
-                                        subtitle = "Switch back to Top open source to browse all ranked apps."
+                                        message = "No matching apps are in this chart yet.",
+                                        actionLabel = "Top open source",
+                                        onAction = { topChartsFilter = "Top open source" }
                                     )
                                 }
                             } else {
-                                itemsIndexed(rankedList, key = { _, item -> "chart_${item.entity.id}" }) { index, app ->
+                                val pagedRankedList = rankedList.take(rankedVisibleLimit)
+                                itemsIndexed(pagedRankedList, key = { _, item -> "chart_${item.entity.id}" }) { index, app ->
                                     PlayStoreAppRow(
                                         item = app,
                                         rankNumber = index + 1,
@@ -892,6 +939,24 @@ fun StoreScreen(
                                         onToggleMute = { viewModel.toggleMuteUpdates(app) }
                                     )
                                 }
+                                if (rankedList.size > pagedRankedList.size) {
+                                    item(key = "top_charts_load_more") {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 8.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            FilledTonalButton(
+                                                onClick = { rankedVisibleLimit += 30 },
+                                                shape = CircleShape,
+                                                modifier = Modifier.testTag("store_ranked_load_more_btn")
+                                            ) {
+                                                Text("Show more (${rankedList.size - pagedRankedList.size} remaining)")
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -908,13 +973,14 @@ fun StoreScreen(
                                     subtitle = "Open-source apps across F-Droid, IzzyOnDroid & GitHub"
                                 )
                             }
-                            val catRows = PLAY_STORE_CATEGORIES.chunked(2)
-                            itemsIndexed(catRows, key = { idx, _ -> "cat_grid_row_$idx" }) { _, pair ->
+                            val cols = adaptiveGridColumns.coerceAtLeast(2)
+                            val catRows = PLAY_STORE_CATEGORIES.chunked(cols)
+                            itemsIndexed(catRows, key = { idx, _ -> "cat_grid_row_${cols}_$idx" }) { _, rowItems ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    pair.forEach { catInfo ->
+                                    rowItems.forEach { catInfo ->
                                         PlayStoreCategoryTile(
                                             title = catInfo.name,
                                             subtitle = catInfo.subtitle,
@@ -924,7 +990,7 @@ fun StoreScreen(
                                             modifier = Modifier.weight(1f)
                                         )
                                     }
-                                    if (pair.size == 1) {
+                                    repeat((cols - rowItems.size).coerceAtLeast(0)) {
                                         Spacer(modifier = Modifier.weight(1f))
                                     }
                                 }
@@ -1006,8 +1072,8 @@ fun StoreScreen(
                                 )
                             }
                             if (state.isLoadingFossCategory) {
-                                items(3, key = { "cat_foss_shimmer_$it" }) {
-                                    SubtleShimmerBox(Modifier.fillMaxWidth().height(72.dp))
+                                item(key = "cat_foss_shimmer") {
+                                    DsSkeletonList(count = 4, cardHeight = 76.dp)
                                 }
                             } else if (state.categoryDiscoveryApps.isNotEmpty()) {
                                 items(state.categoryDiscoveryApps, key = { "cat_foss_${it.id}" }) { app ->
@@ -1035,10 +1101,11 @@ fun StoreScreen(
                                 }
                             } else if (categoryApps.isEmpty()) {
                                 item(key = "cat_foss_empty") {
-                                    CleanEmptyState(
+                                    DsEmptyState(
                                         icon = Icons.Rounded.Apps,
-                                        title = "No apps found in $activeCat",
-                                        subtitle = "Try searching above by app name, package ID, or GitHub repo."
+                                        message = "No packages matched $activeCat in this catalog.",
+                                        actionLabel = "All categories",
+                                        onAction = { selectedCategoryName = null }
                                     )
                                 }
                             }
@@ -1310,26 +1377,25 @@ fun StoreScreen(
 
                         if (updatesTabApps.isEmpty() && state.savedUpdatesAvailable.isEmpty() && updatesFilter == "Updates") {
                             item(key = "updates_empty") {
-                                CleanEmptyState(
+                                DsEmptyState(
                                     icon = Icons.Rounded.VerifiedUser,
-                                    title = "All apps are up to date",
-                                    subtitle = if (state.storeIncludeBetaDev) {
-                                        "No new updates found across ${allInstalledTracked.size} tracked apps."
-                                    } else {
-                                        "Stable-only filter is active — no nightly or dev noise. Tracking ${allInstalledTracked.size} installed apps."
-                                    }
+                                    message = "All ${allInstalledTracked.size} tracked apps are currently up to date.",
+                                    actionLabel = "Check now",
+                                    onAction = { viewModel.checkNow() }
                                 )
                             }
                         } else if (updatesTabApps.isEmpty() && state.savedApps.isEmpty()) {
                             item(key = "updates_empty_other") {
-                                CleanEmptyState(
+                                DsEmptyState(
                                     icon = Icons.Rounded.VerifiedUser,
-                                    title = "No installed open-source apps found yet",
-                                    subtitle = "Install apps from For you or refresh to scan F-Droid & IzzyOnDroid packages."
+                                    message = "No installed open-source apps are tracked on this device yet.",
+                                    actionLabel = "Browse For you",
+                                    onAction = { selectedTab = PlayStoreMainTab.FOR_YOU }
                                 )
                             }
                         } else {
-                            items(updatesTabApps, key = { "upd_${it.entity.id}" }) { app ->
+                            val pagedUpdates = updatesTabApps.take(updatesVisibleLimit)
+                            items(pagedUpdates, key = { "upd_${it.entity.id}" }) { app ->
                                 PlayStoreAppRow(
                                     item = app,
                                     downloadFlow = remember(app.entity.id) { viewModel.observeDownload(app.entity.id) },
@@ -1352,6 +1418,24 @@ fun StoreScreen(
                                     onIgnoreVersion = { viewModel.ignoreCurrentVersion(app) },
                                     onToggleMute = { viewModel.toggleMuteUpdates(app) }
                                 )
+                            }
+                            if (updatesTabApps.size > pagedUpdates.size) {
+                                item(key = "updates_load_more") {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 8.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        FilledTonalButton(
+                                            onClick = { updatesVisibleLimit += 30 },
+                                            shape = CircleShape,
+                                            modifier = Modifier.testTag("store_updates_load_more_btn")
+                                        ) {
+                                            Text("Show more (${updatesTabApps.size - pagedUpdates.size} remaining)")
+                                        }
+                                    }
+                                }
                             }
                         }
 
@@ -3379,13 +3463,14 @@ private fun DownloadsQueueBottomSheet(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 28.dp),
+                        .padding(vertical = 20.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    CleanEmptyState(
+                    DsEmptyState(
                         icon = Icons.Rounded.Download,
-                        title = "No active downloads",
-                        subtitle = "Active, paused, and completed APK downloads appear here with live Pause & Resume."
+                        message = "Active, paused, and completed APK downloads appear here.",
+                        actionLabel = "Close",
+                        onAction = onDismiss
                     )
                 }
             } else {

@@ -2,7 +2,12 @@ package com.example.feature.transfer
 
 import android.content.Context
 import android.webkit.MimeTypeMap
+import com.example.core.logging.LocalStructuredLogger
+import com.example.core.logging.LogLevel
 import com.example.core.network.LanServerRegistry
+import com.example.core.perf.PerformanceMonitor
+import com.example.core.security.GzipResponseHelper
+import com.example.core.security.WebServerRateLimiter
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -93,14 +98,6 @@ interface LocalHttpHandler {
 /**
  * Lightweight, zero-dependency raw [ServerSocket] HTTP/1.1 server bound explicitly to `0.0.0.0`
  * inside safe browser ports (8080..8099).
- *
- * Eliminates NanoHTTPD keep-alive / EOF stalls on mobile Chrome, Safari, Firefox, and Edge by:
- * - Strictly draining HTTP headers line-by-line until an empty line (never waiting for EOF)
- * - Answering `OPTIONS` & `/favicon.ico` immediately (`204 No Content`)
- * - Answering `HEAD` with headers only and exact `Content-Length`
- * - Streaming files with `HTTP/1.1 200 OK` / `206 Partial Content` (`Range: bytes=...`), `64 KB` chunks, `flush()`, `Connection: close`
- * - Streaming `multipart/form-data` uploads directly to a `.part` temp file by exact `Content-Length`
- * - Running a 500ms localhost self-check (`GET http://127.0.0.1:{port}/health`) on startup
  */
 class LocalShareHttpServer(
     private val context: Context?,
@@ -115,6 +112,11 @@ class LocalShareHttpServer(
     private val running = AtomicBoolean(false)
     private var serverScope: CoroutineScope? = null
     private var acceptJob: Job? = null
+    private val rateLimiter = WebServerRateLimiter(
+        maxRequestsPerMinute = 300,
+        maxFailedAuthAttempts = 8,
+        authLockoutMs = 60_000L
+    )
 
     @Volatile
     var listeningPort: Int = 0
@@ -177,6 +179,8 @@ class LocalShareHttpServer(
     }
 
     private suspend fun handleClientSocket(socket: Socket, port: Int) {
+        val startedNs = System.nanoTime()
+        val reqId = LocalStructuredLogger.nextRequestId("lan")
         val clientIp = socket.inetAddress?.hostAddress.orEmpty().removePrefix("::ffff:")
         try {
             socket.tcpNoDelay = true
@@ -231,14 +235,29 @@ class LocalShareHttpServer(
                         body = json
                     )
                 }
-                method == "GET" || method == "HEAD" -> handler.handleGetOrHead(reqCtx)
-                method == "POST" -> handlePost(reqCtx, input, socket)
-                else -> LocalHttpResponse.Text(
-                    statusCode = 405,
-                    statusText = "Method Not Allowed",
-                    contentType = "text/plain; charset=utf-8",
-                    body = "Method $method not allowed"
-                )
+                else -> {
+                    val rateDecision = rateLimiter.checkRequestAllowed(clientIp)
+                    if (!rateDecision.allowed) {
+                        LocalHttpResponse.Text(
+                            statusCode = 429,
+                            statusText = "Too Many Requests",
+                            contentType = "text/plain; charset=utf-8",
+                            body = rateDecision.reason,
+                            extraHeaders = mapOf("Retry-After" to rateDecision.retryAfterSeconds.toString())
+                        )
+                    } else if (method == "GET" || method == "HEAD") {
+                        handler.handleGetOrHead(reqCtx)
+                    } else if (method == "POST") {
+                        handlePost(reqCtx, input, socket)
+                    } else {
+                        LocalHttpResponse.Text(
+                            statusCode = 405,
+                            statusText = "Method Not Allowed",
+                            contentType = "text/plain; charset=utf-8",
+                            body = "Method $method not allowed"
+                        )
+                    }
+                }
             }
 
             val loggedStatus = writeHttpResponse(
@@ -247,6 +266,15 @@ class LocalShareHttpServer(
                 method = method,
                 requestHeaders = headers,
                 response = response
+            )
+
+            val durationMs = ((System.nanoTime() - startedNs) / 1_000_000L).coerceAtLeast(0L)
+            PerformanceMonitor.recordHttpLatency(durationMs)
+            LocalStructuredLogger.record(
+                level = if (loggedStatus >= 500) LogLevel.ERROR else if (loggedStatus == 429) LogLevel.WARN else LogLevel.INFO,
+                tag = "ShareHttp",
+                message = "$serviceLabel $method $path -> $loggedStatus (${durationMs}ms)",
+                reqId = reqId
             )
 
             LanServerRegistry.recordIncomingRequest(
@@ -346,17 +374,24 @@ class LocalShareHttpServer(
             }
 
             is LocalHttpResponse.Text -> {
-                val bytes = response.body.toByteArray(Charsets.UTF_8)
+                val rawBytes = response.body.toByteArray(Charsets.UTF_8)
+                val shouldGzip = !isHead &&
+                    GzipResponseHelper.acceptsGzip(requestHeaders["accept-encoding"]) &&
+                    GzipResponseHelper.shouldCompressMime(response.contentType, rawBytes.size)
+                val payload = if (shouldGzip) GzipResponseHelper.gzipBytes(rawBytes) else rawBytes
+                val headersOut = if (shouldGzip) {
+                    response.extraHeaders + mapOf("Content-Encoding" to "gzip", "Vary" to "Accept-Encoding")
+                } else response.extraHeaders
                 val hdr = buildHeaderBlock(
                     statusCode = response.statusCode,
                     statusText = response.statusText,
                     contentType = response.contentType,
-                    contentLength = bytes.size.toLong(),
-                    extraHeaders = response.extraHeaders
+                    contentLength = payload.size.toLong(),
+                    extraHeaders = headersOut
                 )
                 output.write(hdr)
-                if (!isHead && bytes.isNotEmpty()) {
-                    output.write(bytes)
+                if (!isHead && payload.isNotEmpty()) {
+                    output.write(payload)
                 }
                 output.flush()
                 response.statusCode

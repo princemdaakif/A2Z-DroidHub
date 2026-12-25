@@ -74,6 +74,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -333,11 +334,20 @@ fun SendPickerScreen(
     onShareViaAnyApp: (() -> Unit)? = null
 ) {
     val rawTabItems = state.pickerItems[state.activeSendTab].orEmpty()
-    val query = state.sendSearchQuery.trim()
-    val activeItems = remember(rawTabItems, query) {
-        if (query.isBlank()) rawTabItems
+    var debouncedQuery by remember { mutableStateOf("") }
+    LaunchedEffect(state.sendSearchQuery) {
+        val q = state.sendSearchQuery.trim()
+        if (q.isEmpty()) {
+            debouncedQuery = ""
+        } else {
+            kotlinx.coroutines.delay(400L)
+            debouncedQuery = q
+        }
+    }
+    val activeItems = remember(rawTabItems, debouncedQuery) {
+        if (debouncedQuery.isBlank()) rawTabItems
         else rawTabItems.filter {
-            it.name.contains(query, ignoreCase = true) || it.subtitle.contains(query, ignoreCase = true)
+            it.name.contains(debouncedQuery, ignoreCase = true) || it.subtitle.contains(debouncedQuery, ignoreCase = true)
         }
     }
     val allTabSelected = activeItems.isNotEmpty() && activeItems.all { it.id in state.selectedItemIds }
@@ -544,7 +554,7 @@ fun SendPickerScreen(
                         tint = ObsidianPalette.TextMuted
                     )
                     Text(
-                        text = if (query.isNotBlank()) "No matches for \"$query\""
+                        text = if (debouncedQuery.isNotBlank()) "No matches for \"$debouncedQuery\""
                         else "No ${state.activeSendTab.title.lowercase()} found here.",
                         color = ObsidianPalette.TextSecondary,
                         fontSize = 14.sp

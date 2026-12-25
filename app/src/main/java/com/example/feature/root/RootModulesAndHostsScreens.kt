@@ -443,7 +443,14 @@ fun RootHostsBlockerScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val rootEnv by RootManager.envState.collectAsStateWithLifecycle()
-    val httpClient = remember { OkHttpClient() }
+    val httpClient = remember {
+        OkHttpClient.Builder()
+            .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(25, java.util.concurrent.TimeUnit.SECONDS)
+            .writeTimeout(25, java.util.concurrent.TimeUnit.SECONDS)
+            .callTimeout(45, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+    }
 
     var isCheckingRoot by remember { mutableStateOf(false) }
     var isBusy by remember { mutableStateOf(false) }

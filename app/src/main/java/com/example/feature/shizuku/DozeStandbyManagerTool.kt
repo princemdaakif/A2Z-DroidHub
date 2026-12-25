@@ -388,6 +388,23 @@ fun DozeStandbyManagerToolScreen(
         refreshList()
     }
 
+    val debouncedQueryState = remember { mutableStateOf("") }
+    LaunchedEffect(searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) {
+            debouncedQueryState.value = ""
+        } else {
+            kotlinx.coroutines.delay(400L)
+            debouncedQueryState.value = q
+        }
+    }
+    val q = debouncedQueryState.value
+    val filtered = remember(apps, q) {
+        apps.filter {
+            q.isEmpty() || it.label.lowercase().contains(q) || it.packageName.lowercase().contains(q)
+        }.take(60)
+    }
+
     Column(modifier = modifier.fillMaxSize().testTag("doze_standby_screen")) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
@@ -591,11 +608,6 @@ fun DozeStandbyManagerToolScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
             }
-
-            val filtered = apps.filter {
-                val q = searchQuery.trim().lowercase()
-                q.isEmpty() || it.label.lowercase().contains(q) || it.packageName.lowercase().contains(q)
-            }.take(60)
 
             items(filtered, key = { it.packageName }) { app ->
                 val isProtected = app.protectionReason != null

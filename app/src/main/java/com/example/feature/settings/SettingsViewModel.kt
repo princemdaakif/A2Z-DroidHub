@@ -446,34 +446,18 @@ class SettingsViewModel @Inject constructor(
 
     fun exportBackupToUri(uri: Uri) {
         viewModelScope.launch {
-            runCatching {
-                val json = preferencesRepository.exportSettingsJson()
-                withContext(Dispatchers.IO) {
-                    context.contentResolver.openOutputStream(uri)?.use { out ->
-                        out.write(json.toByteArray(Charsets.UTF_8))
-                    }
-                }
-            }.onSuccess {
-                _statusMessage.value = "Settings backup exported as JSON"
-            }.onFailure { err ->
-                _statusMessage.value = "Backup export failed: ${err.localizedMessage}"
-            }
+            val res = migrationBackupManager.exportToUri(uri)
+            _statusMessage.value = res.getOrElse { "Backup export failed: ${it.localizedMessage}" }
         }
     }
 
     fun importBackupFromUri(uri: Uri) {
         viewModelScope.launch {
-            runCatching {
-                val json = withContext(Dispatchers.IO) {
-                    context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                        ?: throw IllegalStateException("Could not read selected file")
-                }
-                preferencesRepository.importSettingsJson(json).getOrThrow()
-            }.onSuccess {
-                _statusMessage.value = "Settings restored from backup"
-            }.onFailure { err ->
-                _statusMessage.value = "Restore failed: ${err.localizedMessage}"
-            }
+            val res = migrationBackupManager.importFromUri(uri)
+            _statusMessage.value = res.fold(
+                onSuccess = { it.formatMessage() },
+                onFailure = { "Restore failed: ${it.localizedMessage}" }
+            )
         }
     }
 

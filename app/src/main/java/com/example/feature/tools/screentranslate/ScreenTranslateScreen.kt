@@ -172,8 +172,19 @@ fun ScreenTranslateScreen(
         ScreenTranslateEngine.languageByCode(settings.targetLang)
     }
 
-    val filteredLanguages = remember(searchQuery, selectedFilter, downloadedModels) {
+    var debouncedQuery by remember { mutableStateOf("") }
+    LaunchedEffect(searchQuery) {
         val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) {
+            debouncedQuery = ""
+        } else {
+            kotlinx.coroutines.delay(400L)
+            debouncedQuery = q
+        }
+    }
+
+    val filteredLanguages = remember(debouncedQuery, selectedFilter, downloadedModels) {
+        val q = debouncedQuery
         ScreenTranslateEngine.allLanguages.filter { lang ->
             val matchesFilter = when (selectedFilter) {
                 PackFilterTab.ALL -> true

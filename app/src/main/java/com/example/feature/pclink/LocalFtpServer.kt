@@ -2,7 +2,9 @@ package com.example.feature.pclink
 
 import android.content.Context
 import android.media.MediaScannerConnection
-import com.example.feature.transfer.TransferNetworkUtils
+import com.example.core.security.SafePathResolver
+import com.example.core.security.SecurityPinHasher
+import com.example.core.security.WebServerRateLimiter
 import org.apache.commons.net.ftp.FTPReply
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
@@ -37,6 +39,11 @@ class LocalFtpServer(
     private val activeClients = AtomicInteger(0)
     private var serverSocket: ServerSocket? = null
     private val executor = Executors.newCachedThreadPool()
+    private val rateLimiter = WebServerRateLimiter(
+        maxRequestsPerMinute = 240,
+        maxFailedAuthAttempts = 5,
+        authLockoutMs = 60_000L
+    )
 
     fun start() {
         if (!running.compareAndSet(false, true)) return
@@ -65,6 +72,7 @@ class LocalFtpServer(
     private fun handleClient(controlSocket: Socket) {
         var passiveServer: ServerSocket? = null
         var renameFrom: File? = null
+        val clientIp = controlSocket.inetAddress?.hostAddress.orEmpty().removePrefix("::ffff:").ifBlank { "unknown" }
         val countNow = activeClients.incrementAndGet()
         onClientsChanged(countNow)
         try {
@@ -79,12 +87,17 @@ class LocalFtpServer(
             var authenticated = false
             var currentDir = rootDir.canonicalFile
 
-            fun resolveFtpPath(arg: String): File {
+            fun resolveFtpPath(arg: String): File? {
                 val trimmed = arg.trim()
                 val base = if (trimmed.startsWith("/")) rootDir else currentDir
                 val clean = trimmed.trimStart('/')
                 if (clean.isEmpty()) return base.canonicalFile
-                return TransferNetworkUtils.resolveConfinedChildFile(base, clean)
+                val resolved = SafePathResolver.resolveConfinedChildFile(base, clean) ?: return null
+                val rootPath = rootDir.canonicalFile.path.trimEnd(File.separatorChar)
+                val targetPath = resolved.canonicalPath
+                return if (targetPath == rootPath || targetPath.startsWith(rootPath + File.separatorChar)) {
+                    resolved
+                } else null
             }
 
             fun virtualPath(file: File): String {
@@ -100,11 +113,22 @@ class LocalFtpServer(
                 val arg = parts.getOrNull(1).orEmpty()
                 when (cmd) {
                     "USER" -> reply(FTPReply.NEED_PASSWORD, "Enter 4-digit PIN as password")
-                    "PASS" -> if (arg.trim() == pin4) {
-                        authenticated = true
-                        onActivity("FTP client signed in")
-                        reply(FTPReply.USER_LOGGED_IN, "Logged in")
-                    } else reply(FTPReply.NOT_LOGGED_IN, "Invalid PIN")
+                    "PASS" -> {
+                        val decision = rateLimiter.checkAuthAllowed(clientIp)
+                        if (!decision.allowed) {
+                            reply(FTPReply.NOT_LOGGED_IN, decision.reason)
+                        } else {
+                            val ok = SecurityPinHasher.constantTimeStringEquals(arg.trim(), pin4)
+                            rateLimiter.recordAuthResult(clientIp, ok)
+                            if (ok) {
+                                authenticated = true
+                                onActivity("FTP client signed in")
+                                reply(FTPReply.USER_LOGGED_IN, "Logged in")
+                            } else {
+                                reply(FTPReply.NOT_LOGGED_IN, "Invalid PIN")
+                            }
+                        }
+                    }
                     "SYST" -> reply(FTPReply.NAME_SYSTEM_TYPE, "UNIX Type: L8")
                     "FEAT" -> {
                         writer.print("${FTPReply.SYSTEM_STATUS}-Features:\r\n UTF8\r\n SIZE\r\n PASV\r\n EPSV\r\n${FTPReply.SYSTEM_STATUS} End\r\n")
@@ -124,7 +148,7 @@ class LocalFtpServer(
                             "PWD", "XPWD" -> reply(FTPReply.PATHNAME_CREATED, "\"${virtualPath(currentDir)}\"")
                             "CWD" -> {
                                 val next = resolveFtpPath(arg)
-                                if (next.exists() && next.isDirectory) {
+                                if (next != null && next.exists() && next.isDirectory) {
                                     currentDir = next
                                     reply(FTPReply.FILE_ACTION_OK, "Changed directory")
                                 } else reply(FTPReply.FILE_UNAVAILABLE, "Not found")
@@ -156,12 +180,16 @@ class LocalFtpServer(
                             }
                             "LIST", "NLST" -> {
                                 val ps = passiveServer ?: run { reply(FTPReply.CANNOT_OPEN_DATA_CONNECTION, "Use PASV"); continue }
+                                val listTarget = if (arg.isBlank() || arg.startsWith("-")) currentDir else resolveFtpPath(arg)
+                                if (listTarget == null) {
+                                    runCatching { ps.close() }; passiveServer = null
+                                    reply(FTPReply.FILE_UNAVAILABLE, "Invalid path"); continue
+                                }
                                 reply(FTPReply.FILE_STATUS_OK, "Opening data channel")
                                 runCatching {
                                     ps.soTimeout = 15_000
                                     ps.accept().use { data ->
                                         val out = PrintWriter(data.getOutputStream(), true)
-                                        val listTarget = if (arg.isBlank() || arg.startsWith("-")) currentDir else resolveFtpPath(arg)
                                         val sdf = SimpleDateFormat("MMM dd HH:mm", Locale.US)
                                         (listTarget.listFiles()?.toList() ?: emptyList())
                                             .filter { !it.name.startsWith(".") }
@@ -181,7 +209,7 @@ class LocalFtpServer(
                             "RETR" -> {
                                 val ps = passiveServer
                                 val target = resolveFtpPath(arg)
-                                if (ps == null || !target.exists() || !target.isFile) {
+                                if (ps == null || target == null || !target.exists() || !target.isFile) {
                                     reply(FTPReply.FILE_UNAVAILABLE, "Unavailable"); continue
                                 }
                                 reply(FTPReply.FILE_STATUS_OK, "Sending ${target.name}")
@@ -202,6 +230,11 @@ class LocalFtpServer(
                                 }
                                 val ps = passiveServer ?: run { reply(FTPReply.CANNOT_OPEN_DATA_CONNECTION, "Use PASV"); continue }
                                 val target = resolveFtpPath(arg)
+                                if (target == null) {
+                                    runCatching { ps.close() }; passiveServer = null
+                                    reply(FTPReply.FILE_UNAVAILABLE, "Invalid destination path")
+                                    continue
+                                }
                                 reply(FTPReply.FILE_STATUS_OK, "Receiving ${target.name}")
                                 runCatching {
                                     ps.soTimeout = 15_000
@@ -219,13 +252,14 @@ class LocalFtpServer(
                             }
                             "SIZE" -> {
                                 val t = resolveFtpPath(arg)
-                                if (t.exists() && t.isFile) reply(FTPReply.FILE_STATUS, t.length().toString())
+                                if (t != null && t.exists() && t.isFile) reply(FTPReply.FILE_STATUS, t.length().toString())
                                 else reply(FTPReply.FILE_UNAVAILABLE, "Not found")
                             }
                             "MKD", "XMKD" -> {
-                                if (!PcLinkLogic.isMutationAllowed(readOnly)) {
-                                    reply(FTPReply.FILE_UNAVAILABLE, "Read-only mode enabled")
-                                } else if (resolveFtpPath(arg).mkdirs()) {
+                                val t = resolveFtpPath(arg)
+                                if (!PcLinkLogic.isMutationAllowed(readOnly) || t == null) {
+                                    reply(FTPReply.FILE_UNAVAILABLE, "Read-only mode enabled or invalid path")
+                                } else if (t.mkdirs()) {
                                     onActivity("FTP created folder")
                                     reply(FTPReply.PATHNAME_CREATED, "Created")
                                 } else reply(FTPReply.FILE_UNAVAILABLE, "Failed")
@@ -235,7 +269,7 @@ class LocalFtpServer(
                                     reply(FTPReply.FILE_UNAVAILABLE, "Read-only mode enabled")
                                 } else {
                                     val t = resolveFtpPath(arg)
-                                    if (t.exists() && t.isFile && t.delete()) {
+                                    if (t != null && t.exists() && t.isFile && t.delete()) {
                                         onActivity("FTP deleted ${t.name}")
                                         reply(FTPReply.FILE_ACTION_OK, "Deleted")
                                     } else reply(FTPReply.FILE_UNAVAILABLE, "Failed")
@@ -246,7 +280,7 @@ class LocalFtpServer(
                                     reply(FTPReply.FILE_UNAVAILABLE, "Read-only mode enabled")
                                 } else {
                                     val t = resolveFtpPath(arg)
-                                    if (t.exists() && t.canonicalPath != rootDir.canonicalPath) {
+                                    if (t != null && t.exists() && t.canonicalPath != rootDir.canonicalPath) {
                                         renameFrom = t
                                         reply(FTPReply.FILE_ACTION_PENDING, "Ready for destination name")
                                     } else reply(FTPReply.FILE_UNAVAILABLE, "Not found")
@@ -259,7 +293,7 @@ class LocalFtpServer(
                                     reply(FTPReply.FILE_UNAVAILABLE, "Cannot rename")
                                 } else {
                                     val dst = resolveFtpPath(arg)
-                                    if (!dst.exists() && src.renameTo(dst)) {
+                                    if (dst != null && !dst.exists() && src.renameTo(dst)) {
                                         onActivity("FTP renamed ${src.name} to ${dst.name}")
                                         reply(FTPReply.FILE_ACTION_OK, "Renamed")
                                     } else reply(FTPReply.FILE_UNAVAILABLE, "Rename failed")

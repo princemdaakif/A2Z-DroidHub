@@ -5,6 +5,7 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.work.WorkManager
+import com.example.core.network.ActionIdempotencyGuard
 import com.example.data.local.PreferencesRepository
 import com.example.data.local.UserSettings
 import com.example.data.local.WallpaperCollectionEntity
@@ -77,36 +78,51 @@ class WallpaperViewModel @Inject constructor(
     val uiState: StateFlow<WallpaperUiState> = _uiState
 
     private var searchDebounceJob: Job? = null
+    private val optimisticFavorites = MutableStateFlow<Map<String, Boolean>>(emptyMap())
+
+    private fun List<WallpaperEntity>.withOptimisticFavorites(overrides: Map<String, Boolean>): List<WallpaperEntity> {
+        if (overrides.isEmpty()) return this
+        return map { item ->
+            val favOverride = overrides[item.id]
+            if (favOverride != null && favOverride != item.isFavorite) item.copy(isFavorite = favOverride) else item
+        }
+    }
 
     val settings: StateFlow<UserSettings> = preferencesRepository.settingsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UserSettings())
 
     val allWallpapers: StateFlow<List<WallpaperEntity>> = combine(
         wallpaperDao.observeAllWallpapers(),
-        settings
-    ) { list, cfg ->
+        settings,
+        optimisticFavorites
+    ) { list, cfg, favOverrides ->
         list.filter { !WallpaperSfwGuard.shouldPurgeCachedEntity(it, cfg.wallpaperReportedIds) }
+            .withOptimisticFavorites(favOverrides)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val favorites: StateFlow<List<WallpaperEntity>> = combine(
-        wallpaperDao.observeFavorites(),
-        settings
-    ) { list, cfg ->
-        list.filter { !WallpaperSfwGuard.shouldPurgeCachedEntity(it, cfg.wallpaperReportedIds) }
+        allWallpapers,
+        wallpaperDao.observeFavorites()
+    ) { all, _ ->
+        all.filter { it.isFavorite }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val recentlyViewed: StateFlow<List<WallpaperEntity>> = combine(
         wallpaperDao.observeRecentlyViewed(),
-        settings
-    ) { list, cfg ->
+        settings,
+        optimisticFavorites
+    ) { list, cfg, favOverrides ->
         list.filter { !WallpaperSfwGuard.shouldPurgeCachedEntity(it, cfg.wallpaperReportedIds) }
+            .withOptimisticFavorites(favOverrides)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val downloadedWallpapers: StateFlow<List<WallpaperEntity>> = combine(
         wallpaperDao.observeDownloaded(),
-        settings
-    ) { list, cfg ->
+        settings,
+        optimisticFavorites
+    ) { list, cfg, favOverrides ->
         list.filter { !WallpaperSfwGuard.shouldPurgeCachedEntity(it, cfg.wallpaperReportedIds) }
+            .withOptimisticFavorites(favOverrides)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val collections: StateFlow<List<WallpaperCollectionEntity>> = wallpaperDao.observeCollections()
@@ -754,12 +770,22 @@ class WallpaperViewModel @Inject constructor(
     }
 
     fun toggleFavorite(wallpaper: WallpaperEntity) {
+        val next = !wallpaper.isFavorite
+        optimisticFavorites.value = optimisticFavorites.value + (wallpaper.id to next)
+        _uiState.value = _uiState.value.copy(
+            statusMessage = if (next) "Saved to Favorites (offline ready)" else "Removed from Favorites"
+        )
         viewModelScope.launch(Dispatchers.IO) {
-            val next = !wallpaper.isFavorite
-            wallpaperDao.setFavorite(wallpaper.id, next)
-            _uiState.value = _uiState.value.copy(
-                statusMessage = if (next) "Saved to Favorites (offline ready)" else "Removed from Favorites"
-            )
+            try {
+                wallpaperDao.setFavorite(wallpaper.id, next)
+            } catch (_: Throwable) {
+                optimisticFavorites.value = optimisticFavorites.value + (wallpaper.id to wallpaper.isFavorite)
+                _uiState.value = _uiState.value.copy(
+                    statusMessage = "Could not update favorite — rolled back"
+                )
+            } finally {
+                optimisticFavorites.value = optimisticFavorites.value - wallpaper.id
+            }
         }
     }
 
@@ -794,14 +820,19 @@ class WallpaperViewModel @Inject constructor(
     }
 
     fun downloadWallpaper(wallpaper: WallpaperEntity) {
+        if (!ActionIdempotencyGuard.tryAcquire("wp_dl_${wallpaper.id}", cooldownMs = 2_000L)) return
         viewModelScope.launch {
-            val res = managerHelper.downloadWallpaper(wallpaper)
-            _uiState.value = _uiState.value.copy(
-                statusMessage = res.fold(
-                    onSuccess = { "Saved to ${WallpaperManagerHelper.GALLERY_RELATIVE_PATH}" },
-                    onFailure = { "Download failed: ${it.message ?: "Network error"}" }
+            try {
+                val res = managerHelper.downloadWallpaper(wallpaper)
+                _uiState.value = _uiState.value.copy(
+                    statusMessage = res.fold(
+                        onSuccess = { "Saved to ${WallpaperManagerHelper.GALLERY_RELATIVE_PATH}" },
+                        onFailure = { "Download failed: ${it.message ?: "Network error"}" }
+                    )
                 )
-            )
+            } finally {
+                ActionIdempotencyGuard.release("wp_dl_${wallpaper.id}")
+            }
         }
     }
 
@@ -822,16 +853,21 @@ class WallpaperViewModel @Inject constructor(
         target: WallpaperTarget,
         cropSpec: WallpaperCropSpec? = null
     ) {
+        if (!ActionIdempotencyGuard.tryAcquire("wp_apply_${wallpaper.id}_${target.name}", cooldownMs = 2_000L)) return
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isApplying = true)
-            val res = managerHelper.applyWallpaper(wallpaper, target, cropSpec)
-            _uiState.value = _uiState.value.copy(
-                isApplying = false,
-                statusMessage = res.fold(
-                    onSuccess = { "Applied to ${target.label}" },
-                    onFailure = { "Could not apply wallpaper: ${it.message ?: "Try again"}" }
+            try {
+                val res = managerHelper.applyWallpaper(wallpaper, target, cropSpec)
+                _uiState.value = _uiState.value.copy(
+                    isApplying = false,
+                    statusMessage = res.fold(
+                        onSuccess = { "Applied to ${target.label}" },
+                        onFailure = { "Could not apply wallpaper: ${it.message ?: "Try again"}" }
+                    )
                 )
-            )
+            } finally {
+                ActionIdempotencyGuard.release("wp_apply_${wallpaper.id}_${target.name}")
+            }
         }
     }
 

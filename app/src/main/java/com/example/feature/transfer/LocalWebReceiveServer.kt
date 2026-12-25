@@ -16,11 +16,18 @@ import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.core.network.LanServerRegistry
+import com.example.core.security.SafePathResolver
+import com.example.core.security.SecurityPinHasher
+import com.example.core.security.WebAccessRole
+import com.example.core.security.WebServerRateLimiter
+import com.example.core.security.WebSessionManager
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
@@ -49,17 +56,24 @@ class LocalWebReceiveServer(
     private val pin4: String,
     private val maxSizeBytes: Long,
     private val saveDir: File,
+    @Volatile var readOnly: Boolean = false,
     private val onRequestApproval: suspend (WebSenderApprovalRequest) -> Boolean,
     private val onFileSaved: (File) -> Unit
 ) {
     private val approvedClientIps = ConcurrentHashMap<String, Boolean>()
     private var httpServer: LocalShareHttpServer? = null
+    private val rateLimiter = WebServerRateLimiter(
+        maxRequestsPerMinute = 180,
+        maxFailedAuthAttempts = 5,
+        authLockoutMs = 60_000L
+    )
 
     val listeningPort: Int
         get() = httpServer?.listeningPort ?: 0
 
     fun start(preferredIp: String? = null): Int {
         stop()
+        WebSessionManager.init(context)
         val srv = LocalShareHttpServer(
             context = context.applicationContext,
             serviceId = LanServerRegistry.SERVICE_WEB_RECEIVE,
@@ -68,12 +82,28 @@ class LocalWebReceiveServer(
             maxUploadBytes = maxSizeBytes,
             handler = object : LocalHttpHandler {
                 override suspend fun handleGetOrHead(request: HttpRequestContext): LocalHttpResponse {
+                    val cookieMap = parseCookieHeader(request.headers["cookie"])
+                    val session = WebSessionManager.validate(cookieMap[RECEIVE_SESSION_COOKIE])
                     return when (request.path) {
+                        "/logout" -> {
+                            WebSessionManager.revoke(cookieMap[RECEIVE_SESSION_COOKIE])
+                            LocalHttpResponse.Text(
+                                statusCode = 200,
+                                statusText = "OK",
+                                contentType = "text/html; charset=utf-8",
+                                body = buildUploadPageHtml("Signed out of browser upload session."),
+                                extraHeaders = mapOf(
+                                    "Set-Cookie" to WebSessionManager.buildClearCookieHeader(RECEIVE_SESSION_COOKIE)
+                                )
+                            )
+                        }
                         "/" -> LocalHttpResponse.Text(
                             statusCode = 200,
                             statusText = "OK",
                             contentType = "text/html; charset=utf-8",
-                            body = buildUploadPageHtml("")
+                            body = buildUploadPageHtml(
+                                if (session != null) "Authenticated session active (${session.role.label})." else ""
+                            )
                         )
                         else -> LocalHttpResponse.Text(
                             statusCode = 404,
@@ -88,13 +118,56 @@ class LocalWebReceiveServer(
                     request: HttpRequestContext,
                     upload: MultipartUploadResult
                 ): LocalHttpResponse {
-                    val submittedPin = upload.fields["pin"]?.trim().orEmpty()
-                    if (submittedPin != pin4) {
+                    val remoteIp = request.clientIp.ifBlank { "unknown" }
+                    val authAllowed = rateLimiter.checkAuthAllowed(remoteIp)
+                    if (!authAllowed.allowed) {
                         return LocalHttpResponse.Text(
-                            statusCode = 200,
-                            statusText = "OK",
+                            statusCode = 429,
+                            statusText = "Too Many Requests",
+                            contentType = "text/html; charset=utf-8",
+                            body = buildUploadPageHtml(authAllowed.reason, isError = true),
+                            extraHeaders = mapOf("Retry-After" to authAllowed.retryAfterSeconds.toString())
+                        )
+                    }
+
+                    if (readOnly) {
+                        return LocalHttpResponse.Text(
+                            statusCode = 403,
+                            statusText = "Forbidden",
+                            contentType = "text/html; charset=utf-8",
+                            body = buildUploadPageHtml("Uploads are currently paused (Read-Only mode).", isError = true)
+                        )
+                    }
+
+                    val cookieMap = parseCookieHeader(request.headers["cookie"])
+                    val existingSession = WebSessionManager.validate(cookieMap[RECEIVE_SESSION_COOKIE])
+                    val submittedPin = upload.fields["pin"]?.trim().orEmpty()
+
+                    val authenticated = existingSession != null ||
+                        SecurityPinHasher.constantTimeStringEquals(submittedPin, pin4)
+                    if (existingSession == null) {
+                        rateLimiter.recordAuthResult(remoteIp, authenticated)
+                    }
+                    if (!authenticated) {
+                        return LocalHttpResponse.Text(
+                            statusCode = 401,
+                            statusText = "Unauthorized",
                             contentType = "text/html; charset=utf-8",
                             body = buildUploadPageHtml("Incorrect 4-digit PIN. Check the code on A2Z DroidHub.", isError = true)
+                        )
+                    }
+
+                    val activeSession = existingSession ?: WebSessionManager.createSession(WebAccessRole.READ_WRITE, remoteIp)
+                    val sessionCookieHeader = mapOf(
+                        "Set-Cookie" to WebSessionManager.buildSessionCookieHeader(RECEIVE_SESSION_COOKIE, activeSession.token)
+                    )
+                    if (activeSession.role == WebAccessRole.READ_ONLY) {
+                        return LocalHttpResponse.Text(
+                            statusCode = 403,
+                            statusText = "Forbidden",
+                            contentType = "text/html; charset=utf-8",
+                            body = buildUploadPageHtml("Read-Only session cannot upload files.", isError = true),
+                            extraHeaders = sessionCookieHeader
                         )
                     }
 
@@ -104,7 +177,8 @@ class LocalWebReceiveServer(
                             statusCode = 200,
                             statusText = "OK",
                             contentType = "text/html; charset=utf-8",
-                            body = buildUploadPageHtml("Please choose a file first.", isError = true)
+                            body = buildUploadPageHtml("Please choose a file first.", isError = true),
+                            extraHeaders = sessionCookieHeader
                         )
                     }
 
@@ -114,17 +188,18 @@ class LocalWebReceiveServer(
                             statusCode = 200,
                             statusText = "OK",
                             contentType = "text/html; charset=utf-8",
-                            body = buildUploadPageHtml("File exceeds the ${maxMb} MB size limit.", isError = true)
+                            body = buildUploadPageHtml("File exceeds the ${maxMb} MB size limit.", isError = true),
+                            extraHeaders = sessionCookieHeader
                         )
                     }
 
                     val rawName = upload.originalFileName?.takeIf { it.isNotBlank() }
                         ?: "upload_${System.currentTimeMillis()}"
-                    val safeBaseName = File(rawName.replace('\\', '/')).name
-                        .replace(Regex("[^A-Za-z0-9._ -]"), "_")
-                        .ifBlank { "file_${System.currentTimeMillis()}" }
+                    val safeBaseName = SafePathResolver.sanitizeSingleFileName(
+                        rawName,
+                        fallback = "file_${System.currentTimeMillis()}"
+                    )
 
-                    val remoteIp = request.clientIp.ifBlank { "unknown" }
                     val ua = request.headers["user-agent"].orEmpty().take(80)
 
                     val approved = approvedClientIps[remoteIp] ?: withTimeoutOrNull(45_000L) {
@@ -144,13 +219,22 @@ class LocalWebReceiveServer(
                             statusCode = 200,
                             statusText = "OK",
                             contentType = "text/html; charset=utf-8",
-                            body = buildUploadPageHtml("Sender was declined or timed out on the phone.", isError = true)
+                            body = buildUploadPageHtml("Sender was declined or timed out on the phone.", isError = true),
+                            extraHeaders = sessionCookieHeader
                         )
                     }
                     approvedClientIps[remoteIp] = true
 
                     if (!saveDir.exists()) saveDir.mkdirs()
-                    val target = TransferNetworkUtils.makeUniqueFile(saveDir, safeBaseName)
+                    val candidateTarget = TransferNetworkUtils.makeUniqueFile(saveDir, safeBaseName)
+                    val target = SafePathResolver.resolveConfinedChildFile(saveDir, candidateTarget.name)
+                        ?: return LocalHttpResponse.Text(
+                            statusCode = 403,
+                            statusText = "Forbidden",
+                            contentType = "text/html; charset=utf-8",
+                            body = buildUploadPageHtml("Invalid destination filename.", isError = true),
+                            extraHeaders = sessionCookieHeader
+                        )
                     val partFile = File(saveDir, "${target.name}.part")
                     val saved = runCatching {
                         if (!tempFile.renameTo(partFile)) {
@@ -161,6 +245,7 @@ class LocalWebReceiveServer(
                             partFile.delete()
                         }
                         MediaScannerConnection.scanFile(context, arrayOf(target.absolutePath), null, null)
+                        persistReceivedReceipt(context, target.name, target.length(), remoteIp)
                         true
                     }.getOrDefault(false)
 
@@ -170,7 +255,8 @@ class LocalWebReceiveServer(
                             statusCode = 200,
                             statusText = "OK",
                             contentType = "text/html; charset=utf-8",
-                            body = buildUploadPageHtml("Received \"${escapeHtml(target.name)}\" safely on your phone!")
+                            body = buildUploadPageHtml("Received \"${escapeHtml(target.name)}\" safely on your phone!"),
+                            extraHeaders = sessionCookieHeader
                         )
                     } else {
                         runCatching { partFile.delete() }
@@ -178,7 +264,8 @@ class LocalWebReceiveServer(
                             statusCode = 200,
                             statusText = "OK",
                             contentType = "text/html; charset=utf-8",
-                            body = buildUploadPageHtml("Could not save file on phone storage.", isError = true)
+                            body = buildUploadPageHtml("Could not save file on phone storage.", isError = true),
+                            extraHeaders = sessionCookieHeader
                         )
                     }
                 }
@@ -194,6 +281,47 @@ class LocalWebReceiveServer(
     fun stop() {
         runCatching { httpServer?.stop() }
         httpServer = null
+    }
+
+    private fun parseCookieHeader(raw: String?): Map<String, String> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return raw.split(';').mapNotNull { pair ->
+            val idx = pair.indexOf('=')
+            if (idx <= 0) return@mapNotNull null
+            pair.substring(0, idx).trim() to pair.substring(idx + 1).trim()
+        }.toMap()
+    }
+
+    companion object {
+        private const val RECEIVE_SESSION_COOKIE = "droidhub_receive_session"
+
+        fun persistReceivedReceipt(context: Context, fileName: String, sizeBytes: Long, remoteIp: String) {
+            runCatching {
+                val file = File(context.applicationContext.filesDir, "web_receive_history.json")
+                val arr = if (file.exists()) runCatching { JSONArray(file.readText()) }.getOrDefault(JSONArray()) else JSONArray()
+                val next = JSONArray()
+                next.put(
+                    JSONObject().apply {
+                        put("name", fileName)
+                        put("sizeBytes", sizeBytes)
+                        put("remoteIp", remoteIp)
+                        put("ts", System.currentTimeMillis())
+                    }
+                )
+                for (i in 0 until minOf(arr.length(), 49)) {
+                    next.put(arr.get(i))
+                }
+                file.writeText(next.toString())
+            }
+        }
+
+        fun loadPersistedSummary(context: Context): Pair<Int, String> = runCatching {
+            val file = File(context.applicationContext.filesDir, "web_receive_history.json")
+            if (!file.exists()) return 0 to ""
+            val arr = JSONArray(file.readText())
+            val last = arr.optJSONObject(0)?.optString("name", "").orEmpty()
+            arr.length() to last
+        }.getOrDefault(0 to "")
     }
 
     private fun buildUploadPageHtml(statusMessage: String, isError: Boolean = false): String {
@@ -364,6 +492,7 @@ object WebReceiveServerController {
         )
         val chosenPort = srv.start(preferredIp = resolvedHost)
         val url = "http://$resolvedHost:$chosenPort"
+        val (prevCount, prevLast) = LocalWebReceiveServer.loadPersistedSummary(context)
         server = srv
         _state.value = WebReceiveServerState(
             isRunning = true,
@@ -371,7 +500,8 @@ object WebReceiveServerController {
             port = chosenPort,
             pin4 = pin,
             maxFileSizeMb = maxFileSizeMb,
-            receivedCount = 0
+            receivedCount = prevCount,
+            lastReceivedFileName = prevLast
         )
         WebReceiveForegroundService.start(context, url)
         url

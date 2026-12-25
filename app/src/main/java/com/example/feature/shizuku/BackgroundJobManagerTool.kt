@@ -236,8 +236,19 @@ fun BackgroundJobManagerToolScreen(
         refresh()
     }
 
-    val filtered = remember(jobs, searchQuery) {
+    var debouncedQuery by remember { mutableStateOf("") }
+    LaunchedEffect(searchQuery) {
         val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) {
+            debouncedQuery = ""
+        } else {
+            kotlinx.coroutines.delay(400L)
+            debouncedQuery = q
+        }
+    }
+
+    val filtered = remember(jobs, debouncedQuery) {
+        val q = debouncedQuery
         if (q.isEmpty()) jobs else jobs.filter {
             it.appLabel.lowercase().contains(q) ||
                 it.packageName.lowercase().contains(q) ||

@@ -734,7 +734,14 @@ class PreferencesRepository @Inject constructor(
     ) {
         context.settingsDataStore.edit { p ->
             enabled?.let { p[Keys.APPLOCK_ENABLED] = it }
-            pin?.let { p[Keys.APPLOCK_PIN] = it }
+            pin?.let { raw ->
+                val clean = raw.trim()
+                p[Keys.APPLOCK_PIN] = when {
+                    clean.isBlank() -> ""
+                    com.example.core.security.SecurityPinHasher.isHashed(clean) -> clean
+                    else -> com.example.core.security.SecurityPinHasher.hashPin(clean)
+                }
+            }
             delaySeconds?.let { p[Keys.APPLOCK_DELAY] = it }
             lockedPackages?.let { p[Keys.APPLOCK_PKGS] = it }
         }

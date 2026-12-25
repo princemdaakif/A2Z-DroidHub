@@ -39,7 +39,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -237,7 +239,17 @@ private fun ToolsCategoryHub(
             .filter { it.category != null }
             .take(5)
     }
-    val trimmedQuery = searchQuery.trim().lowercase()
+    var debouncedQuery by remember { mutableStateOf("") }
+    LaunchedEffect(searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) {
+            debouncedQuery = ""
+        } else {
+            kotlinx.coroutines.delay(400L)
+            debouncedQuery = q
+        }
+    }
+    val trimmedQuery = debouncedQuery
     val searchResults = remember(trimmedQuery) {
         if (trimmedQuery.isBlank()) emptyList()
         else allTools.filter {

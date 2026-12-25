@@ -253,6 +253,14 @@
             android:process=":crash"
             android:theme="@style/Theme.A2ZDroidHub" />
 
+        <!-- Isolated Safe Mode Recovery Activity running in :crash process -->
+        <activity
+            android:name=".core.crash.SafeModeActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:process=":crash"
+            android:theme="@style/Theme.A2ZDroidHub" />
+
         <!-- 1. Optional Live Device Monitor Foreground Service (specialUse) -->
         <service
             android:name=".feature.home.LiveMonitorService"

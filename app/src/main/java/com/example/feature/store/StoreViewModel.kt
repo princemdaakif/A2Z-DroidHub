@@ -3,6 +3,7 @@ package com.example.feature.store
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.core.network.ActionIdempotencyGuard
 import com.example.data.local.CatalogAppEntity
 import com.example.data.local.MicroGPreferenceEntity
 import com.example.data.local.PreferencesRepository
@@ -116,6 +117,8 @@ data class StoreUiState(
     val lastUpdateCheckMs: Long = 0L,
     val snackbarMessage: String? = null,
     val fossDiscoveryApps: List<OnlineSearchAppResult> = emptyList(),
+    val hasMoreFossApps: Boolean = false,
+    val isLoadingMoreFoss: Boolean = false,
     val categoryDiscoveryApps: List<OnlineSearchAppResult> = emptyList(),
     val isLoadingFossCategory: Boolean = false,
     val selectedDynamicDetail: DynamicAppDetailBundle? = null,
@@ -209,7 +212,11 @@ class StoreViewModel @Inject constructor(
     private var onlineSearchJob: Job? = null
     private var pendingUpdateAllJob: Job? = null
     private var categoryJob: Job? = null
-    private val fossDiscoveryFlow = MutableStateFlow<List<OnlineSearchAppResult>>(emptyList())
+    private val optimisticFavorites = MutableStateFlow<Map<String, Boolean>>(emptyMap())
+    private val optimisticMutes = MutableStateFlow<Map<String, Boolean>>(emptyMap())
+    private val fossDiscoveryFlow = MutableStateFlow<Triple<List<OnlineSearchAppResult>, Boolean, Boolean>>(
+        Triple(emptyList(), false, false)
+    )
     private val categoryDiscoveryFlow = MutableStateFlow<Pair<List<OnlineSearchAppResult>, Boolean>>(emptyList<OnlineSearchAppResult>() to false)
     private val dynamicDetailFlow = MutableStateFlow<Pair<DynamicAppDetailBundle?, Boolean>>(null to false)
     private val autoTrackedAppsFlow = MutableStateFlow<List<StoreAppItem>>(emptyList())
@@ -237,13 +244,38 @@ class StoreViewModel @Inject constructor(
         val filter: String,
         val sortOption: StoreSortOption,
         val online: OnlineSearchUiState,
-        val discoveryTriple: Triple<List<OnlineSearchAppResult>, Pair<List<OnlineSearchAppResult>, Boolean>, Pair<DynamicAppDetailBundle?, Boolean>>,
+        val discoveryTriple: Triple<Triple<List<OnlineSearchAppResult>, Boolean, Boolean>, Pair<List<OnlineSearchAppResult>, Boolean>, Pair<DynamicAppDetailBundle?, Boolean>>,
         val catalogScreenshots: Map<String, List<String>>
     )
 
+    private val optimisticCatalogFlow = combine(
+        storeRepository.observeCatalog(),
+        optimisticFavorites,
+        optimisticMutes
+    ) { catalog, favOverrides, muteOverrides ->
+        if (favOverrides.isEmpty() && muteOverrides.isEmpty()) {
+            catalog
+        } else {
+            catalog.map { item ->
+                val favOv = favOverrides[item.entity.id]
+                val muteOv = muteOverrides[item.entity.id]
+                val updatedEntity = if (favOv != null && favOv != item.entity.isFavorite) {
+                    item.entity.copy(isFavorite = favOv)
+                } else {
+                    item.entity
+                }
+                if (updatedEntity !== item.entity || (muteOv != null && muteOv != item.isMuted)) {
+                    item.copy(entity = updatedEntity, isMuted = muteOv ?: item.isMuted)
+                } else {
+                    item
+                }
+            }
+        }
+    }
+
     val uiState: StateFlow<StoreUiState> = combine(
         combine(
-            storeRepository.observeCatalog(),
+            optimisticCatalogFlow,
             storeRepository.observeSavedApps(),
             storeChannelSettingsFlow,
             storeRepository.observeMicroGPreference(),
@@ -306,7 +338,7 @@ class StoreViewModel @Inject constructor(
         val filter = queryBundle.filter
         val sortOption = queryBundle.sortOption
         val onlineState = queryBundle.online
-        val fossDiscovery = queryBundle.discoveryTriple.first
+        val (fossDiscovery, hasMoreFoss, loadingMoreFoss) = queryBundle.discoveryTriple.first
         val (catDiscovery, loadingCat) = queryBundle.discoveryTriple.second
         val (dynDetail, loadingDynDetail) = queryBundle.discoveryTriple.third
         val catalogScreenshots = queryBundle.catalogScreenshots
@@ -441,6 +473,8 @@ class StoreViewModel @Inject constructor(
             lastUpdateCheckMs = lastUpdateCheckMs,
             snackbarMessage = meta.snackbar,
             fossDiscoveryApps = fossDiscovery,
+            hasMoreFossApps = hasMoreFoss,
+            isLoadingMoreFoss = loadingMoreFoss,
             categoryDiscoveryApps = catDiscovery,
             isLoadingFossCategory = loadingCat,
             selectedDynamicDetail = dynDetail,
@@ -484,14 +518,14 @@ class StoreViewModel @Inject constructor(
             syncReleases(force = false, notifyIfUpdates = false)
         }
 
-        // Load top F-Droid & IzzyOnDroid FOSS apps and auto-track ALL installed FOSS apps asynchronously
+        // Load first page of F-Droid & IzzyOnDroid FOSS apps (pageSize = 30) and auto-track installed FOSS apps
         viewModelScope.launch {
-            val topFoss = runCatching { onlineSearchRepository.browseTopFossApps(limit = 45) }
+            val topFoss = runCatching { onlineSearchRepository.browseTopFossAppsPaged(limit = FOSS_PAGE_SIZE, offset = 0) }
                 .getOrDefault(emptyList())
             if (topFoss.isNotEmpty()) {
                 storeRepository.registerOnlineApps(topFoss)
-                fossDiscoveryFlow.value = topFoss
             }
+            fossDiscoveryFlow.value = Triple(topFoss, topFoss.size >= FOSS_PAGE_SIZE, false)
             rescanInstalledOpenSourceApps()
         }
 
@@ -686,6 +720,22 @@ class StoreViewModel @Inject constructor(
         }
     }
 
+    fun loadMoreFossApps() {
+        val (current, hasMore, isLoadingMore) = fossDiscoveryFlow.value
+        if (!hasMore || isLoadingMore) return
+        viewModelScope.launch {
+            fossDiscoveryFlow.value = Triple(current, true, true)
+            val nextPage = runCatching {
+                onlineSearchRepository.browseTopFossAppsPaged(limit = FOSS_PAGE_SIZE, offset = current.size)
+            }.getOrDefault(emptyList())
+            if (nextPage.isNotEmpty()) {
+                storeRepository.registerOnlineApps(nextPage)
+            }
+            val merged = (current + nextPage).distinctBy { it.id }
+            fossDiscoveryFlow.value = Triple(merged, nextPage.size >= FOSS_PAGE_SIZE, false)
+        }
+    }
+
     fun loadFossCategory(categoryName: String) {
         categoryJob?.cancel()
         categoryJob = viewModelScope.launch {
@@ -832,6 +882,7 @@ class StoreViewModel @Inject constructor(
     }
 
     fun installSpecificAsset(item: StoreAppItem, asset: CandidateApkAsset) {
+        if (!ActionIdempotencyGuard.tryAcquire("store_asset_${item.entity.id}_${asset.fileName}", cooldownMs = 2_000L)) return
         if (item.status == AppInstallStatus.SYSTEM_CONFLICT) {
             snackbarFlow.value = item.systemConflictReason ?: "Cannot be installed next to real Google services"
             return
@@ -867,17 +918,26 @@ class StoreViewModel @Inject constructor(
     }
 
     fun toggleMuteUpdates(item: StoreAppItem) {
+        val nextMuted = !item.isMuted
+        optimisticMutes.value = optimisticMutes.value + (item.entity.id to nextMuted)
+        snackbarFlow.value = if (nextMuted) {
+            "Muted updates for ${item.entity.name}"
+        } else {
+            "Unmuted updates for ${item.entity.name}"
+        }
         viewModelScope.launch {
-            val muted = storeRepository.toggleMuteUpdates(
-                packageName = item.entity.packageName,
-                appId = item.entity.id,
-                appName = item.entity.name
-            )
-            updateNotificationManager.reconcilePendingUpdates(onlyIfAlreadyActive = true)
-            snackbarFlow.value = if (muted) {
-                "Muted updates for ${item.entity.name}"
-            } else {
-                "Unmuted updates for ${item.entity.name}"
+            try {
+                storeRepository.toggleMuteUpdates(
+                    packageName = item.entity.packageName,
+                    appId = item.entity.id,
+                    appName = item.entity.name
+                )
+                updateNotificationManager.reconcilePendingUpdates(onlyIfAlreadyActive = true)
+            } catch (_: Throwable) {
+                optimisticMutes.value = optimisticMutes.value + (item.entity.id to item.isMuted)
+                snackbarFlow.value = "Could not update mute setting — rolled back"
+            } finally {
+                optimisticMutes.value = optimisticMutes.value - item.entity.id
             }
         }
     }
@@ -914,6 +974,7 @@ class StoreViewModel @Inject constructor(
     }
 
     fun installOrUpdate(item: StoreAppItem) {
+        if (!ActionIdempotencyGuard.tryAcquire("store_install_${item.entity.id}", cooldownMs = 2_000L)) return
         if (item.status == AppInstallStatus.SYSTEM_CONFLICT) {
             snackbarFlow.value = item.systemConflictReason ?: "Cannot be installed next to real system services"
             return
@@ -928,16 +989,20 @@ class StoreViewModel @Inject constructor(
         }
 
         viewModelScope.launch {
-            val fresh = if (item.entity.apkDownloadUrl.isNullOrBlank()) {
-                storeRepository.syncSingleApp(item.entity)
-            } else {
-                item.entity
+            try {
+                val fresh = if (item.entity.apkDownloadUrl.isNullOrBlank()) {
+                    storeRepository.syncSingleApp(item.entity)
+                } else {
+                    item.entity
+                }
+                if (fresh.apkDownloadUrl.isNullOrBlank()) {
+                    snackbarFlow.value = "${fresh.name}: Source unavailable"
+                    return@launch
+                }
+                downloadManager.startOrResumeDownload(fresh)
+            } finally {
+                ActionIdempotencyGuard.release("store_install_${item.entity.id}")
             }
-            if (fresh.apkDownloadUrl.isNullOrBlank()) {
-                snackbarFlow.value = "${fresh.name}: Source unavailable"
-                return@launch
-            }
-            downloadManager.startOrResumeDownload(fresh)
         }
     }
 
@@ -946,6 +1011,7 @@ class StoreViewModel @Inject constructor(
     }
 
     private fun installOnlineAppDirect(result: OnlineSearchAppResult) {
+        if (!ActionIdempotencyGuard.tryAcquire("store_online_${result.id}", cooldownMs = 2_000L)) return
         if (!downloadManager.canRequestPackageInstalls()) {
             pendingOnlinePermFlow.value = result
             return
@@ -1232,8 +1298,17 @@ class StoreViewModel @Inject constructor(
     }
 
     fun toggleFavorite(item: StoreAppItem) {
+        val nextFav = !item.entity.isFavorite
+        optimisticFavorites.value = optimisticFavorites.value + (item.entity.id to nextFav)
         viewModelScope.launch {
-            storeRepository.toggleFavorite(item.entity.id, item.entity.isFavorite)
+            try {
+                storeRepository.toggleFavorite(item.entity.id, item.entity.isFavorite)
+            } catch (_: Throwable) {
+                optimisticFavorites.value = optimisticFavorites.value + (item.entity.id to item.entity.isFavorite)
+                snackbarFlow.value = "Could not save favorite — rolled back"
+            } finally {
+                optimisticFavorites.value = optimisticFavorites.value - item.entity.id
+            }
         }
     }
 
@@ -1251,6 +1326,7 @@ class StoreViewModel @Inject constructor(
     }
 
     fun installRollbackOption(app: StoreAppItem, option: RollbackReleaseOption) {
+        if (!ActionIdempotencyGuard.tryAcquire("store_rb_${app.entity.id}_${option.tag}", cooldownMs = 2_000L)) return
         if (!downloadManager.canRequestPackageInstalls()) {
             permissionDialogFlow.value = app
             return
@@ -1280,5 +1356,9 @@ class StoreViewModel @Inject constructor(
 
     fun dismissSnackbar() {
         snackbarFlow.value = null
+    }
+
+    companion object {
+        private const val FOSS_PAGE_SIZE = 30
     }
 }

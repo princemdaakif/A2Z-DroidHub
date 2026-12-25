@@ -110,6 +110,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import com.example.core.network.ActionIdempotencyGuard
 import com.example.core.ui.DsRadius
 import com.example.core.ui.DsType
 import com.example.data.local.DownloadItemDao
@@ -119,6 +120,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -128,6 +130,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -552,6 +555,9 @@ class DownloaderViewModel @Inject constructor(
     fun enqueueBatchUrls(rawText: String, preset: DownloadPresetSpec): Int {
         val urls = DownloaderRetryPolicy.extractBatchUrls(rawText)
         if (urls.isEmpty()) return 0
+        if (!ActionIdempotencyGuard.tryAcquire("dl_batch:${rawText.trim().hashCode()}:${preset.id}", cooldownMs = 2_000L)) {
+            return 0
+        }
         val baseFolder = _uiState.value.saveFolder
         val folder = if (preset.mediaType == "AUDIO") "$baseFolder/Audio" else "$baseFolder/Video"
         val includeSubs = _uiState.value.includeSubtitles
@@ -687,82 +693,105 @@ class DownloaderViewModel @Inject constructor(
             return
         }
 
+        val guardKey = "dl_preview:$url:$forceAlternateClient:$singleVideoOnly"
+        if (!ActionIdempotencyGuard.tryAcquire(guardKey, cooldownMs = 1_500L)) return
+
         val detected = MediaPlatformDetector.detectLinkType(url)
         val isPl = !singleVideoOnly && PlaylistUrlNormalizer.isPlaylistOrChannelUrl(url)
         viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    urlInput = url,
-                    detectedLinkType = detected,
-                    isFetchingPreview = true,
-                    analysisStep = 1,
-                    engineError = false,
-                    classifiedError = null,
-                    engineStatus = when {
-                        forceAlternateClient -> "Connecting via Alternate Mode..."
-                        isPl -> "Reading playlist link..."
-                        else -> "Reading link..."
-                    },
-                    showSiteChangedPrompt = false,
-                    preview = null
-                )
-            }
-
-            delay(180)
-            _uiState.update {
-                it.copy(
-                    analysisStep = 2,
-                    engineStatus = when {
-                        forceAlternateClient -> "Extracting streams via Alternate Mode..."
-                        isPl -> "Loading playlist videos, audio & cover art..."
-                        else -> "Finding qualities & formats..."
-                    }
-                )
-            }
-
-            val res = engine.fetchPreview(
-                url = url,
-                forceAlternateClient = forceAlternateClient,
-                singleVideoOnly = singleVideoOnly,
-                onStatusUpdate = { statusMsg ->
-                    _uiState.update { it.copy(engineStatus = statusMsg) }
-                }
-            )
-            res.onSuccess { preview ->
-                _uiState.update { cur ->
-                    val resolvedQualityId = when (cur.activeTab) {
-                        DownloaderMediaTab.AUDIO -> preview.audioOptions.firstOrNull { it.id == cur.audioFormat }?.id
-                            ?: preview.audioOptions.firstOrNull()?.id ?: "mp3"
-                        DownloaderMediaTab.PHOTOS -> if (preview.isPlaylist && preview.playlistItems.size > 1) "photo_each" else "photo_0"
-                        DownloaderMediaTab.VIDEO -> preview.videoOptions.firstOrNull { opt -> opt.id == cur.defaultQuality }?.id
-                            ?: preview.videoOptions.firstOrNull()?.id ?: "best"
-                    }
-                    cur.copy(
-                        isFetchingPreview = false,
-                        analysisStep = 3,
-                        preview = preview,
-                        engineError = false,
-                        classifiedError = null,
-                        engineStatus = "",
-                        selectedQualityId = resolvedQualityId,
-                        playlistRangeStart = 1,
-                        playlistRangeEnd = preview.playlistItems.size
-                    )
-                }
-            }.onFailure { err ->
-                val realErr = buildRealErrorText(err)
-                val classified = MediaPlatformDetector.classifyError(realErr, url)
-                val siteChanged = MediaPlatformDetector.looksLikeSiteChangedError(realErr)
+            try {
                 _uiState.update {
                     it.copy(
-                        isFetchingPreview = false,
-                        analysisStep = 0,
-                        engineError = true,
-                        classifiedError = classified,
-                        showSiteChangedPrompt = siteChanged,
-                        engineStatus = classified.headline
+                        urlInput = url,
+                        detectedLinkType = detected,
+                        isFetchingPreview = true,
+                        analysisStep = 1,
+                        engineError = false,
+                        classifiedError = null,
+                        engineStatus = when {
+                            forceAlternateClient -> "Connecting via Alternate Mode..."
+                            isPl -> "Reading playlist link..."
+                            else -> "Reading link..."
+                        },
+                        showSiteChangedPrompt = false,
+                        preview = null
                     )
                 }
+
+                delay(180)
+                _uiState.update {
+                    it.copy(
+                        analysisStep = 2,
+                        engineStatus = when {
+                            forceAlternateClient -> "Extracting streams via Alternate Mode..."
+                            isPl -> "Loading playlist videos, audio & cover art..."
+                            else -> "Finding qualities & formats..."
+                        }
+                    )
+                }
+
+                val res = try {
+                    withTimeout(30_000L) {
+                        engine.fetchPreview(
+                            url = url,
+                            forceAlternateClient = forceAlternateClient,
+                            singleVideoOnly = singleVideoOnly,
+                            onStatusUpdate = { statusMsg ->
+                                _uiState.update { it.copy(engineStatus = statusMsg) }
+                            }
+                        )
+                    }
+                } catch (_: TimeoutCancellationException) {
+                    Result.failure(java.net.SocketTimeoutException("Request timed out after 30 seconds"))
+                }
+                res.onSuccess { preview ->
+                    _uiState.update { cur ->
+                        val resolvedQualityId = when (cur.activeTab) {
+                            DownloaderMediaTab.AUDIO -> preview.audioOptions.firstOrNull { it.id == cur.audioFormat }?.id
+                                ?: preview.audioOptions.firstOrNull()?.id ?: "mp3"
+                            DownloaderMediaTab.PHOTOS -> if (preview.isPlaylist && preview.playlistItems.size > 1) "photo_each" else "photo_0"
+                            DownloaderMediaTab.VIDEO -> preview.videoOptions.firstOrNull { opt -> opt.id == cur.defaultQuality }?.id
+                                ?: preview.videoOptions.firstOrNull()?.id ?: "best"
+                        }
+                        cur.copy(
+                            isFetchingPreview = false,
+                            analysisStep = 3,
+                            preview = preview,
+                            engineError = false,
+                            classifiedError = null,
+                            engineStatus = "",
+                            selectedQualityId = resolvedQualityId,
+                            playlistRangeStart = 1,
+                            playlistRangeEnd = preview.playlistItems.size
+                        )
+                    }
+                }.onFailure { err ->
+                    val realErr = buildRealErrorText(err)
+                    val isTimeout = err is java.net.SocketTimeoutException || realErr.contains("timed out", ignoreCase = true)
+                    val classified = if (isTimeout) {
+                        ClassifiedDownloadError(
+                            kind = DownloaderErrorKind.NETWORK,
+                            headline = "Request timed out",
+                            explanation = "Analyzing this link took longer than 30 seconds. Check your connection and tap Retry.",
+                            rawLog = realErr
+                        )
+                    } else {
+                        MediaPlatformDetector.classifyError(realErr, url)
+                    }
+                    val siteChanged = !isTimeout && MediaPlatformDetector.looksLikeSiteChangedError(realErr)
+                    _uiState.update {
+                        it.copy(
+                            isFetchingPreview = false,
+                            analysisStep = 0,
+                            engineError = true,
+                            classifiedError = classified,
+                            showSiteChangedPrompt = siteChanged,
+                            engineStatus = classified.headline
+                        )
+                    }
+                }
+            } finally {
+                ActionIdempotencyGuard.release(guardKey)
             }
         }
     }
@@ -800,6 +829,8 @@ class DownloaderViewModel @Inject constructor(
 
     fun enqueueDownload(option: MediaFormatOption) {
         val preview = _uiState.value.preview ?: return
+        val guardKey = "dl_enqueue:${preview.sourceUrl}:${option.id}:${_uiState.value.activeTab.name}"
+        if (!ActionIdempotencyGuard.tryAcquire(guardKey, cooldownMs = 1_800L)) return
         val selectedItems = preview.playlistItems.filter { it.selected }.ifEmpty {
             listOf(PlaylistEntryItem(UUID.randomUUID().toString(), preview.title, preview.sourceUrl, true, 1, preview.durationSec, preview.thumbnailUrl, preview.uploader))
         }
@@ -2179,13 +2210,22 @@ private fun PlaylistManagerCard(
     onApplyExpression: (String) -> Unit = {}
 ) {
     var searchQuery by remember { mutableStateOf("") }
+    var debouncedQuery by remember { mutableStateOf("") }
+    LaunchedEffect(searchQuery) {
+        if (searchQuery.isBlank()) {
+            debouncedQuery = ""
+        } else {
+            delay(400L)
+            debouncedQuery = searchQuery
+        }
+    }
     var showAdvancedRange by remember { mutableStateOf(false) }
     var rangeFromText by remember(rangeStart) { mutableStateOf(rangeStart.toString()) }
     var rangeToText by remember(rangeEnd) { mutableStateOf(rangeEnd.toString()) }
 
     val selectedCount = remember(items) { items.count { it.selected } }
-    val filteredItems = remember(items, searchQuery) {
-        LargePlaylistBatchPlanner.filterEntries(items, searchQuery)
+    val filteredItems = remember(items, debouncedQuery) {
+        LargePlaylistBatchPlanner.filterEntries(items, debouncedQuery)
     }
 
     Column(
@@ -2338,7 +2378,7 @@ private fun PlaylistManagerCard(
             }
         }
 
-        var visibleLimit by remember(searchQuery, items.size) { mutableIntStateOf(40) }
+        var visibleLimit by remember(debouncedQuery, items.size) { mutableIntStateOf(40) }
         val displayedItems = remember(filteredItems, visibleLimit) {
             filteredItems.take(visibleLimit)
         }
@@ -2358,7 +2398,7 @@ private fun PlaylistManagerCard(
                         .height(100.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("No playlist items match \"$searchQuery\"", style = DsType.bodySmall, color = DlProPalette.TextSecondary)
+                    Text("No playlist items match \"$debouncedQuery\"", style = DsType.bodySmall, color = DlProPalette.TextSecondary)
                 }
             } else {
                 Column(

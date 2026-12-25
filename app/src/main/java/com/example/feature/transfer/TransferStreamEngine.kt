@@ -315,6 +315,7 @@ object TransferStreamEngine {
                                 emitProgress(
                                     currentFileName = item.file.name,
                                     currentCategory = item.category,
+                                    force = (bytesSentForFile == read.toLong() && bytesSentForFile < fileLength),
                                     queuedHint = allFileNames.drop(next.index + 1).take(12)
                                 )
                             }

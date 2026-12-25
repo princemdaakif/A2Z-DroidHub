@@ -47,7 +47,10 @@ object AppModule {
 
     @Provides
     @Singleton
-    fun provideOkHttpClient(preferencesRepository: PreferencesRepository): OkHttpClient {
+    fun provideOkHttpClient(
+        @ApplicationContext context: Context,
+        preferencesRepository: PreferencesRepository
+    ): OkHttpClient {
         val gitHubAuthInterceptor = Interceptor { chain ->
             val request = chain.request()
             if (request.url.host.equals("api.github.com", ignoreCase = true) &&
@@ -63,12 +66,17 @@ object AppModule {
             }
             chain.proceed(request)
         }
+        val httpCacheDir = java.io.File(context.cacheDir, "okhttp_http_cache")
+        val httpCache = okhttp3.Cache(httpCacheDir, 25L * 1024L * 1024L)
         return OkHttpClient.Builder()
+            .cache(httpCache)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
+            .callTimeout(60, TimeUnit.SECONDS)
             .followRedirects(true)
             .addInterceptor(gitHubAuthInterceptor)
+            .addNetworkInterceptor(com.example.core.network.LocalTracingInterceptor())
             .build()
     }
 
@@ -96,7 +104,6 @@ object AppModule {
     fun provideDatabase(@ApplicationContext context: Context): AppDatabase =
         Room.databaseBuilder(context, AppDatabase::class.java, "a2z_droidhub.db")
             .addMigrations(*com.example.data.local.AppDatabaseMigrations.ALL)
-            .fallbackToDestructiveMigration(true)
             .build()
 
     @Provides fun provideCatalogDao(db: AppDatabase): CatalogDao = db.catalogDao()

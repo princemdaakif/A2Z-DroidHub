@@ -23,10 +23,12 @@ import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import retrofit2.HttpException
+import com.example.core.network.InMemoryLruCache
+import com.example.core.network.SourceCircuitBreaker
 import java.io.InputStreamReader
+import java.net.SocketTimeoutException
 import java.net.URLDecoder
 import java.net.URLEncoder
-import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -74,12 +76,15 @@ class OnlineAppSearchRepository @Inject constructor(
     private val fdroidAppDao: FDroidAppDao,
     private val preferencesRepository: PreferencesRepository
 ) {
-    private data class CachedEntry(
-        val response: OnlineSearchResponse,
-        val timestampMs: Long
+    private val searchCache = InMemoryLruCache<String, OnlineSearchResponse>(
+        maxEntries = 128,
+        defaultTtlMs = CACHE_TTL_MS
     )
-
-    private val searchCache = ConcurrentHashMap<String, CachedEntry>()
+    private val sourceBreaker = SourceCircuitBreaker(
+        failureThreshold = 3,
+        baseCooldownMs = 30_000L,
+        maxCooldownMs = 5 * 60_000L
+    )
     private val fdroidSyncMutex = Mutex()
     private val izzySyncMutex = Mutex()
 
@@ -89,21 +94,43 @@ class OnlineAppSearchRepository @Inject constructor(
             val normalized = trimmedRaw.lowercase()
             if (normalized.length < 2) return@withContext OnlineSearchResponse()
 
-            val now = System.currentTimeMillis()
             if (!forceRefresh) {
-                searchCache[normalized]?.let { cached ->
-                    if (now - cached.timestampMs < CACHE_TTL_MS) {
-                        return@withContext cached.response.copy(fromCache = true)
-                    }
+                searchCache.get(normalized)?.let { cached ->
+                    return@withContext cached.copy(fromCache = true)
                 }
             }
 
             coroutineScope {
-                val gitHubDeferred = async { searchGitHubReposWithApk(trimmedRaw) }
-                val fdroidDeferred = async { searchFDroidAndIzzy(normalized) }
+                val gitHubDeferred = async {
+                    if (sourceBreaker.isOpen("github")) {
+                        val rem = sourceBreaker.remainingCooldownSec("github")
+                        GitHubSearchOutcome(emptyList(), rateLimited = false, error = "GitHub source unavailable (${rem}s cooldown)")
+                    } else {
+                        searchGitHubReposWithApk(trimmedRaw)
+                    }
+                }
+                val fdroidDeferred = async {
+                    if (sourceBreaker.isOpen("fdroid")) {
+                        val rem = sourceBreaker.remainingCooldownSec("fdroid")
+                        Pair(emptyList<OnlineSearchAppResult>(), "F-Droid source unavailable (${rem}s cooldown)")
+                    } else {
+                        searchFDroidAndIzzy(normalized)
+                    }
+                }
 
                 val (ghResults, ghRateLimited, ghError) = gitHubDeferred.await()
                 val (fdResults, fdError) = fdroidDeferred.await()
+
+                if (ghError == null && !ghRateLimited) {
+                    sourceBreaker.recordSuccess("github")
+                } else if (!sourceBreaker.isOpen("github")) {
+                    sourceBreaker.recordFailure("github", ghError ?: "rate limited")
+                }
+                if (fdError == null) {
+                    sourceBreaker.recordSuccess("fdroid")
+                } else if (!sourceBreaker.isOpen("fdroid")) {
+                    sourceBreaker.recordFailure("fdroid", fdError)
+                }
 
                 val merged = mergeAndRank(ghResults, fdResults, normalized)
                 val combinedError = when {
@@ -111,8 +138,11 @@ class OnlineAppSearchRepository @Inject constructor(
                     ghRateLimited && fdError != null ->
                         "GitHub rate limit reached and F-Droid index could not load. Add a personal GitHub token in Settings or retry."
                     ghRateLimited -> null
+                    ghError?.contains("timed out", ignoreCase = true) == true ||
+                        fdError?.contains("timed out", ignoreCase = true) == true ->
+                        "Request timed out — check your network connection and tap Retry."
                     ghError != null && fdError != null ->
-                        "Could not reach GitHub, F-Droid, or IzzyOnDroid. Check your internet connection and retry."
+                        "Source unavailable (GitHub & F-Droid). Check connection or wait a moment and tap Retry."
                     else -> null
                 }
 
@@ -124,7 +154,7 @@ class OnlineAppSearchRepository @Inject constructor(
                 )
 
                 if (combinedError == null) {
-                    searchCache[normalized] = CachedEntry(response, System.currentTimeMillis())
+                    searchCache.put(normalized, response)
                 }
                 response
             }
@@ -139,6 +169,19 @@ class OnlineAppSearchRepository @Inject constructor(
             .getOrDefault(emptyList())
             .map { it.toOnlineSearchResult() }
     }
+
+    suspend fun browseTopFossAppsPaged(limit: Int = 30, offset: Int = 0): List<OnlineSearchAppResult> =
+        withContext(Dispatchers.IO) {
+            if (offset == 0) {
+                coroutineScope {
+                    async { ensureIzzyIndexFresh(force = false) }
+                    async { ensureFDroidIndexFresh(force = false) }
+                }
+            }
+            runCatching { fdroidAppDao.getPaged(limit = limit, offset = offset) }
+                .getOrDefault(emptyList())
+                .map { it.toOnlineSearchResult() }
+        }
 
     suspend fun browseFossCategory(category: String, limit: Int = 50): List<OnlineSearchAppResult> =
         withContext(Dispatchers.IO) {

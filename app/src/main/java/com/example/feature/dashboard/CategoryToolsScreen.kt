@@ -82,7 +82,17 @@ fun CategoryToolsScreen(
     val listState = rememberLazyListState()
 
     val allInCategory = remember(activeCategory) { ToolRegistry.toolsForCategory(activeCategory) }
-    val normalizedQuery = remember(searchQuery) { searchQuery.trim().lowercase() }
+    var debouncedQuery by remember { mutableStateOf("") }
+    LaunchedEffect(searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) {
+            debouncedQuery = ""
+        } else {
+            kotlinx.coroutines.delay(400L)
+            debouncedQuery = q
+        }
+    }
+    val normalizedQuery = debouncedQuery
 
     val filteredTools = remember(allInCategory, quickFilter, normalizedQuery, state.favoriteToolIds) {
         val byQuick = when (quickFilter) {

@@ -1,9 +1,12 @@
 package com.example.data.local
 
 import androidx.room.Dao
+import androidx.room.Embedded
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Relation
+import androidx.room.Transaction
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
@@ -202,6 +205,17 @@ interface FDroidAppDao {
 
     @Query("SELECT * FROM fdroid_index_apps ORDER BY lastUpdatedMs DESC LIMIT :limit")
     suspend fun getTopApps(limit: Int = 60): List<FDroidAppEntity>
+
+    @Query("SELECT * FROM fdroid_index_apps ORDER BY lastUpdatedMs DESC LIMIT :limit OFFSET :offset")
+    suspend fun getPaged(limit: Int, offset: Int): List<FDroidAppEntity>
+
+    @Query(
+        "SELECT * FROM fdroid_index_apps WHERE name LIKE '%' || :query || '%' " +
+            "OR summary LIKE '%' || :query || '%' OR packageName LIKE '%' || :query || '%' " +
+            "OR categories LIKE '%' || :query || '%' " +
+            "ORDER BY lastUpdatedMs DESC LIMIT :limit OFFSET :offset"
+    )
+    suspend fun searchPaged(query: String, limit: Int, offset: Int): List<FDroidAppEntity>
 
     @Query("SELECT * FROM fdroid_index_apps WHERE packageName = :packageName LIMIT 1")
     suspend fun getByPackage(packageName: String): FDroidAppEntity?
@@ -663,10 +677,20 @@ data class PriceHistoryEventRow(
     val isAlertTriggered: Boolean
 )
 
+data class TrackedProductWithPricePoints(
+    @Embedded val product: TrackedProductEntity,
+    @Relation(parentColumn = "id", entityColumn = "productId")
+    val pricePoints: List<PricePointEntity>
+)
+
 @Dao
 interface PriceTrackerDao {
     @Query("SELECT * FROM tracked_products ORDER BY createdAtMs DESC")
     fun observeProducts(): Flow<List<TrackedProductEntity>>
+
+    @Transaction
+    @Query("SELECT * FROM tracked_products ORDER BY createdAtMs DESC")
+    fun observeProductsWithPricePoints(): Flow<List<TrackedProductWithPricePoints>>
 
     @Query("SELECT * FROM tracked_products ORDER BY createdAtMs DESC")
     suspend fun getProducts(): List<TrackedProductEntity>
@@ -748,6 +772,9 @@ interface WallpaperDao {
 
     @Query("SELECT * FROM wallpapers ORDER BY cachedAtMs DESC")
     suspend fun getAllWallpapers(): List<WallpaperEntity>
+
+    @Query("SELECT * FROM wallpapers ORDER BY isDailyNew DESC, popularityScore DESC, cachedAtMs DESC LIMIT :limit OFFSET :offset")
+    suspend fun getPaged(limit: Int, offset: Int): List<WallpaperEntity>
 
     @Query("SELECT * FROM wallpapers WHERE id = :id LIMIT 1")
     fun observeById(id: String): Flow<WallpaperEntity?>

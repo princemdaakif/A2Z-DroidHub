@@ -303,6 +303,37 @@ internal fun SettingsCategorySubScreen(
                             onCheckedChange = viewModel::setDataSaverLists
                         )
                     }
+                    Spacer(Modifier.height(DsSpace.sm))
+                    DsSurfaceCard(
+                        modifier = Modifier
+                            .clip(DsRadius.shapeLg)
+                            .clickable { onOpenToolRoute("performance_monitor") }
+                            .testTag("settings_performance_monitor_card")
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Performance Monitor",
+                                    style = DsType.body.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Cold startup timing, slow frame %, and HTTP median/p95 latencies",
+                                    style = DsType.bodySecondary,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronRight,
+                                contentDescription = "Open Performance Monitor",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
                 }
             }
 
@@ -1021,6 +1052,34 @@ internal fun SettingsCategorySubScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text("Last crash report", style = DsType.body)
+                            Icon(Icons.Rounded.ChevronRight, contentDescription = null, modifier = Modifier.size(DsIcon.size))
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(DsRadius.shapeSm)
+                                .clickable { onOpenToolRoute("app_logs") }
+                                .padding(vertical = DsSpace.sm)
+                                .testTag("settings_local_logs_row"),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Local logs", style = DsType.body)
+                            Icon(Icons.Rounded.ChevronRight, contentDescription = null, modifier = Modifier.size(DsIcon.size))
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(DsRadius.shapeSm)
+                                .clickable { onOpenToolRoute("performance_monitor") }
+                                .padding(vertical = DsSpace.sm)
+                                .testTag("settings_about_perf_monitor_row"),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Performance monitor", style = DsType.body)
                             Icon(Icons.Rounded.ChevronRight, contentDescription = null, modifier = Modifier.size(DsIcon.size))
                         }
                     }

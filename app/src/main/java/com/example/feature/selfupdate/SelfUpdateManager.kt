@@ -1435,6 +1435,7 @@ class SelfUpdateManager @Inject constructor(
                 }
                 return@launch
             }
+            archiveCurrentApkForRollback(context)
             val committed = commitPackageInstallerSession(candidate, apkFile, fromUserScreen)
             if (!committed) {
                 launchFileProviderInstallFallback(candidate, apkFile)
@@ -1681,6 +1682,7 @@ class SelfUpdateManager @Inject constructor(
                 }
                 return@launch
             }
+            archiveCurrentApkForRollback(context)
             installViaProSync(candidate, apkFile, fromUserScreen = true)
         }
     }
@@ -2176,5 +2178,42 @@ class SelfUpdateManager @Inject constructor(
         private const val SNOOZE_24_HOURS_MS = 24L * 60L * 60L * 1000L
         private const val LATEST_APK_FILE_NAME = "A2Z-DroidHub-latest.apk"
         const val ACTION_SELF_UPDATE_INSTALL_STATUS = "com.deviceinfo.aakif.SELF_UPDATE_INSTALL_STATUS"
+        private const val ROLLBACK_DIR = "rollback"
+        private const val ROLLBACK_APK_NAME = "previous-release.apk"
+        private const val ROLLBACK_META_NAME = "previous-meta.json"
+
+        fun archiveCurrentApkForRollback(context: Context): Boolean = runCatching {
+            val sourcePath = context.applicationInfo.sourceDir ?: return false
+            val sourceFile = File(sourcePath)
+            if (!sourceFile.exists() || sourceFile.length() < 1024L) return false
+            val rollbackDir = File(context.filesDir, ROLLBACK_DIR).apply { mkdirs() }
+            val destApk = File(rollbackDir, ROLLBACK_APK_NAME)
+            val tmpApk = File(rollbackDir, "$ROLLBACK_APK_NAME.tmp")
+            sourceFile.inputStream().use { input ->
+                tmpApk.outputStream().use { output -> input.copyTo(output) }
+            }
+            if (destApk.exists()) destApk.delete()
+            tmpApk.renameTo(destApk)
+            val meta = org.json.JSONObject().apply {
+                put("versionName", com.example.BuildConfig.VERSION_NAME)
+                put("versionCode", com.example.BuildConfig.VERSION_CODE)
+                put("archivedAtMs", System.currentTimeMillis())
+            }
+            File(rollbackDir, ROLLBACK_META_NAME).writeText(meta.toString(), Charsets.UTF_8)
+            true
+        }.getOrDefault(false)
+
+        fun getRollbackApkFile(context: Context): File? {
+            val f = File(File(context.filesDir, ROLLBACK_DIR), ROLLBACK_APK_NAME)
+            return if (f.exists() && f.length() > 1024L) f else null
+        }
+
+        fun readRollbackVersionLabel(context: Context): String? = runCatching {
+            val metaFile = File(File(context.filesDir, ROLLBACK_DIR), ROLLBACK_META_NAME)
+            if (!metaFile.exists()) return null
+            val obj = org.json.JSONObject(metaFile.readText(Charsets.UTF_8))
+            val name = obj.optString("versionName").trim()
+            if (name.isNotBlank()) "v${name.removePrefix("v")}" else null
+        }.getOrNull()
     }
 }

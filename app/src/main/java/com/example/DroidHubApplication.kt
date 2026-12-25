@@ -24,6 +24,9 @@ import com.example.feature.store.AppPackageChangedReceiver
 import com.example.feature.store.AppUpdateNotificationManager
 import com.example.feature.store.UpdateCheckWorker
 import com.example.core.crash.GlobalCrashHandler
+import com.example.core.logging.LocalStructuredLogger
+import com.example.core.perf.PerformanceMonitor
+import com.example.core.security.WebSessionManager
 import com.topjohnwu.superuser.Shell
 import dagger.Lazy
 import dagger.hilt.android.HiltAndroidApp
@@ -59,6 +62,7 @@ class DroidHubApplication : Application(), Configuration.Provider, coil.ImageLoa
     @Inject lateinit var automationScheduler: Lazy<AutomationScheduler>
     @Inject lateinit var selfUpdateManager: Lazy<com.example.feature.selfupdate.SelfUpdateManager>
     @Inject lateinit var selfUpdatePreferences: Lazy<com.example.feature.selfupdate.SelfUpdatePreferences>
+    @Inject lateinit var okHttpClient: Lazy<okhttp3.OkHttpClient>
 
     private val bgExceptionHandler = CoroutineExceptionHandler { _, throwable ->
         if (BuildConfig.DEBUG) Log.e("DroidHubApplication", "Background coroutine error", throwable)
@@ -81,9 +85,10 @@ class DroidHubApplication : Application(), Configuration.Provider, coil.ImageLoa
 
     override fun newImageLoader(): coil.ImageLoader =
         coil.ImageLoader.Builder(this)
+            .okHttpClient { okHttpClient.get() }
             .allowHardware(true)
             .crossfade(true)
-            .respectCacheHeaders(false)
+            .respectCacheHeaders(true)
             .memoryCache {
                 coil.memory.MemoryCache.Builder(this)
                     .maxSizePercent(0.20)
@@ -92,6 +97,7 @@ class DroidHubApplication : Application(), Configuration.Provider, coil.ImageLoa
             .build()
 
     override fun onCreate() {
+        PerformanceMonitor.markAppProcessStart()
         super.onCreate()
         if (GlobalCrashHandler.isCrashProcess()) {
             return
@@ -113,6 +119,8 @@ class DroidHubApplication : Application(), Configuration.Provider, coil.ImageLoa
         }
 
         appScope.launch {
+            runCatching { LocalStructuredLogger.init(this@DroidHubApplication) }
+            runCatching { WebSessionManager.init(this@DroidHubApplication) }
             // Defer non-critical background initialization so cold-start Dashboard renders immediately on frame 1
             delay(1_200L)
 

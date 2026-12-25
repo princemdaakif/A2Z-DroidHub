@@ -114,6 +114,7 @@ private val SETTINGS_SEARCH_INDEX = listOf(
     SettingIndexEntry("Simple mode", "minimal home hero favorites basic easy", SettingsCategory.DISPLAY_PERFORMANCE),
     SettingIndexEntry("Reduce animations", "motion transitions fast", SettingsCategory.DISPLAY_PERFORMANCE),
     SettingIndexEntry("Data saver for lists", "bandwidth compact icons", SettingsCategory.DISPLAY_PERFORMANCE),
+    SettingIndexEntry("Performance monitor", "cold start jank slow frames latency p95", SettingsCategory.DISPLAY_PERFORMANCE),
     SettingIndexEntry("Notify about app updates", "background notification badge", SettingsCategory.UPDATES_NOTIFICATIONS),
     SettingIndexEntry("Wi-Fi only & Only while charging", "constraints network battery", SettingsCategory.UPDATES_NOTIFICATIONS),
     SettingIndexEntry("Update check interval", "3h 6h 12h 24h schedule", SettingsCategory.UPDATES_NOTIFICATIONS),
@@ -146,6 +147,7 @@ private val SETTINGS_SEARCH_INDEX = listOf(
     SettingIndexEntry("Security warning help", "virustotal false positive play protect report apk sha256", SettingsCategory.ABOUT_COMMUNITY),
     SettingIndexEntry("What's new in 2.1", "changelog features release notes v2", SettingsCategory.ABOUT_COMMUNITY),
     SettingIndexEntry("Last crash report", "crash error stack trace log copy", SettingsCategory.ABOUT_COMMUNITY),
+    SettingIndexEntry("Local logs", "structured diagnostics http trace log copy", SettingsCategory.ABOUT_COMMUNITY),
     SettingIndexEntry("WhatsApp Community", "group support feedback", SettingsCategory.ABOUT_COMMUNITY),
     SettingIndexEntry("Developed by Mohammed Aakif", "developer instagram @princemdaakif", SettingsCategory.ABOUT_COMMUNITY)
 )
@@ -175,6 +177,16 @@ fun SettingsScreen(
         mutableStateOf(initialCategory?.takeIf { it.isNotBlank() })
     }
     var searchQuery by rememberSaveable { mutableStateOf("") }
+    var debouncedSearchQuery by rememberSaveable { mutableStateOf("") }
+
+    LaunchedEffect(searchQuery) {
+        if (searchQuery.isBlank()) {
+            debouncedSearchQuery = ""
+        } else {
+            kotlinx.coroutines.delay(400L)
+            debouncedSearchQuery = searchQuery
+        }
+    }
 
     val activeCategory = remember(activeCategoryName) {
         activeCategoryName?.let { runCatching { SettingsCategory.valueOf(it) }.getOrNull() }
@@ -204,8 +216,8 @@ fun SettingsScreen(
         ActivityResultContracts.OpenDocument()
     ) { uri -> uri?.let(viewModel::importBackupFromUri) }
 
-    val matchedEntries = remember(searchQuery) {
-        val q = searchQuery.trim().lowercase()
+    val matchedEntries = remember(debouncedSearchQuery) {
+        val q = debouncedSearchQuery.trim().lowercase()
         if (q.isEmpty()) emptyList()
         else SETTINGS_SEARCH_INDEX.filter {
             it.title.lowercase().contains(q) ||

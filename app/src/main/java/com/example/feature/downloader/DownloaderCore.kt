@@ -141,18 +141,35 @@ object MediaPlatformDetector {
     private val urlRegex = Regex("""https?://[^\s<>"]+""", RegexOption.IGNORE_CASE)
 
     val popularPlatforms = listOf(
-        SupportedPlatformItem("YouTube", "youtube.com", "Video / Shorts / Audio"),
+        SupportedPlatformItem("YouTube", "youtube.com", "Video / Shorts / Playlists"),
+        SupportedPlatformItem("YouTube Music", "music.youtube.com", "HQ Audio / Albums"),
         SupportedPlatformItem("Instagram", "instagram.com", "Reels / Posts / Stories"),
-        SupportedPlatformItem("Facebook", "facebook.com", "Videos / Reels"),
-        SupportedPlatformItem("TikTok", "tiktok.com", "Shorts / Audio"),
-        SupportedPlatformItem("X (Twitter)", "x.com", "Videos / Clips"),
-        SupportedPlatformItem("Reddit", "reddit.com", "Media / GIFs"),
-        SupportedPlatformItem("Vimeo", "vimeo.com", "HD / 4K"),
-        SupportedPlatformItem("Pinterest", "pinterest.com", "Pins / Video"),
+        SupportedPlatformItem("Facebook", "facebook.com", "Videos / Reels / Watch"),
+        SupportedPlatformItem("TikTok", "tiktok.com", "Shorts / Audio / No Watermark"),
+        SupportedPlatformItem("X (Twitter)", "x.com", "Videos / GIFs / Spaces"),
+        SupportedPlatformItem("Reddit", "reddit.com", "Videos / Media / GIFs"),
+        SupportedPlatformItem("Vimeo", "vimeo.com", "HD / 4K Streams"),
+        SupportedPlatformItem("Dailymotion", "dailymotion.com", "Video / Playlists"),
+        SupportedPlatformItem("Twitch", "twitch.tv", "VODs / Clips"),
+        SupportedPlatformItem("Kick", "kick.com", "VODs / Clips"),
+        SupportedPlatformItem("Rumble", "rumble.com", "Video / Streams"),
+        SupportedPlatformItem("Bilibili", "bilibili.com", "Anime / HD Video"),
+        SupportedPlatformItem("VK Video", "vk.com", "Video / Clips"),
+        SupportedPlatformItem("OK.ru", "ok.ru", "Movies / Clips"),
+        SupportedPlatformItem("Streamable", "streamable.com", "Direct Clips"),
         SupportedPlatformItem("Threads", "threads.net", "Videos / Posts"),
         SupportedPlatformItem("Snapchat", "snapchat.com", "Spotlights / Stories"),
+        SupportedPlatformItem("Pinterest", "pinterest.com", "Video Pins / Images"),
         SupportedPlatformItem("LinkedIn", "linkedin.com", "Video Posts"),
-        SupportedPlatformItem("SoundCloud", "soundcloud.com", "Tracks / HQ Audio")
+        SupportedPlatformItem("SoundCloud", "soundcloud.com", "Tracks / Playlists / HQ Audio"),
+        SupportedPlatformItem("Bandcamp", "bandcamp.com", "Albums / Lossless Audio"),
+        SupportedPlatformItem("Mixcloud", "mixcloud.com", "DJ Sets / Podcasts"),
+        SupportedPlatformItem("TED", "ted.com", "Talks / Subtitles"),
+        SupportedPlatformItem("Bluesky", "bsky.app", "Videos / GIFs"),
+        SupportedPlatformItem("Tumblr", "tumblr.com", "Videos / GIFs / Photos"),
+        SupportedPlatformItem("Imgur", "imgur.com", "MP4 / GIFV / Albums"),
+        SupportedPlatformItem("Giphy", "giphy.com", "MP4 / GIF Loops"),
+        SupportedPlatformItem("Loom", "loom.com", "Screen Recordings")
     )
 
     fun extractFirstUrl(text: String): String? =
@@ -192,7 +209,9 @@ object MediaPlatformDetector {
             lower.contains("pin.it/") ||
             lower.contains("instagr.am/") ||
             lower.contains("bit.ly/") ||
-            lower.contains("tinyurl.com/")
+            lower.contains("tinyurl.com/") ||
+            lower.contains("b23.tv/") ||
+            lower.contains("dai.ly/")
 
         if (!needsRedirect) return@withContext trimmed
 
@@ -224,7 +243,23 @@ object MediaPlatformDetector {
 
     fun detectLinkType(url: String): LinkTypeInfo {
         val lower = url.lowercase(Locale.US)
+        extractDirectVideoExtension(url)?.let { ext ->
+            return LinkTypeInfo("Direct Video (${ext.uppercase(Locale.US)})", "DIRECT_VIDEO", iconLetter = "🎞")
+        }
+        extractDirectAudioExtension(url)?.let { ext ->
+            return LinkTypeInfo("Direct Audio (${ext.uppercase(Locale.US)})", "DIRECT_AUDIO", iconLetter = "🎧")
+        }
+        extractDirectPhotoExtension(url)?.let { ext ->
+            return LinkTypeInfo("Direct Image (${ext.uppercase(Locale.US)})", "DIRECT_IMAGE", iconLetter = "🖼")
+        }
+        extractDirectFileExtension(url)?.let { ext ->
+            return LinkTypeInfo("Direct File (${ext.uppercase(Locale.US)})", "DIRECT_FILE", iconLetter = "📦")
+        }
         return when {
+            lower.contains("music.youtube.com") -> {
+                if (lower.contains("list=")) LinkTypeInfo("YouTube Music Playlist", "YOUTUBE_MUSIC", iconLetter = "♫")
+                else LinkTypeInfo("YouTube Music", "YOUTUBE_MUSIC", iconLetter = "♫")
+            }
             lower.contains("youtube.com") || lower.contains("youtu.be") -> {
                 when {
                     lower.contains("/shorts/") -> LinkTypeInfo("YouTube Short", "YOUTUBE", iconLetter = "⚡")
@@ -255,30 +290,73 @@ object MediaPlatformDetector {
             lower.contains("tiktok.com") -> LinkTypeInfo("TikTok", "TIKTOK", iconLetter = "🎵")
             lower.contains("reddit.com") || lower.contains("redd.it") -> LinkTypeInfo("Reddit", "REDDIT", iconLetter = "👽")
             lower.contains("vimeo.com") -> LinkTypeInfo("Vimeo", "VIMEO", iconLetter = "🎬")
+            lower.contains("dailymotion.com") || lower.contains("dai.ly") -> LinkTypeInfo("Dailymotion", "DAILYMOTION", iconLetter = "📺")
+            lower.contains("twitch.tv") -> LinkTypeInfo("Twitch VOD / Clip", "TWITCH", iconLetter = "🎮")
+            lower.contains("kick.com") -> LinkTypeInfo("Kick Clip / VOD", "KICK", iconLetter = "⚡")
+            lower.contains("rumble.com") -> LinkTypeInfo("Rumble Video", "RUMBLE", iconLetter = "▶")
+            lower.contains("bilibili.com") || lower.contains("b23.tv") -> LinkTypeInfo("Bilibili", "BILIBILI", iconLetter = "📺")
+            lower.contains("vk.com") || lower.contains("vkvideo.ru") -> LinkTypeInfo("VK Video", "VK", iconLetter = "🎞")
+            lower.contains("ok.ru") -> LinkTypeInfo("OK.ru Video", "OKRU", iconLetter = "🎞")
+            lower.contains("streamable.com") -> LinkTypeInfo("Streamable", "STREAMABLE", iconLetter = "▶")
             lower.contains("pinterest.") || lower.contains("pin.it") -> LinkTypeInfo("Pinterest", "PINTEREST", iconLetter = "📌")
-            lower.contains("threads.net") -> LinkTypeInfo("Threads", "THREADS", iconLetter = "🧵")
+            lower.contains("threads.net") || lower.contains("threads.com") -> LinkTypeInfo("Threads", "THREADS", iconLetter = "🧵")
             lower.contains("snapchat.com") -> LinkTypeInfo("Snapchat", "SNAPCHAT", iconLetter = "👻")
             lower.contains("linkedin.com") -> LinkTypeInfo("LinkedIn", "LINKEDIN", iconLetter = "💼")
             lower.contains("soundcloud.com") -> LinkTypeInfo("SoundCloud", "SOUNDCLOUD", iconLetter = "🎧")
+            lower.contains("bandcamp.com") -> LinkTypeInfo("Bandcamp", "BANDCAMP", iconLetter = "💿")
+            lower.contains("mixcloud.com") -> LinkTypeInfo("Mixcloud", "MIXCLOUD", iconLetter = "🎧")
+            lower.contains("ted.com") -> LinkTypeInfo("TED Talk", "TED", iconLetter = "🎤")
+            lower.contains("bsky.app") -> LinkTypeInfo("Bluesky", "BLUESKY", iconLetter = "🦋")
+            lower.contains("tumblr.com") -> LinkTypeInfo("Tumblr", "TUMBLR", iconLetter = "📱")
+            lower.contains("imgur.com") -> LinkTypeInfo("Imgur Media", "IMGUR", iconLetter = "🖼")
+            lower.contains("giphy.com") -> LinkTypeInfo("Giphy GIF/MP4", "GIPHY", iconLetter = "✨")
+            lower.contains("loom.com") -> LinkTypeInfo("Loom Video", "LOOM", iconLetter = "🎥")
             else -> LinkTypeInfo("Supported Website", "WEBSITE", iconLetter = "🌐")
         }
     }
 
+    private val DIRECT_VIDEO_EXTENSIONS = setOf(
+        "mp4", "m4v", "mkv", "webm", "mov", "avi", "flv", "ts", "m3u8", "mpd"
+    )
+    private val DIRECT_AUDIO_EXTENSIONS = setOf(
+        "mp3", "m4a", "aac", "opus", "ogg", "flac", "wav"
+    )
+    private val DIRECT_PHOTO_EXTENSIONS = setOf(
+        "jpg", "jpeg", "png", "webp", "gif"
+    )
     private val DIRECT_FILE_EXTENSIONS = setOf(
         "apk", "apks", "xapk", "zip", "7z", "rar", "tar", "gz", "bz2", "xz",
         "pdf", "iso", "img", "bin", "dmg", "exe", "deb", "rpm", "doc", "docx"
     )
 
-    fun extractDirectFileExtension(url: String): String? {
+    private fun extractExtension(url: String): String {
         val cleanPath = url.substringBefore('#').substringBefore('?')
-        val ext = cleanPath.substringAfterLast('.', "").lowercase(Locale.US)
-        return ext.takeIf { it in DIRECT_FILE_EXTENSIONS }
+        return cleanPath.substringAfterLast('.', "").lowercase(Locale.US)
     }
+
+    fun extractDirectVideoExtension(url: String): String? =
+        extractExtension(url).takeIf { it in DIRECT_VIDEO_EXTENSIONS }
+
+    fun extractDirectAudioExtension(url: String): String? =
+        extractExtension(url).takeIf { it in DIRECT_AUDIO_EXTENSIONS }
+
+    fun extractDirectPhotoExtension(url: String): String? =
+        extractExtension(url).takeIf { it in DIRECT_PHOTO_EXTENSIONS }
+
+    fun extractDirectFileExtension(url: String): String? =
+        extractExtension(url).takeIf { it in DIRECT_FILE_EXTENSIONS }
 
     fun isDirectDownloadFileUrl(url: String): Boolean = extractDirectFileExtension(url) != null
 
-    fun detectPlatform(url: String): String =
-        if (isDirectDownloadFileUrl(url)) "DIRECT_FILE" else detectLinkType(url).platformKey
+    fun isDirectMediaStreamUrl(url: String): Boolean =
+        extractDirectVideoExtension(url) != null ||
+            extractDirectAudioExtension(url) != null ||
+            extractDirectPhotoExtension(url) != null
+
+    fun detectPlatform(url: String): String = when {
+        isDirectDownloadFileUrl(url) -> "DIRECT_FILE"
+        else -> detectLinkType(url).platformKey
+    }
 
     fun isPreconditionOrApiError(rawError: String): Boolean {
         val lower = rawError.lowercase(Locale.US)
@@ -824,12 +902,156 @@ data class DownloaderDiagnosticsSnapshot(
     val logs: List<String> = emptyList()
 )
 
+object DirectHtmlMediaExtractor {
+    private val ogVideoRegex = Regex("""<meta[^>]+(?:property|name)=["'](?:og:video(?::secure_url|:url)?|twitter:player:stream)["'][^>]+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+    private val ogAudioRegex = Regex("""<meta[^>]+(?:property|name)=["']og:audio(?::secure_url|:url)?["'][^>]+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+    private val ogImageRegex = Regex("""<meta[^>]+(?:property|name)=["']og:image(?::secure_url|:url)?["'][^>]+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+    private val ogTitleRegex = Regex("""<meta[^>]+(?:property|name)=["']og:title["'][^>]+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+    private val titleTagRegex = Regex("""<title[^>]*>([^<]+)</title>""", RegexOption.IGNORE_CASE)
+    private val videoSrcRegex = Regex("""<(?:video|source)[^>]+src=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+    private val audioSrcRegex = Regex("""<audio[^>]+src=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+    private val contentUrlRegex = Regex(""""contentUrl"\s*:\s*"(https?://[^"]+)"""", RegexOption.IGNORE_CASE)
+
+    fun parseFromHtml(pageUrl: String, html: String): MediaPreviewResult? {
+        val baseUrl = runCatching { java.net.URL(pageUrl) }.getOrNull()
+        fun resolve(raw: String?): String? {
+            val trimmed = raw?.trim()?.replace("&amp;", "&").orEmpty()
+            if (trimmed.isBlank() || trimmed.startsWith("data:", true)) return null
+            return runCatching {
+                if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) trimmed
+                else if (baseUrl != null) java.net.URL(baseUrl, trimmed).toString()
+                else null
+            }.getOrNull()
+        }
+
+        val videoCandidates = buildList {
+            ogVideoRegex.findAll(html).forEach { resolve(it.groupValues[1])?.let(::add) }
+            contentUrlRegex.findAll(html).forEach { resolve(it.groupValues[1])?.let(::add) }
+            videoSrcRegex.findAll(html).forEach { resolve(it.groupValues[1])?.let(::add) }
+        }.distinct().filter {
+            !it.endsWith(".jpg", true) && !it.endsWith(".png", true) && !it.endsWith(".webp", true)
+        }
+
+        val audioCandidates = buildList {
+            ogAudioRegex.findAll(html).forEach { resolve(it.groupValues[1])?.let(::add) }
+            audioSrcRegex.findAll(html).forEach { resolve(it.groupValues[1])?.let(::add) }
+        }.distinct()
+
+        val photoCandidates = buildList {
+            ogImageRegex.findAll(html).forEach { resolve(it.groupValues[1])?.let(::add) }
+        }.distinct()
+
+        if (videoCandidates.isEmpty() && audioCandidates.isEmpty()) return null
+
+        val title = ogTitleRegex.find(html)?.groupValues?.getOrNull(1)?.trim()
+            ?: titleTagRegex.find(html)?.groupValues?.getOrNull(1)?.trim()
+            ?: pageUrl.substringAfter("://").substringBefore('/')
+
+        val videoOptions = videoCandidates.mapIndexed { idx, streamUrl ->
+            val ext = MediaPlatformDetector.extractDirectVideoExtension(streamUrl) ?: "mp4"
+            MediaFormatOption(
+                id = "html_v_$idx",
+                label = if (idx == 0) "Extracted Stream (${ext.uppercase(Locale.US)})" else "Stream #${idx + 1} (${ext.uppercase(Locale.US)})",
+                formatSelector = "direct_http:$streamUrl",
+                extension = ext
+            )
+        }
+        val audioOptions = audioCandidates.mapIndexed { idx, streamUrl ->
+            val ext = MediaPlatformDetector.extractDirectAudioExtension(streamUrl) ?: "mp3"
+            MediaFormatOption(
+                id = "html_a_$idx",
+                label = "Extracted Audio (${ext.uppercase(Locale.US)})",
+                formatSelector = "direct_http:$streamUrl",
+                extension = ext
+            )
+        }
+        val primaryTarget = videoCandidates.firstOrNull() ?: audioCandidates.firstOrNull() ?: pageUrl
+        return MediaPreviewResult(
+            sourceUrl = primaryTarget,
+            title = title.take(120),
+            uploader = baseUrl?.host.orEmpty(),
+            durationSec = 0L,
+            thumbnailUrl = photoCandidates.firstOrNull().orEmpty(),
+            videoOptions = videoOptions,
+            audioOptions = audioOptions,
+            photoUrls = photoCandidates,
+            playlistItems = listOf(
+                PlaylistEntryItem(
+                    id = "html_1",
+                    title = title.take(120),
+                    url = primaryTarget,
+                    selected = true,
+                    thumbnailUrl = photoCandidates.firstOrNull().orEmpty()
+                )
+            ),
+            platformBadge = "Direct Webpage Stream"
+        )
+    }
+
+    fun extract(pageUrl: String, client: okhttp3.OkHttpClient): MediaPreviewResult? = runCatching {
+        val req = okhttp3.Request.Builder()
+            .url(pageUrl)
+            .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36")
+            .header("Accept", "text/html,application/xhtml+xml,*/*;q=0.8")
+            .get()
+            .build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return@use null
+            val contentType = resp.header("Content-Type").orEmpty().lowercase(Locale.US)
+            if (contentType.startsWith("video/") || contentType.startsWith("audio/")) {
+                val isAudio = contentType.startsWith("audio/")
+                val ext = contentType.substringAfter('/').substringBefore(';').ifBlank { if (isAudio) "mp3" else "mp4" }
+                val len = resp.header("Content-Length")?.toLongOrNull() ?: 0L
+                val fileName = pageUrl.substringBefore('?').substringAfterLast('/').ifBlank { "media.$ext" }
+                return@use MediaPreviewResult(
+                    sourceUrl = pageUrl,
+                    title = fileName,
+                    uploader = "Direct Media Stream",
+                    durationSec = 0L,
+                    thumbnailUrl = "",
+                    videoOptions = if (!isAudio) listOf(MediaFormatOption("direct_stream", "Direct ${ext.uppercase(Locale.US)}", "direct_http:$pageUrl", ext, len)) else emptyList(),
+                    audioOptions = if (isAudio) listOf(MediaFormatOption("direct_audio", "Direct ${ext.uppercase(Locale.US)}", "direct_http:$pageUrl", ext, len)) else emptyList(),
+                    photoUrls = emptyList(),
+                    playlistItems = listOf(PlaylistEntryItem("direct_1", fileName, pageUrl, true)),
+                    platformBadge = "Direct Stream"
+                )
+            }
+            if (!contentType.contains("html") && contentType.isNotBlank()) return@use null
+            val html = resp.body?.string()?.take(512_000).orEmpty()
+            if (html.isBlank()) null else parseFromHtml(pageUrl, html)
+        }
+    }.getOrNull()
+}
+
 @Singleton
 class DownloaderEngine @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val cookieStore: EncryptedCookieStore
+    private val cookieStore: EncryptedCookieStore,
+    private val okHttpClient: okhttp3.OkHttpClient
 ) {
     private val prefs = context.getSharedPreferences("a2z_downloader_prefs", Context.MODE_PRIVATE)
+    private val metadataHttpClient: okhttp3.OkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .writeTimeout(20, TimeUnit.SECONDS)
+            .callTimeout(30, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+    }
+    private val mediaStreamHttpClient: okhttp3.OkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(45, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .callTimeout(0, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+    }
+    private val previewCache = com.example.core.network.InMemoryLruCache<String, MediaPreviewResult>(maxEntries = 48)
+    private val domainBreaker = com.example.core.network.SourceCircuitBreaker(failureThreshold = 4, openCooldownMs = 30_000L)
 
     @Volatile
     private var initialized = false
@@ -1066,39 +1288,113 @@ class DownloaderEngine @Inject constructor(
         onStatusUpdate: (String) -> Unit = {}
     ): Result<MediaPreviewResult> = withContext(Dispatchers.IO) {
         val resolvedUrl = MediaPlatformDetector.resolveShortLink(url)
+        val hostKey = runCatching { java.net.URL(resolvedUrl).host.lowercase(Locale.US) }.getOrDefault("unknown")
+        val cacheKey = "$resolvedUrl|$forceAlternateClient|$singleVideoOnly"
+        if (!forceAlternateClient) {
+            previewCache.get(cacheKey)?.let { cached ->
+                com.example.core.logging.LocalStructuredLogger.d("Downloader", "Preview LRU cache hit for $hostKey")
+                return@withContext Result.success(cached)
+            }
+        }
+        if (!domainBreaker.allowRequest(hostKey)) {
+            val msg = domainBreaker.formatUnavailableMessage(hostKey, hostKey)
+            return@withContext Result.failure(IllegalStateException(msg))
+        }
+
+        val directVideoExt = MediaPlatformDetector.extractDirectVideoExtension(resolvedUrl)
+        val directAudioExt = MediaPlatformDetector.extractDirectAudioExtension(resolvedUrl)
+        val directPhotoExt = MediaPlatformDetector.extractDirectPhotoExtension(resolvedUrl)
         val directExt = MediaPlatformDetector.extractDirectFileExtension(resolvedUrl)
-        if (directExt != null) {
+
+        fun probeContentLength(target: String): Long = runCatching {
+            val req = okhttp3.Request.Builder().url(target).head().build()
+            metadataHttpClient.newCall(req).execute().use { resp ->
+                resp.header("Content-Length")?.toLongOrNull() ?: 0L
+            }
+        }.getOrDefault(0L)
+
+        if (directVideoExt != null || directAudioExt != null || directPhotoExt != null || directExt != null) {
             return@withContext runCatching {
-                val client = okhttp3.OkHttpClient.Builder()
-                    .followRedirects(true)
-                    .followSslRedirects(true)
-                    .build()
-                val req = okhttp3.Request.Builder().url(resolvedUrl).head().build()
-                val sizeBytes = runCatching {
-                    client.newCall(req).execute().use { resp ->
-                        resp.header("Content-Length")?.toLongOrNull() ?: 0L
-                    }
-                }.getOrDefault(0L)
+                val extLabel = (directVideoExt ?: directAudioExt ?: directPhotoExt ?: directExt!!).uppercase(Locale.US)
+                val extLower = directVideoExt ?: directAudioExt ?: directPhotoExt ?: directExt!!
+                val sizeBytes = probeContentLength(resolvedUrl)
                 val rawName = resolvedUrl.substringBefore('?').substringBefore('#').substringAfterLast('/')
-                    .ifBlank { "download.$directExt" }
-                MediaPreviewResult(
-                    sourceUrl = resolvedUrl,
-                    title = rawName,
-                    uploader = "Direct HTTP File (${directExt.uppercase(Locale.US)})",
-                    durationSec = 0L,
-                    thumbnailUrl = "",
-                    videoOptions = listOf(
-                        MediaFormatOption("direct_file", "Direct File (${directExt.uppercase(Locale.US)})", "direct_file", directExt, sizeBytes)
-                    ),
-                    audioOptions = emptyList(),
-                    photoUrls = emptyList(),
-                    playlistItems = listOf(PlaylistEntryItem("direct_1", rawName, resolvedUrl, true)),
-                    platformBadge = "Direct File"
-                )
+                    .ifBlank { "media.$extLower" }
+                val isHlsOrDash = extLower == "m3u8" || extLower == "mpd"
+                val selectorPrefix = if (isHlsOrDash) "bestvideo+bestaudio/best" else "direct_http:$resolvedUrl"
+                val built = when {
+                    directVideoExt != null -> MediaPreviewResult(
+                        sourceUrl = resolvedUrl,
+                        title = rawName,
+                        uploader = "Direct Video ($extLabel)",
+                        durationSec = 0L,
+                        thumbnailUrl = "",
+                        videoOptions = listOf(
+                            MediaFormatOption("direct_video", "Direct $extLabel Video", selectorPrefix, if (isHlsOrDash) "mp4" else extLower, sizeBytes)
+                        ),
+                        audioOptions = listOf(
+                            MediaFormatOption("mp3", "Extract MP3 Audio", "bestaudio/best", "mp3", sizeBytes / 4)
+                        ),
+                        photoUrls = emptyList(),
+                        playlistItems = listOf(PlaylistEntryItem("direct_1", rawName, resolvedUrl, true)),
+                        platformBadge = "Direct Video ($extLabel)"
+                    )
+                    directAudioExt != null -> MediaPreviewResult(
+                        sourceUrl = resolvedUrl,
+                        title = rawName,
+                        uploader = "Direct Audio ($extLabel)",
+                        durationSec = 0L,
+                        thumbnailUrl = "",
+                        videoOptions = emptyList(),
+                        audioOptions = listOf(
+                            MediaFormatOption("direct_audio", "Direct $extLabel Audio", selectorPrefix, extLower, sizeBytes)
+                        ),
+                        photoUrls = emptyList(),
+                        playlistItems = listOf(PlaylistEntryItem("direct_1", rawName, resolvedUrl, true)),
+                        platformBadge = "Direct Audio ($extLabel)"
+                    )
+                    directPhotoExt != null -> MediaPreviewResult(
+                        sourceUrl = resolvedUrl,
+                        title = rawName,
+                        uploader = "Direct Image ($extLabel)",
+                        durationSec = 0L,
+                        thumbnailUrl = resolvedUrl,
+                        videoOptions = emptyList(),
+                        audioOptions = emptyList(),
+                        photoUrls = listOf(resolvedUrl),
+                        playlistItems = listOf(PlaylistEntryItem("direct_1", rawName, resolvedUrl, true, thumbnailUrl = resolvedUrl)),
+                        platformBadge = "Direct Image ($extLabel)"
+                    )
+                    else -> MediaPreviewResult(
+                        sourceUrl = resolvedUrl,
+                        title = rawName,
+                        uploader = "Direct HTTP File ($extLabel)",
+                        durationSec = 0L,
+                        thumbnailUrl = "",
+                        videoOptions = listOf(
+                            MediaFormatOption("direct_file", "Direct File ($extLabel)", "direct_file", extLower, sizeBytes)
+                        ),
+                        audioOptions = emptyList(),
+                        photoUrls = emptyList(),
+                        playlistItems = listOf(PlaylistEntryItem("direct_1", rawName, resolvedUrl, true)),
+                        platformBadge = "Direct File"
+                    )
+                }
+                previewCache.put(cacheKey, built)
+                domainBreaker.recordSuccess(hostKey)
+                built
             }
         }
 
-        ensureInitialized().getOrElse { return@withContext Result.failure(it) }
+        val initRes = ensureInitialized()
+        if (initRes.isFailure) {
+            val htmlFallback = DirectHtmlMediaExtractor.extract(resolvedUrl, metadataHttpClient)
+            if (htmlFallback != null) {
+                previewCache.put(cacheKey, htmlFallback)
+                return@withContext Result.success(htmlFallback)
+            }
+            return@withContext Result.failure(initRes.exceptionOrNull()!!)
+        }
 
         // Auto-update once on first run if engine has never been updated yet
         val neverUpdated = prefs.getLong(KEY_LAST_UPDATED_MS, 0L) == 0L
@@ -1214,10 +1510,22 @@ class DownloaderEngine @Inject constructor(
                 info = resolvedInfo,
                 usedAlternate = usedAlternate
             )
+            previewCache.put(cacheKey, built)
+            domainBreaker.recordSuccess(hostKey)
+            com.example.core.logging.LocalStructuredLogger.i("Downloader", "Preview extracted: ${built.title}")
             appendLog("Preview OK: ${built.title} (${built.videoOptions.size} qualities)")
             Result.success(built)
         } catch (t: Throwable) {
+            val htmlFallback = DirectHtmlMediaExtractor.extract(resolvedUrl, metadataHttpClient)
+            if (htmlFallback != null) {
+                previewCache.put(cacheKey, htmlFallback)
+                domainBreaker.recordSuccess(hostKey)
+                appendLog("Direct HTML media extraction succeeded for $hostKey")
+                return@withContext Result.success(htmlFallback)
+            }
+            domainBreaker.recordFailure(hostKey, t.message)
             val errText = formatError(t)
+            com.example.core.logging.LocalStructuredLogger.w("Downloader", "Preview failed on $hostKey: $errText")
             appendLog("Preview FAILED: $errText")
             _diagnostics.value = _diagnostics.value.copy(lastError = errText)
             Result.failure(t)
@@ -1581,8 +1889,33 @@ class DownloaderEngine @Inject constructor(
         ultraSpeed: Boolean = true,
         onProgress: (Float, String) -> Unit
     ): Result<Pair<File, String>> = withContext(Dispatchers.IO) {
+        if (formatSelector.startsWith("direct_http:")) {
+            val directTarget = formatSelector.removePrefix("direct_http:").ifBlank { url }
+            val folder = when (mediaType) {
+                "AUDIO" -> "Download/A2Z-DroidHub/Audio"
+                "PHOTOS" -> "Download/A2Z-DroidHub/Photos"
+                else -> "Download/A2Z-DroidHub/Video"
+            }
+            return@withContext downloadDirectHttpToMediaStore(
+                processId = processId,
+                url = directTarget,
+                extension = extension,
+                relativeFolder = folder,
+                mediaType = mediaType,
+                preferredTitle = preferredTitle,
+                onProgress = onProgress
+            )
+        }
         if (formatSelector == "direct_file" || MediaPlatformDetector.isDirectDownloadFileUrl(url)) {
-            return@withContext downloadDirectHttpToMediaStore(processId, url, extension, onProgress)
+            return@withContext downloadDirectHttpToMediaStore(
+                processId = processId,
+                url = url,
+                extension = extension,
+                relativeFolder = "Download/A2Z-DroidHub/Files",
+                mediaType = "FILE",
+                preferredTitle = preferredTitle,
+                onProgress = onProgress
+            )
         }
         val cookieFile = cookieStore.writeDecryptedTempCookieFile()
         if (mediaType.equals("PHOTOS", ignoreCase = true)) {
@@ -1885,10 +2218,7 @@ class DownloaderEngine @Inject constructor(
                 if (!ytVid.isNullOrBlank()) addAll(PlaylistUrlNormalizer.youtubeThumbnailCandidates(ytVid))
             }.distinct()
 
-            val client = okhttp3.OkHttpClient.Builder()
-                .followRedirects(true)
-                .followSslRedirects(true)
-                .build()
+            val client = mediaStreamHttpClient
 
             var downloadedFile: File? = null
             for (candidateUrl in candidates) {
@@ -1974,24 +2304,37 @@ class DownloaderEngine @Inject constructor(
         processId: String,
         url: String,
         extension: String,
+        relativeFolder: String = "Download/A2Z-DroidHub/Files",
+        mediaType: String = "FILE",
+        preferredTitle: String = "",
         onProgress: (Float, String) -> Unit
     ): Result<Pair<File, String>> {
         val tmpDir = File(context.cacheDir, "dl_direct_$processId").apply { mkdirs() }
         return try {
-            val rawName = url.substringBefore('?').substringBefore('#').substringAfterLast('/')
-                .ifBlank { "file.${extension.ifBlank { "bin" }}" }
+            val baseName = preferredTitle
+                .replace(Regex("[^a-zA-Z0-9._ -]"), "_")
+                .trim('_')
+                .take(56)
+            val urlName = url.substringBefore('?').substringBefore('#').substringAfterLast('/')
+            val safeExt = extension.ifBlank { "bin" }
+            val rawName = when {
+                baseName.isNotBlank() && baseName.endsWith(".$safeExt", ignoreCase = true) -> baseName
+                baseName.isNotBlank() -> "$baseName.$safeExt"
+                urlName.isNotBlank() -> urlName
+                else -> "file.$safeExt"
+            }
             val outFile = File(tmpDir, rawName)
-            val client = okhttp3.OkHttpClient.Builder()
-                .followRedirects(true)
-                .followSslRedirects(true)
+            val req = okhttp3.Request.Builder()
+                .url(url)
+                .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36")
+                .get()
                 .build()
-            val req = okhttp3.Request.Builder().url(url).get().build()
-            client.newCall(req).execute().use { resp ->
+            mediaStreamHttpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) error("HTTP ${resp.code}: ${resp.message}")
                 val body = resp.body ?: error("Empty response body")
                 val total = body.contentLength().coerceAtLeast(1L)
                 var copied = 0L
-                val buf = ByteArray(16 * 1024)
+                val buf = ByteArray(32 * 1024)
                 body.byteStream().use { ins ->
                     outFile.outputStream().use { out ->
                         while (true) {
@@ -2005,7 +2348,7 @@ class DownloaderEngine @Inject constructor(
                     }
                 }
             }
-            val saved = persistToDownloadsMediaStore(outFile, "Download/A2Z-DroidHub/Files", "FILE")
+            val saved = persistToDownloadsMediaStore(outFile, relativeFolder, mediaType)
             runCatching { tmpDir.deleteRecursively() }
             Result.success(saved)
         } catch (t: Throwable) {

@@ -11,9 +11,12 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import com.example.core.network.InMemoryLruCache
+import com.example.core.network.SourceCircuitBreaker
 import com.example.data.local.PricePointEntity
 import com.example.data.local.TrackedProductEntity
 import kotlinx.coroutines.Dispatchers
+import java.net.SocketTimeoutException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -1421,6 +1424,15 @@ class PriceProviderRouter(
 ) {
     private val httpProvider = GenericHtmlPriceProvider(httpClient)
     private val webViewExtractor = HiddenWebViewPriceExtractor(appContext)
+    private val metadataCache = InMemoryLruCache<String, ExtractedProductMetadata>(
+        maxEntries = 96,
+        defaultTtlMs = 5 * 60_000L
+    )
+    private val storeCircuitBreaker = SourceCircuitBreaker(
+        failureThreshold = 3,
+        baseCooldownMs = 25_000L,
+        maxCooldownMs = 5 * 60_000L
+    )
 
     /**
      * 3-Stage accurate price fetch pipeline:
@@ -1430,12 +1442,38 @@ class PriceProviderRouter(
     suspend fun resolveAndFetch(
         rawInput: String,
         previousKnownPrice: Double? = null,
-        allowWebViewFallback: Boolean = true
+        allowWebViewFallback: Boolean = true,
+        forceRefresh: Boolean = false
     ): ExtractedProductMetadata? {
         val extractedUrl = PriceParsingAndAlertRules.extractFirstUrl(rawInput) ?: return null
         val initialPlatform = PriceParsingAndAlertRules.detectPlatform(extractedUrl)
+        val initialCanonical = PriceParsingAndAlertRules.normalizeCanonicalUrl(extractedUrl, initialPlatform)
 
-        val httpMeta = runCatching { httpProvider.fetch(extractedUrl, initialPlatform) }.getOrNull()
+        if (!forceRefresh) {
+            metadataCache.get(initialCanonical)?.let { cached ->
+                if (!PriceParsingAndAlertRules.isPriceSanityOutlier(cached.price, previousKnownPrice)) {
+                    return cached.copy(statusMessage = "${cached.statusMessage} (cached)")
+                }
+            }
+        }
+
+        if (storeCircuitBreaker.isOpen(initialPlatform.name)) {
+            val rem = storeCircuitBreaker.remainingCooldownSec(initialPlatform.name)
+            return ExtractedProductMetadata(
+                resolvedUrl = extractedUrl,
+                canonicalUrl = initialCanonical,
+                canonicalKey = PriceParsingAndAlertRules.extractCanonicalProductKey(initialCanonical, initialPlatform),
+                platform = initialPlatform,
+                title = GenericHtmlPriceProvider.fallbackTitleFromUrl(initialCanonical, initialPlatform),
+                price = null,
+                source = "circuit_open",
+                statusMessage = "${initialPlatform.displayName} temporarily unavailable (${rem}s) — tap Retry",
+                confidenceLabel = "Estimated"
+            )
+        }
+
+        val httpAttempt = runCatching { httpProvider.fetch(extractedUrl, initialPlatform) }
+        val httpMeta = httpAttempt.getOrNull()
         val resolvedTarget = httpMeta?.canonicalUrl ?: httpMeta?.resolvedUrl ?: extractedUrl
         val resolvedPlatform = httpMeta?.platform ?: initialPlatform
 
@@ -1445,15 +1483,18 @@ class PriceProviderRouter(
             httpMeta.confidenceLabel == "Verified"
 
         if (httpPriceValid && httpMeta != null) {
+            storeCircuitBreaker.recordSuccess(resolvedPlatform.name)
+            metadataCache.put(initialCanonical, httpMeta)
             return httpMeta
         }
 
         // Stage 3: Offscreen WebView JS fallback when enabled
-        val webMeta = if (allowWebViewFallback) {
-            runCatching { webViewExtractor.extract(resolvedTarget, resolvedPlatform, timeoutMs = 12_000L) }.getOrNull()
+        val webAttempt = if (allowWebViewFallback) {
+            runCatching { webViewExtractor.extract(resolvedTarget, resolvedPlatform, timeoutMs = 12_000L) }
         } else {
             null
         }
+        val webMeta = webAttempt?.getOrNull()
 
         val candidate = chooseBestCandidate(httpMeta, webMeta, previousKnownPrice)
         if (candidate?.price != null && PriceParsingAndAlertRules.isPriceSanityOutlier(candidate.price, previousKnownPrice)) {
@@ -1464,7 +1505,10 @@ class PriceProviderRouter(
                 runCatching { httpProvider.fetch(resolvedTarget, resolvedPlatform) }.getOrNull()
             }
             if (retry?.price != null && abs(retry.price - candidate.price) / max(1.0, candidate.price) < 0.05) {
-                return retry.copy(confidenceLabel = "Verified", statusMessage = "Confirmed on retry")
+                val confirmed = retry.copy(confidenceLabel = "Verified", statusMessage = "Confirmed on retry")
+                storeCircuitBreaker.recordSuccess(resolvedPlatform.name)
+                metadataCache.put(initialCanonical, confirmed)
+                return confirmed
             }
             // Reject unconfirmed glitch drop — preserve metadata but null out corrupted price
             return candidate.copy(
@@ -1474,18 +1518,31 @@ class PriceProviderRouter(
             )
         }
 
-        if (candidate != null) return candidate
+        if (candidate != null) {
+            if (candidate.price != null) {
+                storeCircuitBreaker.recordSuccess(resolvedPlatform.name)
+                metadataCache.put(initialCanonical, candidate)
+            }
+            return candidate
+        }
 
-        val canonical = PriceParsingAndAlertRules.normalizeCanonicalUrl(extractedUrl, initialPlatform)
+        val timedOut = httpAttempt.exceptionOrNull() is SocketTimeoutException ||
+            webAttempt?.exceptionOrNull() is SocketTimeoutException
+        storeCircuitBreaker.recordFailure(initialPlatform.name, httpAttempt.exceptionOrNull()?.message)
+
         return ExtractedProductMetadata(
             resolvedUrl = extractedUrl,
-            canonicalUrl = canonical,
-            canonicalKey = PriceParsingAndAlertRules.extractCanonicalProductKey(canonical, initialPlatform),
+            canonicalUrl = initialCanonical,
+            canonicalKey = PriceParsingAndAlertRules.extractCanonicalProductKey(initialCanonical, initialPlatform),
             platform = initialPlatform,
-            title = GenericHtmlPriceProvider.fallbackTitleFromUrl(canonical, initialPlatform),
+            title = GenericHtmlPriceProvider.fallbackTitleFromUrl(initialCanonical, initialPlatform),
             price = null,
-            source = "unresolved",
-            statusMessage = "Could not extract price automatically — tap Verify in Browser",
+            source = if (timedOut) "timeout" else "unresolved",
+            statusMessage = if (timedOut) {
+                "Request timed out — check network & tap Retry"
+            } else {
+                "Could not extract price automatically — tap Verify in Browser"
+            },
             confidenceLabel = "Estimated"
         )
     }

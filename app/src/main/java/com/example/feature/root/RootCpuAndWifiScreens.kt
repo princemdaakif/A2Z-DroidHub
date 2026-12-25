@@ -515,8 +515,19 @@ fun RootWifiPasswordsScreen(
         )
     }
 
-    val filtered = remember(networks, searchQuery) {
+    var debouncedQuery by remember { mutableStateOf("") }
+    LaunchedEffect(searchQuery) {
         val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) {
+            debouncedQuery = ""
+        } else {
+            kotlinx.coroutines.delay(400L)
+            debouncedQuery = q
+        }
+    }
+
+    val filtered = remember(networks, debouncedQuery) {
+        val q = debouncedQuery
         if (q.isBlank()) networks else networks.filter { it.ssid.lowercase().contains(q) }
     }
 

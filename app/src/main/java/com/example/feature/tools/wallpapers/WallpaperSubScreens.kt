@@ -60,7 +60,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -77,15 +79,28 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.TextUnitType
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import com.example.core.ui.CleanEmptyState
 import com.example.core.ui.DesignTokens
+import com.example.core.ui.DsEmptyState
 import com.example.core.ui.DsType
+import com.example.core.ui.RememberAdaptiveLayoutSpec
 import com.example.data.local.UserSettings
 import com.example.data.local.WallpaperCollectionEntity
 import com.example.data.local.WallpaperEntity
 import com.example.data.local.WallpaperHistoryEntity
 import java.text.DateFormat
 import java.util.Date
+
+@Composable
+internal fun rememberAdaptiveWallpaperCols(): Int {
+    var cols by remember { mutableIntStateOf(2) }
+    RememberAdaptiveLayoutSpec { spec ->
+        SideEffect {
+            val next = spec.gridColumns.coerceAtLeast(2)
+            if (cols != next) cols = next
+        }
+    }
+    return cols
+}
 
 /**
  * Zedge-Style 2-Column Visual Categories Grid (14 Family-Safe Categories)
@@ -97,7 +112,8 @@ fun WallpaperCategoriesTab(
     onOpenCategoryDetail: (WallpaperCategory) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val rows = remember { WallpaperCategory.browsableCategories.chunked(2) }
+    val cols = rememberAdaptiveWallpaperCols()
+    val rows = remember(cols) { WallpaperCategory.browsableCategories.chunked(cols) }
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
@@ -113,7 +129,7 @@ fun WallpaperCategoriesTab(
                 )
             }
         }
-        items(rows, key = { pair -> "wp_cat_row_${pair.first().name}" }) { pair ->
+        items(rows, key = { pair -> "wp_cat_row_${cols}_${pair.first().name}" }) { pair ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -207,7 +223,7 @@ fun WallpaperCategoriesTab(
                         }
                     }
                 }
-                if (pair.size == 1) Spacer(Modifier.weight(1f))
+                repeat((cols - pair.size).coerceAtLeast(0)) { Spacer(Modifier.weight(1f)) }
             }
         }
     }
@@ -236,13 +252,22 @@ fun WallpaperSavedTab(
 ) {
     var selectedCollectionId by remember { mutableStateOf("") }
     var showCreateDialog by remember { mutableStateOf(false) }
+    var favoritesLimit by remember(selectedCollectionId) { mutableIntStateOf(30) }
+    var downloadedLimit by remember { mutableIntStateOf(30) }
+    var viewedLimit by remember { mutableIntStateOf(18) }
+    var historyEventsLimit by remember { mutableIntStateOf(30) }
 
+    val cols = rememberAdaptiveWallpaperCols()
     val visibleFavorites = remember(favorites, selectedCollectionId) {
         if (selectedCollectionId.isBlank()) favorites
         else favorites.filter { it.collectionId == selectedCollectionId }
     }
-    val favoriteRows = remember(visibleFavorites) { visibleFavorites.chunked(2) }
-    val viewedRows = remember(recentlyViewed) { recentlyViewed.chunked(2) }
+    val pagedFavorites = remember(visibleFavorites, favoritesLimit) { visibleFavorites.take(favoritesLimit) }
+    val favoriteRows = remember(pagedFavorites, cols) { pagedFavorites.chunked(cols) }
+    val pagedDownloaded = remember(downloaded, downloadedLimit) { downloaded.take(downloadedLimit) }
+    val pagedViewed = remember(recentlyViewed, viewedLimit) { recentlyViewed.take(viewedLimit) }
+    val viewedRows = remember(pagedViewed, cols) { pagedViewed.chunked(cols) }
+    val pagedHistoryEvents = remember(historyEvents, historyEventsLimit) { historyEvents.take(historyEventsLimit) }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -355,15 +380,16 @@ fun WallpaperSavedTab(
                 if (visibleFavorites.isEmpty()) {
                     item(key = "wp_fav_empty") {
                         Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                            CleanEmptyState(
+                            DsEmptyState(
                                 icon = Icons.Rounded.Bookmark,
-                                title = "No favorites yet",
-                                subtitle = "Tap the heart icon on any wallpaper to save it here for instant offline access."
+                                message = "Tap the heart icon on any wallpaper to save it offline here.",
+                                actionLabel = if (selectedCollectionId.isNotBlank()) "Show all favorites" else null,
+                                onAction = if (selectedCollectionId.isNotBlank()) ({ selectedCollectionId = "" }) else null
                             )
                         }
                     }
                 } else {
-                    items(favoriteRows, key = { pair -> "wp_fav_row_${pair.first().id}_${pair.size}" }) { pair ->
+                    items(favoriteRows, key = { pair -> "wp_fav_row_${cols}_${pair.first().id}_${pair.size}" }) { pair ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -379,7 +405,16 @@ fun WallpaperSavedTab(
                                     modifier = Modifier.weight(1f)
                                 )
                             }
-                            if (pair.size == 1) Spacer(Modifier.weight(1f))
+                            repeat((cols - pair.size).coerceAtLeast(0)) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
+                    if (visibleFavorites.size > pagedFavorites.size) {
+                        item(key = "wp_fav_show_more") {
+                            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
+                                TextButton(onClick = { favoritesLimit += 30 }) {
+                                    Text("Show more (${visibleFavorites.size - pagedFavorites.size} remaining)", color = WpPalette.Cyan)
+                                }
+                            }
                         }
                     }
                 }
@@ -389,15 +424,14 @@ fun WallpaperSavedTab(
                 if (downloaded.isEmpty()) {
                     item(key = "wp_dl_empty") {
                         Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                            CleanEmptyState(
+                            DsEmptyState(
                                 icon = Icons.Rounded.DownloadDone,
-                                title = "No downloaded wallpapers",
-                                subtitle = "Download wallpapers to save them directly in ${WallpaperManagerHelper.GALLERY_RELATIVE_PATH}."
+                                message = "Downloaded wallpapers are saved directly to ${WallpaperManagerHelper.GALLERY_RELATIVE_PATH}."
                             )
                         }
                     }
                 } else {
-                    items(downloaded, key = { "dl_${it.id}" }) { wp ->
+                    items(pagedDownloaded, key = { "dl_${it.id}" }) { wp ->
                         Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                             WpGlassCard(contentPadding = PaddingValues(12.dp)) {
                                 Row(
@@ -451,6 +485,15 @@ fun WallpaperSavedTab(
                             }
                         }
                     }
+                    if (downloaded.size > pagedDownloaded.size) {
+                        item(key = "wp_dl_show_more") {
+                            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
+                                TextButton(onClick = { downloadedLimit += 30 }) {
+                                    Text("Show more (${downloaded.size - pagedDownloaded.size} remaining)", color = WpPalette.Cyan)
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -458,10 +501,9 @@ fun WallpaperSavedTab(
                 if (recentlyViewed.isEmpty() && historyEvents.isEmpty()) {
                     item(key = "wp_hist_empty") {
                         Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                            CleanEmptyState(
+                            DsEmptyState(
                                 icon = Icons.Rounded.History,
-                                title = "No recent history",
-                                subtitle = "Wallpapers you view, download, or apply will appear here."
+                                message = "Wallpapers you view, download, or apply will appear here."
                             )
                         }
                     }
@@ -475,7 +517,7 @@ fun WallpaperSavedTab(
                                 modifier = Modifier.padding(horizontal = 16.dp)
                             )
                         }
-                        items(viewedRows.take(6), key = { pair -> "wp_vrow_${pair.first().id}_${pair.size}" }) { pair ->
+                        items(viewedRows, key = { pair -> "wp_vrow_${cols}_${pair.first().id}_${pair.size}" }) { pair ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -491,7 +533,16 @@ fun WallpaperSavedTab(
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
-                                if (pair.size == 1) Spacer(Modifier.weight(1f))
+                                repeat((cols - pair.size).coerceAtLeast(0)) { Spacer(Modifier.weight(1f)) }
+                            }
+                        }
+                        if (recentlyViewed.size > pagedViewed.size) {
+                            item(key = "wp_viewed_show_more") {
+                                Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
+                                    TextButton(onClick = { viewedLimit += 18 }) {
+                                        Text("Show more viewed (${recentlyViewed.size - pagedViewed.size} remaining)", color = WpPalette.Cyan)
+                                    }
+                                }
                             }
                         }
                     }
@@ -511,7 +562,7 @@ fun WallpaperSavedTab(
                                 }
                             }
                         }
-                        items(historyEvents.take(25), key = { "ev_${it.id}" }) { ev ->
+                        items(pagedHistoryEvents, key = { "ev_${it.id}" }) { ev ->
                             Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                                 WpGlassCard(contentPadding = PaddingValues(12.dp)) {
                                     Row(
@@ -543,6 +594,15 @@ fun WallpaperSavedTab(
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         }
+                                    }
+                                }
+                            }
+                        }
+                        if (historyEvents.size > pagedHistoryEvents.size) {
+                            item(key = "wp_hist_events_show_more") {
+                                Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
+                                    TextButton(onClick = { historyEventsLimit += 30 }) {
+                                        Text("Show more history (${historyEvents.size - pagedHistoryEvents.size} remaining)", color = WpPalette.Cyan)
                                     }
                                 }
                             }

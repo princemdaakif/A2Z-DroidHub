@@ -161,7 +161,7 @@ class AppLockService : Service() {
             text = "Unlock"
             setOnClickListener {
                 val entered = pinInput.text.toString().trim()
-                if (expectedPin.isBlank() || entered == expectedPin) {
+                if (expectedPin.isBlank() || com.example.core.security.SecurityPinHasher.verifyPin(entered, expectedPin)) {
                     val graceMs = if (delaySeconds > 0) delaySeconds * 1000L else 5_000L
                     unlockedUntilMap[pkg] = System.currentTimeMillis() + graceMs
                     removeLockOverlay()

@@ -366,8 +366,19 @@ fun RootBuildPropsScreen(
 
     LaunchedEffect(Unit) { loadProps() }
 
-    val filtered = remember(props, searchQuery) {
+    var debouncedQuery by remember { mutableStateOf("") }
+    LaunchedEffect(searchQuery) {
         val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) {
+            debouncedQuery = ""
+        } else {
+            kotlinx.coroutines.delay(400L)
+            debouncedQuery = q
+        }
+    }
+
+    val filtered = remember(props, debouncedQuery) {
+        val q = debouncedQuery
         if (q.isBlank()) props else props.filter {
             it.key.lowercase().contains(q) || it.value.lowercase().contains(q)
         }

@@ -72,8 +72,10 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.core.crash.GlobalCrashHandler
+import com.example.core.crash.SafeModeActivity
 import com.example.core.display.RefreshRateManager
 import com.example.core.perf.JankStatsMonitor
+import com.example.core.perf.PerformanceMonitor
 import com.example.data.local.PreferencesRepository
 import com.example.data.local.UserSettings
 import com.example.feature.automation.AutomationScreen
@@ -140,6 +142,7 @@ class MainActivity : FragmentActivity() {
                     if (isFinishing || isDestroyed) return@runCatching
                     RefreshRateManager.requestMaxRefreshRate(this@MainActivity)
                     jankStatsMonitor.attach(this@MainActivity)
+                    PerformanceMonitor.markFirstFrameRendered()
                     unregisterDisplayListener?.invoke()
                     unregisterDisplayListener = RefreshRateManager.registerSafeDisplayListener(this@MainActivity) {
                         val hz = lastPreferredRefreshHz
@@ -506,6 +509,24 @@ private fun DroidHubDashboardNavHost(
             selfUpdateManager = resolved.first
             selfUpdatePreferences = resolved.second
             migrationBackupManager = resolved.third
+            val stagedRestoreSummary = withContext(Dispatchers.IO) {
+                val stagedFile = java.io.File(context.filesDir, SafeModeActivity.PENDING_RESTORE_REL_PATH)
+                if (stagedFile.exists() && stagedFile.length() > 0L) {
+                    runCatching {
+                        val raw = stagedFile.readText(Charsets.UTF_8)
+                        val summary = resolved.third.importFromJsonString(raw)
+                        stagedFile.delete()
+                        summary
+                    }.getOrNull()
+                } else null
+            }
+            if (stagedRestoreSummary != null) {
+                android.widget.Toast.makeText(
+                    context,
+                    stagedRestoreSummary.formatMessage(),
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+            }
             scope.launch(kotlinx.coroutines.Dispatchers.IO) {
                 runCatching { resolved.first.checkOnAppOpen() }
             }
@@ -924,6 +945,24 @@ private fun DroidHubDashboardNavHost(
         composable("last_crash_report") {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                 LastCrashReportScreen(
+                    onBack = { navController.popBackStack() },
+                    modifier = Modifier.widthIn(max = 760.dp).fillMaxSize()
+                )
+            }
+        }
+
+        composable("app_logs") {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                com.example.feature.settings.AppLogsScreen(
+                    onBack = { navController.popBackStack() },
+                    modifier = Modifier.widthIn(max = 760.dp).fillMaxSize()
+                )
+            }
+        }
+
+        composable("performance_monitor") {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                com.example.feature.settings.PerformanceMonitorScreen(
                     onBack = { navController.popBackStack() },
                     modifier = Modifier.widthIn(max = 760.dp).fillMaxSize()
                 )

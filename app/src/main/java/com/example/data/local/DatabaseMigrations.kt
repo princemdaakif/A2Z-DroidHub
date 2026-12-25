@@ -576,6 +576,36 @@ object AppDatabaseMigrations {
         }
     }
 
+    val MIGRATION_19_20 = object : Migration(19, 20) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            if (tableExists(db, "catalog_apps")) {
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_catalog_apps_group_hiddenFromMainList` ON `catalog_apps` (`group`, `hiddenFromMainList`)"
+                )
+            }
+            if (tableExists(db, "fdroid_index_apps")) {
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_fdroid_index_apps_name_sourceRepo` ON `fdroid_index_apps` (`name`, `sourceRepo`)"
+                )
+            }
+            if (tableExists(db, "download_items")) {
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_download_items_status_createdAtMs` ON `download_items` (`status`, `createdAtMs`)"
+                )
+            }
+            if (tableExists(db, "tracked_products")) {
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_tracked_products_isPaused_createdAtMs` ON `tracked_products` (`isPaused`, `createdAtMs`)"
+                )
+            }
+            if (tableExists(db, "wallpapers")) {
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_wallpapers_category_isFavorite_popularityScore` ON `wallpapers` (`category`, `isFavorite`, `popularityScore`)"
+                )
+            }
+        }
+    }
+
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_11,
         MIGRATION_2_11,
@@ -594,6 +624,7 @@ object AppDatabaseMigrations {
         MIGRATION_15_16,
         MIGRATION_16_17,
         MIGRATION_17_18,
-        MIGRATION_18_19
+        MIGRATION_18_19,
+        MIGRATION_19_20
     )
 }

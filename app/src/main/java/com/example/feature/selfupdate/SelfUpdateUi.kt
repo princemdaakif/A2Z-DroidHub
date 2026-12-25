@@ -276,7 +276,10 @@ fun SelfUpdateDialogHost(
             state = state,
             selfUpdateManager = selfUpdateManager,
             reduceAnimations = reduceAnimations,
-            onViewLog = { showLogDialog = true }
+            onViewLog = { showLogDialog = true },
+            onExportBackupClick = {
+                exportLauncher.launch(selfUpdateManager.suggestedMigrationFileName())
+            }
         )
     } else if (state.showWhatsNewSheet) {
         WhatsNewPostUpdateModalSheet(
@@ -397,7 +400,8 @@ private fun AnimatedUpdateBottomSheet(
     state: SelfUpdateUiState,
     selfUpdateManager: SelfUpdateManager,
     reduceAnimations: Boolean,
-    onViewLog: () -> Unit
+    onViewLog: () -> Unit,
+    onExportBackupClick: () -> Unit
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -753,6 +757,51 @@ private fun AnimatedUpdateBottomSheet(
                                 color = Color(0xFFECFDF5),
                                 fontWeight = FontWeight.Medium
                             )
+                        }
+                    }
+                } else if (!isDownloading) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = GlassCard,
+                        border = BorderStroke(1.dp, AmberAccent.copy(alpha = 0.35f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("self_update_backup_reminder_card")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SaveAlt,
+                                contentDescription = "Backup reminder",
+                                tint = AmberAccent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Back up before updating",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFFF3F4F6)
+                                )
+                                Text(
+                                    text = "Export settings, rules, favorites & history as JSON.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFF9CA3AF)
+                                )
+                            }
+                            TextButton(
+                                onClick = onExportBackupClick,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("self_update_export_backup_btn")
+                            ) {
+                                Text("Backup", color = AmberAccent)
+                            }
                         }
                     }
                 }

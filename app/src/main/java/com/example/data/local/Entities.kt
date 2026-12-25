@@ -5,7 +5,10 @@ import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
-@Entity(tableName = "catalog_apps")
+@Entity(
+    tableName = "catalog_apps",
+    indices = [Index(value = ["group", "hiddenFromMainList"])]
+)
 data class CatalogAppEntity(
     @PrimaryKey val id: String,
     val name: String,
@@ -148,7 +151,10 @@ data class AppUsageLimitEntity(
     val overlayWarningEnabled: Boolean = false
 )
 
-@Entity(tableName = "fdroid_index_apps")
+@Entity(
+    tableName = "fdroid_index_apps",
+    indices = [Index(value = ["name", "sourceRepo"])]
+)
 data class FDroidAppEntity(
     @PrimaryKey val packageName: String,
     val name: String,
@@ -378,7 +384,10 @@ data class CloneSessionCheckpointEntity(
 /**
  * Persisted download entry for DroidHub Downloader (active queue + history).
  */
-@Entity(tableName = "download_items")
+@Entity(
+    tableName = "download_items",
+    indices = [Index(value = ["status", "createdAtMs"])]
+)
 data class DownloadItemEntity(
     @PrimaryKey val id: String,
     val sourceUrl: String,
@@ -453,7 +462,10 @@ data class ScanPdfHistoryEntity(
     val createdAtMs: Long = System.currentTimeMillis()
 )
 
-@Entity(tableName = "tracked_products")
+@Entity(
+    tableName = "tracked_products",
+    indices = [Index(value = ["isPaused", "createdAtMs"])]
+)
 data class TrackedProductEntity(
     @PrimaryKey val id: String,
     val url: String,
@@ -526,7 +538,10 @@ data class StorageScanSnapshotEntity(
     val updatedAtMs: Long = 0L
 )
 
-@Entity(tableName = "wallpapers")
+@Entity(
+    tableName = "wallpapers",
+    indices = [Index(value = ["category", "isFavorite", "popularityScore"])]
+)
 data class WallpaperEntity(
     @PrimaryKey val id: String,
     val sourceProvider: String, // UNSPLASH, PEXELS, PIXABAY, WALLHAVEN, WIKIMEDIA, NASA, OPENVERSE, PICSUM

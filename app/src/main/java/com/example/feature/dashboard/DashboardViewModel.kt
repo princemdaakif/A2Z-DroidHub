@@ -20,15 +20,20 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -110,6 +115,13 @@ class DashboardViewModel @Inject constructor(
     private val snapshotFlow = MutableStateFlow(DeviceDashboardSnapshot())
     private val loadedFlow = MutableStateFlow(false)
     private val searchQueryFlow = MutableStateFlow("")
+    @OptIn(FlowPreview::class)
+    private val debouncedQueryFlow: StateFlow<String> = searchQueryFlow
+        .map { it.trim().lowercase() }
+        .debounce { if (it.isEmpty()) 0L else 400L }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, "")
+    private val optimisticFavoriteTogglesFlow = MutableStateFlow<Map<String, Boolean>>(emptyMap())
     private val liveRefreshFlow: StateFlow<DisplayRefreshInfo> = RefreshRateManager
         .observeRefreshInfo(context)
         .catch { emit(DisplayRefreshInfo()) }
@@ -139,7 +151,9 @@ class DashboardViewModel @Inject constructor(
         combine(snapshotFlow, loadedFlow, liveRefreshFlow) { snap, loaded, refresh ->
             Triple(snap, loaded, refresh)
         },
-        searchQueryFlow,
+        combine(searchQueryFlow, debouncedQueryFlow, optimisticFavoriteTogglesFlow) { raw, debounced, optFav ->
+            Triple(raw, debounced, optFav)
+        },
         combine(
             combine(
                 storeRepository.observeCatalog(),
@@ -149,13 +163,19 @@ class DashboardViewModel @Inject constructor(
             wallpaperDao.observeAllWallpapers()
         ) { tri, wallpapers -> tri to wallpapers },
         preferencesRepository.settingsFlow
-    ) { telemetryTriple, query, dataPair, settings ->
+    ) { telemetryTriple, queryAndOptFav, dataPair, settings ->
         val (snap, loaded, liveRefresh) = telemetryTriple
+        val (query, q, optimisticFavs) = queryAndOptFav
         val (catalogSavedAndPrices, wallpapers) = dataPair
         val (catalog, savedApps, trackedProducts) = catalogSavedAndPrices
         val visibleCatalog = catalog.filterNot { it.entity.hiddenFromMainList }
         val updatesCount = visibleCatalog.count { it.hasActiveUpdate } + savedApps.count { it.hasActiveUpdate }
-        val q = query.trim().lowercase()
+        val resolvedFavorites = buildSet {
+            addAll(settings.favoriteToolIds)
+            optimisticFavs.forEach { (id, wanted) ->
+                if (wanted) add(id) else remove(id)
+            }
+        }
 
         val pinnedSet = settings.quickAccessIds.toSet()
         val recentIndexById = settings.recentToolIds.withIndex().associate { it.value to it.index }
@@ -167,7 +187,7 @@ class DashboardViewModel @Inject constructor(
                 val score = entry.searchScore(
                     normalizedQuery = q,
                     isPinned = isPinned,
-                    isFavorite = entry.id in settings.favoriteToolIds,
+                    isFavorite = entry.id in resolvedFavorites,
                     recentRankIndex = recentIndexById[entry.id] ?: -1
                 )
                 if (score > 0) entry to score else null
@@ -233,7 +253,7 @@ class DashboardViewModel @Inject constructor(
             emptyList()
         }
 
-        val favoriteTools = settings.favoriteToolIds
+        val favoriteTools = resolvedFavorites
             .mapNotNull { ToolRegistry.findById(it) }
             .sortedBy { it.name }
 
@@ -260,7 +280,7 @@ class DashboardViewModel @Inject constructor(
             recentTools = recentTools,
             frequentTools = frequentTools,
             favoriteTools = favoriteTools,
-            favoriteToolIds = settings.favoriteToolIds,
+            favoriteToolIds = resolvedFavorites,
             matchedTools = matchedTools,
             matchedApps = matchedApps,
             matchedSettings = matchedSettings
@@ -326,8 +346,16 @@ class DashboardViewModel @Inject constructor(
     }
 
     fun toggleFavoriteTool(toolId: String) {
+        val nextWanted = toolId !in uiState.value.favoriteToolIds
+        optimisticFavoriteTogglesFlow.update { it + (toolId to nextWanted) }
         viewModelScope.launch {
-            preferencesRepository.toggleFavoriteTool(toolId)
+            try {
+                preferencesRepository.toggleFavoriteTool(toolId)
+            } catch (_: Throwable) {
+                // Roll back optimistic toggle on persistence failure
+            } finally {
+                optimisticFavoriteTogglesFlow.update { it - toolId }
+            }
         }
     }
 

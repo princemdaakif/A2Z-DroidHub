@@ -98,8 +98,8 @@ import androidx.compose.ui.unit.TextUnitType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.core.ui.CleanEmptyState
 import com.example.core.ui.DesignTokens
+import com.example.core.ui.DsEmptyState
 import com.example.core.ui.DsType
 import com.example.data.local.WallpaperEntity
 
@@ -544,13 +544,14 @@ private fun DiscoverGalleryTab(
     onLoadMore: () -> Unit,
     onRetry: () -> Unit
 ) {
+    val cols = rememberAdaptiveWallpaperCols()
     val listState = rememberLazyListState()
     val spotlightItems = remember(ui.dailySpotlightItems, wallpapers, ui.brokenWallpaperIds) {
         val primary = ui.dailySpotlightItems.filterNot { it.id in ui.brokenWallpaperIds }
         if (primary.isNotEmpty()) primary.take(10)
         else wallpapers.filter { it.isTrending }.take(8).ifEmpty { wallpapers.take(6) }
     }
-    val gridRows = remember(wallpapers) { wallpapers.chunked(2) }
+    val gridRows = remember(wallpapers, cols) { wallpapers.chunked(cols) }
 
     val shouldLoadMore by remember(gridRows.size, ui.isLoading, ui.isLoadingMore) {
         derivedStateOf {
@@ -686,29 +687,17 @@ private fun DiscoverGalleryTab(
 
         if (wallpapers.isEmpty() && ui.isLoading) {
             item(key = "wp_grid_shimmer") {
-                WallpaperShimmerGrid(count = 6)
+                WallpaperShimmerGrid(count = cols * 3, columns = cols)
             }
         } else if (wallpapers.isEmpty()) {
             item(key = "wp_empty_state") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    CleanEmptyState(
+                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 20.dp)) {
+                    DsEmptyState(
                         icon = Icons.Rounded.Wallpaper,
-                        title = "No wallpapers loaded yet",
-                        subtitle = ui.errorMessage ?: "Check your connection or switch categories and tap Retry."
+                        message = ui.errorMessage ?: "No wallpapers loaded for this feed right now.",
+                        actionLabel = "Retry fetch",
+                        onAction = onRetry
                     )
-                    Button(
-                        onClick = onRetry,
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(containerColor = WpPalette.Iris)
-                    ) {
-                        Text("Retry Fetch", color = Color.White)
-                    }
                 }
             }
         } else {
@@ -741,7 +730,7 @@ private fun DiscoverGalleryTab(
                 }
             }
 
-            items(gridRows, key = { pair -> "row_${pair.first().id}_${pair.size}" }) { pair ->
+            items(gridRows, key = { pair -> "row_${cols}_${pair.first().id}_${pair.size}" }) { pair ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -757,7 +746,7 @@ private fun DiscoverGalleryTab(
                             modifier = Modifier.weight(1f)
                         )
                     }
-                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    repeat((cols - pair.size).coerceAtLeast(0)) { Spacer(Modifier.weight(1f)) }
                 }
             }
 
@@ -964,8 +953,9 @@ internal fun WallpaperGridCard(
 }
 
 @Composable
-internal fun WallpaperShimmerGrid(count: Int = 6) {
-    val rows = remember(count) { (0 until count).toList().chunked(2) }
+internal fun WallpaperShimmerGrid(count: Int = 6, columns: Int = 2) {
+    val safeCols = columns.coerceAtLeast(2)
+    val rows = remember(count, safeCols) { (0 until count).toList().chunked(safeCols) }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -987,7 +977,7 @@ internal fun WallpaperShimmerGrid(count: Int = 6) {
                         WpShimmerBox()
                     }
                 }
-                if (pair.size == 1) Spacer(Modifier.weight(1f))
+                repeat((safeCols - pair.size).coerceAtLeast(0)) { Spacer(Modifier.weight(1f)) }
             }
         }
     }
@@ -1054,11 +1044,12 @@ private fun WallpaperSearchScreen(
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onClose)
+    val cols = rememberAdaptiveWallpaperCols()
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         runCatching { focusRequester.requestFocus() }
     }
-    val gridRows = remember(results) { results.chunked(2) }
+    val gridRows = remember(results, cols) { results.chunked(cols) }
 
     Scaffold(
         modifier = modifier.background(WpPalette.Background),
@@ -1296,15 +1287,16 @@ private fun WallpaperSearchScreen(
                 }
             } else if (results.isEmpty() && isSearching) {
                 item(key = "wp_search_shimmer") {
-                    WallpaperShimmerGrid(count = 6)
+                    WallpaperShimmerGrid(count = cols * 3, columns = cols)
                 }
             } else if (results.isEmpty()) {
                 item(key = "wp_search_empty") {
                     Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-                        CleanEmptyState(
+                        DsEmptyState(
                             icon = Icons.Rounded.Search,
-                            title = "No family-safe matches for \"$query\"",
-                            subtitle = "Try scenic or abstract keywords like Mountains, Space, Forests, Minimal, Flowers, or Dark AMOLED."
+                            message = "No family-safe matches found for \"$query\".",
+                            actionLabel = "Clear search",
+                            onAction = { onQueryChange("") }
                         )
                     }
                 }
@@ -1317,7 +1309,7 @@ private fun WallpaperSearchScreen(
                         modifier = Modifier.padding(horizontal = 16.dp)
                     )
                 }
-                items(gridRows, key = { pair -> "srow_${pair.first().id}_${pair.size}" }) { pair ->
+                items(gridRows, key = { pair -> "srow_${cols}_${pair.first().id}_${pair.size}" }) { pair ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1333,7 +1325,7 @@ private fun WallpaperSearchScreen(
                                 modifier = Modifier.weight(1f)
                             )
                         }
-                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                        repeat((cols - pair.size).coerceAtLeast(0)) { Spacer(Modifier.weight(1f)) }
                     }
                 }
             }
@@ -1358,8 +1350,9 @@ private fun WallpaperCategoryDetailScreen(
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
+    val cols = rememberAdaptiveWallpaperCols()
     val listState = rememberLazyListState()
-    val gridRows = remember(wallpapers) { wallpapers.chunked(2) }
+    val gridRows = remember(wallpapers, cols) { wallpapers.chunked(cols) }
 
     val shouldLoadMore by remember(gridRows.size, isLoading, isLoadingMore) {
         derivedStateOf {
@@ -1462,20 +1455,21 @@ private fun WallpaperCategoryDetailScreen(
         ) {
             if (wallpapers.isEmpty() && isLoading) {
                 item(key = "wp_cat_shimmer") {
-                    WallpaperShimmerGrid(count = 6)
+                    WallpaperShimmerGrid(count = cols * 3, columns = cols)
                 }
             } else if (wallpapers.isEmpty()) {
                 item(key = "wp_cat_empty") {
                     Box(modifier = Modifier.padding(16.dp)) {
-                        CleanEmptyState(
+                        DsEmptyState(
                             icon = Icons.Rounded.Wallpaper,
-                            title = "No ${category.displayName} wallpapers yet",
-                            subtitle = "Check your internet connection or try switching sort mode."
+                            message = "No ${category.displayName} wallpapers loaded yet.",
+                            actionLabel = "All categories",
+                            onAction = onBack
                         )
                     }
                 }
             } else {
-                items(gridRows, key = { pair -> "catrow_${pair.first().id}_${pair.size}" }) { pair ->
+                items(gridRows, key = { pair -> "catrow_${cols}_${pair.first().id}_${pair.size}" }) { pair ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1491,7 +1485,7 @@ private fun WallpaperCategoryDetailScreen(
                                 modifier = Modifier.weight(1f)
                             )
                         }
-                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                        repeat((cols - pair.size).coerceAtLeast(0)) { Spacer(Modifier.weight(1f)) }
                     }
                 }
 

@@ -2,7 +2,16 @@ package com.example.feature.pclink
 
 import android.content.Context
 import android.media.MediaScannerConnection
+import com.example.core.logging.LocalStructuredLogger
+import com.example.core.logging.LogLevel
 import com.example.core.network.LanServerRegistry
+import com.example.core.perf.PerformanceMonitor
+import com.example.core.security.GzipResponseHelper
+import com.example.core.security.SafePathResolver
+import com.example.core.security.SecurityPinHasher
+import com.example.core.security.WebAccessRole
+import com.example.core.security.WebServerRateLimiter
+import com.example.core.security.WebSessionManager
 import com.example.feature.transfer.TransferNetworkUtils
 import fi.iki.elonen.NanoHTTPD
 import java.io.BufferedInputStream
@@ -29,13 +38,28 @@ class PcLinkHttpServer(
     private val onActivity: (kind: String, message: String) -> Unit = { _, _ -> }
 ) : NanoHTTPD("0.0.0.0", port) {
 
+    private val rateLimiter = WebServerRateLimiter(
+        maxRequestsPerMinute = 240,
+        maxFailedAuthAttempts = 5,
+        authLockoutMs = 60_000L
+    )
+
+    override fun useGzipWhenAccepted(r: Response): Boolean {
+        val mime = r.mimeType.orEmpty()
+        return GzipResponseHelper.shouldCompressMime(mime, 1024)
+    }
+
     override fun serve(session: IHTTPSession): Response {
+        val startedNs = System.nanoTime()
+        val reqId = LocalStructuredLogger.nextRequestId("pc")
         val uri = session.uri.orEmpty().ifBlank { "/" }
         val methodName = session.method?.name ?: "GET"
-        val clientIp = session.remoteIpAddress
+        val clientIp = session.remoteIpAddress.orEmpty().ifBlank { "unknown" }
+
+        context?.let { WebSessionManager.init(it) }
 
         if (uri == "/health" || uri == "/api/ping") {
-            recordLanEvent(clientIp, methodName, uri, 200)
+            recordLanEvent(clientIp, methodName, uri, 200, reqId, startedNs)
             return newFixedLengthResponse(
                 Response.Status.OK,
                 "application/json; charset=utf-8",
@@ -43,20 +67,55 @@ class PcLinkHttpServer(
             )
         }
 
+        val rateDecision = rateLimiter.checkRequestAllowed(clientIp)
+        if (!rateDecision.allowed) {
+            val resp = newFixedLengthResponse(
+                Response.Status.TOO_MANY_REQUESTS,
+                "application/json; charset=utf-8",
+                """{"error":"${PcLinkLogic.escapeJson(rateDecision.reason)}"}"""
+            ).apply {
+                addHeader("Retry-After", rateDecision.retryAfterSeconds.toString())
+            }
+            recordLanEvent(clientIp, methodName, uri, 429, reqId, startedNs)
+            return resp
+        }
+
         val response = run {
+            var activeRole = if (readOnly) WebAccessRole.READ_ONLY else WebAccessRole.READ_WRITE
+
             if (requirePin) {
-                val cookiePin = session.cookies.read("droidhub_pin")
+                val cookieSession = WebSessionManager.validate(session.cookies.read(SESSION_COOKIE_NAME))
                 val queryPin = session.parameters["pin"]?.firstOrNull()?.trim()
                 val headerPin = (session.headers["x-droidhub-pin"] ?: session.headers["X-DroidHub-Pin"])?.trim()
+                val requestedRoleParam = (session.parameters["role"]?.firstOrNull()
+                    ?: session.headers["x-droidhub-role"]
+                    ?: session.headers["X-DroidHub-Role"]).orEmpty().trim().uppercase(Locale.US)
+                val requestedRole = if (readOnly || requestedRoleParam == "RO" || requestedRoleParam == "READ_ONLY") {
+                    WebAccessRole.READ_ONLY
+                } else {
+                    WebAccessRole.READ_WRITE
+                }
 
                 if (uri == "/login" && session.method == Method.POST) {
+                    val authAllowed = rateLimiter.checkAuthAllowed(clientIp)
+                    if (!authAllowed.allowed) {
+                        return@run newFixedLengthResponse(
+                            Response.Status.TOO_MANY_REQUESTS,
+                            "text/html; charset=utf-8",
+                            PcLinkWebAssets.loginPage(authAllowed.reason)
+                        ).apply { addHeader("Retry-After", authAllowed.retryAfterSeconds.toString()) }
+                    }
                     val files = HashMap<String, String>()
                     runCatching { session.parseBody(files) }
                     val submittedPin = session.parameters["pin"]?.firstOrNull()?.trim().orEmpty()
-                    return@run if (submittedPin == pin4) {
-                        session.cookies.set("droidhub_pin", pin4, 1)
-                        onActivity("auth", "PC browser unlocked session")
-                        redirect("/")
+                    val pinOk = SecurityPinHasher.constantTimeStringEquals(submittedPin, pin4)
+                    rateLimiter.recordAuthResult(clientIp, pinOk)
+                    return@run if (pinOk) {
+                        val rec = WebSessionManager.createSession(requestedRole, clientIp)
+                        onActivity("auth", "PC browser unlocked session (${rec.role.label})")
+                        redirect("/").apply {
+                            addHeader("Set-Cookie", WebSessionManager.buildSessionCookieHeader(SESSION_COOKIE_NAME, rec.token))
+                        }
                     } else {
                         newFixedLengthResponse(
                             Response.Status.UNAUTHORIZED,
@@ -66,7 +125,25 @@ class PcLinkHttpServer(
                     }
                 }
 
-                if (cookiePin != pin4 && queryPin != pin4 && headerPin != pin4) {
+                val pinMatch = when {
+                    cookieSession != null -> {
+                        activeRole = if (readOnly) WebAccessRole.READ_ONLY else cookieSession.role
+                        true
+                    }
+                    !queryPin.isNullOrEmpty() -> {
+                        val ok = SecurityPinHasher.constantTimeStringEquals(queryPin, pin4)
+                        rateLimiter.recordAuthResult(clientIp, ok)
+                        ok
+                    }
+                    !headerPin.isNullOrEmpty() -> {
+                        val ok = SecurityPinHasher.constantTimeStringEquals(headerPin, pin4)
+                        rateLimiter.recordAuthResult(clientIp, ok)
+                        ok
+                    }
+                    else -> false
+                }
+
+                if (!pinMatch) {
                     return@run if (uri.startsWith("/api/")) {
                         newFixedLengthResponse(
                             Response.Status.UNAUTHORIZED,
@@ -81,44 +158,82 @@ class PcLinkHttpServer(
                         )
                     }
                 }
-                if (queryPin == pin4 || headerPin == pin4) {
-                    session.cookies.set("droidhub_pin", pin4, 1)
+
+                var issuedHeader: String? = null
+                if (cookieSession == null && (!queryPin.isNullOrEmpty() || !headerPin.isNullOrEmpty())) {
+                    val rec = WebSessionManager.createSession(requestedRole, clientIp)
+                    activeRole = rec.role
+                    issuedHeader = WebSessionManager.buildSessionCookieHeader(SESSION_COOKIE_NAME, rec.token)
                 }
+
+                val routed = routeAuthorizedRequest(session, uri, activeRole)
+                if (issuedHeader != null) {
+                    routed.addHeader("Set-Cookie", issuedHeader)
+                }
+                return@run routed
             }
 
-            when {
-                uri == "/logout" && requirePin -> {
-                    session.cookies.delete("droidhub_pin")
-                    newFixedLengthResponse(
-                        Response.Status.OK,
-                        "text/html; charset=utf-8",
-                        PcLinkWebAssets.loginPage("Signed out.")
-                    )
-                }
-                uri == "/api/list" && session.method == Method.GET -> handleApiList(session)
-                uri == "/api/clipboard" && session.method == Method.GET -> handleClipboardGet()
-                uri == "/api/clipboard" && session.method == Method.POST -> handleClipboardPost(session)
-                uri == "/download" && session.method == Method.GET -> handleDownload(session, asAttachment = true)
-                uri == "/stream" && session.method == Method.GET -> handleStream(session)
-                uri == "/zip" && session.method == Method.GET -> handleZip(session)
-                uri == "/upload" && session.method == Method.POST -> guardWritable { handleUpload(session) }
-                uri == "/mkdir" && session.method == Method.POST -> guardWritable { handleMkdir(session) }
-                uri == "/rename" && session.method == Method.POST -> guardWritable { handleRename(session) }
-                uri == "/move" && session.method == Method.POST -> guardWritable { handleMove(session) }
-                uri == "/delete" && session.method == Method.POST -> guardWritable { handleDelete(session) }
-                else -> newFixedLengthResponse(
-                    Response.Status.OK,
-                    "text/html; charset=utf-8",
-                    PcLinkWebAssets.dashboardPage(rootLabel = rootLabel, requirePin = requirePin, readOnly = readOnly)
-                )
-            }
+            routeAuthorizedRequest(session, uri, activeRole)
         }
 
-        recordLanEvent(clientIp, methodName, uri, response.status?.requestStatus ?: 200)
+        recordLanEvent(clientIp, methodName, uri, response.status?.requestStatus ?: 200, reqId, startedNs)
         return response
     }
 
-    private fun recordLanEvent(clientIp: String?, method: String, path: String, statusCode: Int) {
+    private fun routeAuthorizedRequest(
+        session: IHTTPSession,
+        uri: String,
+        activeRole: WebAccessRole
+    ): Response = when {
+        uri == "/logout" && requirePin -> {
+            WebSessionManager.revoke(session.cookies.read(SESSION_COOKIE_NAME))
+            session.cookies.delete(SESSION_COOKIE_NAME)
+            newFixedLengthResponse(
+                Response.Status.OK,
+                "text/html; charset=utf-8",
+                PcLinkWebAssets.loginPage("Signed out.")
+            ).apply {
+                addHeader("Set-Cookie", WebSessionManager.buildClearCookieHeader(SESSION_COOKIE_NAME))
+            }
+        }
+        uri == "/api/list" && session.method == Method.GET -> handleApiList(session, activeRole)
+        uri == "/api/clipboard" && session.method == Method.GET -> handleClipboardGet()
+        uri == "/api/clipboard" && session.method == Method.POST -> guardWritable(activeRole) { handleClipboardPost(session) }
+        uri == "/download" && session.method == Method.GET -> handleDownload(session, asAttachment = true)
+        uri == "/stream" && session.method == Method.GET -> handleStream(session)
+        uri == "/zip" && session.method == Method.GET -> handleZip(session)
+        uri == "/upload" && session.method == Method.POST -> guardWritable(activeRole) { handleUpload(session) }
+        uri == "/mkdir" && session.method == Method.POST -> guardWritable(activeRole) { handleMkdir(session) }
+        uri == "/rename" && session.method == Method.POST -> guardWritable(activeRole) { handleRename(session) }
+        uri == "/move" && session.method == Method.POST -> guardWritable(activeRole) { handleMove(session) }
+        uri == "/delete" && session.method == Method.POST -> guardWritable(activeRole) { handleDelete(session) }
+        else -> newFixedLengthResponse(
+            Response.Status.OK,
+            "text/html; charset=utf-8",
+            PcLinkWebAssets.dashboardPage(
+                rootLabel = rootLabel,
+                requirePin = requirePin,
+                readOnly = readOnly || activeRole == WebAccessRole.READ_ONLY
+            )
+        )
+    }
+
+    private fun recordLanEvent(
+        clientIp: String?,
+        method: String,
+        path: String,
+        statusCode: Int,
+        reqId: String,
+        startedNs: Long
+    ) {
+        val durationMs = ((System.nanoTime() - startedNs) / 1_000_000L).coerceAtLeast(0L)
+        PerformanceMonitor.recordHttpLatency(durationMs)
+        LocalStructuredLogger.record(
+            level = if (statusCode >= 500) LogLevel.ERROR else if (statusCode == 429 || statusCode == 401) LogLevel.WARN else LogLevel.INFO,
+            tag = "PcLinkHttp",
+            message = "$method $path -> $statusCode (${durationMs}ms)",
+            reqId = reqId
+        )
         runCatching {
             LanServerRegistry.recordIncomingRequest(
                 serviceId = LanServerRegistry.SERVICE_PC_LINK,
@@ -131,21 +246,21 @@ class PcLinkHttpServer(
         }
     }
 
-    private inline fun guardWritable(block: () -> Response): Response {
-        if (!PcLinkLogic.isMutationAllowed(readOnly)) {
+    private inline fun guardWritable(activeRole: WebAccessRole, block: () -> Response): Response {
+        if (!PcLinkLogic.isMutationAllowed(readOnly) || activeRole == WebAccessRole.READ_ONLY) {
             return newFixedLengthResponse(
                 Response.Status.FORBIDDEN,
                 MIME_PLAINTEXT,
-                "Read-only mode is enabled on the phone"
+                "Read-only mode is enabled"
             )
         }
         return block()
     }
 
-    private fun resolveTarget(rawRelPath: String?): File {
+    private fun resolveTarget(rawRelPath: String?): File? {
         val cleaned = rawRelPath.orEmpty().trim().trimStart('/')
         if (cleaned.isBlank()) return rootDir.canonicalFile
-        return TransferNetworkUtils.resolveConfinedChildFile(rootDir, cleaned)
+        return SafePathResolver.resolveConfinedChildFile(rootDir, cleaned)
     }
 
     private fun relativePathOf(file: File): String {
@@ -154,9 +269,11 @@ class PcLinkHttpServer(
         return if (path == base) "" else path.removePrefix(base).trimStart(File.separatorChar).replace('\\', '/')
     }
 
-    private fun handleApiList(session: IHTTPSession): Response {
+    private fun handleApiList(session: IHTTPSession, activeRole: WebAccessRole): Response {
         val rel = session.parameters["path"]?.firstOrNull().orEmpty()
-        val dir = resolveTarget(rel).let { if (it.exists() && it.isDirectory) it else rootDir.canonicalFile }
+        val resolved = resolveTarget(rel)
+            ?: return newFixedLengthResponse(Response.Status.FORBIDDEN, "application/json; charset=utf-8", """{"error":"Invalid path"}""")
+        val dir = if (resolved.exists() && resolved.isDirectory) resolved else rootDir.canonicalFile
         val currentRel = relativePathOf(dir)
         val entries = (dir.listFiles()?.toList() ?: emptyList())
             .filter { !it.name.startsWith(".") }
@@ -176,7 +293,8 @@ class PcLinkHttpServer(
                 append("}")
             }
         }
-        val json = """{"path":"${PcLinkLogic.escapeJson(currentRel)}","rootLabel":"${PcLinkLogic.escapeJson(rootLabel)}","readOnly":$readOnly,"items":[$itemsJson]}"""
+        val effectiveRo = readOnly || activeRole == WebAccessRole.READ_ONLY
+        val json = """{"path":"${PcLinkLogic.escapeJson(currentRel)}","rootLabel":"${PcLinkLogic.escapeJson(rootLabel)}","readOnly":$effectiveRo,"role":"${activeRole.name}","items":[$itemsJson]}"""
         return newFixedLengthResponse(Response.Status.OK, "application/json; charset=utf-8", json)
     }
 
@@ -203,6 +321,7 @@ class PcLinkHttpServer(
 
     private fun handleDownload(session: IHTTPSession, asAttachment: Boolean): Response {
         val file = resolveTarget(session.parameters["path"]?.firstOrNull())
+            ?: return newFixedLengthResponse(Response.Status.FORBIDDEN, MIME_PLAINTEXT, "Invalid path")
         if (!file.exists() || !file.isFile) {
             return newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "File not found")
         }
@@ -218,6 +337,7 @@ class PcLinkHttpServer(
 
     private fun handleStream(session: IHTTPSession): Response {
         val file = resolveTarget(session.parameters["path"]?.firstOrNull())
+            ?: return newFixedLengthResponse(Response.Status.FORBIDDEN, MIME_PLAINTEXT, "Invalid path")
         if (!file.exists() || !file.isFile) {
             return newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "File not found")
         }
@@ -271,6 +391,7 @@ class PcLinkHttpServer(
 
     private fun handleZip(session: IHTTPSession): Response {
         val target = resolveTarget(session.parameters["path"]?.firstOrNull())
+            ?: return newFixedLengthResponse(Response.Status.FORBIDDEN, MIME_PLAINTEXT, "Invalid path")
         if (!target.exists() || !target.isDirectory) {
             return newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "Folder not found")
         }
@@ -318,7 +439,9 @@ class PcLinkHttpServer(
 
     private fun handleUpload(session: IHTTPSession): Response {
         val queryMap = parseQueryParams(session.queryParameterString)
-        val targetDir = resolveTarget(queryMap["path"]).let { if (it.exists() && it.isDirectory) it else rootDir.canonicalFile }
+        val resolvedDir = resolveTarget(queryMap["path"])
+            ?: return newFixedLengthResponse(Response.Status.FORBIDDEN, MIME_PLAINTEXT, "Invalid path")
+        val targetDir = if (resolvedDir.exists() && resolvedDir.isDirectory) resolvedDir else rootDir.canonicalFile
         val files = HashMap<String, String>()
         if (!runCatching { session.parseBody(files); true }.getOrDefault(false)) {
             return newFixedLengthResponse(Response.Status.INTERNAL_ERROR, MIME_PLAINTEXT, "Upload parse failed")
@@ -328,8 +451,10 @@ class PcLinkHttpServer(
         val rawName = queryMap["name"]?.takeIf { it.isNotBlank() }
             ?: session.parameters["file"]?.firstOrNull().orEmpty()
                 .ifBlank { "upload_${System.currentTimeMillis()}" }
-        val safeName = PcLinkLogic.sanitizeName(rawName, "upload_${System.currentTimeMillis()}")
-        val dest = TransferNetworkUtils.makeUniqueFile(targetDir, safeName)
+        val safeName = SafePathResolver.sanitizeSingleFileName(rawName, "upload_${System.currentTimeMillis()}")
+        val candidate = TransferNetworkUtils.makeUniqueFile(targetDir, safeName)
+        val dest = SafePathResolver.resolveConfinedChildFile(targetDir, candidate.name)
+            ?: return newFixedLengthResponse(Response.Status.FORBIDDEN, MIME_PLAINTEXT, "Invalid destination")
         val copied = runCatching {
             tempFile.copyTo(dest, overwrite = true)
             context?.let { ctx ->
@@ -349,14 +474,15 @@ class PcLinkHttpServer(
     private fun handleMkdir(session: IHTTPSession): Response {
         val files = HashMap<String, String>()
         runCatching { session.parseBody(files) }
-        val parentDir = resolveTarget(session.parameters["parent"]?.firstOrNull()).let {
-            if (it.exists() && it.isDirectory) it else rootDir.canonicalFile
-        }
-        val name = PcLinkLogic.sanitizeName(session.parameters["name"]?.firstOrNull().orEmpty(), "")
+        val resolvedParent = resolveTarget(session.parameters["parent"]?.firstOrNull())
+            ?: return newFixedLengthResponse(Response.Status.FORBIDDEN, MIME_PLAINTEXT, "Invalid parent path")
+        val parentDir = if (resolvedParent.exists() && resolvedParent.isDirectory) resolvedParent else rootDir.canonicalFile
+        val name = SafePathResolver.sanitizeSingleFileName(session.parameters["name"]?.firstOrNull().orEmpty(), "")
         if (name.isBlank()) {
             return newFixedLengthResponse(Response.Status.BAD_REQUEST, MIME_PLAINTEXT, "Invalid folder name")
         }
-        val created = TransferNetworkUtils.resolveConfinedChildFile(parentDir, name)
+        val created = SafePathResolver.resolveConfinedChildFile(parentDir, name)
+            ?: return newFixedLengthResponse(Response.Status.FORBIDDEN, MIME_PLAINTEXT, "Invalid folder path")
         return if (created.exists() || created.mkdirs()) {
             onActivity("mkdir", "Created folder ${created.name}")
             newFixedLengthResponse(Response.Status.OK, MIME_PLAINTEXT, "OK")
@@ -369,15 +495,17 @@ class PcLinkHttpServer(
         val files = HashMap<String, String>()
         runCatching { session.parseBody(files) }
         val source = resolveTarget(session.parameters["path"]?.firstOrNull())
+            ?: return newFixedLengthResponse(Response.Status.FORBIDDEN, MIME_PLAINTEXT, "Invalid path")
         if (!source.exists() || source.canonicalPath == rootDir.canonicalPath) {
             return newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "Item not found")
         }
-        val newName = PcLinkLogic.sanitizeName(session.parameters["name"]?.firstOrNull().orEmpty(), "")
+        val newName = SafePathResolver.sanitizeSingleFileName(session.parameters["name"]?.firstOrNull().orEmpty(), "")
         if (newName.isBlank()) {
             return newFixedLengthResponse(Response.Status.BAD_REQUEST, MIME_PLAINTEXT, "Invalid name")
         }
         val parent = source.parentFile ?: rootDir.canonicalFile
-        val dest = TransferNetworkUtils.resolveConfinedChildFile(parent, newName)
+        val dest = SafePathResolver.resolveConfinedChildFile(parent, newName)
+            ?: return newFixedLengthResponse(Response.Status.FORBIDDEN, MIME_PLAINTEXT, "Invalid target name")
         if (dest.exists()) {
             return newFixedLengthResponse(Response.Status.CONFLICT, MIME_PLAINTEXT, "Name already exists")
         }
@@ -393,17 +521,20 @@ class PcLinkHttpServer(
         val files = HashMap<String, String>()
         runCatching { session.parseBody(files) }
         val source = resolveTarget(session.parameters["path"]?.firstOrNull())
+            ?: return newFixedLengthResponse(Response.Status.FORBIDDEN, MIME_PLAINTEXT, "Invalid source path")
         if (!source.exists() || source.canonicalPath == rootDir.canonicalPath) {
             return newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "Item not found")
         }
         val destDir = resolveTarget(session.parameters["dest"]?.firstOrNull())
+            ?: return newFixedLengthResponse(Response.Status.FORBIDDEN, MIME_PLAINTEXT, "Invalid destination path")
         if (!destDir.exists() || !destDir.isDirectory) {
             return newFixedLengthResponse(Response.Status.BAD_REQUEST, MIME_PLAINTEXT, "Destination folder not found")
         }
         if (source.isDirectory && destDir.canonicalPath.startsWith(source.canonicalPath)) {
             return newFixedLengthResponse(Response.Status.BAD_REQUEST, MIME_PLAINTEXT, "Cannot move folder into itself")
         }
-        val dest = TransferNetworkUtils.resolveConfinedChildFile(destDir, source.name)
+        val dest = SafePathResolver.resolveConfinedChildFile(destDir, source.name)
+            ?: return newFixedLengthResponse(Response.Status.FORBIDDEN, MIME_PLAINTEXT, "Invalid destination")
         if (dest.exists()) {
             return newFixedLengthResponse(Response.Status.CONFLICT, MIME_PLAINTEXT, "Item already exists in destination")
         }
@@ -419,6 +550,7 @@ class PcLinkHttpServer(
         val files = HashMap<String, String>()
         runCatching { session.parseBody(files) }
         val target = resolveTarget(session.parameters["path"]?.firstOrNull())
+            ?: return newFixedLengthResponse(Response.Status.FORBIDDEN, MIME_PLAINTEXT, "Invalid path")
         if (!target.exists() || target.canonicalPath == rootDir.canonicalPath) {
             return newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "Item not found")
         }
@@ -445,5 +577,9 @@ class PcLinkHttpServer(
             val v = runCatching { URLDecoder.decode(pair.substring(idx + 1), "UTF-8") }.getOrDefault("")
             k to v
         }.toMap()
+    }
+
+    companion object {
+        private const val SESSION_COOKIE_NAME = "droidhub_session"
     }
 }

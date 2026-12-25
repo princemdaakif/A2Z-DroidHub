@@ -726,7 +726,7 @@ fun AppLockSection(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    var pinDraft by remember(settings.appLockPin) { mutableStateOf(settings.appLockPin) }
+    var pinDraft by remember { mutableStateOf("") }
     var search by remember { mutableStateOf("") }
     var biometricVerified by remember { mutableStateOf(false) }
     var showUsageRationale by remember { mutableStateOf(false) }
@@ -797,7 +797,7 @@ fun AppLockSection(
                         onCheckedChange = { enable ->
                             if (enable) {
                                 when {
-                                    settings.appLockPin.length < 4 -> onNotify("Set a 4-6 digit fallback PIN first.")
+                                    settings.appLockPin.isBlank() -> onNotify("Set a 4-6 digit fallback PIN first.")
                                     !toolsRepository.hasUsageStatsPermission() -> showUsageRationale = true
                                     !Settings.canDrawOverlays(context) -> showOverlayRationale = true
                                     else -> {
@@ -823,7 +823,13 @@ fun AppLockSection(
                     OutlinedTextField(
                         value = pinDraft,
                         onValueChange = { if (it.length <= 6 && it.all(Char::isDigit)) pinDraft = it },
-                        label = { Text("Fallback PIN (4–6 digits)") },
+                        label = {
+                            Text(
+                                if (settings.appLockPin.isNotBlank()) "Change PIN (active · PBKDF2 hashed)"
+                                else "Fallback PIN (4–6 digits)"
+                            )
+                        },
+                        placeholder = { if (settings.appLockPin.isNotBlank()) Text("••••") },
                         singleLine = true,
                         modifier = Modifier.weight(1f)
                     )
@@ -831,7 +837,8 @@ fun AppLockSection(
                         enabled = pinDraft.length >= 4,
                         onClick = {
                             onUpdateConfig(null, pinDraft, null, null)
-                            onNotify("Fallback PIN saved")
+                            pinDraft = ""
+                            onNotify("Fallback PIN hashed & saved")
                         }
                     ) {
                         Text("Save PIN")

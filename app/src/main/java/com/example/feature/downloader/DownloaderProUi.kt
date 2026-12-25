@@ -58,6 +58,9 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.example.core.ui.DsEmptyState
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.SwapHoriz
@@ -1453,6 +1456,7 @@ internal fun ProQueueAndHistoryTab(
 ) {
     val context = LocalContext.current
     var selectedFilter by remember { mutableStateOf(QueueFilter.ALL) }
+    var visibleLimit by rememberSaveable(selectedFilter) { mutableIntStateOf(30) }
 
     val filteredItems = remember(items, selectedFilter) {
         val base = when (selectedFilter) {
@@ -1465,6 +1469,7 @@ internal fun ProQueueAndHistoryTab(
         }
         LargePlaylistBatchPlanner.sortQueueItemsForDisplay(base)
     }
+    val pagedItems = remember(filteredItems, visibleLimit) { filteredItems.take(visibleLimit) }
 
     LazyColumn(
         modifier = Modifier
@@ -1511,40 +1516,15 @@ internal fun ProQueueAndHistoryTab(
 
         if (filteredItems.isEmpty()) {
             item(key = "queue_empty") {
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = DlProPalette.Card,
-                    border = BorderStroke(1.dp, DlProPalette.Border),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Download,
-                            contentDescription = null,
-                            tint = DlProPalette.Indigo,
-                            modifier = Modifier.size(34.dp)
-                        )
-                        Text(
-                            text = "No ${selectedFilter.label.lowercase()} downloads yet",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = DlProPalette.TextPrimary
-                        )
-                        Text(
-                            text = "Active downloads show live MB/s, ETA, and progress; finished files have 1-tap Play, Share & Open Folder.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = DlProPalette.TextSecondary
-                        )
-                    }
-                }
+                DsEmptyState(
+                    icon = Icons.Rounded.Download,
+                    message = "No ${selectedFilter.label.lowercase()} downloads are queued right now.",
+                    actionLabel = if (selectedFilter != QueueFilter.ALL) "Show all" else null,
+                    onAction = if (selectedFilter != QueueFilter.ALL) ({ selectedFilter = QueueFilter.ALL }) else null
+                )
             }
         } else {
-            items(filteredItems, key = { it.id }) { item ->
+            items(pagedItems, key = { it.id }) { item ->
                 when (item.status) {
                     "DOWNLOADING", "QUEUED", "PAUSED", "WAITING_WIFI", "WAITING_NETWORK" -> {
                         ProActiveDownloadCard(item = item, viewModel = viewModel)
@@ -1560,6 +1540,18 @@ internal fun ProQueueAndHistoryTab(
                     }
                     else -> {
                         ProFailedDownloadCard(item = item, viewModel = viewModel)
+                    }
+                }
+            }
+            if (filteredItems.size > pagedItems.size) {
+                item(key = "queue_show_more") {
+                    TextButton(
+                        onClick = { visibleLimit += 30 },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("queue_show_more_btn")
+                    ) {
+                        Text("Show more (${filteredItems.size - pagedItems.size} remaining)", color = DlProPalette.Cyan)
                     }
                 }
             }

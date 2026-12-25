@@ -18,7 +18,10 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import com.example.core.network.InMemoryLruCache
+import com.example.core.network.SourceCircuitBreaker
 import java.io.File
+import java.net.SocketTimeoutException
 import java.net.URLEncoder
 import java.util.ArrayDeque
 import java.util.Locale
@@ -194,6 +197,15 @@ class WallpaperApiProviders @Inject constructor(
 ) {
     private val httpClient: OkHttpClient = WallpaperNetworkAndImageCache.getHttpClient(baseOkHttpClient)
     val wallhavenRateLimiter = WallhavenRateLimiter(maxRequestsPerMinute = 45)
+    private val feedMemoryCache = InMemoryLruCache<String, WallpaperFetchOutcome>(
+        maxEntries = 64,
+        defaultTtlMs = 10 * 60_000L
+    )
+    private val sourceBreaker = SourceCircuitBreaker(
+        failureThreshold = 3,
+        baseCooldownMs = 20_000L,
+        maxCooldownMs = 5 * 60_000L
+    )
 
     private val healthMap = ConcurrentHashMap<WallpaperSourceId, SourceHealthStatus>().apply {
         WallpaperSourceId.entries.forEach { src ->
@@ -408,6 +420,19 @@ class WallpaperApiProviders @Inject constructor(
             )
         }
 
+        val searchCacheKey = "search|${cleanQuery.lowercase(Locale.ROOT)}|$page|$qualityFilter|$orientationFilter"
+        if (page == 1) {
+            feedMemoryCache.get(searchCacheKey)?.let { cached ->
+                val filteredCached = cached.items.filter { !WallpaperSfwGuard.shouldPurgeCachedEntity(it, reportedIds) }
+                if (filteredCached.isNotEmpty()) {
+                    return@withContext cached.copy(
+                        items = filteredCached,
+                        healthSnapshot = getHealthSnapshot(enabled)
+                    )
+                }
+            }
+        }
+
         val matchedCategory = WallpaperCategory.browsableCategories.firstOrNull { cat ->
             cat.displayName.equals(cleanQuery, ignoreCase = true) ||
                 cleanQuery.lowercase(Locale.ROOT) in cat.searchQuery.lowercase(Locale.ROOT)
@@ -415,7 +440,7 @@ class WallpaperApiProviders @Inject constructor(
 
         val (whRes, nasaRes, wmRes) = coroutineScope {
             val whDeferred = async {
-                if (WallpaperSourceId.WALLHAVEN in enabled) {
+                if (WallpaperSourceId.WALLHAVEN in enabled && !sourceBreaker.isOpen(WallpaperSourceId.WALLHAVEN.name)) {
                     fetchWallhaven(
                         rawQuery = cleanQuery,
                         category = matchedCategory,
@@ -428,7 +453,7 @@ class WallpaperApiProviders @Inject constructor(
                 } else Result.success(emptyList())
             }
             val nasaDeferred = async {
-                if (WallpaperSourceId.NASA in enabled && (
+                if (WallpaperSourceId.NASA in enabled && !sourceBreaker.isOpen(WallpaperSourceId.NASA.name) && (
                         cleanQuery.contains("space", true) ||
                             cleanQuery.contains("nebula", true) ||
                             cleanQuery.contains("galaxy", true) ||
@@ -443,7 +468,7 @@ class WallpaperApiProviders @Inject constructor(
                 } else Result.success(emptyList())
             }
             val wmDeferred = async {
-                if (WallpaperSourceId.WIKIMEDIA in enabled) {
+                if (WallpaperSourceId.WIKIMEDIA in enabled && !sourceBreaker.isOpen(WallpaperSourceId.WIKIMEDIA.name)) {
                     fetchWikimedia(cleanQuery, matchedCategory, WallpaperFeedMode.TRENDING, page)
                 } else Result.success(emptyList())
             }
@@ -486,21 +511,36 @@ class WallpaperApiProviders @Inject constructor(
             prefetchThumbnails(faceFiltered, maxCount = 8)
         }
 
+        val anyTimedOut = listOf(whRes, nasaRes, wmRes).any {
+            it.exceptionOrNull() is SocketTimeoutException ||
+                it.exceptionOrNull()?.message?.contains("timed out", ignoreCase = true) == true
+        }
+        val allSourcesCooling = listOf(
+            WallpaperSourceId.WALLHAVEN,
+            WallpaperSourceId.WIKIMEDIA
+        ).all { it !in enabled || sourceBreaker.isOpen(it.name) }
+
         val note = when {
             sanitized.wasFiltered -> WallpaperSfwGuard.FILTER_APPLIED_NOTICE
             faceFiltered.isNotEmpty() -> {
                 val names = used.distinct().joinToString(" + ") { it.displayName }
                 "Found ${faceFiltered.size} via $names"
             }
+            anyTimedOut -> "Search timed out — check your connection & tap Retry"
+            allSourcesCooling -> "Sources temporarily unavailable · retry in a moment"
             else -> "No matching family-safe results for \"$cleanQuery\""
         }
 
-        WallpaperFetchOutcome(
+        val outcome = WallpaperFetchOutcome(
             items = faceFiltered,
             activeSource = used.firstOrNull(),
             healthSnapshot = getHealthSnapshot(enabled),
             note = note
         )
+        if (page == 1 && faceFiltered.isNotEmpty()) {
+            feedMemoryCache.put(searchCacheKey, outcome)
+        }
+        outcome
     }
 
     suspend fun fetchFeed(
@@ -525,6 +565,17 @@ class WallpaperApiProviders @Inject constructor(
                 qualityFilter = qualityFilter,
                 orientationFilter = orientationFilter
             )
+        }
+
+        val feedCacheKey = "feed|${category.name}|${feedMode.name}|$page|$qualityFilter|$orientationFilter"
+        feedMemoryCache.get(feedCacheKey)?.let { cached ->
+            val safeCached = cached.items.filter { !WallpaperSfwGuard.shouldPurgeCachedEntity(it, reportedIds) }
+            if (safeCached.isNotEmpty()) {
+                return@withContext cached.copy(
+                    items = safeCached,
+                    healthSnapshot = getHealthSnapshot(enabledSources)
+                )
+            }
         }
 
         val effectiveQuery = category.searchQuery
@@ -552,7 +603,7 @@ class WallpaperApiProviders @Inject constructor(
 
         for (source in providerOrder) {
             val currentHealth = healthMap[source]
-            if (currentHealth != null && currentHealth.cooldownUntilMs > now) {
+            if ((currentHealth != null && currentHealth.cooldownUntilMs > now) || sourceBreaker.isOpen(source.name)) {
                 continue
             }
             val result = when (source) {
@@ -623,20 +674,28 @@ class WallpaperApiProviders @Inject constructor(
             prefetchThumbnails(faceFiltered, maxCount = 10)
         }
 
+        val hasTimeout = providerOrder.any { src ->
+            healthMap[src]?.message?.contains("timed out", ignoreCase = true) == true
+        }
         val note = when {
             faceFiltered.isNotEmpty() -> {
                 val names = usedSources.distinct().joinToString(" · ") { it.displayName }
                 if (lowDataMode) "$names · Fast Safe" else "$names · HD Safe"
             }
-            else -> "Showing cached safe wallpapers · tap Refresh"
+            hasTimeout -> "Request timed out — showing cached wallpapers · tap Refresh"
+            else -> "Source unavailable right now — showing cached safe wallpapers"
         }
 
-        WallpaperFetchOutcome(
+        val outcome = WallpaperFetchOutcome(
             items = faceFiltered,
             activeSource = usedSources.firstOrNull(),
             healthSnapshot = getHealthSnapshot(enabledSources),
             note = note
         )
+        if (faceFiltered.isNotEmpty()) {
+            feedMemoryCache.put(feedCacheKey, outcome)
+        }
+        outcome
     }
 
     suspend fun fetchRandomBatch(
@@ -896,6 +955,10 @@ class WallpaperApiProviders @Inject constructor(
         headers: Map<String, String> = emptyMap(),
         parser: (String) -> T
     ): Result<T> {
+        if (sourceBreaker.isOpen(source.name)) {
+            val remSec = sourceBreaker.remainingCooldownSec(source.name)
+            return Result.failure(IllegalStateException("${source.displayName} unavailable (retry in ${remSec}s)"))
+        }
         val now = System.currentTimeMillis()
         val reqBuilder = Request.Builder()
             .url(url)
@@ -907,6 +970,7 @@ class WallpaperApiProviders @Inject constructor(
             httpClient.newCall(reqBuilder.build()).execute().use { resp ->
                 if (resp.code == 429) {
                     val retrySec = resp.header("Retry-After")?.toLongOrNull()?.coerceIn(15L, 600L) ?: 60L
+                    sourceBreaker.recordFailure(source.name, "HTTP 429")
                     healthMap[source] = SourceHealthStatus(
                         source = source,
                         state = SourceState.RATE_LIMITED,
@@ -917,6 +981,7 @@ class WallpaperApiProviders @Inject constructor(
                     error("HTTP 429 rate limited")
                 }
                 if (resp.code == 404 && hideOn404) {
+                    sourceBreaker.recordFailure(source.name, "HTTP 404")
                     healthMap[source] = SourceHealthStatus(
                         source = source,
                         state = SourceState.HIDDEN_UNAVAILABLE,
@@ -928,6 +993,7 @@ class WallpaperApiProviders @Inject constructor(
                     error("HTTP 404 optional source hidden")
                 }
                 if (!resp.isSuccessful) {
+                    sourceBreaker.recordFailure(source.name, "HTTP ${resp.code}")
                     healthMap[source] = SourceHealthStatus(
                         source = source,
                         state = SourceState.ERROR,
@@ -940,17 +1006,25 @@ class WallpaperApiProviders @Inject constructor(
                 }
                 val bodyStr = resp.body?.string().orEmpty()
                 if (bodyStr.isBlank()) error("Empty response")
-                parser(bodyStr)
+                val parsed = parser(bodyStr)
+                sourceBreaker.recordSuccess(source.name)
+                parsed
             }
         }.onFailure { err ->
+            sourceBreaker.recordFailure(source.name, err.message)
             val prev = healthMap[source]
             if (prev?.state != SourceState.RATE_LIMITED && prev?.state != SourceState.HIDDEN_UNAVAILABLE) {
+                val errLabel = if (err is SocketTimeoutException) {
+                    "Request timed out"
+                } else {
+                    err.message?.take(60) ?: "Connection failed"
+                }
                 healthMap[source] = SourceHealthStatus(
                     source = source,
                     state = if (hideOn404) SourceState.HIDDEN_UNAVAILABLE else SourceState.ERROR,
-                    message = err.message?.take(60) ?: "Connection failed",
+                    message = errLabel,
                     lastCheckedMs = now,
-                    cooldownUntilMs = now + 20_000L,
+                    cooldownUntilMs = now + (sourceBreaker.remainingCooldownSec(source.name).coerceAtLeast(20L) * 1000L),
                     autoHidden = hideOn404
                 )
             }

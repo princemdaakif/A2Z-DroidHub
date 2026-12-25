@@ -28,10 +28,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -104,14 +106,24 @@ fun HomeScreen(
         return
     }
 
-    val query = state.searchQuery.trim()
-    val searchResults = remember(state.reports, query) {
-        if (query.isBlank()) emptyList()
+    var debouncedQuery by remember { mutableStateOf("") }
+    LaunchedEffect(state.searchQuery) {
+        val trimmed = state.searchQuery.trim()
+        if (trimmed.isEmpty()) {
+            debouncedQuery = ""
+        } else {
+            delay(400L)
+            debouncedQuery = trimmed
+        }
+    }
+    val query = debouncedQuery
+    val searchResults = remember(state.reports, debouncedQuery) {
+        if (debouncedQuery.isBlank()) emptyList()
         else state.reports.flatMap { cat ->
             cat.rows.filter {
-                it.label.contains(query, ignoreCase = true) ||
-                    it.value.contains(query, ignoreCase = true) ||
-                    cat.category.title.contains(query, ignoreCase = true)
+                it.label.contains(debouncedQuery, ignoreCase = true) ||
+                    it.value.contains(debouncedQuery, ignoreCase = true) ||
+                    cat.category.title.contains(debouncedQuery, ignoreCase = true)
             }.map { Triple(cat.category, cat.category.title, it) }
         }
     }

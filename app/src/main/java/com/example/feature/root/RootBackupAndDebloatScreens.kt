@@ -221,8 +221,19 @@ fun RootAppBackupScreen(
 
     LaunchedEffect(Unit) { reloadAll() }
 
-    val filteredApps = remember(apps, showSystemApps, searchQuery) {
+    var debouncedAppQuery by remember { mutableStateOf("") }
+    LaunchedEffect(searchQuery) {
         val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) {
+            debouncedAppQuery = ""
+        } else {
+            kotlinx.coroutines.delay(400L)
+            debouncedAppQuery = q
+        }
+    }
+
+    val filteredApps = remember(apps, showSystemApps, debouncedAppQuery) {
+        val q = debouncedAppQuery
         apps.filter { app ->
             (showSystemApps || !app.isSystem) &&
                 (q.isBlank() || app.appName.lowercase().contains(q) || app.packageName.lowercase().contains(q))
@@ -576,8 +587,19 @@ fun RootDebloaterScreen(
 
     LaunchedEffect(Unit) { reload() }
 
-    val filtered = remember(apps, filter, searchQuery) {
+    var debouncedDebloatQuery by remember { mutableStateOf("") }
+    LaunchedEffect(searchQuery) {
         val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) {
+            debouncedDebloatQuery = ""
+        } else {
+            kotlinx.coroutines.delay(400L)
+            debouncedDebloatQuery = q
+        }
+    }
+
+    val filtered = remember(apps, filter, debouncedDebloatQuery) {
+        val q = debouncedDebloatQuery
         apps.filter { app ->
             val matchFilter = when (filter) {
                 DebloatFilter.ALL -> true

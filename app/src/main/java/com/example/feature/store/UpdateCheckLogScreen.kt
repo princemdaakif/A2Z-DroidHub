@@ -39,6 +39,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -55,7 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.core.ui.CleanCard
-import com.example.core.ui.CleanEmptyState
+import com.example.core.ui.DsEmptyState
 import com.example.data.local.UpdateCheckLogEntity
 import kotlinx.coroutines.launch
 
@@ -122,20 +123,16 @@ fun UpdateCheckLogScreen(
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                CleanEmptyState(
+                DsEmptyState(
                     icon = Icons.Rounded.History,
-                    title = "No update check log yet",
-                    subtitle = "Tap Check now to inspect installed versions and compare them against remote releases."
+                    message = "No update check runs have been recorded yet.",
+                    actionLabel = if (uiState.isSyncing) "Checking..." else "Check now",
+                    onAction = { if (!uiState.isSyncing) viewModel.checkNow() }
                 )
-                Spacer(Modifier.height(12.dp))
-                FilledTonalButton(
-                    onClick = { viewModel.checkNow() },
-                    modifier = Modifier.testTag("update_log_check_now_empty_btn")
-                ) {
-                    Text(if (uiState.isSyncing) "Checking..." else "Check now")
-                }
             }
         } else {
+            var visibleLimit by rememberSaveable { mutableIntStateOf(30) }
+            val pagedLogs = remember(logs, visibleLimit) { logs.take(visibleLimit) }
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
@@ -220,8 +217,20 @@ fun UpdateCheckLogScreen(
                     }
                 }
 
-                items(logs, key = { it.appId }) { entry ->
+                items(pagedLogs, key = { it.appId }) { entry ->
                     UpdateCheckLogRow(entry = entry)
+                }
+                if (logs.size > pagedLogs.size) {
+                    item(key = "update_log_show_more") {
+                        FilledTonalButton(
+                            onClick = { visibleLimit += 30 },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("update_log_show_more_btn")
+                        ) {
+                            Text("Show more (${logs.size - pagedLogs.size} remaining)")
+                        }
+                    }
                 }
             }
         }

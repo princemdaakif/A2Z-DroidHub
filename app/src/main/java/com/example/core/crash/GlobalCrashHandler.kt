@@ -29,7 +29,11 @@ object GlobalCrashHandler {
     private const val PREFS_NAME = "a2z_droidhub_crash_prefs"
     private const val KEY_HAS_UNREAD_CRASH = "has_unread_crash"
     private const val KEY_LAST_CRASH_LAUNCH_MS = "last_crash_launch_ms"
+    private const val KEY_CRASH_TIMESTAMPS = "crash_loop_timestamps_csv"
+    private const val KEY_CRASH_VERSION_CODE = "crash_loop_version_code"
     private const val CRASH_LOOP_WINDOW_MS = 3_000L
+    const val SAFE_MODE_WINDOW_MS = 120_000L
+    const val SAFE_MODE_THRESHOLD = 3
     private const val MAX_INTENT_REPORT_CHARS = 32_768
     const val EXTRA_CRASH_REPORT = "extra_crash_report"
 
@@ -99,11 +103,45 @@ object GlobalCrashHandler {
         return true
     }
 
+    internal fun recordCrashAndCheckSafeMode(
+        context: Context,
+        nowMs: Long = System.currentTimeMillis(),
+        versionCode: Int = BuildConfig.VERSION_CODE
+    ): Boolean {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val recordedVersion = prefs.getInt(KEY_CRASH_VERSION_CODE, -1)
+        val existing = if (recordedVersion == versionCode) {
+            prefs.getString(KEY_CRASH_TIMESTAMPS, "")
+                .orEmpty()
+                .split(',')
+                .mapNotNull { it.trim().toLongOrNull() }
+                .filter { ts -> nowMs >= ts && (nowMs - ts) <= SAFE_MODE_WINDOW_MS }
+        } else {
+            emptyList()
+        }
+        val updated = (existing + nowMs).takeLast(10)
+        prefs.edit()
+            .putInt(KEY_CRASH_VERSION_CODE, versionCode)
+            .putString(KEY_CRASH_TIMESTAMPS, updated.joinToString(","))
+            .commit()
+        return updated.size >= SAFE_MODE_THRESHOLD
+    }
+
+    fun clearSafeModeHistory(context: Context) {
+        runCatching {
+            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .remove(KEY_CRASH_TIMESTAMPS)
+                .commit()
+        }
+    }
+
     private fun maybeLaunchCrashReportActivity(appContext: Context, report: String): Boolean {
         val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val lastLaunchMs = prefs.getLong(KEY_LAST_CRASH_LAUNCH_MS, 0L)
         val nowMs = System.currentTimeMillis()
-        if (!shouldLaunchCrashActivity(nowMs, lastLaunchMs)) {
+        val triggerSafeMode = recordCrashAndCheckSafeMode(appContext, nowMs, BuildConfig.VERSION_CODE)
+        if (!triggerSafeMode && !shouldLaunchCrashActivity(nowMs, lastLaunchMs)) {
             return false
         }
 
@@ -111,7 +149,8 @@ object GlobalCrashHandler {
             .putLong(KEY_LAST_CRASH_LAUNCH_MS, nowMs)
             .commit()
 
-        val intent = Intent(appContext, CrashReportActivity::class.java).apply {
+        val targetClass = if (triggerSafeMode) SafeModeActivity::class.java else CrashReportActivity::class.java
+        val intent = Intent(appContext, targetClass).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             putExtra(EXTRA_CRASH_REPORT, report.take(MAX_INTENT_REPORT_CHARS))
         }

@@ -332,6 +332,11 @@ Every push to `main` builds a signed Release APK via `.github/workflows/build-ap
 - `fix:` — Listed under **Fixed**
 - Other commits — Listed under **Other changes** (with PR numbers, links, and `@mentions` stripped)
 
+### Security & Secrets Hygiene
+
+- **No Secrets in Code or APK**: Release APKs can be decompiled (`jadx`/`apktool`), so private API keys, OAuth secrets, and signing credentials are never committed to source code or embedded in APK assets.
+- **Local Keystore Protection**: Any optional user-provided tokens (such as a personal GitHub PAT) are encrypted at rest on-device using Android Keystore + Jetpack DataStore (`PreferencesRepository`), and PINs are hashed with salted `PBKDF2WithHmacSHA256`.
+
 ---
 
 ## Developer & Support

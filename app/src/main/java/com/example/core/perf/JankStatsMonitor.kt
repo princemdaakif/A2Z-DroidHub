@@ -52,6 +52,7 @@ class JankStatsMonitor {
                     Log.w("DroidHubJank", "Slow frame (${durationMs}ms) on route=$route")
                 }
             }
+            PerformanceMonitor.updateRouteStats(snapshot())
         }
     }
 

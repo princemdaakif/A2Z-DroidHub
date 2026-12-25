@@ -605,8 +605,19 @@ fun ShizukuProToolsScreen(
         )
     }
 
-    val filteredApps = remember(state.apps, state.searchQuery) {
+    var debouncedQuery by remember { mutableStateOf("") }
+    LaunchedEffect(state.searchQuery) {
         val q = state.searchQuery.trim().lowercase()
+        if (q.isEmpty()) {
+            debouncedQuery = ""
+        } else {
+            kotlinx.coroutines.delay(400L)
+            debouncedQuery = q
+        }
+    }
+
+    val filteredApps = remember(state.apps, debouncedQuery) {
+        val q = debouncedQuery
         if (q.isEmpty()) state.apps.take(30)
         else state.apps.filter {
             it.label.lowercase().contains(q) || it.packageName.lowercase().contains(q)

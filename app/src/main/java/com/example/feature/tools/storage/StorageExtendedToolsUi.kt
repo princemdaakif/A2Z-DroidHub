@@ -360,7 +360,7 @@ fun PrivateVaultScreen(
                                                 when (key) {
                                                     "C" -> calcDisplay = ""
                                                     "=" -> {
-                                                        if (calcDisplay == savedPin) {
+                                                        if (com.example.core.security.SecurityPinHasher.verifyPin(calcDisplay, savedPin)) {
                                                             unlocked = true
                                                             calcDisplay = ""
                                                         } else {
@@ -399,7 +399,7 @@ fun PrivateVaultScreen(
                                     modifier = Modifier.fillMaxWidth()
                                 )
                                 OutlinedButton(onClick = {
-                                    if (pinInput == savedPin) {
+                                    if (com.example.core.security.SecurityPinHasher.verifyPin(pinInput, savedPin)) {
                                         unlocked = true
                                         failedAttempts = 0
                                     } else {
