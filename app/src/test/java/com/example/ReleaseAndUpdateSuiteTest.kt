@@ -70,6 +70,41 @@ class ReleaseAndUpdateSuiteTest {
     }
 
     @Test
+    fun selfUpdateVerifier_emptyNotesNeverInventFakePointsAndStripMarkdown() {
+        val emptyGrouped = SelfUpdateVerifier.parseGroupedReleaseNotes("   \n\n  ")
+        assertTrue(emptyGrouped.isEmpty)
+        assertTrue(SelfUpdateVerifier.extractUpdateHighlightPoints(emptyGrouped).isEmpty())
+
+        val rawMd = """
+            ## Highlights
+            - **Cleaner** `Device` screen in light and dark mode
+            - > Fixed *rare* crash on startup ![badge](https://example.com/b.png)
+            - Improved [speed](https://example.com) across screens
+            - Fourth extra bullet that should stay out of top 3
+        """.trimIndent()
+        val parsed = SelfUpdateVerifier.parseGroupedReleaseNotes(rawMd)
+        val top3 = SelfUpdateVerifier.extractUpdateHighlightPoints(parsed, maxPoints = 3)
+        assertEquals(3, top3.size)
+        top3.forEach { pt ->
+            assertFalse(pt.detail.contains("**"))
+            assertFalse(pt.detail.contains("`"))
+            assertFalse(pt.detail.contains(">"))
+            assertFalse(pt.detail.contains("!["))
+            assertFalse(pt.detail.contains("https://"))
+        }
+
+        val html = """
+            <div class="Box-body markdown-body">
+              <div class="inner-wrap"><h3>Fixed</h3><ul><li>Crash when opening updater</li></ul></div>
+              <p>Improved startup speed</p>
+            </div>
+        """.trimIndent()
+        val extracted = SelfUpdateVerifier.extractChangelogFromReleaseHtml(html)
+        assertTrue(extracted.contains("Crash when opening updater"))
+        assertTrue(extracted.contains("Improved startup speed"))
+    }
+
+    @Test
     fun selfUpdateVerifier_parsesContentRangeEtaAndDeferralGuard() {
         val range = SelfUpdateVerifier.parseContentRangeHeader("bytes 1024-4095/10240")
         assertNotNull(range)

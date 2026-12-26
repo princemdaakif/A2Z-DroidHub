@@ -364,7 +364,14 @@ jobs:
           "${APKSIGNER}" verify --verbose --print-certs "${OUT_APK}"
 
           chmod +x scripts/release-notes.sh
-          bash scripts/release-notes.sh > out/release-notes.md
+          if [ -n "${PREV_TAG:-}" ] && [ "${PREV_TAG}" != "${RELEASE_TAG}" ]; then
+            bash scripts/release-notes.sh --range "${PREV_TAG}..HEAD" > out/release-notes.md
+          else
+            bash scripts/release-notes.sh > out/release-notes.md
+          fi
+          if [ ! -s out/release-notes.md ]; then
+            printf '### Improved\n- General improvements and bug fixes\n' > out/release-notes.md
+          fi
 
           (cd out && sha256sum "${APK_NAME}" > SHA256SUMS.txt)
           APK_SHA256=$(awk '{print $1}' out/SHA256SUMS.txt)
@@ -388,33 +395,37 @@ jobs:
               notes = f.read().strip()
 
           whats_new, whats_improved, whats_fixed, other_changes = [], [], [], []
-          bucket = None
+          bucket = other_changes
           for line in notes.splitlines():
               t = line.strip()
               if not t:
                   continue
               low = t.lower().lstrip("# ").strip()
-              if low in ("new", "what's new", "whats new"):
+              if low in ("new", "what's new", "whats new", "highlights"):
                   bucket = whats_new
                   continue
               if low in ("improved", "improvements"):
                   bucket = whats_improved
                   continue
-              if low in ("fixed", "what's fixed", "whats fixed", "fixes"):
+              if low in ("fixed", "what's fixed", "whats fixed", "fixes", "bug fixes"):
                   bucket = whats_fixed
                   continue
               if low in ("other changes", "other"):
                   bucket = other_changes
                   continue
-              if t.startswith("- ") and bucket is not None:
-                  bucket.append(t[2:].strip())
+              if t.startswith(("- ", "* ", "• ")):
+                  item = t[2:].strip()
+                  if item:
+                      bucket.append(item)
 
           apk_url = f"https://github.com/{repo}/releases/download/{tag}/{apk_name}"
+          release_url = f"https://github.com/{repo}/releases/tag/{tag}"
           manifest = {
               "versionCode": version_code,
               "versionName": version_name,
               "tagName": tag,
               "title": f"A2Z DroidHub v{version_name}",
+              "releaseUrl": release_url,
               "changelog": notes,
               "whatsNew": whats_new,
               "whatsImproved": whats_improved,
@@ -470,3 +481,7 @@ jobs:
         run: |
           set -euo pipefail
           gh release upload "${EVENT_RELEASE_TAG}" out/A2Z-DroidHub-*.apk out/SHA256SUMS.txt out/update.json --clobber
+          CURRENT_BODY="$(gh release view "${EVENT_RELEASE_TAG}" --json body --jq '.body // ""' 2>/dev/null || true)"
+          if [ -z "${CURRENT_BODY//[$' \t\r\n']/}" ] && [ -s out/release-notes.md ]; then
+            gh release edit "${EVENT_RELEASE_TAG}" --notes-file out/release-notes.md || true
+          fi

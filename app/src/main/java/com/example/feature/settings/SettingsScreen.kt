@@ -22,19 +22,27 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BatteryChargingFull
-import androidx.compose.material.icons.rounded.BugReport
-import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.SystemUpdateAlt
@@ -43,13 +51,14 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -61,21 +70,24 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.ui.DesignTokens
 import com.example.core.ui.DsIcon
-import com.example.core.ui.DsRadius
-import com.example.core.ui.DsSectionHeader
 import com.example.core.ui.DsSpace
 import com.example.core.ui.DsSurfaceCard
 import com.example.core.ui.DsType
 import com.example.data.local.UserSettings
+import com.example.feature.dashboard.ObsidianPalette
+import com.example.feature.dashboard.ProCategoryIconBadge
 
 /**
  * Exact 9 Settings categories in order.
@@ -228,17 +240,17 @@ fun SettingsScreen(
 
     val categoryGroups = remember {
         listOf(
-            "Personalization & Display" to listOf(
+            "Look and display" to listOf(
                 SettingsCategory.APPEARANCE,
                 SettingsCategory.DISPLAY_PERFORMANCE,
                 SettingsCategory.LANGUAGE
             ),
-            "Updates, Apps & Power" to listOf(
+            "Updates, apps and power" to listOf(
                 SettingsCategory.UPDATES_NOTIFICATIONS,
                 SettingsCategory.APPS_DOWNLOADS,
                 SettingsCategory.BATTERY_DEVICE
             ),
-            "Privacy, Storage & Support" to listOf(
+            "Privacy, storage and help" to listOf(
                 SettingsCategory.NETWORK_PRIVACY,
                 SettingsCategory.STORAGE_DATA,
                 SettingsCategory.ABOUT_COMMUNITY
@@ -248,14 +260,21 @@ fun SettingsScreen(
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = ObsidianPalette.Background,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {
                     Text(
                         text = activeCategory?.title ?: "Settings",
-                        style = DsType.screenTitle
+                        style = MaterialTheme.typography.headlineMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = if (activeCategory == null) 26.sp else 20.sp,
+                            letterSpacing = (-0.4).sp
+                        ),
+                        color = ObsidianPalette.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 },
                 navigationIcon = {
@@ -263,16 +282,22 @@ fun SettingsScreen(
                         onClick = {
                             if (activeCategory != null) activeCategoryName = null else onBack()
                         },
-                        modifier = Modifier.testTag("settings_back_btn")
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("settings_back_btn")
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = "Back",
-                            modifier = Modifier.size(DsIcon.size)
+                            tint = ObsidianPalette.TextPrimary,
+                            modifier = Modifier.size(22.dp)
                         )
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = ObsidianPalette.Background,
+                    scrolledContainerColor = ObsidianPalette.Background
+                )
             )
         }
     ) { innerPadding ->
@@ -299,89 +324,100 @@ fun SettingsScreen(
                 )
             } else {
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize().testTag("settings_category_list"),
-                    contentPadding = PaddingValues(horizontal = DsSpace.lg, vertical = DsSpace.sm),
-                    verticalArrangement = Arrangement.spacedBy(DsSpace.md)
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("settings_category_list"),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     item(key = "settings_search_bar") {
-                        OutlinedTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("settings_search_input"),
-                            placeholder = { Text("Search themes, updates, DNS, backup…", style = DsType.bodySecondary) },
-                            singleLine = true,
-                            shape = DsRadius.shapeLg,
-                            leadingIcon = {
-                                Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(DsIcon.size))
-                            },
-                            trailingIcon = {
-                                if (searchQuery.isNotEmpty()) {
-                                    IconButton(onClick = { searchQuery = "" }) {
-                                        Icon(Icons.Rounded.Close, contentDescription = "Clear search", modifier = Modifier.size(DsIcon.size))
-                                    }
-                                }
-                            }
+                        SettingsPillSearchBar(
+                            query = searchQuery,
+                            onQueryChange = { searchQuery = it },
+                            modifier = Modifier.testTag("settings_search_input")
                         )
                     }
 
                     if (searchQuery.isNotBlank()) {
                         if (matchedEntries.isEmpty()) {
                             item(key = "settings_search_empty") {
-                                DsSurfaceCard {
+                                Surface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = ObsidianPalette.Surface,
+                                    border = null,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
                                     Text(
                                         text = "No settings found for \"${searchQuery.trim()}\".",
-                                        style = DsType.bodySecondary,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = ObsidianPalette.TextSecondary,
+                                        modifier = Modifier.padding(16.dp)
                                     )
                                 }
                             }
                         } else {
                             item(key = "settings_search_results") {
-                                DsSurfaceCard(contentPadding = PaddingValues(vertical = DsSpace.xs)) {
-                                    matchedEntries.forEachIndexed { idx, entry ->
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clickable(role = Role.Button) {
-                                                    searchQuery = ""
-                                                    activeCategoryName = entry.category.name
-                                                }
-                                                .padding(horizontal = DsSpace.lg, vertical = DsSpace.md),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Box(
+                                Surface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = ObsidianPalette.Surface,
+                                    border = null,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                                        matchedEntries.forEachIndexed { idx, entry ->
+                                            val accent = settingsCategoryAccent(entry.category)
+                                            Row(
                                                 modifier = Modifier
-                                                    .size(DsIcon.boxSize)
-                                                    .clip(DsRadius.shapeSm)
-                                                    .background(MaterialTheme.colorScheme.secondaryContainer),
-                                                contentAlignment = Alignment.Center
+                                                    .fillMaxWidth()
+                                                    .clickable(role = Role.Button) {
+                                                        searchQuery = ""
+                                                        activeCategoryName = entry.category.name
+                                                    }
+                                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                                verticalAlignment = Alignment.CenterVertically
                                             ) {
+                                                ProCategoryIconBadge(
+                                                    icon = settingsCategoryDisplayIcon(entry.category),
+                                                    accent = accent,
+                                                    containerSize = 44.dp,
+                                                    iconSize = 21.dp,
+                                                    cornerRadius = 14.dp
+                                                )
+                                                Spacer(Modifier.width(14.dp))
+                                                Column(
+                                                    modifier = Modifier.weight(1f),
+                                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                ) {
+                                                    Text(
+                                                        text = entry.title,
+                                                        style = MaterialTheme.typography.titleSmall.copy(
+                                                            fontWeight = FontWeight.Bold,
+                                                            fontSize = 14.5.sp
+                                                        ),
+                                                        color = ObsidianPalette.TextPrimary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = entry.category.title,
+                                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                                                        color = ObsidianPalette.TextSecondary
+                                                    )
+                                                }
                                                 Icon(
-                                                    imageVector = entry.category.icon,
+                                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                                                     contentDescription = null,
-                                                    modifier = Modifier.size(DsIcon.size),
-                                                    tint = MaterialTheme.colorScheme.onSecondaryContainer
+                                                    modifier = Modifier.size(20.dp),
+                                                    tint = ObsidianPalette.TextMuted
                                                 )
                                             }
-                                            Spacer(Modifier.width(DsSpace.md))
-                                            Column(Modifier.weight(1f)) {
-                                                Text(entry.title, style = DsType.body.copy(fontWeight = DesignTokens.WeightStrong), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                Text(entry.category.title, style = DsType.label, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            if (idx < matchedEntries.lastIndex) {
+                                                HorizontalDivider(
+                                                    modifier = Modifier.padding(start = 74.dp, end = 16.dp),
+                                                    thickness = 0.6.dp,
+                                                    color = ObsidianPalette.InsetDivider
+                                                )
                                             }
-                                            Icon(
-                                                imageVector = Icons.Rounded.ChevronRight,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(DsIcon.size),
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                        if (idx < matchedEntries.lastIndex) {
-                                            HorizontalDivider(
-                                                modifier = Modifier.padding(start = DsSpace.lg + DsIcon.boxSize + DsSpace.md, end = DsSpace.lg),
-                                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                                            )
                                         }
                                     }
                                 }
@@ -389,166 +425,96 @@ fun SettingsScreen(
                         }
                     } else {
                         item(key = "settings_check_app_updates") {
-                            DsSurfaceCard(contentPadding = PaddingValues(vertical = DsSpace.xs)) {
-                                val candidate = selfUpdateState.candidate
-                                val checkingSelf = selfUpdateState.stage == com.example.feature.selfupdate.SelfUpdateStage.CHECKING
-                                val subtitle = when {
-                                    checkingSelf -> "Checking GitHub releases…"
-                                    candidate != null -> "Update v${candidate.versionName} available · Tap to install"
-                                    else -> "Current v${com.example.BuildConfig.VERSION_NAME} · Tap to check GitHub Releases"
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = ObsidianPalette.Surface,
+                                border = null,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                                    val candidate = selfUpdateState.candidate
+                                    val checkingSelf = selfUpdateState.stage == com.example.feature.selfupdate.SelfUpdateStage.CHECKING
+                                    val subtitle = when {
+                                        checkingSelf -> "Checking GitHub releases…"
+                                        candidate != null -> "Update v${candidate.versionName} available"
+                                        else -> "v${com.example.BuildConfig.VERSION_NAME}"
+                                    }
+                                    SettingsActionRow(
+                                        title = "Check for updates",
+                                        subtitle = subtitle,
+                                        subtitleColor = if (candidate != null) ObsidianPalette.NavSelected else ObsidianPalette.TextSecondary,
+                                        icon = Icons.Rounded.Download,
+                                        accent = ObsidianPalette.NavSelected,
+                                        onClick = { viewModel.checkSelfUpdateNow() },
+                                        modifier = Modifier.testTag("settings_check_app_updates_row")
+                                    )
+                                    HorizontalDivider(
+                                        modifier = Modifier.padding(start = 74.dp, end = 16.dp),
+                                        thickness = 0.6.dp,
+                                        color = ObsidianPalette.InsetDivider
+                                    )
+                                    var hasSavedCrash by remember { mutableStateOf(false) }
+                                    LaunchedEffect(Unit) {
+                                        hasSavedCrash = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                            com.example.core.crash.GlobalCrashHandler.hasCrashReport(context)
+                                        }
+                                    }
+                                    SettingsActionRow(
+                                        title = "Crash log",
+                                        subtitle = if (hasSavedCrash) "Crash trace saved · Tap to view" else "No crashes",
+                                        subtitleColor = if (hasSavedCrash) ObsidianPalette.CatRoot else ObsidianPalette.TextSecondary,
+                                        icon = Icons.Rounded.Build,
+                                        accent = if (hasSavedCrash) ObsidianPalette.CatRoot else ObsidianPalette.CatUtilities,
+                                        onClick = { onOpenLastCrashReport() },
+                                        modifier = Modifier.testTag("settings_previous_crash_log_row")
+                                    )
                                 }
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable(role = Role.Button) {
-                                            if (candidate != null) {
-                                                viewModel.checkSelfUpdateNow()
-                                            } else {
-                                                viewModel.checkSelfUpdateNow()
+                            }
+                        }
+
+                        itemsIndexed(categoryGroups, key = { _, g -> g.first }) { _, (groupTitle, cats) ->
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(
+                                    text = groupTitle,
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 18.sp
+                                    ),
+                                    color = ObsidianPalette.TextPrimary,
+                                    modifier = Modifier.padding(start = 2.dp)
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = ObsidianPalette.Surface,
+                                    border = null,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                                        cats.forEachIndexed { idx, cat ->
+                                            SettingsActionRow(
+                                                title = cat.title,
+                                                subtitle = categorySummary(cat, settings, cacheSize),
+                                                subtitleColor = ObsidianPalette.TextSecondary,
+                                                icon = settingsCategoryDisplayIcon(cat),
+                                                accent = settingsCategoryAccent(cat),
+                                                onClick = { activeCategoryName = cat.name },
+                                                modifier = Modifier.testTag("settings_cat_${cat.name.lowercase()}")
+                                            )
+                                            if (idx < cats.lastIndex) {
+                                                HorizontalDivider(
+                                                    modifier = Modifier.padding(start = 74.dp, end = 16.dp),
+                                                    thickness = 0.6.dp,
+                                                    color = ObsidianPalette.InsetDivider
+                                                )
                                             }
                                         }
-                                        .padding(horizontal = DsSpace.lg, vertical = DsSpace.md)
-                                        .testTag("settings_check_app_updates_row"),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(DsIcon.boxSize)
-                                            .clip(DsRadius.shapeSm)
-                                            .background(MaterialTheme.colorScheme.primaryContainer),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.SystemUpdateAlt,
-                                            contentDescription = "Check for App Updates",
-                                            modifier = Modifier.size(DsIcon.size),
-                                            tint = MaterialTheme.colorScheme.onPrimaryContainer
-                                        )
-                                    }
-                                    Spacer(Modifier.width(DsSpace.md))
-                                    Column(
-                                        modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(DsSpace.xs)
-                                    ) {
-                                        Text(
-                                            text = "Check for App Updates",
-                                            style = DsType.body.copy(fontWeight = DesignTokens.WeightStrong),
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = subtitle,
-                                            style = DsType.bodySecondary,
-                                            color = if (candidate != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    Icon(
-                                        imageVector = Icons.Rounded.ChevronRight,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(DsIcon.size),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(start = DsSpace.lg + DsIcon.boxSize + DsSpace.md, end = DsSpace.lg),
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                                )
-                                var hasSavedCrash by remember { mutableStateOf(false) }
-                                LaunchedEffect(Unit) {
-                                    hasSavedCrash = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                        com.example.core.crash.GlobalCrashHandler.hasCrashReport(context)
-                                    }
-                                }
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable(role = Role.Button) { onOpenLastCrashReport() }
-                                        .padding(horizontal = DsSpace.lg, vertical = DsSpace.md)
-                                        .testTag("settings_previous_crash_log_row"),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(DsIcon.boxSize)
-                                            .clip(DsRadius.shapeSm)
-                                            .background(
-                                                if (hasSavedCrash) MaterialTheme.colorScheme.errorContainer
-                                                else MaterialTheme.colorScheme.surfaceContainerHighest
-                                            ),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.BugReport,
-                                            contentDescription = "Previous Crash Log",
-                                            modifier = Modifier.size(DsIcon.size),
-                                            tint = if (hasSavedCrash) MaterialTheme.colorScheme.onErrorContainer
-                                            else MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    Spacer(Modifier.width(DsSpace.md))
-                                    Column(
-                                        modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(DsSpace.xs)
-                                    ) {
-                                        Text(
-                                            text = "Previous Crash Log",
-                                            style = DsType.body.copy(fontWeight = DesignTokens.WeightStrong),
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = if (hasSavedCrash) "Crash trace saved · Tap to view or copy"
-                                            else "No crashes recorded · Crash guard active",
-                                            style = DsType.bodySecondary,
-                                            color = if (hasSavedCrash) MaterialTheme.colorScheme.error
-                                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    Icon(
-                                        imageVector = Icons.Rounded.ChevronRight,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(DsIcon.size),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
-                        itemsIndexed(categoryGroups, key = { _, g -> g.first }) { groupIdx, (groupTitle, cats) ->
-                            Column(verticalArrangement = Arrangement.spacedBy(DsSpace.sm)) {
-                                DsSectionHeader(groupTitle)
-                                DsSurfaceCard(contentPadding = PaddingValues(vertical = DsSpace.xs)) {
-                                    cats.forEachIndexed { idx, cat ->
-                                        val (iconBg, iconTint) = when ((groupIdx + idx) % 3) {
-                                            0 -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
-                                            1 -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
-                                            else -> MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
-                                        }
-                                        SettingsCategoryRow(
-                                            category = cat,
-                                            summary = categorySummary(cat, settings, cacheSize),
-                                            iconBg = iconBg,
-                                            iconTint = iconTint,
-                                            onClick = { activeCategoryName = cat.name },
-                                            modifier = Modifier.testTag("settings_cat_${cat.name.lowercase()}")
-                                        )
-                                        if (idx < cats.lastIndex) {
-                                            HorizontalDivider(
-                                                modifier = Modifier.padding(start = DsSpace.lg + DsIcon.boxSize + DsSpace.md, end = DsSpace.lg),
-                                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                                            )
-                                        }
                                     }
                                 }
                             }
                         }
+
                         item(key = "settings_bottom_spacer") {
-                            Spacer(Modifier.height(DsSpace.lg))
+                            Spacer(Modifier.height(12.dp))
                         }
                     }
                 }
@@ -558,11 +524,83 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun SettingsCategoryRow(
-    category: SettingsCategory,
-    summary: String,
-    iconBg: Color,
-    iconTint: Color,
+private fun SettingsPillSearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(50.dp),
+        shape = CircleShape,
+        color = ObsidianPalette.Surface,
+        border = null,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(start = 16.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Search,
+                contentDescription = "Search settings",
+                tint = if (query.isNotBlank()) ObsidianPalette.NavSelected else ObsidianPalette.TextSecondary,
+                modifier = Modifier.size(19.dp)
+            )
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                if (query.isEmpty()) {
+                    Text(
+                        text = "Search settings",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                        color = ObsidianPalette.TextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                BasicTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        color = ObsidianPalette.TextPrimary,
+                        fontSize = 14.sp
+                    ),
+                    cursorBrush = SolidColor(ObsidianPalette.NavSelected),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            if (query.isNotEmpty()) {
+                IconButton(
+                    onClick = { onQueryChange("") },
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Clear search",
+                        tint = ObsidianPalette.TextSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsActionRow(
+    title: String,
+    subtitle: String,
+    subtitleColor: Color,
+    icon: ImageVector,
+    accent: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -570,86 +608,110 @@ private fun SettingsCategoryRow(
         modifier = modifier
             .fillMaxWidth()
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = DsSpace.lg, vertical = DsSpace.md),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            modifier = Modifier
-                .size(DsIcon.boxSize)
-                .clip(DsRadius.shapeSm)
-                .background(iconBg),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = category.icon,
-                contentDescription = null,
-                modifier = Modifier.size(DsIcon.size),
-                tint = iconTint
-            )
-        }
-        Spacer(Modifier.width(DsSpace.md))
+        ProCategoryIconBadge(
+            icon = icon,
+            accent = accent,
+            containerSize = 44.dp,
+            iconSize = 21.dp,
+            cornerRadius = 14.dp
+        )
+        Spacer(Modifier.width(14.dp))
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(DsSpace.xs)
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Text(
-                text = category.title,
-                style = DsType.body.copy(fontWeight = DesignTokens.WeightStrong),
-                color = MaterialTheme.colorScheme.onSurface,
+                text = title,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp
+                ),
+                color = ObsidianPalette.TextPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = summary,
-                style = DsType.bodySecondary,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
+                color = subtitleColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
         Icon(
-            imageVector = Icons.Rounded.ChevronRight,
+            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
             contentDescription = null,
-            modifier = Modifier.size(DsIcon.size),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant
+            modifier = Modifier.size(20.dp),
+            tint = ObsidianPalette.TextMuted
         )
     }
+}
+
+@Composable
+private fun settingsCategoryAccent(cat: SettingsCategory): Color = when (cat) {
+    SettingsCategory.APPEARANCE -> ObsidianPalette.NavSelected
+    SettingsCategory.DISPLAY_PERFORMANCE -> ObsidianPalette.CatUtilities
+    SettingsCategory.LANGUAGE -> ObsidianPalette.CatCustomize
+    SettingsCategory.UPDATES_NOTIFICATIONS -> ObsidianPalette.CatPro
+    SettingsCategory.APPS_DOWNLOADS -> ObsidianPalette.CatMedia
+    SettingsCategory.BATTERY_DEVICE -> ObsidianPalette.CatNetwork
+    SettingsCategory.NETWORK_PRIVACY -> ObsidianPalette.CatMedia
+    SettingsCategory.STORAGE_DATA -> ObsidianPalette.CatApps
+    SettingsCategory.ABOUT_COMMUNITY -> ObsidianPalette.CatUtilities
+}
+
+private fun settingsCategoryDisplayIcon(cat: SettingsCategory): ImageVector = when (cat) {
+    SettingsCategory.APPEARANCE -> Icons.Rounded.Edit
+    SettingsCategory.DISPLAY_PERFORMANCE -> Icons.Rounded.Smartphone
+    SettingsCategory.LANGUAGE -> Icons.Rounded.Language
+    SettingsCategory.UPDATES_NOTIFICATIONS -> Icons.Rounded.AutoAwesome
+    SettingsCategory.APPS_DOWNLOADS -> Icons.Rounded.Download
+    SettingsCategory.BATTERY_DEVICE -> Icons.Rounded.BatteryChargingFull
+    SettingsCategory.NETWORK_PRIVACY -> Icons.Rounded.Security
+    SettingsCategory.STORAGE_DATA -> Icons.Rounded.GridView
+    SettingsCategory.ABOUT_COMMUNITY -> Icons.Rounded.FavoriteBorder
 }
 
 private fun categorySummary(cat: SettingsCategory, s: UserSettings, cacheSize: String): String = when (cat) {
     SettingsCategory.APPEARANCE -> buildString {
         append(s.themeMode.label)
-        append(if (s.dynamicColorEnabled) " · Material You" else " · ${s.accent.label}")
+        append(if (s.dynamicColorEnabled) ", Material You" else ", ${s.accent.label}")
     }
     SettingsCategory.DISPLAY_PERFORMANCE -> buildString {
         append(if (s.preferredRefreshRateHz <= 0) "Auto Hz" else "${s.preferredRefreshRateHz} Hz")
-        if (s.simpleModeEnabled) append(" · Simple mode")
-        if (s.reduceAnimations) append(" · Reduced motion")
-        if (s.dataSaverLists) append(" · Data saver")
+        if (s.simpleModeEnabled) append(", Simple mode")
+        if (s.reduceAnimations) append(", Reduced motion")
+        if (s.dataSaverLists) append(", Data saver")
     }
     SettingsCategory.UPDATES_NOTIFICATIONS -> buildString {
-        append(if (s.updateNotificationsEnabled) "Alerts on" else "Alerts off")
-        append(if (s.updateIntervalHours > 0) " · Every ${s.updateIntervalHours}h" else " · Manual")
-        if (s.updateWifiOnly) append(" · Wi-Fi only")
+        if (!s.updateNotificationsEnabled) {
+            append("Alerts off")
+        } else {
+            append(if (s.updateIntervalHours > 0) "Every ${s.updateIntervalHours}h" else "Manual")
+            if (s.updateWifiOnly) append(", Wi-Fi only")
+        }
     }
     SettingsCategory.APPS_DOWNLOADS -> buildString {
         append(if (s.askBeforeInstall) "Ask before install" else "Instant install")
-        if (s.hasGitHubToken) append(" · GitHub token set")
+        if (s.hasGitHubToken) append(", Token set")
     }
     SettingsCategory.BATTERY_DEVICE -> buildString {
         append("Widgets every ${s.widgetRefreshMinutes}m")
-        if (s.batteryAlertLevelEnabled) append(" · Charge ${s.batteryAlertLevelPct}%")
+        if (s.batteryAlertLevelEnabled) append(", Charge ${s.batteryAlertLevelPct}%")
     }
     SettingsCategory.NETWORK_PRIVACY -> buildString {
-        append(if (s.saveRecentHistory) "History on" else "No recent history")
-        append(if (s.adBlockVpnEnabled) " · Ad blocker on" else " · Ad blocker off")
+        append(if (s.adBlockVpnEnabled) "Ad blocker on" else "Ad blocker off")
+        if (!s.saveRecentHistory) append(", No history")
     }
-    SettingsCategory.STORAGE_DATA -> "Backup JSON · Cache $cacheSize"
+    SettingsCategory.STORAGE_DATA -> "Cache $cacheSize"
     SettingsCategory.LANGUAGE -> when (s.languageCode) {
         "hi" -> "हिन्दी (Hindi)"
         "es" -> "Español"
         "de" -> "Deutsch"
         else -> "English"
     }
-    SettingsCategory.ABOUT_COMMUNITY -> "Version, crash log, WhatsApp & developer"
+    SettingsCategory.ABOUT_COMMUNITY -> "Version, WhatsApp, developer"
 }

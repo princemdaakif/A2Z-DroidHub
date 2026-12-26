@@ -228,15 +228,10 @@ class SelfUpdateManager @Inject constructor(
     ): List<ReleaseChangelogEntry> {
         val fromJson = SelfUpdateVerifier.parseReleaseHistoryFromJson(cachedJson)
         val cleanInstalled = SelfUpdateVerifier.normalizeVersionName(installedName).ifBlank { "2.1.0" }
-        val grouped = SelfUpdateVerifier.parseGroupedReleaseNotes(null)
         val currentEntry = ReleaseChangelogEntry(
             versionName = cleanInstalled,
             versionCode = installedCode,
-            publishedAt = "Installed",
-            whatsNew = grouped.whatsNew,
-            whatsImproved = grouped.whatsImproved,
-            whatsFixed = grouped.whatsFixed,
-            otherChanges = grouped.otherChanges
+            publishedAt = "Installed"
         )
         return if (fromJson.isEmpty()) {
             listOf(currentEntry)
@@ -652,7 +647,8 @@ class SelfUpdateManager @Inject constructor(
         if (!includeBeta) {
             val manifestResult = fetchUpdateJsonManifest()
             if (manifestResult != null) {
-                return@withContext Triple(manifestResult, "update.json (rate-limit-free CDN)", null)
+                val enriched = enrichCandidateNotesFromGitHubIfEmpty(manifestResult)
+                return@withContext Triple(enriched, "update.json (rate-limit-free CDN)", null)
             }
         }
 
@@ -660,7 +656,8 @@ class SelfUpdateManager @Inject constructor(
         if (!includeBeta) {
             val webResult = fetchLatestFromWebRedirect()
             if (webResult != null) {
-                return@withContext Triple(webResult, "GitHub Releases web (rate-limit-free)", null)
+                val enriched = enrichCandidateNotesFromGitHubIfEmpty(webResult)
+                return@withContext Triple(enriched, "GitHub Releases web (rate-limit-free)", null)
             }
         }
 
@@ -717,6 +714,87 @@ class SelfUpdateManager @Inject constructor(
                 parsed
             }
         }.getOrNull()
+    }
+
+    /**
+     * When `update.json` or the HTML redirect returns empty release notes, read the real body
+     * from the GitHub Releases API (or release page HTML) without inventing placeholder text.
+     */
+    private suspend fun enrichCandidateNotesFromGitHubIfEmpty(candidate: SelfUpdateCandidate): SelfUpdateCandidate {
+        if (!candidate.groupedNotes.isEmpty) return candidate
+
+        val token = runCatching { preferencesRepository.getDecryptedGitHubToken() }.getOrNull()
+            ?.takeIf { it.isNotBlank() }
+
+        // 1. Try GitHub API for this exact release tag
+        val apiBodyAndDate = runCatching {
+            val apiUrl = "https://api.github.com/repos/${SelfUpdateVerifier.GITHUB_OWNER}/${SelfUpdateVerifier.GITHUB_REPO}/releases/tags/${candidate.tagName}"
+            val reqBuilder = Request.Builder()
+                .url(apiUrl)
+                .header("Accept", "application/vnd.github+json")
+                .header("User-Agent", "A2Z-DroidHub/${com.example.BuildConfig.VERSION_NAME}")
+            if (token != null) {
+                reqBuilder.header("Authorization", "Bearer $token")
+            }
+            okHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
+                if (!resp.isSuccessful) return@runCatching null
+                val json = resp.body?.string().orEmpty()
+                val adapter = moshi.adapter(GitHubReleaseDto::class.java)
+                val dto = runCatching { adapter.fromJson(json) }.getOrNull() ?: return@runCatching null
+                Triple(
+                    dto.body.orEmpty(),
+                    dto.publishedAt.orEmpty(),
+                    dto.htmlUrl.orEmpty()
+                )
+            }
+        }.getOrNull()
+
+        if (apiBodyAndDate != null) {
+            val grouped = SelfUpdateVerifier.parseGroupedReleaseNotes(apiBodyAndDate.first)
+            if (!grouped.isEmpty || apiBodyAndDate.second.isNotBlank()) {
+                return candidate.copy(
+                    releaseNotes = grouped.toMarkdown(),
+                    whatsNew = grouped.whatsNew,
+                    whatsImproved = grouped.whatsImproved,
+                    whatsFixed = grouped.whatsFixed,
+                    otherChanges = grouped.otherChanges,
+                    publishedAt = candidate.publishedAt.ifBlank { apiBodyAndDate.second },
+                    releaseUrl = candidate.releaseUrl.ifBlank { apiBodyAndDate.third }
+                )
+            }
+        }
+
+        // 2. Fallback: scrape the full balanced markdown-body div from the GitHub release page HTML
+        val htmlUrl = candidate.releaseUrl.takeIf { it.startsWith("https://github.com/") }
+            ?: "${SelfUpdateVerifier.RELEASES_WEB_URL}/tag/${candidate.tagName}"
+        val htmlNotes = runCatching {
+            val req = Request.Builder()
+                .url(htmlUrl)
+                .header("Accept", "text/html,application/xhtml+xml")
+                .header("Cache-Control", "no-cache")
+                .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) A2Z-DroidHub/${com.example.BuildConfig.VERSION_NAME}")
+                .build()
+            okHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@runCatching ""
+                SelfUpdateVerifier.extractChangelogFromReleaseHtml(resp.body?.string().orEmpty())
+            }
+        }.getOrDefault("")
+
+        if (htmlNotes.isNotBlank()) {
+            val grouped = SelfUpdateVerifier.parseGroupedReleaseNotes(htmlNotes)
+            if (!grouped.isEmpty) {
+                return candidate.copy(
+                    releaseNotes = grouped.toMarkdown(),
+                    whatsNew = grouped.whatsNew,
+                    whatsImproved = grouped.whatsImproved,
+                    whatsFixed = grouped.whatsFixed,
+                    otherChanges = grouped.otherChanges,
+                    releaseUrl = htmlUrl
+                )
+            }
+        }
+
+        return candidate
     }
 
     private suspend fun fetchLatestFromWebRedirect(): SelfUpdateCandidate? {

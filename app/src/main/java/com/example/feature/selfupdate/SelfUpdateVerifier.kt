@@ -42,6 +42,8 @@ object SelfUpdateVerifier {
     const val LATEST_RELEASE_WEB_URL = "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases/latest"
     const val LATEST_WEB_REDIRECT_URL = LATEST_RELEASE_WEB_URL
 
+    const val EMPTY_NOTES_FALLBACK = "This update includes improvements. Tap See all changes for details."
+
     private val SHA256_LINE_REGEX = Regex(
         """(?i)\b([a-f0-9]{64})\b\s+\*?([^\s\r\n]+)"""
     )
@@ -49,7 +51,9 @@ object SelfUpdateVerifier {
         """(?i)(?:sha-?256|checksum)\s*[:=]\s*`?([a-f0-9]{64})`?"""
     )
     private val FLAVOR_SUFFIX_REGEX = Regex("""-(lite|full)$""", RegexOption.IGNORE_CASE)
+    private val MARKDOWN_IMAGE_REGEX = Regex("""!\[[^\]]*]\([^)]+\)""")
     private val MARKDOWN_LINK_REGEX = Regex("""\[([^\]]+)]\((?:https?://|www\.)[^)]+\)""")
+    private val HTML_TAG_REGEX = Regex("""<[^>]+>""")
     private val RAW_URL_REGEX = Regex("""(?i)\b(?:https?://|www\.)\S+""")
     private val COMMIT_HASH_REGEX = Regex("""\b[0-9a-f]{7,40}\b""", RegexOption.IGNORE_CASE)
     private val PR_ISSUE_PAREN_REGEX = Regex("""\(\s*#\d+\s*\)""")
@@ -155,7 +159,9 @@ object SelfUpdateVerifier {
         val hadFixPrefix = Regex("""(?i)^(?:fix|bugfix|hotfix)(?:\([^)]*\))?!?\s*:""").containsMatchIn(cleaned)
 
         cleaned = cleaned
+            .replace(MARKDOWN_IMAGE_REGEX, "")
             .replace(MARKDOWN_LINK_REGEX, "$1")
+            .replace(HTML_TAG_REGEX, "")
             .replace(RAW_URL_REGEX, "")
             .replace(PR_ISSUE_PAREN_REGEX, "")
             .replace(PR_ISSUE_INLINE_REGEX, "")
@@ -165,7 +171,7 @@ object SelfUpdateVerifier {
             .replace(CONVENTIONAL_PREFIX_REGEX, "")
             .replace(Regex("""\(\s*\)"""), "")
             .replace(Regex("""\[\s*]"""), "")
-            .replace(Regex("""[`*_~]+"""), "")
+            .replace(Regex("""[`*_~#>|]+"""), "")
             .replace(Regex("""\s{2,}"""), " ")
             .trim()
             .trim('-', '•', '*', ':', ';', ',', '.')
@@ -217,31 +223,37 @@ object SelfUpdateVerifier {
         rawNotes.orEmpty().lineSequence().forEach { rawLine ->
             val t = rawLine.trim()
             if (t.isEmpty()) return@forEach
+            val isBullet = t.startsWith("- ") || t.startsWith("* ") || t.startsWith("• ")
+            val isExplicitHeading = t.startsWith("#") || t.endsWith(":") ||
+                (t.startsWith("**") && t.endsWith("**"))
             val headerNorm = t.lowercase().trim('#', '*', '-', ':', ' ')
-            when {
-                headerNorm in setOf(
-                    "new", "what's new", "whats new", "new features", "features", "added", "highlights"
-                ) || headerNorm.startsWith("what's new") || headerNorm.startsWith("whats new") -> {
-                    currentSection = 1
-                    return@forEach
-                }
-                headerNorm in setOf(
-                    "improved", "improvements", "performance", "polish", "upgrades", "enhancements"
-                ) || headerNorm.startsWith("improved") -> {
-                    currentSection = 2
-                    return@forEach
-                }
-                headerNorm in setOf(
-                    "fixed", "what's fixed", "whats fixed", "bug fixes", "bugfixes", "fixes", "stability"
-                ) || headerNorm.startsWith("what's fixed") || headerNorm.startsWith("whats fixed") || headerNorm.startsWith("bug fix") -> {
-                    currentSection = 3
-                    return@forEach
-                }
-                headerNorm in setOf(
-                    "other", "other changes", "misc", "miscellaneous", "maintenance"
-                ) || headerNorm.startsWith("other change") -> {
-                    currentSection = 4
-                    return@forEach
+            val canBeHeading = !isBullet && headerNorm.length <= 28
+            if (canBeHeading) {
+                when {
+                    headerNorm in setOf(
+                        "new", "what's new", "whats new", "new features", "features", "added", "highlights"
+                    ) || (isExplicitHeading && (headerNorm.startsWith("what's new") || headerNorm.startsWith("whats new"))) -> {
+                        currentSection = 1
+                        return@forEach
+                    }
+                    headerNorm in setOf(
+                        "improved", "improvements", "performance", "polish", "upgrades", "enhancements"
+                    ) || (isExplicitHeading && headerNorm.startsWith("improved")) -> {
+                        currentSection = 2
+                        return@forEach
+                    }
+                    headerNorm in setOf(
+                        "fixed", "what's fixed", "whats fixed", "bug fixes", "bugfixes", "fixes", "stability"
+                    ) || (isExplicitHeading && (headerNorm.startsWith("what's fixed") || headerNorm.startsWith("whats fixed") || headerNorm.startsWith("bug fix"))) -> {
+                        currentSection = 3
+                        return@forEach
+                    }
+                    headerNorm in setOf(
+                        "other", "other changes", "misc", "miscellaneous", "maintenance"
+                    ) || (isExplicitHeading && headerNorm.startsWith("other change")) -> {
+                        currentSection = 4
+                        return@forEach
+                    }
                 }
             }
 
@@ -274,18 +286,54 @@ object SelfUpdateVerifier {
             }
         }
 
-        if (whatsNew.isEmpty() && whatsImproved.isEmpty() && whatsFixed.isEmpty() && otherChanges.isEmpty()) {
-            whatsNew += "Animated Material 3 update sheet with 3-group changelog"
-            whatsImproved += "Faster LAN file sharing, Connection Doctor, and Wallpaper Studio"
-            whatsFixed += "Improved update resume reliability and self-update version checks"
-        }
-
         return GroupedReleaseNotes(
             whatsNew = whatsNew,
             whatsImproved = whatsImproved,
             whatsFixed = whatsFixed,
             otherChanges = otherChanges
         )
+    }
+
+    enum class UpdateHighlightKind {
+        NEW,
+        IMPROVED,
+        FIXED,
+        OTHER
+    }
+
+    data class UpdateHighlightPoint(
+        val label: String,
+        val detail: String,
+        val kind: UpdateHighlightKind
+    )
+
+    /**
+     * Picks up to [maxPoints] real release-note points in priority order (New -> Improved -> Fixed -> Other).
+     * Never invents fake notes; returns an empty list when the release body has no usable notes.
+     */
+    fun extractUpdateHighlightPoints(
+        grouped: GroupedReleaseNotes,
+        maxPoints: Int = 3
+    ): List<UpdateHighlightPoint> {
+        val candidates = buildList {
+            grouped.whatsNew.forEach { line ->
+                val clean = sanitizeChangelogLine(line)
+                if (clean.isNotBlank()) add(UpdateHighlightPoint("New", clean, UpdateHighlightKind.NEW))
+            }
+            grouped.whatsImproved.forEach { line ->
+                val clean = sanitizeChangelogLine(line)
+                if (clean.isNotBlank()) add(UpdateHighlightPoint("Improved", clean, UpdateHighlightKind.IMPROVED))
+            }
+            grouped.whatsFixed.forEach { line ->
+                val clean = sanitizeChangelogLine(line)
+                if (clean.isNotBlank()) add(UpdateHighlightPoint("Fixed", clean, UpdateHighlightKind.FIXED))
+            }
+            grouped.otherChanges.forEach { line ->
+                val clean = sanitizeChangelogLine(line)
+                if (clean.isNotBlank()) add(UpdateHighlightPoint("Updated", clean, UpdateHighlightKind.OTHER))
+            }
+        }
+        return candidates.distinctBy { it.detail.lowercase() }.take(maxPoints)
     }
 
     /**
@@ -703,19 +751,41 @@ object SelfUpdateVerifier {
 
     fun extractChangelogFromReleaseHtml(html: String): String {
         if (html.isBlank()) return ""
-        val match = Regex(
-            """(?is)<div[^>]*class="[^"]*markdown-body[^"]*"[^>]*>(.*?)</div>"""
-        ).find(html)
-        val rawFragment = match?.groupValues?.getOrNull(1) ?: return ""
+        val openMatch = Regex(
+            """(?is)<div[^>]*class="[^"]*markdown-body[^"]*"[^>]*>"""
+        ).find(html) ?: return ""
+        val contentStart = openMatch.range.last + 1
+        var depth = 1
+        var cursor = contentStart
+        val divTagRegex = Regex("""(?is)</?div\b[^>]*>""")
+        var contentEnd = -1
+        for (tag in divTagRegex.findAll(html, startIndex = contentStart)) {
+            if (tag.value.startsWith("</", ignoreCase = true)) {
+                depth--
+                if (depth == 0) {
+                    contentEnd = tag.range.first
+                    break
+                }
+            } else if (!tag.value.endsWith("/>")) {
+                depth++
+            }
+            cursor = tag.range.last + 1
+        }
+        val rawFragment = if (contentEnd > contentStart) {
+            html.substring(contentStart, contentEnd)
+        } else {
+            html.substring(contentStart, minOf(html.length, cursor.coerceAtLeast(contentStart + 4000)))
+        }
         val plain = rawFragment
-            .replace(Regex("""(?i)<li[^>]*>"""), "\n• ")
-            .replace(Regex("""(?i)<br\s*/?>|</p>|</div>|</h\d>"""), "\n")
-            .replace(Regex("""<[^>]+>"""), "")
+            .replace(Regex("""(?i)<li[^>]*>"""), "\n- ")
+            .replace(Regex("""(?i)<br\s*/?>|</p>|</div>|</h\d>|</li>"""), "\n")
+            .replace(HTML_TAG_REGEX, "")
             .replace("&amp;", "&")
             .replace("&lt;", "<")
             .replace("&gt;", ">")
             .replace("&#39;", "'")
             .replace("&quot;", "\"")
+            .replace("&nbsp;", " ")
         val grouped = parseGroupedReleaseNotes(plain)
         return grouped.toMarkdown()
     }

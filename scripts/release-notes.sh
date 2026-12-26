@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Generates grouped Markdown release notes from git commits or a commits file/stdin.
+# Generates short, simple, link-free Markdown release notes from git commits or a commits file/stdin.
 # Usage:
 #   bash scripts/release-notes.sh
 #   bash scripts/release-notes.sh --range v2.1.0-build.10..HEAD
@@ -32,17 +32,16 @@ if [[ -n "$COMMITS_FILE" && -f "$COMMITS_FILE" ]]; then
 elif [[ "${RELEASE_NOTES_FROM_STDIN:-0}" == "1" ]]; then
   RAW_COMMITS=$(cat)
 else
-  if [[ -z "$REV_RANGE" ]]; then
-    PREV_TAG=$(git tag --sort=-creatordate 2>/dev/null | head -n 1 || true)
-    if [[ -n "$PREV_TAG" ]]; then
-      REV_RANGE="${PREV_TAG}..HEAD"
-    fi
-  fi
   if [[ -n "$REV_RANGE" ]]; then
     RAW_COMMITS=$(git log "$REV_RANGE" --no-merges -n 40 --pretty=format:%s 2>/dev/null || true)
+  else
+    PREV_TAG=$(git describe --tags --abbrev=0 HEAD~1 2>/dev/null || git tag --sort=-creatordate 2>/dev/null | head -n 1 || true)
+    if [[ -n "$PREV_TAG" ]]; then
+      RAW_COMMITS=$(git log "${PREV_TAG}..HEAD" --no-merges -n 40 --pretty=format:%s 2>/dev/null || true)
+    fi
   fi
-  if [[ -z "$RAW_COMMITS" ]]; then
-    RAW_COMMITS=$(git log --no-merges -n 25 --pretty=format:%s 2>/dev/null || true)
+  if [[ -z "${RAW_COMMITS//[$' \t\r\n']/}" ]]; then
+    RAW_COMMITS=$(git log --no-merges -n 12 --pretty=format:%s 2>/dev/null || true)
   fi
 fi
 
@@ -53,7 +52,7 @@ import os, re
 raw = os.environ.get("RAW_COMMITS", "")
 
 noise_re = re.compile(
-    r"^(?:merge\s+(?:pull|branch|remote)|bump\s+version|auto[- ]?release|initial\s+commit|wip\b|skip\s+ci)",
+    r"^(?:merge\s+(?:pull|branch|remote)|bump\s+version|auto[- ]?release|initial\s+commit|wip\b|skip\s+ci|update\s+readme|chore\(release\)|ci\s*:)",
     re.I,
 )
 feat_re = re.compile(r"^(?:feat|feature)(?:\([^)]*\))?!?\s*:\s*", re.I)
@@ -65,7 +64,7 @@ any_prefix_re = re.compile(
 )
 
 def sanitize(line: str):
-    s = line.strip().lstrip("-*•+#> ")
+    s = line.strip()
     if not s or noise_re.search(s):
         return None, None
     lower = s.lower()
@@ -81,23 +80,33 @@ def sanitize(line: str):
     else:
         bucket = "other"
 
+    # Strip leading markdown markers / bullets
+    s = re.sub(r"^[-*•+#>\d.)\s]+", "", s)
     # Strip commit prefix
     s = any_prefix_re.sub("", s)
-    # Replace markdown links with label
+    # Strip markdown images and replace links with text
+    s = re.sub(r"!\[[^\]]*\]\([^)]+\)", "", s)
     s = re.sub(r"\[([^\]]+)\]\((?:https?://|www\.)[^)]+\)", r"\1", s)
-    # Remove raw URLs
+    # Remove raw URLs and HTML tags
     s = re.sub(r"(?i)\b(?:https?://|www\.)\S+", "", s)
-    # Remove PR/issue numbers
+    s = re.sub(r"<[^>]+>", "", s)
+    # Remove PR/issue numbers and short/full hashes
     s = re.sub(r"\(\s*#\d+\s*\)", "", s)
     s = re.sub(r"(?i)\b(?:pr|issue|pull)\s*#\d+\b|#\d+\b", "", s)
+    s = re.sub(r"\b[0-9a-f]{7,40}\b", "", s, flags=re.I)
     # Remove @mentions
     s = re.sub(r"(?i)\s+by\s+@[\w-]+", "", s)
     s = re.sub(r"@[\w-]+", "", s)
     # Remove inline markdown formatting
     s = re.sub(r"[`*_~]+", "", s)
+    s = re.sub(r"\(\s*\)|\[\s*\]", "", s)
     s = re.sub(r"\s{2,}", " ", s).strip(" -•*:;,.")
     if len(s) < 4:
         return None, None
+    # Keep lines short and easy to scan
+    if len(s) > 110:
+        cut = s[:107].rsplit(" ", 1)[0]
+        s = (cut if cut else s[:107]).rstrip(" ,;:-") + "..."
     s = s[0].upper() + s[1:]
     return bucket, s
 
@@ -108,8 +117,7 @@ for line in raw.splitlines():
         groups[bucket].append(clean)
 
 if not any(groups.values()):
-    groups["improved"].append("Refined app responsiveness and dark obsidian Material 3 polish")
-    groups["fixed"].append("Improved background sync stability and error handling")
+    groups["improved"].append("General improvements and bug fixes")
 
 sections = [
     ("### New", groups["new"]),
@@ -125,7 +133,7 @@ for heading, items in sections:
     if out_lines:
         out_lines.append("")
     out_lines.append(heading)
-    for item in items[:15]:
+    for item in items[:6]:
         out_lines.append(f"- {item}")
 
 print("\n".join(out_lines))

@@ -39,6 +39,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -72,6 +73,7 @@ fun HomeScreen(
     var showNotifRationale by remember { mutableStateOf(false) }
     var showExportSheet by remember { mutableStateOf(false) }
     var activeTooltip by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var selectedDetailCategoryId by rememberSaveable { mutableStateOf<String?>(null) }
 
     // Pause live telemetry & unregister active sensors when tab is hidden or app is backgrounded
     DisposableEffect(lifecycleOwner) {
@@ -103,6 +105,69 @@ fun HomeScreen(
             onBack = { viewModel.openBatteryHistory(false) },
             modifier = modifier
         )
+        return
+    }
+
+    val activeDetailReport = remember(state.reports, selectedDetailCategoryId) {
+        selectedDetailCategoryId?.let { id -> state.reports.firstOrNull { it.category.id == id } }
+    }
+    if (activeDetailReport != null) {
+        BackHandler {
+            viewModel.stopLiveSensor()
+            selectedDetailCategoryId = null
+        }
+        DeviceCategoryDetailContent(
+            report = activeDetailReport,
+            snapshot = state.snapshot,
+            ramHistory = ramHistory,
+            liveSensor = liveSensor,
+            userSettings = userSettings,
+            tracking = tracking,
+            onBack = {
+                viewModel.stopLiveSensor()
+                selectedDetailCategoryId = null
+            },
+            onCopyRow = { label, value ->
+                viewModel.copySingleValue(label, value)
+                Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
+            },
+            onShowTooltip = { title, desc -> activeTooltip = title to desc },
+            onTapSensor = { type, name -> viewModel.startLiveSensor(type, name) },
+            onStopSensor = viewModel::stopLiveSensor,
+            onOpenBatteryHistory = { viewModel.openBatteryHistory(true) },
+            onSetLevelAlert = viewModel::setBatteryLevelAlert,
+            onSetFullAlert = viewModel::setBatteryFullAlert,
+            onSetTempAlert = viewModel::setBatteryTempAlert,
+            rootEnv = rootEnv,
+            isCheckingRoot = isCheckingRoot,
+            onRequestRecheckRoot = viewModel::requestOrRecheckRootAccess,
+            modifier = modifier
+        )
+        activeTooltip?.let { (title, description) ->
+            AlertDialog(
+                onDismissRequest = { activeTooltip = null },
+                containerColor = ObsidianPalette.Surface,
+                title = {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = ObsidianPalette.TextPrimary
+                    )
+                },
+                text = {
+                    Text(
+                        text = description,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = ObsidianPalette.TextSecondary
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = { activeTooltip = null }) {
+                        Text("Got it", color = ObsidianPalette.NavSelected)
+                    }
+                }
+            )
+        }
         return
     }
 
@@ -212,9 +277,9 @@ fun HomeScreen(
                     if (searchResults.isEmpty()) {
                         item(key = "search_empty") {
                             Surface(
-                                shape = RoundedCornerShape(16.dp),
+                                shape = RoundedCornerShape(18.dp),
                                 color = ObsidianPalette.Surface,
-                                border = BorderStroke(1.dp, ObsidianPalette.Border),
+                                border = null,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
@@ -228,9 +293,9 @@ fun HomeScreen(
                     } else {
                         item(key = "search_results_card") {
                             Surface(
-                                shape = RoundedCornerShape(16.dp),
+                                shape = RoundedCornerShape(18.dp),
                                 color = ObsidianPalette.Surface,
-                                border = BorderStroke(1.dp, ObsidianPalette.Border),
+                                border = null,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(
@@ -255,8 +320,8 @@ fun HomeScreen(
                                         )
                                         if (idx < searchResults.lastIndex) {
                                             HorizontalDivider(
-                                                thickness = 0.75.dp,
-                                                color = ObsidianPalette.Border.copy(alpha = 0.65f)
+                                                thickness = 0.6.dp,
+                                                color = ObsidianPalette.InsetDivider
                                             )
                                         }
                                     }
@@ -265,31 +330,10 @@ fun HomeScreen(
                         }
                     }
                 } else {
-                    items(state.reports, key = { it.category.id }) { report ->
-                        val expanded = state.expandedCategoryIds.contains(report.category.id)
-                        ExpandableSpecCategoryCard(
-                            report = report,
-                            expanded = expanded,
-                            snapshot = state.snapshot,
-                            ramHistory = ramHistory,
-                            liveSensor = liveSensor,
-                            userSettings = userSettings,
-                            tracking = tracking,
-                            onToggleExpand = { viewModel.toggleCategoryExpanded(report.category) },
-                            onCopyRow = { label, value ->
-                                viewModel.copySingleValue(label, value)
-                                Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
-                            },
-                            onShowTooltip = { title, desc -> activeTooltip = title to desc },
-                            onTapSensor = { type, name -> viewModel.startLiveSensor(type, name) },
-                            onStopSensor = viewModel::stopLiveSensor,
-                            onOpenBatteryHistory = { viewModel.openBatteryHistory(true) },
-                            onSetLevelAlert = viewModel::setBatteryLevelAlert,
-                            onSetFullAlert = viewModel::setBatteryFullAlert,
-                            onSetTempAlert = viewModel::setBatteryTempAlert,
-                            rootEnv = rootEnv,
-                            isCheckingRoot = isCheckingRoot,
-                            onRequestRecheckRoot = viewModel::requestOrRecheckRootAccess
+                    item(key = "device_category_grid") {
+                        DeviceCategoryGridTwoColumn(
+                            reports = state.reports,
+                            onSelectCategory = { cat -> selectedDetailCategoryId = cat.id }
                         )
                     }
                     item(key = "bottom_spacer") {

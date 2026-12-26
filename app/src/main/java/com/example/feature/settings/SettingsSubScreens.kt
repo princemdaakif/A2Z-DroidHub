@@ -151,7 +151,7 @@ internal fun SettingsCategorySubScreen(
                     DsSurfaceCard {
                         SettingsSwitchRow(
                             title = "Dynamic color (Material You)",
-                            subtitle = "Use wallpaper colors on Android 12+",
+                            subtitle = "Use wallpaper colors on Android 12+ (off uses DroidHub colors)",
                             checked = settings.dynamicColorEnabled,
                             onCheckedChange = viewModel::setDynamicColorEnabled
                         )
