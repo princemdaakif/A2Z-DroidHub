@@ -449,20 +449,29 @@ fun AppDetailScreen(
                                         modifier = Modifier.size(15.dp)
                                     )
                                 }
-                                Surface(
-                                    shape = CircleShape,
-                                    color = if (effectiveAllowBeta) PlayStoreColors.AccentAmber.copy(alpha = 0.14f) else PlayStoreColors.AccentEmeraldSoft,
-                                    border = BorderStroke(
-                                        0.75.dp,
-                                        if (effectiveAllowBeta) PlayStoreColors.AccentAmber.copy(alpha = 0.4f) else PlayStoreColors.AccentEmerald.copy(alpha = 0.35f)
-                                    )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Text(
-                                        text = if (effectiveAllowBeta) "$sourceLabel • Beta/Dev enabled" else "$sourceLabel • Stable",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = if (effectiveAllowBeta) PlayStoreColors.AccentAmber else PlayStoreColors.AccentEmerald,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (effectiveAllowBeta) PlayStoreColors.AccentAmber.copy(alpha = 0.14f) else PlayStoreColors.AccentEmeraldSoft,
+                                        border = BorderStroke(
+                                            0.75.dp,
+                                            if (effectiveAllowBeta) PlayStoreColors.AccentAmber.copy(alpha = 0.4f) else PlayStoreColors.AccentEmerald.copy(alpha = 0.35f)
+                                        )
+                                    ) {
+                                        Text(
+                                            text = if (effectiveAllowBeta) "$sourceLabel • Beta/Dev" else "$sourceLabel • Stable",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = if (effectiveAllowBeta) PlayStoreColors.AccentAmber else PlayStoreColors.AccentEmerald,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                    NeoBrutalistVersionStatusBadge(
+                                        status = item.status,
+                                        versionText = item.entity.latestVersion ?: item.installedVersion
                                     )
                                 }
                             }
@@ -1037,28 +1046,12 @@ fun AppDetailScreen(
                                                 selectedLabelColor = PlayStoreColors.OnBlueContainer
                                             )
                                             FilterChip(
-                                                selected = combined.selectionMode == "AUTO",
-                                                onClick = { viewModel.setMicroGSelection("AUTO", combined.selectedId) },
-                                                label = { Text("Auto") },
+                                                selected = true,
+                                                onClick = { viewModel.setMicroGSelection("AUTO", MicroGSelector.VANCEDTO_MICROG_ID) },
+                                                label = { Text("MicroG-RE · vanced.to") },
                                                 colors = chipColors,
                                                 border = null,
-                                                modifier = Modifier.testTag("detail_microg_auto")
-                                            )
-                                            FilterChip(
-                                                selected = combined.selectionMode == "MANUAL" && combined.selectedId == "revanced-gmscore",
-                                                onClick = { viewModel.setMicroGSelection("MANUAL", "revanced-gmscore") },
-                                                label = { Text("ReVanced GmsCore") },
-                                                colors = chipColors,
-                                                border = null,
-                                                modifier = Modifier.testTag("detail_microg_revanced")
-                                            )
-                                            FilterChip(
-                                                selected = combined.selectionMode == "MANUAL" && combined.selectedId == "morphe-microg-re",
-                                                onClick = { viewModel.setMicroGSelection("MANUAL", "morphe-microg-re") },
-                                                label = { Text("Morphe MicroG-RE") },
-                                                colors = chipColors,
-                                                border = null,
-                                                modifier = Modifier.testTag("detail_microg_morphe")
+                                                modifier = Modifier.testTag("detail_microg_vancedto")
                                             )
                                         }
                                     }

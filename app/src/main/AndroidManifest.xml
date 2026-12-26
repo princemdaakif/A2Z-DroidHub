@@ -113,6 +113,7 @@
         <package android:name="app.revanced.android.youtube" />
         <package android:name="app.morphe.android.youtube" />
         <package android:name="app.morphe.android.apps.youtube.music" />
+        <package android:name="com.revanced.net.revancedmanager" />
         <package android:name="com.topjohnwu.magisk" />
         <package android:name="io.github.vvb2060.magisk" />
         <package android:name="me.weishu.kernelsu" />

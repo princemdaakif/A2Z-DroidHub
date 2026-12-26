@@ -272,7 +272,7 @@ data class UpdateCheckLogEntity(
 data class MicroGPreferenceEntity(
     @PrimaryKey val id: String = "default",
     val selectionMode: String = "AUTO", // AUTO or MANUAL
-    val selectedMicroGId: String = "revanced-gmscore", // revanced-gmscore or morphe-microg-re
+    val selectedMicroGId: String = "vancedto-microg-re", // vancedto-microg-re (vancedto/vanced.to)
     val updatedAtMs: Long = System.currentTimeMillis()
 )
 

@@ -9,12 +9,18 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -113,8 +119,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -257,6 +267,7 @@ fun StoreScreen(
     }
     var topChartsFilter by rememberSaveable { mutableStateOf("Top open source") }
     var selectedCategoryName by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedDownloaderCategory by rememberSaveable { mutableStateOf(AppDownloaderCategory.ALL) }
     var updatesFilter by rememberSaveable { mutableStateOf("Updates") }
     var showStoreSettingsDialog by rememberSaveable { mutableStateOf(false) }
 
@@ -618,18 +629,226 @@ fun StoreScreen(
                             }
                         }
 
-                        // Clean Google Play Store Horizontal Shelves (72dp Real Icon + Name + Size only)
+                        // Neo-brutalist Category Filter Bar (All | Video | Utilities | Open Source)
+                        item(key = "app_downloader_category_bar_item") {
+                            val downloaderCategoryCounts = remember(unifiedApps) {
+                                AppDownloaderCategory.entries.associateWith { cat ->
+                                    unifiedApps.count { matchesAppDownloaderCategory(it, cat) }
+                                }
+                            }
+                            AppDownloaderCategoryBar(
+                                selected = selectedDownloaderCategory,
+                                counts = downloaderCategoryCounts,
+                                onSelect = { selectedDownloaderCategory = it }
+                            )
+                        }
+
+                        if (selectedDownloaderCategory != AppDownloaderCategory.ALL) {
+                            val filteredCatalog = unifiedApps.filter {
+                                matchesAppDownloaderCategory(it, selectedDownloaderCategory)
+                            }
+                            val filteredOnline = state.fossDiscoveryApps.filter {
+                                matchesOnlineAppDownloaderCategory(it, selectedDownloaderCategory)
+                            }
+                            item(key = "filtered_category_header_${selectedDownloaderCategory.id}") {
+                                PlayStoreSectionHeader(
+                                    title = when (selectedDownloaderCategory) {
+                                        AppDownloaderCategory.VIDEO -> "Video & Streaming"
+                                        AppDownloaderCategory.UTILITIES -> "Utilities & Tools"
+                                        AppDownloaderCategory.OPEN_SOURCE -> "Open Source Apps"
+                                        AppDownloaderCategory.ALL -> "All Apps"
+                                    },
+                                    subtitle = when (selectedDownloaderCategory) {
+                                        AppDownloaderCategory.VIDEO -> "vanced.to YouTube/Music & open-source media players"
+                                        AppDownloaderCategory.UTILITIES -> "Managers, vaults, browsers, terminals & MicroG-RE"
+                                        AppDownloaderCategory.OPEN_SOURCE -> "Verified FOSS apps · search above to filter instantly"
+                                        AppDownloaderCategory.ALL -> null
+                                    }
+                                )
+                            }
+                            if (filteredCatalog.isEmpty() && filteredOnline.isEmpty()) {
+                                item(key = "filtered_category_empty_${selectedDownloaderCategory.id}") {
+                                    DsEmptyState(
+                                        icon = selectedDownloaderCategory.icon,
+                                        message = "No apps found in ${selectedDownloaderCategory.label}.",
+                                        actionLabel = "Show all",
+                                        onAction = { selectedDownloaderCategory = AppDownloaderCategory.ALL }
+                                    )
+                                }
+                            } else {
+                                items(filteredCatalog, key = { "dl_cat_${selectedDownloaderCategory.id}_${it.entity.id}" }) { app ->
+                                    PlayStoreAppRow(
+                                        item = app,
+                                        downloadFlow = remember(app.entity.id) { viewModel.observeDownload(app.entity.id) },
+                                        onOpenDetail = { onOpenAppDetail(app.entity.id) },
+                                        onPrimaryClick = { startDirectInstall(app) },
+                                        onPause = { viewModel.pauseDownload(app.entity.id) },
+                                        onResume = { viewModel.resumeDownload(app.entity.id) },
+                                        onCancel = { viewModel.cancelDownload(app.entity.id) },
+                                        onRetry = { viewModel.retryInstall(app.entity.id) },
+                                        onUninstallAndRetry = { viewModel.uninstallAndRetryInstall(app.entity.id) },
+                                        onOpenInstallHelp = { viewModel.openInstallHelp(app.entity.id) },
+                                        onOpenUnknownSources = {
+                                            runCatching { installPermLauncher.launch(viewModel.createInstallPermissionIntent()) }
+                                        },
+                                        onOpenConfirmPrompt = { viewModel.relaunchConfirmationPrompt(app.entity.id) },
+                                        onUninstall = { viewModel.uninstallApp(app.entity.packageName) },
+                                        onReleaseNotes = { viewModel.showReleaseNotes(app) },
+                                        onVersionRollback = { viewModel.openVersionRollback(app) },
+                                        onToggleFavorite = { viewModel.toggleFavorite(app) },
+                                        onIgnoreVersion = { viewModel.ignoreCurrentVersion(app) },
+                                        onToggleMute = { viewModel.toggleMuteUpdates(app) }
+                                    )
+                                }
+                                if (filteredOnline.isNotEmpty()) {
+                                    item(key = "filtered_online_header_${selectedDownloaderCategory.id}") {
+                                        PlayStoreSectionHeader(
+                                            title = "More from F-Droid & IzzyOnDroid",
+                                            subtitle = "Filtered for ${selectedDownloaderCategory.label}"
+                                        )
+                                    }
+                                    items(filteredOnline.take(20), key = { "dl_online_${selectedDownloaderCategory.id}_${it.id}" }) { app ->
+                                        OnlineSearchAppRow(
+                                            app = app,
+                                            isSaved = app.id in state.savedAppIds,
+                                            downloadFlow = remember(app.id) { viewModel.observeDownload(app.id) },
+                                            onOpenDetails = {
+                                                viewModel.registerOnlineAppForDetail(app)
+                                                onOpenAppDetail(app.id)
+                                            },
+                                            onInstall = { startOnlineDirectInstall(app) },
+                                            onPause = { viewModel.pauseDownload(app.id) },
+                                            onResume = { viewModel.resumeDownload(app.id) },
+                                            onCancel = { viewModel.cancelDownload(app.id) },
+                                            onRetry = { viewModel.retryInstall(app.id) },
+                                            onUninstallAndRetry = { viewModel.uninstallAndRetryInstall(app.id) },
+                                            onOpenInstallHelp = { viewModel.openInstallHelp(app.id) },
+                                            onOpenUnknownSources = {
+                                                runCatching { installPermLauncher.launch(viewModel.createInstallPermissionIntent()) }
+                                            },
+                                            onOpenConfirmPrompt = { viewModel.relaunchConfirmationPrompt(app.id) },
+                                            onToggleSave = { viewModel.toggleSaveOnlineApp(app) }
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                        // Dedicated vanced.to Spotlight (ReVanced Manager Plus, YouTube, YouTube Music, MicroG-RE)
+                        val vancedToOrder = listOf(
+                            "vancedto-manager-plus",
+                            "morphe-youtube",
+                            "morphe-youtube-music",
+                            "vancedto-microg-re"
+                        )
+                        val vancedToApps = unifiedApps
+                            .filter { it.entity.githubRepo.equals("vancedto/vanced.to", ignoreCase = true) }
+                            .sortedBy { item ->
+                                val idx = vancedToOrder.indexOf(item.entity.id)
+                                if (idx >= 0) idx else 99
+                            }
+                        if (vancedToApps.isNotEmpty()) {
+                            item(key = "vancedto_spotlight_header") {
+                                PlayStoreSectionHeader(
+                                    title = "YouTube & MicroG",
+                                    subtitle = "Official vanced.to builds · auto-updates from GitHub"
+                                )
+                            }
+                            item(key = "vancedto_spotlight_card") {
+                                Surface(
+                                    shape = RoundedCornerShape(20.dp),
+                                    color = PlayStoreColors.Surface,
+                                    border = BorderStroke(1.dp, PlayStoreColors.Border),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("vancedto_spotlight_card")
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 4.dp, vertical = 4.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.VerifiedUser,
+                                                    contentDescription = "Verified vanced.to source",
+                                                    tint = PlayStoreColors.AccentEmerald,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Text(
+                                                    text = "vancedto/vanced.to",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = PlayStoreColors.AccentEmerald
+                                                )
+                                            }
+                                            Text(
+                                                text = "${vancedToApps.size} apps",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = PlayStoreColors.TextSecondary
+                                            )
+                                        }
+                                        vancedToApps.forEachIndexed { idx, app ->
+                                            if (idx > 0) {
+                                                HorizontalDivider(
+                                                    color = PlayStoreColors.Divider,
+                                                    modifier = Modifier.padding(horizontal = 4.dp)
+                                                )
+                                            }
+                                            PlayStoreAppRow(
+                                                item = app,
+                                                downloadFlow = remember(app.entity.id) { viewModel.observeDownload(app.entity.id) },
+                                                onOpenDetail = { onOpenAppDetail(app.entity.id) },
+                                                onPrimaryClick = { startDirectInstall(app) },
+                                                onPause = { viewModel.pauseDownload(app.entity.id) },
+                                                onResume = { viewModel.resumeDownload(app.entity.id) },
+                                                onCancel = { viewModel.cancelDownload(app.entity.id) },
+                                                onRetry = { viewModel.retryInstall(app.entity.id) },
+                                                onUninstallAndRetry = { viewModel.uninstallAndRetryInstall(app.entity.id) },
+                                                onOpenInstallHelp = { viewModel.openInstallHelp(app.entity.id) },
+                                                onOpenUnknownSources = {
+                                                    runCatching { installPermLauncher.launch(viewModel.createInstallPermissionIntent()) }
+                                                },
+                                                onOpenConfirmPrompt = { viewModel.relaunchConfirmationPrompt(app.entity.id) },
+                                                onUninstall = { viewModel.uninstallApp(app.entity.packageName) },
+                                                onReleaseNotes = { viewModel.showReleaseNotes(app) },
+                                                onVersionRollback = { viewModel.openVersionRollback(app) },
+                                                onToggleFavorite = { viewModel.toggleFavorite(app) },
+                                                onIgnoreVersion = { viewModel.ignoreCurrentVersion(app) },
+                                                onToggleMute = { viewModel.toggleMuteUpdates(app) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Remaining open-source (FOSS) apps only — cleanly separated from vanced.to YouTube/MicroG
+                        val openSourceApps = unifiedApps.filterNot {
+                            it.entity.githubRepo.equals("vancedto/vanced.to", ignoreCase = true)
+                        }
+
                         val priorityIds = listOf(
                             "brave", "bitwarden", "aegis", "droidify", "obtainium",
-                            "newpipe", "vlc", "seal", "termux", "fdroid"
+                            "newpipe", "vlc", "seal", "termux", "fdroid", "libretube", "telegram-foss"
                         )
-                        val pickedEssentials = priorityIds.mapNotNull { id -> unifiedApps.firstOrNull { it.entity.id == id } }
-                        val essentialShelf = (pickedEssentials + unifiedApps).distinctBy { it.entity.id }.take(10)
+                        val pickedEssentials = priorityIds.mapNotNull { id -> openSourceApps.firstOrNull { it.entity.id == id } }
+                        val essentialShelf = (pickedEssentials + openSourceApps).distinctBy { it.entity.id }.take(12)
                         if (essentialShelf.isNotEmpty()) {
                             item(key = "shelf_essentials_header") {
                                 PlayStoreSectionHeader(
-                                    title = "Essential FOSS Apps",
-                                    subtitle = "Trusted open-source picks",
+                                    title = "Open Source Apps",
+                                    subtitle = "Trusted FOSS picks · smooth Play-style updates",
                                     onMoreClick = { selectedTab = PlayStoreMainTab.TOP_CHARTS }
                                 )
                             }
@@ -655,9 +874,9 @@ fun StoreScreen(
                             }
                         }
 
-                        val browsersPrivacyShelf = unifiedApps.filter {
+                        val browsersPrivacyShelf = openSourceApps.filter {
                             val cat = resolvePlayStoreCategory(it)
-                            cat == "Browsers" || cat == "Privacy & Security"
+                            cat == "Browsers" || cat == "Privacy & Security" || cat == "Messaging"
                         }
                         if (browsersPrivacyShelf.isNotEmpty()) {
                             item(key = "shelf_browsers_header") {
@@ -691,15 +910,15 @@ fun StoreScreen(
                             }
                         }
 
-                        val mediaShelf = unifiedApps.filter {
+                        val mediaShelf = openSourceApps.filter {
                             val cat = resolvePlayStoreCategory(it)
                             cat == "Media & Video" || cat == "Music & Audio"
                         }
                         if (mediaShelf.isNotEmpty()) {
                             item(key = "shelf_media_header") {
                                 PlayStoreSectionHeader(
-                                    title = "Media & YouTube",
-                                    subtitle = "Video, music & streaming clients",
+                                    title = "Open Source Media",
+                                    subtitle = "Players, downloaders & streaming tools",
                                     onMoreClick = {
                                         selectedCategoryName = "Media & Video"
                                         selectedTab = PlayStoreMainTab.CATEGORIES
@@ -727,7 +946,7 @@ fun StoreScreen(
                             }
                         }
 
-                        val toolsShelf = unifiedApps.filter {
+                        val toolsShelf = openSourceApps.filter {
                             val cat = resolvePlayStoreCategory(it)
                             cat == "Tools & Utilities" || cat == "System & Core"
                         }
@@ -735,7 +954,7 @@ fun StoreScreen(
                             item(key = "shelf_tools_header") {
                                 PlayStoreSectionHeader(
                                     title = "Tools & Utilities",
-                                    subtitle = "Package managers, terminal & core services",
+                                    subtitle = "FOSS app stores, package managers & terminal",
                                     onMoreClick = {
                                         selectedCategoryName = "Tools & Utilities"
                                         selectedTab = PlayStoreMainTab.CATEGORIES
@@ -798,6 +1017,7 @@ fun StoreScreen(
                                     }
                                 }
                             }
+                        }
                         }
                     }
 
@@ -1493,38 +1713,21 @@ fun StoreScreen(
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            text = "Default MicroG companion variant",
+                            text = "YouTube & MicroG source",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = combined.reason,
+                            text = "YouTube (Morphe), YouTube Music (Morphe), MicroG-RE, and ReVanced Manager Plus download and update exclusively from github.com/vancedto/vanced.to.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            FilterChip(
-                                selected = combined.selectionMode == "AUTO",
-                                onClick = { viewModel.setMicroGSelection("AUTO", combined.selectedId) },
-                                label = { Text("Auto") },
-                                modifier = Modifier.testTag("microg_mode_auto")
-                            )
-                            FilterChip(
-                                selected = combined.selectionMode == "MANUAL" && combined.selectedId == "revanced-gmscore",
-                                onClick = { viewModel.setMicroGSelection("MANUAL", "revanced-gmscore") },
-                                label = { Text("ReVanced GmsCore") },
-                                modifier = Modifier.testTag("microg_mode_revanced")
-                            )
-                            FilterChip(
-                                selected = combined.selectionMode == "MANUAL" && combined.selectedId == "morphe-microg-re",
-                                onClick = { viewModel.setMicroGSelection("MANUAL", "morphe-microg-re") },
-                                label = { Text("Morphe MicroG-RE") },
-                                modifier = Modifier.testTag("microg_mode_morphe")
-                            )
-                        }
+                        FilterChip(
+                            selected = true,
+                            onClick = { viewModel.setMicroGSelection("AUTO", MicroGSelector.VANCEDTO_MICROG_ID) },
+                            label = { Text("vancedto/vanced.to · MicroG-RE") },
+                            modifier = Modifier.testTag("microg_mode_vancedto")
+                        )
                     }
 
                     HorizontalDivider()
@@ -1873,15 +2076,51 @@ private fun PlayStoreTopChrome(
                 .fillMaxWidth()
                 .statusBarsPadding()
         ) {
-            // Official Google Play Store Pill Search Bar (#1E1F22)
+            // Smooth Neo-Brutalist Search Bar for Open-Source Apps & Tools
+            var isSearchFocused by remember { mutableStateOf(false) }
+            val isSearchHighlighted = isSearchFocused || query.isNotEmpty()
+            val searchBorderColor by animateColorAsState(
+                targetValue = if (isSearchHighlighted) PlayStoreColors.AccentBlue else PlayStoreColors.Border,
+                animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                label = "searchBorderColor"
+            )
+            val searchBorderWidth by animateDpAsState(
+                targetValue = if (isSearchHighlighted) 2.dp else 1.5.dp,
+                animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                label = "searchBorderWidth"
+            )
+            val searchGlowAlpha by animateFloatAsState(
+                targetValue = if (isSearchHighlighted) 0.24f else 0f,
+                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                label = "searchGlowAlpha"
+            )
+            val searchShape = RoundedCornerShape(16.dp)
             Surface(
-                shape = CircleShape,
+                shape = searchShape,
                 color = PlayStoreColors.Surface,
+                border = BorderStroke(searchBorderWidth, searchBorderColor),
                 tonalElevation = 0.dp,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 8.dp)
-                    .height(50.dp)
+                    .drawBehind {
+                        if (searchGlowAlpha > 0.01f) {
+                            val spread = 3.dp.toPx()
+                            drawRoundRect(
+                                color = PlayStoreColors.AccentBlue.copy(alpha = searchGlowAlpha),
+                                topLeft = Offset(-spread, -spread),
+                                size = Size(size.width + spread * 2f, size.height + spread * 2f),
+                                cornerRadius = CornerRadius(19.dp.toPx(), 19.dp.toPx())
+                            )
+                        }
+                        drawRoundRect(
+                            color = Color.Black.copy(alpha = 0.65f),
+                            topLeft = Offset(2.dp.toPx(), 3.dp.toPx()),
+                            size = Size(size.width, size.height),
+                            cornerRadius = CornerRadius(16.dp.toPx(), 16.dp.toPx())
+                        )
+                    }
+                    .height(52.dp)
             ) {
                 Row(
                     modifier = Modifier
@@ -1904,13 +2143,13 @@ private fun PlayStoreTopChrome(
                         }
                     } else {
                         Box(
-                            modifier = Modifier.size(44.dp),
+                            modifier = Modifier.size(48.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Search,
-                                contentDescription = "Search apps",
-                                tint = PlayStoreColors.TextSecondary,
+                                contentDescription = "Search open-source apps",
+                                tint = if (isSearchHighlighted) PlayStoreColors.AccentBlue else PlayStoreColors.TextSecondary,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -1923,7 +2162,7 @@ private fun PlayStoreTopChrome(
                     ) {
                         if (query.isEmpty()) {
                             Text(
-                                text = "Search apps (F-Droid, GitHub, FOSS)...",
+                                text = "Search open-source tools & apps...",
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = PlayStoreColors.TextSecondary,
                                 maxLines = 1,
@@ -1937,14 +2176,22 @@ private fun PlayStoreTopChrome(
                             textStyle = MaterialTheme.typography.bodyLarge.copy(
                                 color = PlayStoreColors.TextPrimary
                             ),
-                            cursorBrush = SolidColor(PlayStoreColors.PrimaryBlue),
+                            cursorBrush = SolidColor(PlayStoreColors.AccentBlue),
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .onFocusChanged { isSearchFocused = it.isFocused }
                                 .testTag("apps_search_field")
                         )
                     }
-                    if (query.isNotEmpty()) {
-                        IconButton(onClick = { onQueryChange("") }) {
+                    AnimatedVisibility(
+                        visible = query.isNotEmpty(),
+                        enter = fadeIn(tween(150)) + scaleIn(tween(150)),
+                        exit = fadeOut(tween(120)) + scaleOut(tween(120))
+                    ) {
+                        IconButton(
+                            onClick = { onQueryChange("") },
+                            modifier = Modifier.testTag("apps_search_clear_btn")
+                        ) {
                             Icon(
                                 Icons.Rounded.Close,
                                 contentDescription = stringResource(R.string.cd_clear),
@@ -2074,7 +2321,7 @@ private fun PlayStoreTopChrome(
                             .testTag("apps_filter_${if (tab == PlayStoreMainTab.FOR_YOU) "All" else tab.id}")
                     ) {
                         Row(
-                            modifier = Modifier.height(44.dp),
+                            modifier = Modifier.height(48.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
@@ -3078,6 +3325,12 @@ private fun SavedUserAppRow(
                     idleText = ver,
                     isUpdateAvailable = item.status == AppInstallStatus.UPDATE_AVAILABLE
                 )
+                NeoBrutalistVersionStatusBadge(
+                    status = item.status,
+                    versionText = item.entity.latestVersion ?: item.installedVersion,
+                    compact = true,
+                    modifier = Modifier.padding(top = 3.dp)
+                )
             }
             IconButton(
                 onClick = onRemove
@@ -3260,6 +3513,12 @@ private fun PlayStoreAppRow(
                     downloadFlow = downloadFlow,
                     idleText = idleSubtitle,
                     isUpdateAvailable = item.status == AppInstallStatus.UPDATE_AVAILABLE
+                )
+                NeoBrutalistVersionStatusBadge(
+                    status = item.status,
+                    versionText = item.entity.latestVersion ?: item.installedVersion,
+                    compact = true,
+                    modifier = Modifier.padding(top = 3.dp)
                 )
             }
             Spacer(Modifier.width(8.dp))

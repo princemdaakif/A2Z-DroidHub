@@ -99,40 +99,14 @@ class AppUpdateNotificationManager @Inject constructor(
         val settings = preferencesRepository.getSnapshot()
         val states = appUpdateStateDao.getAll().associateBy { it.packageName }
         val builds = installedBuildRecordDao.getAll().associateBy { it.packageName }
-        val gmsPresent = PackageSignatureHelper.isGooglePlayServicesPresent(context)
         val allCatalog = catalogDao.getAll()
-        val microGPref = microGPreferenceDao.getPreference() ?: MicroGPreferenceEntity()
-        val gmsInspection = PackageSignatureHelper.inspect(context, "app.revanced.android.gms")
-        val gmsMajor = gmsInspection.versionName?.let {
-            VersionComparator.normalize(it).substringBefore(".").toIntOrNull()
-        }
-        val morpheYtInstalled = allCatalog.any {
-            (it.id == "morphe-youtube" || it.id == "morphe-youtube-music") &&
-                PackageSignatureHelper.inspect(context, it.packageName).isInstalled
-        }
-        val revancedYtInstalled = allCatalog.any {
-            it.id == "revanced-youtube" &&
-                PackageSignatureHelper.inspect(context, it.packageName).isInstalled
-        }
-        val activeMicroGId = if (microGPref.selectionMode == "MANUAL") {
-            if (microGPref.selectedMicroGId == "morphe-microg-re") "morphe-microg-re" else "revanced-gmscore"
-        } else {
-            when {
-                gmsMajor != null && gmsMajor >= 5 -> "morphe-microg-re"
-                gmsMajor != null && gmsMajor == 0 -> "revanced-gmscore"
-                morpheYtInstalled && !revancedYtInstalled -> "morphe-microg-re"
-                else -> "revanced-gmscore"
-            }
-        }
 
         val seenPackages = mutableSetOf<String>()
         val pending = mutableListOf<PendingAppUpdate>()
 
-        // 1. Catalog apps (hiding standalone microG Services when Google Play Services is installed)
+        // 1. Catalog apps (vancedto/vanced.to for YouTube/Music/MicroG-RE/Manager Plus + open-source catalog)
         for (app in allCatalog) {
             if (app.hiddenFromMainList) continue
-            if (app.id == "microg-gmscore" && gmsPresent) continue
-            if ((app.id == "revanced-gmscore" || app.id == "morphe-microg-re") && app.id != activeMicroGId) continue
             val latest = app.latestVersion?.takeIf { it.isNotBlank() } ?: continue
             val inspection = PackageSignatureHelper.inspect(context, app.packageName)
             if (inspection.hasSystemConflict || !inspection.isInstalled || inspection.versionName == null) continue

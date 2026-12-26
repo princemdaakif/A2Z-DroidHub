@@ -35,7 +35,7 @@ enum class StoreSortOption(val label: String) {
 @Immutable
 data class CombinedMicroGState(
     val selectionMode: String = "AUTO",
-    val selectedId: String = "revanced-gmscore",
+    val selectedId: String = MicroGSelector.VANCEDTO_MICROG_ID,
     val activeItem: StoreAppItem? = null,
     val revancedItem: StoreAppItem? = null,
     val morpheItem: StoreAppItem? = null,
@@ -352,7 +352,7 @@ class StoreViewModel @Inject constructor(
 
         val gmsPresent = storeRepository.isGooglePlayServicesPresent()
         val rawVisible = catalog.filterNot { it.entity.hiddenFromMainList }
-        val effectiveCatalog = rawVisible.filterNot { gmsPresent && it.entity.id == "microg-gmscore" }
+        val effectiveCatalog = rawVisible
 
         val combinedMicroG = buildCombinedMicroGState(
             allCatalog = rawVisible,
@@ -360,13 +360,9 @@ class StoreViewModel @Inject constructor(
             gmsPresent = gmsPresent
         )
 
-        val activeMicroGId = combinedMicroG.activeItem?.entity?.id
         val microGInstalled = storeRepository.isMicroGInstalled()
-        // Strictly deduplicate by exact packageName so two MicroG forks sharing app.revanced.android.gms never collide
         val updates = effectiveCatalog.filter { item ->
-            item.hasActiveUpdate &&
-                ((item.entity.id != "revanced-gmscore" && item.entity.id != "morphe-microg-re") ||
-                    item.entity.id == activeMicroGId)
+            item.hasActiveUpdate
         }.distinctBy { it.entity.packageName }
         val catalogUpdatePkgs = updates.map { it.entity.packageName }.toSet()
         val savedUpdates = savedApps
@@ -390,9 +386,7 @@ class StoreViewModel @Inject constructor(
         val matches = effectiveCatalog.filter { item ->
             val filterOk = when (filter) {
                 "All" -> true
-                "Updates" -> (item.status == AppInstallStatus.UPDATE_AVAILABLE || item.status == AppInstallStatus.VERSION_UNKNOWN) &&
-                    ((item.entity.id != "revanced-gmscore" && item.entity.id != "morphe-microg-re") ||
-                        item.entity.id == activeMicroGId)
+                "Updates" -> item.status == AppInstallStatus.UPDATE_AVAILABLE || item.status == AppInstallStatus.VERSION_UNKNOWN
                 "Installed" -> item.installedVersion != null && item.status != AppInstallStatus.SYSTEM_CONFLICT
                 "Not installed" -> item.status == AppInstallStatus.NOT_INSTALLED
                 "MicroG" -> item.entity.group == "MICROG" || item.entity.isMicroG
@@ -408,13 +402,8 @@ class StoreViewModel @Inject constructor(
             filterOk && queryOk
         }
 
-        val microGOrder = listOf("microg-gmscore", "revanced-gmscore", "morphe-microg-re")
         val microGGroup = matches
             .filter { it.entity.group == "MICROG" || it.entity.isMicroG }
-            .sortedBy { item ->
-                val idx = microGOrder.indexOf(item.entity.id)
-                if (idx >= 0) idx else 99
-            }
         val ytGroup = sortStoreItems(
             matches.filter { it.entity.group == "YOUTUBE" },
             sortOption
@@ -622,33 +611,24 @@ class StoreViewModel @Inject constructor(
         pref: MicroGPreferenceEntity,
         gmsPresent: Boolean
     ): CombinedMicroGState {
-        val revancedItem = allCatalog.firstOrNull { it.entity.id == "revanced-gmscore" }
-        val morpheItem = allCatalog.firstOrNull { it.entity.id == "morphe-microg-re" }
-        val standAlone = allCatalog.firstOrNull { it.entity.id == "microg-gmscore" }
-
+        val vancedToMicroG = allCatalog.firstOrNull { it.entity.id == MicroGSelector.VANCEDTO_MICROG_ID }
         val (resolvedId, reason) = MicroGSelector.resolveActiveId(allCatalog, pref)
 
-        val activeItem = if (resolvedId == "morphe-microg-re") {
-            morpheItem ?: revancedItem
-        } else {
-            revancedItem ?: morpheItem
-        }
-
         val gmsInfoMessage = if (gmsPresent) {
-            "Google Play Services is active on this phone — standard microG Services is hidden automatically. Patched YouTube apps use isolated MicroG below."
+            "Uses MicroG-RE from vanced.to (isolated alongside Google Play Services for YouTube & Music sign-in)."
         } else {
             null
         }
 
         return CombinedMicroGState(
-            selectionMode = pref.selectionMode,
+            selectionMode = "AUTO",
             selectedId = resolvedId,
-            activeItem = activeItem,
-            revancedItem = revancedItem,
-            morpheItem = morpheItem,
+            activeItem = vancedToMicroG,
+            revancedItem = vancedToMicroG,
+            morpheItem = vancedToMicroG,
             reason = reason,
             isGooglePlayServicesPresent = gmsPresent,
-            standAloneMicroGItem = if (gmsPresent) null else standAlone,
+            standAloneMicroGItem = null,
             gmsInfoMessage = gmsInfoMessage
         )
     }
@@ -1095,7 +1075,7 @@ class StoreViewModel @Inject constructor(
                 youtubeItem.entity.microGId ?: combined.selectedId
             }
             val microGEntity = storeRepository.getById(preferredMicroGId)
-                ?: storeRepository.getById("revanced-gmscore")
+                ?: storeRepository.getById(MicroGSelector.VANCEDTO_MICROG_ID)
             if (microGEntity == null) return@launch
 
             val syncedMicroG = if (microGEntity.apkDownloadUrl.isNullOrBlank()) {

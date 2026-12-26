@@ -1,5 +1,16 @@
 package com.example.feature.store
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -9,25 +20,34 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -37,7 +57,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -45,6 +68,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -375,3 +399,327 @@ fun FullscreenScreenshotViewer(
         }
     }
 }
+
+/**
+ * High-level category filter system for the app downloader section.
+ */
+enum class AppDownloaderCategory(
+    val id: String,
+    val label: String,
+    val icon: ImageVector
+) {
+    ALL("all", "All", Icons.Rounded.Apps),
+    VIDEO("video", "Video", Icons.Rounded.PlayArrow),
+    UTILITIES("utilities", "Utilities", Icons.Rounded.Build),
+    OPEN_SOURCE("open_source", "Open Source", Icons.Rounded.Code)
+}
+
+internal fun matchesAppDownloaderCategory(
+    item: StoreAppItem,
+    category: AppDownloaderCategory
+): Boolean {
+    if (category == AppDownloaderCategory.ALL) return true
+    val repo = item.entity.githubRepo
+    val isVancedTo = repo.equals("vancedto/vanced.to", ignoreCase = true)
+    val id = item.entity.id.lowercase()
+    val rawCat = item.entity.category.lowercase()
+    val isVideoMedia = rawCat.contains("media") ||
+        rawCat.contains("video") ||
+        rawCat.contains("music") ||
+        rawCat.contains("audio") ||
+        id in setOf("morphe-youtube", "morphe-youtube-music", "newpipe", "vlc", "seal", "libretube")
+    return when (category) {
+        AppDownloaderCategory.ALL -> true
+        AppDownloaderCategory.VIDEO -> isVideoMedia
+        AppDownloaderCategory.UTILITIES -> !isVideoMedia ||
+            id == "vancedto-manager-plus" ||
+            item.entity.isMicroG ||
+            item.entity.group.equals("MICROG", ignoreCase = true)
+        AppDownloaderCategory.OPEN_SOURCE -> !isVancedTo
+    }
+}
+
+internal fun matchesOnlineAppDownloaderCategory(
+    app: OnlineSearchAppResult,
+    category: AppDownloaderCategory
+): Boolean {
+    if (category == AppDownloaderCategory.ALL || category == AppDownloaderCategory.OPEN_SOURCE) return true
+    val text = (app.categories.joinToString(" ") + " " + app.name + " " + app.description).lowercase()
+    val looksLikeVideo = text.contains("video") ||
+        text.contains("youtube") ||
+        text.contains("stream") ||
+        text.contains("player") ||
+        text.contains("music") ||
+        text.contains("media")
+    return when (category) {
+        AppDownloaderCategory.VIDEO -> looksLikeVideo
+        AppDownloaderCategory.UTILITIES -> !looksLikeVideo
+        else -> true
+    }
+}
+
+/**
+ * Neo-brutalist category filter bar with crisp hard-offset shadows, bold borders,
+ * live item counts, and 48dp minimum touch targets.
+ */
+@Composable
+fun AppDownloaderCategoryBar(
+    selected: AppDownloaderCategory,
+    counts: Map<AppDownloaderCategory, Int>,
+    onSelect: (AppDownloaderCategory) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    LazyRow(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("app_downloader_category_bar"),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        contentPadding = PaddingValues(vertical = 6.dp)
+    ) {
+        items(AppDownloaderCategory.entries, key = { it.id }) { cat ->
+            val isSelected = selected == cat
+            val accent = when (cat) {
+                AppDownloaderCategory.ALL -> PlayStoreColors.AccentBlue
+                AppDownloaderCategory.VIDEO -> PlayStoreColors.AccentRose
+                AppDownloaderCategory.UTILITIES -> PlayStoreColors.AccentAmber
+                AppDownloaderCategory.OPEN_SOURCE -> PlayStoreColors.AccentEmerald
+            }
+            val bgColor by animateColorAsState(
+                targetValue = if (isSelected) accent else PlayStoreColors.Surface,
+                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                label = "catBg_${cat.id}"
+            )
+            val contentColor by animateColorAsState(
+                targetValue = if (isSelected) Color(0xFF0B0C10) else PlayStoreColors.TextPrimary,
+                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                label = "catFg_${cat.id}"
+            )
+            val borderColor by animateColorAsState(
+                targetValue = if (isSelected) Color(0xFFF3F4F6) else PlayStoreColors.Border,
+                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                label = "catBorder_${cat.id}"
+            )
+            val liftOffset by animateDpAsState(
+                targetValue = if (isSelected) (-2).dp else 0.dp,
+                animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                label = "catLift_${cat.id}"
+            )
+            val count = counts[cat] ?: 0
+            val shape = RoundedCornerShape(10.dp)
+
+            Box(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .drawBehind {
+                        if (isSelected) {
+                            drawRoundRect(
+                                color = Color(0xFF000000),
+                                topLeft = Offset(3.dp.toPx(), 4.dp.toPx()),
+                                size = Size(size.width, size.height),
+                                cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx())
+                            )
+                        }
+                    }
+                    .graphicsLayer {
+                        translationX = liftOffset.toPx() * 0.5f
+                        translationY = liftOffset.toPx()
+                    }
+                    .clip(shape)
+                    .background(bgColor)
+                    .border(BorderStroke(if (isSelected) 2.dp else 1.5.dp, borderColor), shape)
+                    .clickable { onSelect(cat) }
+                    .padding(horizontal = 13.dp, vertical = 10.dp)
+                    .testTag("downloader_category_${cat.id}")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = cat.icon,
+                        contentDescription = null,
+                        tint = contentColor,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = cat.label.uppercase(),
+                        color = contentColor,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 0.5.sp,
+                        maxLines = 1
+                    )
+                    if (count > 0) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(
+                                    if (isSelected) Color(0xFF0B0C10).copy(alpha = 0.22f)
+                                    else PlayStoreColors.SurfaceElevated
+                                )
+                                .padding(horizontal = 5.dp, vertical = 1.dp)
+                        ) {
+                            Text(
+                                text = count.toString(),
+                                color = contentColor,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Animated neo-brutalist app version status badge with a GPU-accelerated glowing pulse halo
+ * and hard offset border shadow (zero layout shift at 120Hz).
+ */
+@Composable
+fun NeoBrutalistVersionStatusBadge(
+    status: AppInstallStatus,
+    versionText: String?,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
+) {
+    val cleanVersion = remember(versionText) {
+        val raw = versionText?.trim().orEmpty()
+        if (raw.isBlank()) "" else "v${VersionComparator.normalize(raw)}"
+    }
+
+    val (label, accent, bgColor, shouldPulse) = remember(status, cleanVersion) {
+        when (status) {
+            AppInstallStatus.UPDATE_AVAILABLE -> Quadruple(
+                if (cleanVersion.isNotBlank()) "UPDATE $cleanVersion" else "UPDATE",
+                PlayStoreColors.AccentAmber,
+                Color(0xFF281E06),
+                true
+            )
+            AppInstallStatus.INSTALLED -> Quadruple(
+                if (cleanVersion.isNotBlank()) "$cleanVersion · LIVE" else "UP TO DATE",
+                PlayStoreColors.AccentEmerald,
+                Color(0xFF09231B),
+                true
+            )
+            AppInstallStatus.SYSTEM_CONFLICT -> Quadruple(
+                "CONFLICT",
+                PlayStoreColors.AccentRose,
+                Color(0xFF2B0E17),
+                false
+            )
+            AppInstallStatus.VERSION_UNKNOWN -> Quadruple(
+                cleanVersion.ifBlank { "CHECK" },
+                Color(0xFF94A3B8),
+                Color(0xFF171B24),
+                false
+            )
+            AppInstallStatus.NOT_INSTALLED -> Quadruple(
+                cleanVersion.ifBlank { "LATEST" },
+                PlayStoreColors.AccentBlue,
+                Color(0xFF0D1D34),
+                true
+            )
+        }
+    }
+
+    val pulseTransition = rememberInfiniteTransition(label = "versionBadgeGlow")
+    val glowAlpha by pulseTransition.animateFloat(
+        initialValue = if (status == AppInstallStatus.UPDATE_AVAILABLE) 0.22f else 0.12f,
+        targetValue = if (status == AppInstallStatus.UPDATE_AVAILABLE) 0.72f else 0.42f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(
+                durationMillis = if (status == AppInstallStatus.UPDATE_AVAILABLE) 900 else 1600,
+                easing = FastOutSlowInEasing
+            ),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "glowAlpha"
+    )
+    val dotScale by pulseTransition.animateFloat(
+        initialValue = 0.85f,
+        targetValue = if (status == AppInstallStatus.UPDATE_AVAILABLE) 1.32f else 1.15f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(
+                durationMillis = if (status == AppInstallStatus.UPDATE_AVAILABLE) 900 else 1600,
+                easing = FastOutSlowInEasing
+            ),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "dotScale"
+    )
+
+    val corner = if (compact) 6.dp else 8.dp
+    val shape = RoundedCornerShape(corner)
+
+    Box(
+        modifier = modifier
+            .drawBehind {
+                if (shouldPulse) {
+                    val spread = if (compact) 2.5.dp.toPx() else 3.5.dp.toPx()
+                    drawRoundRect(
+                        color = accent.copy(alpha = glowAlpha * 0.45f),
+                        topLeft = Offset(-spread, -spread),
+                        size = Size(size.width + spread * 2f, size.height + spread * 2f),
+                        cornerRadius = CornerRadius((corner + 3.dp).toPx(), (corner + 3.dp).toPx())
+                    )
+                }
+                // Crisp neo-brutalist hard offset shadow
+                val shadowOffset = if (compact) 1.5.dp.toPx() else 2.dp.toPx()
+                drawRoundRect(
+                    color = accent.copy(alpha = if (shouldPulse) 0.65f else 0.35f),
+                    topLeft = Offset(shadowOffset, shadowOffset),
+                    size = Size(size.width, size.height),
+                    cornerRadius = CornerRadius(corner.toPx(), corner.toPx())
+                )
+            }
+            .clip(shape)
+            .background(bgColor)
+            .border(BorderStroke(1.25.dp, accent), shape)
+            .padding(
+                horizontal = if (compact) 6.dp else 8.dp,
+                vertical = if (compact) 2.dp else 3.dp
+            )
+            .testTag("version_status_badge_${status.name.lowercase()}")
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 5.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(if (compact) 5.dp else 6.dp)
+                    .graphicsLayer {
+                        val s = if (shouldPulse) dotScale else 1f
+                        scaleX = s
+                        scaleY = s
+                        alpha = if (shouldPulse) (0.65f + glowAlpha * 0.35f).coerceIn(0f, 1f) else 0.9f
+                    }
+                    .clip(CircleShape)
+                    .background(accent)
+            )
+            Text(
+                text = label,
+                color = accent,
+                fontSize = if (compact) 9.sp else 10.sp,
+                lineHeight = if (compact) 11.sp else 12.sp,
+                fontWeight = FontWeight.ExtraBold,
+                fontFamily = FontFamily.Monospace,
+                letterSpacing = 0.3.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+private data class Quadruple<A, B, C, D>(
+    val first: A,
+    val second: B,
+    val third: C,
+    val fourth: D
+)
+

@@ -334,7 +334,7 @@ class StoreRepository @Inject constructor(
     suspend fun setMicroGPreference(selectionMode: String, selectedMicroGId: String) =
         withContext(Dispatchers.IO) {
             val normalizedMode = if (selectionMode.equals("MANUAL", ignoreCase = true)) "MANUAL" else "AUTO"
-            val normalizedId = if (selectedMicroGId == "morphe-microg-re") "morphe-microg-re" else "revanced-gmscore"
+            val normalizedId = if (selectedMicroGId.isNotBlank()) "vancedto-microg-re" else "vancedto-microg-re"
             microGPreferenceDao.upsert(
                 MicroGPreferenceEntity(
                     id = "default",
@@ -748,19 +748,12 @@ class StoreRepository @Inject constructor(
         val states = appUpdateStateDao.getAll().associateBy { it.packageName }
         val builds = installedBuildRecordDao.getAll().associateBy { it.packageName }
         val allMapped = catalogDao.getAll()
-            .filterNot { it.hiddenFromMainList || (it.id == "microg-gmscore" && gmsPresent) }
+            .filterNot { it.hiddenFromMainList }
             .map { entity ->
                 val allowBeta = settings.storeIncludeBetaDev || entity.packageName in settings.storeBetaOptInPackages
                 mapToStoreApp(entity, states[entity.packageName], builds[entity.packageName], allowBeta)
             }
-        val microGPref = microGPreferenceDao.getPreference() ?: MicroGPreferenceEntity()
-        val activeMicroGId = MicroGSelector.resolveActiveId(allMapped, microGPref).first
-
         val catalogUpdates = allMapped
-            .filterNot { item ->
-                (item.entity.id == "revanced-gmscore" || item.entity.id == "morphe-microg-re") &&
-                    item.entity.id != activeMicroGId
-            }
             .distinctBy { it.entity.packageName }
             .count { it.hasActiveUpdate }
 
@@ -780,8 +773,6 @@ class StoreRepository @Inject constructor(
                 val allowBeta = settings.storeIncludeBetaDev || entity.packageName in settings.storeBetaOptInPackages
                 mapToStoreApp(entity, states[entity.packageName], builds[entity.packageName], allowBeta)
             }
-        val microGPref = microGPreferenceDao.getPreference() ?: MicroGPreferenceEntity()
-        val activeMicroGId = MicroGSelector.resolveActiveId(allMapped, microGPref).first
         val now = System.currentTimeMillis()
 
         val logs = apps.mapIndexed { idx, app ->
@@ -813,44 +804,8 @@ class StoreRepository @Inject constructor(
             val assetDisplay = app.apkFileName?.takeIf { it.isNotBlank() } ?: "No matched asset"
             val regexDisplay = "asset=${app.assetNameRegex.ifBlank { "*.apk" }} | ver=${app.effectiveAppVersionRegex.ifBlank { "default" }}"
 
-            if (app.id == "microg-gmscore" && gmsPresent) {
-                return@mapIndexed UpdateCheckLogEntity(
-                    appId = app.id,
-                    appName = app.name,
-                    packageName = app.packageName,
-                    installedVersion = installedDisplay,
-                    remoteVersion = remoteDisplay,
-                    assetName = assetDisplay,
-                    regexUsed = regexDisplay,
-                    parsedValues = "Hidden automatically when Google Play Services is present",
-                    sourceUsed = app.versionSourceUsed ?: app.versionSource,
-                    channel = app.channel,
-                    decision = "Skipped",
-                    reason = "Google Play Services is active on device (row hidden cleanly)",
-                    latestFiveDiagnostics = app.latestFiveDiagnostics,
-                    checkedAtMs = now,
-                    sortOrder = idx
-                )
-            }
-
-            if ((app.id == "revanced-gmscore" || app.id == "morphe-microg-re") && app.id != activeMicroGId) {
-                return@mapIndexed UpdateCheckLogEntity(
-                    appId = app.id,
-                    appName = app.name,
-                    packageName = app.packageName,
-                    installedVersion = installedDisplay,
-                    remoteVersion = remoteDisplay,
-                    assetName = assetDisplay,
-                    regexUsed = regexDisplay,
-                    parsedValues = "Combined MicroG slot handled by $activeMicroGId",
-                    sourceUsed = app.versionSourceUsed ?: app.versionSource,
-                    channel = app.channel,
-                    decision = "Skipped",
-                    reason = "Inactive MicroG fork (active: $activeMicroGId)",
-                    latestFiveDiagnostics = app.latestFiveDiagnostics,
-                    checkedAtMs = now,
-                    sortOrder = idx
-                )
+            if (app.id == "vancedto-microg-re" && gmsPresent.not() && !inspection.isInstalled) {
+                // Keep visible and check updates normally
             }
 
             if (inspection.hasSystemConflict) {
@@ -1192,27 +1147,29 @@ class StoreRepository @Inject constructor(
         repoFetchCache: ConcurrentHashMap<String, Deferred<List<GitHubReleaseDto>>>? = null,
         allowBetaDev: Boolean = false
     ): InspectedReleaseSelection? {
-        val perPage = if (app.packageName == ReleaseChannelFilter.BRAVE_PACKAGE) 30 else 20
+        val isVancedTo = owner.equals("vancedto", ignoreCase = true) && repo.equals("vanced.to", ignoreCase = true)
+        val perPage = if (isVancedTo || app.packageName == ReleaseChannelFilter.BRAVE_PACKAGE) 30 else 20
         val recentRaw = fetchReleasesWithFallback(
             owner = owner,
             repo = repo,
             perPage = perPage,
             repoFetchCache = repoFetchCache
         )
+        val orderedRaw = sortReleasesNewestFirst(owner, repo, recentRaw)
 
-        val candidates = if (recentRaw.isNotEmpty()) {
-            val needStable = !allowBetaDev && recentRaw.none { !it.prerelease && !it.draft }
+        val candidates = if (orderedRaw.isNotEmpty()) {
+            val needStable = !allowBetaDev && orderedRaw.none { !it.prerelease && !it.draft }
             if (needStable) {
                 val latestStable = runCatching { gitHubApiService.getLatestRelease(owner, repo) }
                     .getOrNull()
                     ?.takeIf { !it.draft && !it.prerelease }
-                if (latestStable != null && recentRaw.none { it.tagName == latestStable.tagName }) {
-                    (listOf(latestStable) + recentRaw).take(perPage)
+                if (latestStable != null && orderedRaw.none { it.tagName == latestStable.tagName }) {
+                    (listOf(latestStable) + orderedRaw).take(perPage)
                 } else {
-                    recentRaw
+                    orderedRaw
                 }
             } else {
-                recentRaw
+                orderedRaw
             }
         } else {
             emptyList()
@@ -1229,7 +1186,8 @@ class StoreRepository @Inject constructor(
             val asset = VersionComparator.selectBestApkAsset(
                 assets = rel.assets,
                 keyword = app.apkFilterKeyword,
-                assetNameRegex = app.assetNameRegex
+                assetNameRegex = app.assetNameRegex,
+                preferStable = !allowBetaDev
             )
             val ext = VersionComparator.extractVersionFromSource(
                 release = rel,
@@ -1292,14 +1250,17 @@ class StoreRepository @Inject constructor(
         assetNameRegex: String = "",
         allowBetaDev: Boolean = false
     ): GitHubReleaseDto? {
-        val perPage = if (packageName == ReleaseChannelFilter.BRAVE_PACKAGE) 30 else 20
-        val recent = fetchReleasesWithFallback(owner, repo, perPage = perPage)
+        val isVancedTo = owner.equals("vancedto", ignoreCase = true) && repo.equals("vanced.to", ignoreCase = true)
+        val perPage = if (isVancedTo || packageName == ReleaseChannelFilter.BRAVE_PACKAGE) 30 else 20
+        val recent = sortReleasesNewestFirst(owner, repo, fetchReleasesWithFallback(owner, repo, perPage = perPage))
         if (recent.isEmpty()) return null
+        val preferStable = !allowBetaDev && !channel.equals("prerelease", ignoreCase = true)
         return recent.firstOrNull { rel ->
             val asset = VersionComparator.selectBestApkAsset(
                 assets = rel.assets,
                 keyword = apkKeyword,
-                assetNameRegex = assetNameRegex
+                assetNameRegex = assetNameRegex,
+                preferStable = preferStable
             ) ?: return@firstOrNull false
             val extracted = VersionComparator.extractVersionFromSource(
                 release = rel,
@@ -1333,13 +1294,19 @@ class StoreRepository @Inject constructor(
                 val allowBeta = settings.storeIncludeBetaDev || app.packageName in settings.storeBetaOptInPackages
                 val parts = app.effectiveRepo.split("/")
                 require(parts.size == 2) { "Invalid GitHub repo" }
-                val perPage = if (app.packageName == ReleaseChannelFilter.BRAVE_PACKAGE) 30 else 20
-                val releases = fetchReleasesWithFallback(parts[0], parts[1], perPage = perPage)
+                val isVancedTo = parts[0].equals("vancedto", ignoreCase = true) && parts[1].equals("vanced.to", ignoreCase = true)
+                val perPage = if (isVancedTo || app.packageName == ReleaseChannelFilter.BRAVE_PACKAGE) 30 else 20
+                val releases = sortReleasesNewestFirst(
+                    parts[0],
+                    parts[1],
+                    fetchReleasesWithFallback(parts[0], parts[1], perPage = perPage)
+                )
                 releases.mapNotNull { rel ->
                     val asset = VersionComparator.selectBestApkAsset(
                         assets = rel.assets,
                         keyword = app.apkFilterKeyword,
-                        assetNameRegex = app.assetNameRegex
+                        assetNameRegex = app.assetNameRegex,
+                        preferStable = !allowBeta
                     ) ?: return@mapNotNull null
                     val extracted = VersionComparator.extractVersionFromSource(
                         release = rel,
@@ -1423,117 +1390,81 @@ class StoreRepository @Inject constructor(
 
         val BUNDLED_CATALOG_FALLBACK: List<CatalogEntryDto> = listOf(
             CatalogEntryDto(
-                id = "revanced-youtube",
-                name = "ReVanced YouTube",
-                packageName = "app.revanced.android.youtube",
-                githubRepo = "j-hc/revanced-magisk-module",
-                repo = "j-hc/revanced-magisk-module",
+                id = "vancedto-manager-plus",
+                name = "ReVanced Manager Plus",
+                packageName = "com.revanced.net.revancedmanager",
+                githubRepo = "vancedto/vanced.to",
+                repo = "vancedto/vanced.to",
                 channel = "stable",
                 versionSource = "asset_name",
-                assetNameRegex = "(?i).*youtube.*revanced.*\\.(?:apk|apks|xapk|apkm)$",
-                appVersionRegex = PATCHED_APP_REGEX,
-                versionRegex = PATCHED_APP_REGEX,
+                assetNameRegex = "(?i)^vanced\\.to_revanced_manager_plus_.*\\.apk$",
+                appVersionRegex = "_v(\\d+\\.\\d+(?:\\.\\d+)+)",
+                versionRegex = "_v(\\d+\\.\\d+(?:\\.\\d+)+)",
                 category = "Media & Video",
                 group = "YOUTUBE",
-                description = "Community-built patched YouTube with ad-free playback, SponsorBlock and background play.",
-                iconCode = "RY",
-                requiresMicroG = true,
-                microGId = "revanced-gmscore",
-                apkFilterKeyword = "youtube-revanced",
+                description = "Official vanced.to manager for installing and updating YouTube, YouTube Music, and MicroG-RE.",
+                iconCode = "RM",
+                requiresMicroG = false,
+                apkFilterKeyword = "revanced_manager_plus",
                 featured = true
             ),
             CatalogEntryDto(
                 id = "morphe-youtube",
-                name = "Morphe YouTube",
+                name = "YouTube (Morphe)",
                 packageName = "app.morphe.android.youtube",
-                githubRepo = "j-hc/revanced-magisk-module",
-                repo = "j-hc/revanced-magisk-module",
+                githubRepo = "vancedto/vanced.to",
+                repo = "vancedto/vanced.to",
                 channel = "stable",
                 versionSource = "asset_name",
-                assetNameRegex = "(?i).*(?:youtube.*morphe|morphe.*youtube)(?!.*music).*\\.(?:apk|apks|xapk|apkm)$",
-                appVersionRegex = PATCHED_APP_REGEX,
-                versionRegex = PATCHED_APP_REGEX,
+                assetNameRegex = "(?i)^vanced\\.to_morphe_com\\.google\\.android\\.youtube_.*\\.apk$",
+                appVersionRegex = "_v(\\d+\\.\\d+(?:\\.\\d+)+)",
+                versionRegex = "_v(\\d+\\.\\d+(?:\\.\\d+)+)",
                 category = "Media & Video",
                 group = "YOUTUBE",
-                description = "Community-built Morphe patched YouTube with background play and ad blocking.",
-                iconCode = "MY",
+                description = "YouTube (Morphe build) from vanced.to with ad-free playback, SponsorBlock, and background play.",
+                iconCode = "YT",
                 requiresMicroG = true,
-                microGId = "morphe-microg-re",
-                apkFilterKeyword = "youtube-morphe",
+                microGId = "vancedto-microg-re",
+                apkFilterKeyword = "com.google.android.youtube_",
                 featured = true
             ),
             CatalogEntryDto(
                 id = "morphe-youtube-music",
-                name = "Morphe YouTube Music",
+                name = "YouTube Music (Morphe)",
                 packageName = "app.morphe.android.apps.youtube.music",
-                githubRepo = "j-hc/revanced-magisk-module",
-                repo = "j-hc/revanced-magisk-module",
+                githubRepo = "vancedto/vanced.to",
+                repo = "vancedto/vanced.to",
                 channel = "stable",
                 versionSource = "asset_name",
-                assetNameRegex = "(?i).*(?:music.*morphe|morphe.*music).*\\.(?:apk|apks|xapk|apkm)$",
-                appVersionRegex = PATCHED_APP_REGEX,
-                versionRegex = PATCHED_APP_REGEX,
+                assetNameRegex = "(?i)^vanced\\.to_morphe_com\\.google\\.android\\.apps\\.youtube\\.music_.*\\.apk$",
+                appVersionRegex = "_v(\\d+\\.\\d+(?:\\.\\d+)+)",
+                versionRegex = "_v(\\d+\\.\\d+(?:\\.\\d+)+)",
                 category = "Music & Audio",
                 group = "YOUTUBE",
-                description = "Community-built Morphe patched YouTube Music with background playback and ad blocking.",
-                iconCode = "MM",
+                description = "YouTube Music (Morphe build) from vanced.to with ad-free listening and background playback.",
+                iconCode = "YM",
                 requiresMicroG = true,
-                microGId = "morphe-microg-re",
-                apkFilterKeyword = "music-morphe",
+                microGId = "vancedto-microg-re",
+                apkFilterKeyword = "com.google.android.apps.youtube.music_",
                 featured = true
             ),
             CatalogEntryDto(
-                id = "microg-gmscore",
-                name = "microG Services (GmsCore)",
-                packageName = "com.google.android.gms",
-                githubRepo = "microg/GmsCore",
-                repo = "microg/GmsCore",
+                id = "vancedto-microg-re",
+                name = "MicroG-RE (vanced.to)",
+                packageName = "app.morphe.android.gms",
+                githubRepo = "vancedto/vanced.to",
+                repo = "vancedto/vanced.to",
                 channel = "stable",
                 versionSource = "asset_name",
-                assetNameRegex = "(?i).*gmscore.*\\.apk$",
-                appVersionRegex = SEMVER_REGEX,
-                versionRegex = SEMVER_REGEX,
+                assetNameRegex = "(?i)^vanced\\.to_vanced_microgre_.*\\.apk$",
+                appVersionRegex = "_v(\\d+\\.\\d+(?:\\.\\d+)*(?:-(?:dev|devel|alpha|beta|rc|pre)[A-Za-z0-9.]*)?)",
+                versionRegex = "_v(\\d+\\.\\d+(?:\\.\\d+)*(?:-(?:dev|devel|alpha|beta|rc|pre)[A-Za-z0-9.]*)?)",
                 category = "System & Core",
                 group = "MICROG",
-                description = "Free open-source re-implementation of core mobile services for privacy-focused devices.",
-                iconCode = "GS",
-                isMicroG = true,
-                featured = false
-            ),
-            CatalogEntryDto(
-                id = "revanced-gmscore",
-                name = "ReVanced GmsCore (MicroG)",
-                packageName = "app.revanced.android.gms",
-                githubRepo = "ReVanced/GmsCore",
-                repo = "ReVanced/GmsCore",
-                channel = "stable",
-                versionSource = "asset_name",
-                assetNameRegex = "(?i).*\\.apk$",
-                appVersionRegex = SEMVER_REGEX,
-                versionRegex = SEMVER_REGEX,
-                category = "System & Core",
-                group = "MICROG",
-                description = "Open-source MicroG compatibility layer required by non-root ReVanced YouTube.",
+                description = "MicroG-RE sign-in companion from vanced.to required for non-root YouTube and YouTube Music.",
                 iconCode = "MG",
                 isMicroG = true,
-                featured = true
-            ),
-            CatalogEntryDto(
-                id = "morphe-microg-re",
-                name = "Morphe MicroG-RE",
-                packageName = "app.revanced.android.gms",
-                githubRepo = "MorpheApp/MicroG-RE",
-                repo = "MorpheApp/MicroG-RE",
-                channel = "stable",
-                versionSource = "asset_name",
-                assetNameRegex = "(?i).*\\.apk$",
-                appVersionRegex = SEMVER_REGEX,
-                versionRegex = SEMVER_REGEX,
-                category = "System & Core",
-                group = "MICROG",
-                description = "Open-source MicroG-RE compatibility layer required by non-root Morphe YouTube.",
-                iconCode = "MR",
-                isMicroG = true,
+                apkFilterKeyword = "microgre",
                 featured = true
             ),
             CatalogEntryDto(
@@ -1765,43 +1696,52 @@ data class CandidateApkAsset(
 )
 
 internal object MicroGSelector {
+    const val VANCEDTO_MICROG_ID = "vancedto-microg-re"
+    private val yearWeekRegex = Regex("""^(\d{4})-(\d{1,2})$""")
+
+    fun sortReleasesNewestFirst(
+        owner: String,
+        repo: String,
+        releases: List<GitHubReleaseDto>
+    ): List<GitHubReleaseDto> {
+        val isVancedTo = owner.equals("vancedto", ignoreCase = true) && repo.equals("vanced.to", ignoreCase = true)
+        if (!isVancedTo || releases.size <= 1) return releases
+        return releases.sortedWith { a, b ->
+            val pubCmp = (b.publishedAt ?: "").compareTo(a.publishedAt ?: "")
+            if (pubCmp != 0) return@sortedWith pubCmp
+            val ma = yearWeekRegex.matchEntire(a.tagName.trim())
+            val mb = yearWeekRegex.matchEntire(b.tagName.trim())
+            if (ma != null && mb != null) {
+                val ya = ma.groupValues[1].toIntOrNull() ?: 0
+                val yb = mb.groupValues[1].toIntOrNull() ?: 0
+                if (ya != yb) return@sortedWith yb.compareTo(ya)
+                val wa = ma.groupValues[2].toIntOrNull() ?: 0
+                val wb = mb.groupValues[2].toIntOrNull() ?: 0
+                if (wa != wb) return@sortedWith wb.compareTo(wa)
+            }
+            0
+        }
+    }
+
     fun resolveActiveId(
         allCatalog: List<StoreAppItem>,
         pref: MicroGPreferenceEntity
     ): Pair<String, String> {
-        if (pref.selectionMode == "MANUAL") {
-            val chosen = if (pref.selectedMicroGId == "morphe-microg-re") "morphe-microg-re" else "revanced-gmscore"
-            return chosen to "Manually selected"
-        }
-        val revancedItem = allCatalog.firstOrNull { it.entity.id == "revanced-gmscore" }
-        val morpheItem = allCatalog.firstOrNull { it.entity.id == "morphe-microg-re" }
-        val revancedYtInstalled = allCatalog.any {
-            it.entity.id == "revanced-youtube" && it.installedVersion != null
-        }
-        val morpheYtInstalled = allCatalog.any {
-            (it.entity.id == "morphe-youtube" || it.entity.id == "morphe-youtube-music") &&
-                it.installedVersion != null
-        }
-
-        val installedVer = morpheItem?.installedVersion ?: revancedItem?.installedVersion
-        val major = installedVer?.let { VersionComparator.normalize(it).substringBefore(".").toIntOrNull() }
-        val isMicroGReInstalled = (major != null && major >= 5) ||
-            !morpheItem?.installedBuildTag.isNullOrBlank()
-        val isReVancedGmsCoreInstalled = (major != null && major == 0) ||
-            !revancedItem?.installedBuildTag.isNullOrBlank()
-
+        val vancedToItem = allCatalog.firstOrNull { it.entity.id == VANCEDTO_MICROG_ID }
+        val installedVer = vancedToItem?.installedVersion
         return when {
-            isMicroGReInstalled && !isReVancedGmsCoreInstalled ->
-                "morphe-microg-re" to "Morphe MicroG-RE (${VersionComparator.normalize(installedVer)}) is installed"
-            isReVancedGmsCoreInstalled && !isMicroGReInstalled ->
-                "revanced-gmscore" to "ReVanced GmsCore (${VersionComparator.normalize(installedVer)}) is installed"
-            morpheYtInstalled && !revancedYtInstalled ->
-                "morphe-microg-re" to "Matched automatically for your installed Morphe YouTube"
-            revancedYtInstalled && !morpheYtInstalled ->
-                "revanced-gmscore" to "Matched automatically for your installed ReVanced YouTube"
-            morpheItem?.hasActiveUpdate == true && revancedItem?.hasActiveUpdate != true ->
-                "morphe-microg-re" to "Update available for Morphe MicroG-RE"
-            else -> "revanced-gmscore" to "Auto-selects ReVanced GmsCore or Morphe MicroG-RE"
+            !installedVer.isNullOrBlank() ->
+                VANCEDTO_MICROG_ID to "MicroG-RE (${VersionComparator.normalize(installedVer)}) from vanced.to is installed"
+            vancedToItem?.hasActiveUpdate == true ->
+                VANCEDTO_MICROG_ID to "Update available for MicroG-RE (vanced.to)"
+            else ->
+                VANCEDTO_MICROG_ID to "Powered exclusively by MicroG-RE from vanced.to"
         }
     }
 }
+
+private fun sortReleasesNewestFirst(
+    owner: String,
+    repo: String,
+    releases: List<GitHubReleaseDto>
+): List<GitHubReleaseDto> = MicroGSelector.sortReleasesNewestFirst(owner, repo, releases)

@@ -593,66 +593,169 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun microGSelector_detectsMorpheMicroGReFromDevVersion() {
-        val revancedEntity = com.example.data.local.CatalogAppEntity(
-            id = "revanced-gmscore",
-            name = "ReVanced GmsCore",
-            packageName = "app.revanced.android.gms",
-            githubRepo = "ReVanced/GmsCore",
-            category = "MICROG",
-            group = "MICROG",
-            description = "ReVanced GmsCore",
-            iconCode = "RG",
-            isMicroG = true,
-            latestVersion = "0.3.1.4.240913"
+    fun vancedToCatalog_matchesOnlyVancedToAndPreservesOpenSourceApps() {
+        val catalog = com.example.feature.store.StoreRepository.BUNDLED_CATALOG_FALLBACK
+        val ytAndMicroG = catalog.filter { it.group == "YOUTUBE" || it.group == "MICROG" || it.isMicroG }
+        assertEquals(4, ytAndMicroG.size)
+        assertTrue(ytAndMicroG.all { it.githubRepo == "vancedto/vanced.to" && it.repo == "vancedto/vanced.to" })
+        val ids = ytAndMicroG.map { it.id }.toSet()
+        assertEquals(
+            setOf("vancedto-manager-plus", "morphe-youtube", "morphe-youtube-music", "vancedto-microg-re"),
+            ids
         )
-        val morpheEntity = com.example.data.local.CatalogAppEntity(
-            id = "morphe-microg-re",
-            name = "Morphe MicroG-RE",
-            packageName = "app.revanced.android.gms",
-            githubRepo = "MorpheApp/MicroG-RE",
-            category = "MICROG",
-            group = "MICROG",
-            description = "Morphe MicroG-RE",
-            iconCode = "MR",
-            isMicroG = true,
-            latestVersion = "7.4.1-dev.8"
-        )
-        val catalogWithDev6 = listOf(
-            com.example.feature.store.StoreAppItem(
-                entity = revancedEntity,
-                installedVersion = "7.4.1-dev.6",
-                status = com.example.feature.store.AppInstallStatus.INSTALLED
-            ),
-            com.example.feature.store.StoreAppItem(
-                entity = morpheEntity,
-                installedVersion = "7.4.1-dev.6",
-                status = com.example.feature.store.AppInstallStatus.UPDATE_AVAILABLE
+        assertTrue(catalog.none { it.githubRepo.contains("j-hc", ignoreCase = true) })
+        assertTrue(catalog.none { it.githubRepo.equals("ReVanced/GmsCore", ignoreCase = true) })
+        assertTrue(catalog.none { it.githubRepo.equals("MorpheApp/MicroG-RE", ignoreCase = true) })
+        assertTrue(catalog.none { it.githubRepo.equals("microg/GmsCore", ignoreCase = true) })
+
+        val essentialsIds = catalog.filter { it.group == "ESSENTIALS" }.map { it.id }.toSet()
+        assertTrue(
+            essentialsIds.containsAll(
+                listOf("newpipe", "fdroid", "droidify", "obtainium", "aegis", "bitwarden", "brave", "termux", "vlc", "libretube", "seal", "telegram-foss")
             )
+        )
+
+        val microGEntity = com.example.data.local.CatalogAppEntity(
+            id = "vancedto-microg-re",
+            name = "MicroG-RE (vanced.to)",
+            packageName = "app.morphe.android.gms",
+            githubRepo = "vancedto/vanced.to",
+            category = "System & Core",
+            group = "MICROG",
+            description = "MicroG-RE from vanced.to",
+            iconCode = "MG",
+            isMicroG = true,
+            latestVersion = "8.0.0"
         )
         val (selectedId, _) = com.example.feature.store.MicroGSelector.resolveActiveId(
-            allCatalog = catalogWithDev6,
-            pref = com.example.data.local.MicroGPreferenceEntity(selectionMode = "AUTO")
-        )
-        assertEquals("morphe-microg-re", selectedId)
-
-        val catalogWith03 = listOf(
-            com.example.feature.store.StoreAppItem(
-                entity = revancedEntity,
-                installedVersion = "0.3.1.4.240913",
-                status = com.example.feature.store.AppInstallStatus.INSTALLED
+            allCatalog = listOf(
+                com.example.feature.store.StoreAppItem(
+                    entity = microGEntity,
+                    installedVersion = "7.3.0",
+                    status = com.example.feature.store.AppInstallStatus.UPDATE_AVAILABLE
+                )
             ),
-            com.example.feature.store.StoreAppItem(
-                entity = morpheEntity,
-                installedVersion = "0.3.1.4.240913",
-                status = com.example.feature.store.AppInstallStatus.INSTALLED
-            )
-        )
-        val (selectedRevancedId, _) = com.example.feature.store.MicroGSelector.resolveActiveId(
-            allCatalog = catalogWith03,
             pref = com.example.data.local.MicroGPreferenceEntity(selectionMode = "AUTO")
         )
-        assertEquals("revanced-gmscore", selectedRevancedId)
+        assertEquals("vancedto-microg-re", selectedId)
+    }
+
+    @Test
+    fun vancedToReleases_sortNewestFirstAndPickStableHighestPatchApk() {
+        val outOfOrder = listOf(
+            com.example.data.remote.GitHubReleaseDto(tagName = "2026-9", publishedAt = "2026-02-23T13:11:37Z", assets = emptyList()),
+            com.example.data.remote.GitHubReleaseDto(tagName = "2026-44", publishedAt = "2026-10-26T09:53:20Z", assets = emptyList()),
+            com.example.data.remote.GitHubReleaseDto(tagName = "2026-52", publishedAt = "2026-12-21T21:11:13Z", assets = emptyList())
+        )
+        val sorted = com.example.feature.store.MicroGSelector.sortReleasesNewestFirst("vancedto", "vanced.to", outOfOrder)
+        assertEquals(listOf("2026-52", "2026-44", "2026-9"), sorted.map { it.tagName })
+
+        val catalogById = com.example.feature.store.StoreRepository.BUNDLED_CATALOG_FALLBACK.associateBy { it.id }
+        val release52Assets = listOf(
+            com.example.data.remote.GitHubAssetDto("vanced.to_morphe_com.google.android.youtube_arm64v8a_v21.35.448_cli2.8.0_p2.8.0.1_c98a04d887.apk", 118_813_785L, "https://example/1"),
+            com.example.data.remote.GitHubAssetDto("vanced.to_morphe_com.google.android.youtube_arm64v8a_v21.35.448_cli2.9.0.1_p2.8.0.5_cc94337c44.apk", 119_161_945L, "https://example/2"),
+            com.example.data.remote.GitHubAssetDto("vanced.to_morphe_com.google.android.youtube_arm64v8a_v21.35.448_cli2.9.0.1_p2.8.0.apk", 119_202_905L, "https://example/3"),
+            com.example.data.remote.GitHubAssetDto("vanced.to_morphe_com.google.android.apps.youtube.music_arm64v8a_v9.35.54_cli2.9.0.1_p2.8.0.5_cc94337c44.apk", 78_854_212L, "https://example/4"),
+            com.example.data.remote.GitHubAssetDto("vanced.to_morphe_com.google.android.apps.youtube.music_armeabiv7a_v9.35.54_cli2.9.0.1_p2.8.0.5_cc94337c44.apk", 73_541_846L, "https://example/5"),
+            com.example.data.remote.GitHubAssetDto("vanced.to_morphe_com.reddit.frontpage_arm64v8a_v2026.40.0_cli2.9.0.1_p2.8.0.5_cc94337c44.apk", 92_028_557L, "https://example/6"),
+            com.example.data.remote.GitHubAssetDto("vanced.to_vanced_microgre_arm64v8a_v7.6.3-dev.6.apk", 46_270_451L, "https://example/7"),
+            com.example.data.remote.GitHubAssetDto("vanced.to_vanced_microgre_arm64v8a_v8.0.0-dev.2.apk", 47_358_705L, "https://example/8"),
+            com.example.data.remote.GitHubAssetDto("vanced.to_vanced_microgre_arm64v8a_v8.0.0.apk", 47_358_705L, "https://example/9"),
+            com.example.data.remote.GitHubAssetDto("vanced.to_vanced_microgre_armeabiv7a_v8.0.0.apk", 45_126_401L, "https://example/10")
+        )
+        val release44Assets = listOf(
+            com.example.data.remote.GitHubAssetDto("vanced.to_revanced_manager_plus_v3.6.22.apk", 2_468_272L, "https://example/m1"),
+            com.example.data.remote.GitHubAssetDto("vanced.to_revanced_manager_plus_v3.6.25.apk", 2_477_424L, "https://example/m2")
+        )
+
+        val ytBest = VersionComparator.selectBestApkAsset(
+            assets = release52Assets,
+            supportedAbis = arrayOf("arm64-v8a"),
+            assetNameRegex = catalogById.getValue("morphe-youtube").assetNameRegex,
+            preferStable = true
+        )
+        assertEquals("vanced.to_morphe_com.google.android.youtube_arm64v8a_v21.35.448_cli2.9.0.1_p2.8.0.5_cc94337c44.apk", ytBest?.name)
+
+        val ytmBest = VersionComparator.selectBestApkAsset(
+            assets = release52Assets,
+            supportedAbis = arrayOf("arm64-v8a"),
+            assetNameRegex = catalogById.getValue("morphe-youtube-music").assetNameRegex,
+            preferStable = true
+        )
+        assertEquals("vanced.to_morphe_com.google.android.apps.youtube.music_arm64v8a_v9.35.54_cli2.9.0.1_p2.8.0.5_cc94337c44.apk", ytmBest?.name)
+
+        val microGBest = VersionComparator.selectBestApkAsset(
+            assets = release52Assets,
+            supportedAbis = arrayOf("arm64-v8a"),
+            assetNameRegex = catalogById.getValue("vancedto-microg-re").assetNameRegex,
+            preferStable = true
+        )
+        assertEquals("vanced.to_vanced_microgre_arm64v8a_v8.0.0.apk", microGBest?.name)
+
+        val mgrBest = VersionComparator.selectBestApkAsset(
+            assets = release44Assets,
+            supportedAbis = arrayOf("arm64-v8a"),
+            assetNameRegex = catalogById.getValue("vancedto-manager-plus").assetNameRegex,
+            preferStable = true
+        )
+        assertEquals("vanced.to_revanced_manager_plus_v3.6.25.apk", mgrBest?.name)
+
+        val mgrExt = VersionComparator.extractVersionFromSource(
+            release = com.example.data.remote.GitHubReleaseDto(tagName = "2026-44", assets = release44Assets),
+            bestAsset = mgrBest,
+            versionSource = "asset_name",
+            versionRegexPattern = catalogById.getValue("vancedto-manager-plus").appVersionRegex,
+            allAssets = release44Assets,
+            assetNameRegexPattern = catalogById.getValue("vancedto-manager-plus").assetNameRegex
+        )
+        assertEquals("3.6.25", mgrExt.version)
+
+        val microGExt = VersionComparator.extractVersionFromSource(
+            release = com.example.data.remote.GitHubReleaseDto(tagName = "2026-52", assets = release52Assets),
+            bestAsset = microGBest,
+            versionSource = "asset_name",
+            versionRegexPattern = catalogById.getValue("vancedto-microg-re").appVersionRegex,
+            allAssets = release52Assets,
+            assetNameRegexPattern = catalogById.getValue("vancedto-microg-re").assetNameRegex
+        )
+        assertEquals("8.0.0", microGExt.version)
+    }
+
+    @Test
+    fun appDownloaderCategoryFilters_classifyVideoUtilitiesAndOpenSourceCorrectly() {
+        val catalog = com.example.feature.store.StoreRepository.BUNDLED_CATALOG_FALLBACK.map { dto ->
+            com.example.feature.store.StoreAppItem(
+                entity = com.example.data.local.CatalogAppEntity(
+                    id = dto.id,
+                    name = dto.name,
+                    packageName = dto.packageName,
+                    githubRepo = dto.githubRepo,
+                    category = dto.category,
+                    group = dto.group,
+                    description = dto.description,
+                    iconCode = dto.iconCode,
+                    isMicroG = dto.isMicroG
+                ),
+                installedVersion = null,
+                status = com.example.feature.store.AppInstallStatus.NOT_INSTALLED
+            )
+        }
+        val byId = catalog.associateBy { it.entity.id }
+
+        assertTrue(com.example.feature.store.matchesAppDownloaderCategory(byId.getValue("morphe-youtube"), com.example.feature.store.AppDownloaderCategory.VIDEO))
+        assertTrue(com.example.feature.store.matchesAppDownloaderCategory(byId.getValue("newpipe"), com.example.feature.store.AppDownloaderCategory.VIDEO))
+        assertTrue(com.example.feature.store.matchesAppDownloaderCategory(byId.getValue("vlc"), com.example.feature.store.AppDownloaderCategory.VIDEO))
+        assertFalse(com.example.feature.store.matchesAppDownloaderCategory(byId.getValue("termux"), com.example.feature.store.AppDownloaderCategory.VIDEO))
+
+        assertTrue(com.example.feature.store.matchesAppDownloaderCategory(byId.getValue("termux"), com.example.feature.store.AppDownloaderCategory.UTILITIES))
+        assertTrue(com.example.feature.store.matchesAppDownloaderCategory(byId.getValue("droidify"), com.example.feature.store.AppDownloaderCategory.UTILITIES))
+        assertTrue(com.example.feature.store.matchesAppDownloaderCategory(byId.getValue("vancedto-microg-re"), com.example.feature.store.AppDownloaderCategory.UTILITIES))
+        assertTrue(com.example.feature.store.matchesAppDownloaderCategory(byId.getValue("vancedto-manager-plus"), com.example.feature.store.AppDownloaderCategory.UTILITIES))
+
+        assertTrue(com.example.feature.store.matchesAppDownloaderCategory(byId.getValue("newpipe"), com.example.feature.store.AppDownloaderCategory.OPEN_SOURCE))
+        assertTrue(com.example.feature.store.matchesAppDownloaderCategory(byId.getValue("bitwarden"), com.example.feature.store.AppDownloaderCategory.OPEN_SOURCE))
+        assertFalse(com.example.feature.store.matchesAppDownloaderCategory(byId.getValue("morphe-youtube"), com.example.feature.store.AppDownloaderCategory.OPEN_SOURCE))
+        assertFalse(com.example.feature.store.matchesAppDownloaderCategory(byId.getValue("vancedto-microg-re"), com.example.feature.store.AppDownloaderCategory.OPEN_SOURCE))
     }
 
     @Test

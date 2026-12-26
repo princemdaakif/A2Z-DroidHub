@@ -566,15 +566,23 @@ object VersionComparator {
         return installableExtensions.any { lower.endsWith(it) }
     }
 
+    private val assetAppVersionRegex = Regex("""_v(\d+\.\d+(?:\.\d+)*(?:-(?:dev|devel|alpha|beta|rc|pre)[A-Za-z0-9.]*)?)""", RegexOption.IGNORE_CASE)
+    private val assetCliVersionRegex = Regex("""_cli(\d+(?:\.\d+)+)""", RegexOption.IGNORE_CASE)
+    private val assetPatchVersionRegex = Regex("""_p(\d+(?:\.\d+)+)""", RegexOption.IGNORE_CASE)
+
     /**
      * Ranks all installable APK / split bundle assets from best device ABI match to fallback builds.
      * Prefers matching [assetNameRegex] first when provided.
+     * When [preferStable] is true and multiple assets match in the same release (e.g. vanced.to
+     * bundling `v8.0.0.apk` alongside `v8.0.0-dev.2.apk`), unstable dev/beta/alpha assets are
+     * deprioritized behind stable builds and ties are broken by newest app, cli, and patch version.
      */
     fun rankApkAssets(
         assets: List<GitHubAssetDto>,
         keyword: String? = null,
         supportedAbis: Array<String> = Build.SUPPORTED_ABIS,
-        assetNameRegex: String = ""
+        assetNameRegex: String = "",
+        preferStable: Boolean = false
     ): List<GitHubAssetDto> {
         var candidates = assets.filter {
             isInstallableAssetName(it.name) && !it.name.contains("debug", ignoreCase = true)
@@ -609,6 +617,13 @@ object VersionComparator {
             }
         }
 
+        if (preferStable) {
+            val stableOnly = candidates.filterNot { ReleaseChannelFilter.isUnstableText(it.name) }
+            if (stableOnly.isNotEmpty()) {
+                candidates = stableOnly
+            }
+        }
+
         val normalizedAbis = supportedAbis.map { it.lowercase() }
 
         fun abiPriorityScore(asset: GitHubAssetDto): Int {
@@ -637,15 +652,48 @@ object VersionComparator {
             return 100 + plainApkBonus
         }
 
-        return candidates.sortedByDescending { abiPriorityScore(it) }
+        return candidates.sortedWith { a, b ->
+            val abiCmp = abiPriorityScore(b).compareTo(abiPriorityScore(a))
+            if (abiCmp != 0) return@sortedWith abiCmp
+
+            if (preferStable) {
+                val aUnstable = ReleaseChannelFilter.isUnstableText(a.name)
+                val bUnstable = ReleaseChannelFilter.isUnstableText(b.name)
+                if (aUnstable != bUnstable) return@sortedWith if (aUnstable) 1 else -1
+            }
+
+            val aVer = assetAppVersionRegex.find(a.name)?.groupValues?.getOrNull(1)
+            val bVer = assetAppVersionRegex.find(b.name)?.groupValues?.getOrNull(1)
+            if (aVer != null && bVer != null && aVer != bVer) {
+                val vCmp = compareVersions(bVer, aVer)
+                if (vCmp != null && vCmp != 0) return@sortedWith vCmp
+            }
+
+            val aCli = assetCliVersionRegex.find(a.name)?.groupValues?.getOrNull(1)
+            val bCli = assetCliVersionRegex.find(b.name)?.groupValues?.getOrNull(1)
+            if (aCli != null && bCli != null && aCli != bCli) {
+                val cliCmp = compareVersions(bCli, aCli)
+                if (cliCmp != null && cliCmp != 0) return@sortedWith cliCmp
+            }
+
+            val aPatch = assetPatchVersionRegex.find(a.name)?.groupValues?.getOrNull(1)
+            val bPatch = assetPatchVersionRegex.find(b.name)?.groupValues?.getOrNull(1)
+            if (aPatch != null && bPatch != null && aPatch != bPatch) {
+                val pCmp = compareVersions(bPatch, aPatch)
+                if (pCmp != null && pCmp != 0) return@sortedWith pCmp
+            }
+
+            b.name.compareTo(a.name, ignoreCase = true)
+        }
     }
 
     fun selectBestApkAsset(
         assets: List<GitHubAssetDto>,
         keyword: String? = null,
         supportedAbis: Array<String> = Build.SUPPORTED_ABIS,
-        assetNameRegex: String = ""
-    ): GitHubAssetDto? = rankApkAssets(assets, keyword, supportedAbis, assetNameRegex).firstOrNull()
+        assetNameRegex: String = "",
+        preferStable: Boolean = false
+    ): GitHubAssetDto? = rankApkAssets(assets, keyword, supportedAbis, assetNameRegex, preferStable).firstOrNull()
 
     fun extractSha256(releaseNotes: String?, apkName: String?): String? {
         if (releaseNotes.isNullOrBlank()) return null
