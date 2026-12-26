@@ -1390,6 +1390,7 @@ private fun obsidianFilterChipColors() = FilterChipDefaults.filterChipColors(
     selectedLabelColor = ObsidianPalette.CatTransfer
 )
 
+@Composable
 private fun latencyColor(ms: Long?): Color = when {
     ms == null -> ObsidianPalette.CatMedia
     ms < 60L -> ObsidianPalette.CatBattery

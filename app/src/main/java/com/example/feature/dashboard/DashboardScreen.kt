@@ -229,7 +229,8 @@ fun DashboardScreen(
     val liveHz = if (state.liveRefreshInfo.currentHz > 0) state.liveRefreshInfo.currentHz else (cached?.refreshHz ?: 60)
     val maxHz = if (state.liveRefreshInfo.maxHz > 0) state.liveRefreshInfo.maxHz else (cached?.maxRefreshHz ?: liveHz)
 
-    val allCandidates = remember {
+    val palette = com.example.ui.theme.LocalDroidHubColors.current
+    val allCandidates = remember(palette) {
         buildList {
             add(
                 QuickAccessCandidate(
@@ -238,7 +239,7 @@ fun DashboardScreen(
                     shortHint = "Send files",
                     subtitle = "Quick Share & Phone Clone",
                     icon = Icons.Rounded.NearMe,
-                    accent = ObsidianPalette.CatTransfer,
+                    accent = palette.catTransfer,
                     testTag = "quick_action_transfer"
                 )
             )
@@ -249,7 +250,7 @@ fun DashboardScreen(
                     shortHint = "Open source",
                     subtitle = "Open-source catalog & updates",
                     icon = AppSymbols.Apps,
-                    accent = ObsidianPalette.CatApps,
+                    accent = palette.catApps,
                     testTag = "quick_action_apps"
                 )
             )
@@ -260,7 +261,7 @@ fun DashboardScreen(
                     shortHint = "Save videos",
                     subtitle = "Save videos, reels & audio",
                     icon = Icons.Rounded.Download,
-                    accent = ObsidianPalette.CatMedia,
+                    accent = palette.catMedia,
                     testTag = "quick_action_downloader"
                 )
             )
@@ -271,7 +272,7 @@ fun DashboardScreen(
                     shortHint = "Phone to PC",
                     subtitle = "Wi-Fi browser & FTP server",
                     icon = Icons.Rounded.Lan,
-                    accent = ObsidianPalette.CatTransfer,
+                    accent = palette.catTransfer,
                     testTag = "quick_action_pc_link"
                 )
             )
@@ -282,7 +283,7 @@ fun DashboardScreen(
                     shortHint = "Block ads",
                     subtitle = "Ad-blocking DNS switcher",
                     icon = Icons.Rounded.Dns,
-                    accent = ObsidianPalette.CatNetwork,
+                    accent = palette.catNetwork,
                     testTag = "quick_action_dns"
                 )
             )
@@ -290,10 +291,10 @@ fun DashboardScreen(
                 QuickAccessCandidate(
                     id = "phone_health",
                     label = "Health",
-                    shortHint = "Phone check",
+                    shortHint = "Check phone",
                     subtitle = "One-tap phone health check",
                     icon = Icons.Rounded.HealthAndSafety,
-                    accent = ObsidianPalette.CatDevice,
+                    accent = palette.catDevice,
                     testTag = "quick_action_health"
                 )
             )
@@ -302,6 +303,20 @@ fun DashboardScreen(
                 "video_downloader", "pc_link", "private_dns", "phone_health"
             )
             ToolRegistry.allTools.filterNot { it.id in preAdded }.forEach { tool ->
+                val catColor = when (tool.category) {
+                    ToolCategory.TRANSFER_SHARE -> palette.catTransfer
+                    ToolCategory.APPS_PACKAGES -> palette.catApps
+                    ToolCategory.NETWORK_PRIVACY -> palette.catNetwork
+                    ToolCategory.DEVICE_HEALTH -> palette.catDevice
+                    ToolCategory.BATTERY_POWER -> palette.catBattery
+                    ToolCategory.STORAGE_CLEANER -> palette.catStorage
+                    ToolCategory.MEDIA_DOWNLOADER -> palette.catMedia
+                    ToolCategory.AUTOMATION_GAMING -> palette.catGaming
+                    ToolCategory.PRO_SHIZUKU -> palette.catPro
+                    ToolCategory.ROOT_SUPERUSER -> palette.catRoot
+                    ToolCategory.CUSTOMIZE -> palette.catCustomize
+                    ToolCategory.UTILITIES -> palette.catUtilities
+                }
                 add(
                     QuickAccessCandidate(
                         id = tool.id,
@@ -309,7 +324,7 @@ fun DashboardScreen(
                         shortHint = tool.shortHint.ifBlank { shortCategoryLabel(tool.category) },
                         subtitle = tool.description,
                         icon = tool.icon,
-                        accent = categoryAccentColor(tool.category),
+                        accent = catColor,
                         testTag = "quick_action_${tool.id}"
                     )
                 )
@@ -388,47 +403,28 @@ fun DashboardScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // 1) Compact Header + Sleek Plain-English Search Bar
+            // 1) Header ("A2Z DroidHub" + existing widgets & settings icons) + Pill Search Bar
             item(key = "home_header_and_search") {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = "A2Z DroidHub",
-                                style = MaterialTheme.typography.titleLarge.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 21.sp,
-                                    letterSpacing = (-0.3).sp
-                                ),
-                                color = ObsidianPalette.TextPrimary
-                            )
-                            Surface(
-                                shape = CircleShape,
-                                color = ObsidianPalette.Surface,
-                                border = BorderStroke(1.dp, ObsidianPalette.Border)
-                            ) {
-                                Text(
-                                    text = "${ToolRegistry.allTools.size} tools",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 11.sp
-                                    ),
-                                    color = ObsidianPalette.TextSecondary,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                )
-                            }
-                        }
+                        Text(
+                            text = "A2Z DroidHub",
+                            style = MaterialTheme.typography.headlineMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 25.sp,
+                                letterSpacing = (-0.4).sp
+                            ),
+                            color = ObsidianPalette.TextPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
 
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             IconButton(
                                 onClick = onOpenWidgets,
@@ -440,7 +436,7 @@ fun DashboardScreen(
                                     imageVector = Icons.Rounded.Widgets,
                                     contentDescription = "Home screen widgets",
                                     tint = ObsidianPalette.TextSecondary,
-                                    modifier = Modifier.size(21.dp)
+                                    modifier = Modifier.size(22.dp)
                                 )
                             }
                             IconButton(
@@ -453,7 +449,7 @@ fun DashboardScreen(
                                     imageVector = Icons.Rounded.Settings,
                                     contentDescription = "Settings",
                                     tint = ObsidianPalette.TextPrimary,
-                                    modifier = Modifier.size(21.dp)
+                                    modifier = Modifier.size(22.dp)
                                 )
                             }
                         }
@@ -462,7 +458,7 @@ fun DashboardScreen(
                     ToolsDirectorySearchBar(
                         query = state.searchQuery,
                         onQueryChange = viewModel::onSearchQueryChange,
-                        placeholder = "Search any tool, e.g. 'block ads', 'clean junk', 'clone phone'...",
+                        placeholder = "Search ${ToolRegistry.allTools.size} tools",
                         modifier = Modifier.testTag("dashboard_search_field")
                     )
                 }
@@ -598,26 +594,26 @@ fun DashboardScreen(
                     )
                 }
 
-                // 3) Quick Start / Pinned Favorites (2x3 semantic color tiles + 2-word hints)
+                // 4) Quick start (3-column grid + existing Edit button)
                 item(key = "home_quick_start") {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Quick Start",
+                                text = "Quick start",
                                 style = MaterialTheme.typography.titleMedium.copy(
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 16.sp
+                                    fontSize = 18.sp
                                 ),
                                 color = ObsidianPalette.TextPrimary
                             )
                             Surface(
                                 shape = CircleShape,
                                 color = ObsidianPalette.Surface,
-                                border = BorderStroke(1.dp, ObsidianPalette.Border),
+                                border = null,
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
                                     .clip(CircleShape)
@@ -625,19 +621,19 @@ fun DashboardScreen(
                                     .testTag("dashboard_edit_quick_access_btn")
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Edit,
-                                        contentDescription = "Edit Quick Start",
+                                        contentDescription = "Edit Quick start",
                                         tint = ObsidianPalette.TextSecondary,
-                                        modifier = Modifier.size(13.dp)
+                                        modifier = Modifier.size(14.dp)
                                     )
                                     Text(
                                         text = "Edit",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                         color = ObsidianPalette.TextSecondary
                                     )
                                 }
@@ -645,7 +641,7 @@ fun DashboardScreen(
                         }
 
                         Column(
-                            verticalArrangement = Arrangement.spacedBy(9.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("quick_access_row")
@@ -653,7 +649,7 @@ fun DashboardScreen(
                             activeQuickTiles.chunked(3).forEach { rowTiles ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(9.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     rowTiles.forEach { tile ->
                                         val badge = if (tile.id == "apps") state.updatesCount else 0
@@ -690,7 +686,7 @@ fun DashboardScreen(
                                     color = ObsidianPalette.TextMuted
                                 )
                                 LazyRow(
-                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     modifier = Modifier
                                         .weight(1f)
                                         .testTag("recent_tools_row")
@@ -724,7 +720,7 @@ fun DashboardScreen(
                                             colors = AssistChipDefaults.assistChipColors(
                                                 containerColor = ObsidianPalette.Surface
                                             ),
-                                            border = BorderStroke(1.dp, ObsidianPalette.Border)
+                                            border = null
                                         )
                                     }
                                 }
@@ -733,13 +729,13 @@ fun DashboardScreen(
                     }
                 }
 
-                // 3b) Clean 1-Tap Quick Utilities (Ping/Ports, QR Maker, Device Report)
+                // 5) Network Diag, QR Maker, Device Report shortcuts
                 item(key = "home_quick_utilities_strip") {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("home_quick_utilities_strip"),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         val quickItems = listOf(
                             Triple("Network Diag", Icons.Rounded.NetworkCheck, "tool/network_speed" to ObsidianPalette.CatTransfer),
@@ -749,13 +745,13 @@ fun DashboardScreen(
                         quickItems.forEach { (label, icon, routeAndColor) ->
                             val (route, accent) = routeAndColor
                             Surface(
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(18.dp),
                                 color = ObsidianPalette.Surface,
-                                border = BorderStroke(1.dp, ObsidianPalette.Border),
+                                border = null,
                                 modifier = Modifier
                                     .weight(1f)
                                     .minimumInteractiveComponentSize()
-                                    .clip(RoundedCornerShape(14.dp))
+                                    .clip(RoundedCornerShape(18.dp))
                                     .clickable {
                                         if (route == "device_info") {
                                             onOpenDeviceInfo()
@@ -767,24 +763,28 @@ fun DashboardScreen(
                                     }
                                     .testTag("home_quick_${label.lowercase().replace(" ", "_")}")
                             ) {
-                                Row(
+                                Column(
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = icon,
-                                        contentDescription = null,
-                                        tint = accent,
-                                        modifier = Modifier.size(16.dp)
+                                    ProCategoryIconBadge(
+                                        icon = icon,
+                                        accent = accent,
+                                        containerSize = 36.dp,
+                                        iconSize = 18.dp,
+                                        cornerRadius = 11.dp
                                     )
-                                    Spacer(Modifier.width(5.dp))
                                     Text(
                                         text = label,
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 11.5.sp
+                                        ),
                                         color = ObsidianPalette.TextPrimary,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center
                                     )
                                 }
                             }
@@ -792,9 +792,18 @@ fun DashboardScreen(
                     }
                 }
 
-                // 4) Cleaner Featured Modules (Price Tracker & Wallpaper Studio — zero dead "0" boxes)
+                // 6) "For you": Price Tracker & Wallpaper Studio rows
                 item(key = "home_featured_modules") {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "For you",
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 18.sp
+                            ),
+                            color = ObsidianPalette.TextPrimary
+                        )
+
                         FeaturedModuleBanner(
                             icon = Icons.Rounded.ShoppingBag,
                             accent = ObsidianPalette.CatBattery,
@@ -808,9 +817,9 @@ fun DashboardScreen(
                                 !state.priceTrackerSummary.topDropTitle.isNullOrBlank() ->
                                     "${state.priceTrackerSummary.topDropTitle} • -${state.priceTrackerSummary.topDropPct}%"
                                 state.priceTrackerSummary.trackedCount > 0 ->
-                                    "Tracking ${state.priceTrackerSummary.trackedCount} product${if (state.priceTrackerSummary.trackedCount > 1) "s" else ""} across Indian stores"
+                                    "Tracking ${state.priceTrackerSummary.trackedCount} product${if (state.priceTrackerSummary.trackedCount > 1) "s" else ""}"
                                 else ->
-                                    "Track price drops on Amazon, Flipkart & Myntra"
+                                    "Amazon, Flipkart and Myntra"
                             },
                             buttonLabel = "Open",
                             reduceAnimations = reduceAnimations,
@@ -825,17 +834,16 @@ fun DashboardScreen(
                             icon = Icons.Rounded.Wallpaper,
                             accent = ObsidianPalette.CatCustomize,
                             title = "Wallpaper Studio",
-                            badgeText = if (state.wallpapersSummary.dailyNewCount > 0) {
-                                "${state.wallpapersSummary.dailyNewCount} new"
-                            } else {
-                                "4K · AMOLED"
+                            badgeText = null,
+                            subtitle = when {
+                                state.wallpapersSummary.dailyNewCount > 0 ->
+                                    "${state.wallpapersSummary.dailyNewCount} new wallpapers"
+                                state.wallpapersSummary.cachedCount > 0 ->
+                                    "${state.wallpapersSummary.cachedCount} wallpapers ready"
+                                else ->
+                                    "Daily 4K and AMOLED wallpapers"
                             },
-                            subtitle = if (state.wallpapersSummary.cachedCount > 0) {
-                                "Daily 4K & AMOLED wallpapers • ${state.wallpapersSummary.cachedCount} ready"
-                            } else {
-                                "Daily 4K & AMOLED wallpapers curated for your screen"
-                            },
-                            buttonLabel = "Explore",
+                            buttonLabel = "Open",
                             reduceAnimations = reduceAnimations,
                             onClick = {
                                 viewModel.recordToolOpened("wallpapers_hub")
@@ -846,129 +854,70 @@ fun DashboardScreen(
                     }
                 }
 
-                // 5) Browse by Category — Pro Access-Tier Switcher + Dynamic Mode Explainer + Elevated Grouped List
+                // 7) "Browse by category": same 2-column category cards as All tools
                 item(key = "home_categories_header") {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (simpleMode) "Essential categories" else "Browse by category",
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 18.sp
+                            ),
+                            color = ObsidianPalette.TextPrimary
+                        )
+                        Surface(
+                            shape = CircleShape,
+                            color = ObsidianPalette.Surface,
+                            border = null,
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 4.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                                .minimumInteractiveComponentSize()
+                                .clip(CircleShape)
+                                .clickable(onClick = onOpenAllToolsTab)
+                                .testTag("dashboard_see_all_tools_btn")
                         ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                val displayedToolCount = modeToolCounts[homeAccessMode] ?: ToolRegistry.allTools.size
-                                Text(
-                                    text = if (simpleMode) "Essential Categories" else "Browse by Category",
-                                    style = MaterialTheme.typography.titleMedium.copy(
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 16.5.sp
-                                    ),
-                                    color = ObsidianPalette.CatTitle
-                                )
-                                Text(
-                                    text = "${visibleCategories.size} categories • $displayedToolCount ${if (homeAccessMode == AccessModeTab.ALL) "tools" else "${homeAccessMode.title.lowercase()} tools"}",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
-                                    color = ObsidianPalette.CatDescription
-                                )
-                            }
-
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                ModesGuideHelpButton(
-                                    onClick = { showCompareModesSheet = true }
-                                )
-                                Surface(
-                                    shape = CircleShape,
-                                    color = ObsidianPalette.CatTransfer.copy(alpha = 0.14f),
-                                    border = BorderStroke(1.dp, ObsidianPalette.CatTransfer.copy(alpha = 0.3f)),
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .clip(CircleShape)
-                                        .clickable(onClick = onOpenAllToolsTab)
-                                        .testTag("dashboard_see_all_tools_btn")
-                                ) {
-                                    Text(
-                                        text = "See all",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                        color = ObsidianPalette.CatTransfer,
-                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
-                                    )
-                                }
-                            }
+                            Text(
+                                text = "See all",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = ObsidianPalette.NavSelected,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                            )
                         }
-
-                        ProAccessTierSwitcher(
-                            selectedMode = homeAccessMode,
-                            modeCounts = modeToolCounts,
-                            shizukuStatus = shizukuStatus,
-                            rootEnv = rootEnv,
-                            onSelectMode = { homeAccessMode = it },
-                            modifier = Modifier.testTag("home_access_filter_row")
-                        )
-
-                        DynamicModeExplainerCard(
-                            selectedMode = homeAccessMode,
-                            shizukuStatus = shizukuStatus,
-                            rootEnv = rootEnv,
-                            isCheckingRoot = isRecheckingRoot,
-                            collapsed = explainerCollapsed,
-                            reduceAnimations = reduceAnimations,
-                            onToggleCollapsed = { explainerCollapsed = !explainerCollapsed },
-                            onSelectMode = { homeAccessMode = it },
-                            onOpenCompareSheet = { showCompareModesSheet = true },
-                            onSetupShizuku = { onOpenRoute("tool/pro_tutorials") },
-                            onGrantShizuku = { ShizukuManager.requestPermission() },
-                            onRecheckShizuku = { ShizukuManager.refreshStatus(context) },
-                            onRecheckRoot = {
-                                if (!isRecheckingRoot) {
-                                    scope.launch {
-                                        isRecheckingRoot = true
-                                        try {
-                                            RootManager.refreshRootStatus(context, forceNewShell = true)
-                                        } finally {
-                                            isRecheckingRoot = false
-                                        }
-                                    }
-                                }
-                            },
-                            onOpenRootManager = { RootManager.openRootManagerOrLsposed(context) }
-                        )
                     }
                 }
 
                 item(key = "home_categories_grouped_card") {
-                    ObsidianGroupedSectionCard(modifier = Modifier.testTag("home_categories_group")) {
-                        visibleCategories.forEachIndexed { index, cat ->
-                            val count = remember(cat, homeAccessMode) {
-                                val list = ToolRegistry.toolsForCategory(cat)
-                                val tier = homeAccessMode.tier
-                                if (tier == null) list.size else list.count { it.tier == tier }
-                            }
-                            val sharedMod = sharedBoundsModifier(
+                    DroidHubCategoryTwoColumnGrid(
+                        categories = visibleCategories,
+                        countProvider = { cat ->
+                            val list = ToolRegistry.toolsForCategory(cat)
+                            val tier = homeAccessMode.tier
+                            if (tier == null) list.size else list.count { it.tier == tier }
+                        },
+                        badgeProvider = { cat ->
+                            if (cat == ToolCategory.APPS_PACKAGES) state.updatesCount else 0
+                        },
+                        reduceAnimations = reduceAnimations,
+                        onOpenCategory = onOpenCategory,
+                        tagPrefix = "category_tile",
+                        rowModifierProvider = { cat ->
+                            sharedBoundsModifier(
                                 key = "category_box_${cat.name}",
                                 reduceAnimations = reduceAnimations,
                                 sharedTransitionScope = sharedTransitionScope,
                                 animatedVisibilityScope = animatedVisibilityScope
                             )
-                            GroupedCategoryRow(
-                                category = cat,
-                                toolCount = count,
-                                badgeCount = if (cat == ToolCategory.APPS_PACKAGES) state.updatesCount else 0,
-                                showMixedModeHint = homeAccessMode == AccessModeTab.ALL,
-                                onClick = { onOpenCategory(cat) },
-                                modifier = sharedMod.testTag("category_tile_${cat.name.lowercase()}")
-                            )
-                            if (index < visibleCategories.lastIndex) {
-                                ObsidianInsetDivider(startInset = 76.dp, endInset = 16.dp)
-                            }
-                        }
-                    }
+                        },
+                        modifier = Modifier.testTag("home_categories_group")
+                    )
                 }
 
-                // 6) Clean Developer Footer
+                // 8) Footer
                 item(key = "dashboard_dev_footer") {
                     Column(
                         modifier = Modifier
@@ -986,11 +935,12 @@ fun DashboardScreen(
                         Text(
                             text = "@princemdaakif",
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = ObsidianPalette.CatTransfer,
+                            color = ObsidianPalette.NavSelected,
                             modifier = Modifier
+                                .minimumInteractiveComponentSize()
                                 .clip(CircleShape)
                                 .clickable { openInstagramDeveloper(context) }
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
                                 .testTag("dashboard_developer_handle")
                         )
                     }
@@ -1067,9 +1017,8 @@ private fun sharedBoundsModifier(
 }
 
 /**
- * Sleek Compact Live Phone Strip:
- * Top row: My Phone + live 120Hz pill + optional Updates pill + Details >
- * Bottom row: Tight 4-stat horizontal bar (RAM | Storage | CPU | Temp) with thin color-coded mini progress bars.
+ * Signature solid-blue "My phone" hero card (#2447D5 light / #2B48C4 dark, 22dp radius, white text).
+ * Displays live RAM used, Storage used, CPU load, Temperature, and "See details ›".
  */
 @Composable
 private fun CompactLivePhoneStrip(
@@ -1088,16 +1037,9 @@ private fun CompactLivePhoneStrip(
         reduceAnimations = reduceAnimations,
         pressedScale = 0.985f
     )
-    val safeTemp = if (tempC > 0f) tempC else 29.5f
-    val hzLabel = "${if (currentHz > 0) currentHz else maxOf(maxHz, 60)}Hz"
-    val tempFraction = ((safeTemp - 20f) / 30f).coerceIn(0.12f, 1f)
-    val tempColor = when {
-        safeTemp >= 42f -> ObsidianPalette.CatMedia
-        safeTemp >= 37f -> ObsidianPalette.CatStorage
-        else -> ObsidianPalette.CatBattery
-    }
+    val tempLabel = if (tempC > 0f) "${"%.1f".format(tempC)}°" else "—"
+    val shape = RoundedCornerShape(22.dp)
 
-    val shape = RoundedCornerShape(16.dp)
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -1105,22 +1047,23 @@ private fun CompactLivePhoneStrip(
             .clip(shape)
             .clickable(
                 interactionSource = interactionSource,
-                indication = androidx.compose.material3.ripple(),
+                indication = androidx.compose.material3.ripple(color = Color.White),
                 role = Role.Button,
                 onClick = onOpenDeviceInfo
             )
             .testTag("hero_device_status_card"),
         shape = shape,
-        color = ObsidianPalette.Surface,
-        border = BorderStroke(1.dp, ObsidianPalette.Border)
+        color = ObsidianPalette.HeroCard,
+        border = null,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(11.dp)
+                .padding(horizontal = 20.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Top bar: My Phone + 120Hz pill + Details >
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1130,36 +1073,18 @@ private fun CompactLivePhoneStrip(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    ProCategoryIconBadge(
-                        icon = Icons.Rounded.Devices,
-                        accent = ObsidianPalette.CatDevice,
-                        containerSize = 28.dp,
-                        iconSize = 15.dp,
-                        cornerRadius = 8.dp
-                    )
                     Text(
-                        text = "My Phone",
-                        style = MaterialTheme.typography.titleSmall.copy(
+                        text = "My phone",
+                        style = MaterialTheme.typography.titleMedium.copy(
                             fontWeight = FontWeight.Bold,
-                            fontSize = 14.5.sp
+                            fontSize = 18.sp
                         ),
-                        color = ObsidianPalette.TextPrimary
+                        color = ObsidianPalette.HeroText
                     )
-                    ProToolBadgePill(
-                        text = hzLabel,
-                        accent = ObsidianPalette.CatTransfer
-                    )
-                }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
                     if (updatesCount > 0) {
                         Surface(
                             shape = CircleShape,
-                            color = ObsidianPalette.CatApps.copy(alpha = 0.16f),
-                            border = BorderStroke(1.dp, ObsidianPalette.CatApps.copy(alpha = 0.35f)),
+                            color = Color.White.copy(alpha = 0.20f),
                             modifier = Modifier
                                 .clip(CircleShape)
                                 .clickable(onClick = onOpenAppsUpdates)
@@ -1168,69 +1093,61 @@ private fun CompactLivePhoneStrip(
                             Text(
                                 text = "$updatesCount updates",
                                 style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = FontWeight.Bold,
+                                    fontWeight = FontWeight.SemiBold,
                                     fontSize = 10.5.sp
                                 ),
-                                color = ObsidianPalette.CatApps,
+                                color = ObsidianPalette.HeroText,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                             )
                         }
                     }
+                }
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Text(
-                            text = "Details",
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 12.sp
-                            ),
-                            color = ObsidianPalette.CatTransfer
-                        )
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                            contentDescription = "Open Device Details",
-                            tint = ObsidianPalette.CatTransfer,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(1.dp)
+                ) {
+                    Text(
+                        text = "See details",
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 13.5.sp
+                        ),
+                        color = ObsidianPalette.HeroText
+                    )
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = "Open device details",
+                        tint = ObsidianPalette.HeroText,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
 
-            // Tight 4-stat horizontal bar: RAM | Storage | CPU | Temp
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.Top
             ) {
-                LiveMiniStatCell(
-                    label = "RAM",
+                HeroPhoneMetric(
                     value = "$ramPct%",
-                    progress = ramPct / 100f,
-                    color = ObsidianPalette.CatApps,
+                    label = "RAM used",
                     modifier = Modifier.weight(1f)
                 )
-                LiveMiniStatCell(
-                    label = "Storage",
+                HeroPhoneMetric(
                     value = "$storagePct%",
-                    progress = storagePct / 100f,
-                    color = ObsidianPalette.CatStorage,
+                    label = "Storage used",
                     modifier = Modifier.weight(1f)
                 )
-                LiveMiniStatCell(
-                    label = "CPU",
+                HeroPhoneMetric(
                     value = "$cpuPct%",
-                    progress = cpuPct / 100f,
-                    color = ObsidianPalette.CatPro,
+                    label = "CPU load",
                     modifier = Modifier.weight(1f)
                 )
-                LiveMiniStatCell(
-                    label = "Temp",
-                    value = "${"%.1f".format(safeTemp)}°C",
-                    progress = tempFraction,
-                    color = tempColor,
-                    modifier = Modifier.weight(1f)
+                HeroPhoneMetric(
+                    value = tempLabel,
+                    label = "Temperature",
+                    modifier = Modifier.weight(1.1f)
                 )
             }
         }
@@ -1238,54 +1155,43 @@ private fun CompactLivePhoneStrip(
 }
 
 @Composable
-private fun LiveMiniStatCell(
-    label: String,
+private fun HeroPhoneMetric(
     value: String,
-    progress: Float,
-    color: Color,
+    label: String,
     modifier: Modifier = Modifier
 ) {
-    Surface(
+    Column(
         modifier = modifier,
-        shape = RoundedCornerShape(10.dp),
-        color = ObsidianPalette.SubCard,
-        border = BorderStroke(1.dp, ObsidianPalette.Border)
+        verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                color = ObsidianPalette.TextMuted,
-                maxLines = 1
-            )
-            Text(
-                text = value,
-                style = DsType.mono.copy(
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Bold
-                ),
-                color = ObsidianPalette.TextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            LinearProgressIndicator(
-                progress = { progress.coerceIn(0.05f, 1f) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(3.dp)
-                    .clip(CircleShape),
-                color = color,
-                trackColor = ObsidianPalette.ProgressTrack
-            )
-        }
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleLarge.copy(
+                fontWeight = FontWeight.Bold,
+                fontSize = 21.sp,
+                fontFeatureSettings = "tnum"
+            ),
+            color = ObsidianPalette.HeroText,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall.copy(
+                fontSize = 11.5.sp,
+                lineHeight = 15.sp
+            ),
+            color = ObsidianPalette.HeroTextMuted,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
 /**
- * Compact 2x3 Quick Start tile using semantic category accent color + 2-word action hint.
+ * 3-column Quick start tile: flat borderless 18dp card with centered 14dp soft-tinted icon box,
+ * bold title, and muted short subtitle.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -1299,9 +1205,9 @@ private fun QuickStartSemanticTile(
 ) {
     val (interactionSource, scale) = rememberSpringPressInteraction(
         reduceAnimations = reduceAnimations,
-        pressedScale = 0.95f
+        pressedScale = 0.96f
     )
-    val shape = RoundedCornerShape(15.dp)
+    val shape = RoundedCornerShape(18.dp)
 
     Surface(
         modifier = modifier
@@ -1316,32 +1222,34 @@ private fun QuickStartSemanticTile(
             ),
         shape = shape,
         color = ObsidianPalette.Surface,
-        border = BorderStroke(1.dp, ObsidianPalette.Border)
+        border = null,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 12.dp),
+                    .padding(horizontal = 8.dp, vertical = 14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 ProCategoryIconBadge(
                     icon = tile.icon,
                     accent = tile.accent,
-                    containerSize = 40.dp,
-                    iconSize = 20.dp,
-                    cornerRadius = 12.dp
+                    containerSize = 46.dp,
+                    iconSize = 22.dp,
+                    cornerRadius = 14.dp
                 )
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
                         text = tile.label,
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 12.5.sp
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp
                         ),
                         color = ObsidianPalette.TextPrimary,
                         maxLines = 1,
@@ -1351,7 +1259,7 @@ private fun QuickStartSemanticTile(
                     Text(
                         text = tile.shortHint,
                         style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 10.5.sp
+                            fontSize = 11.sp
                         ),
                         color = ObsidianPalette.TextSecondary,
                         maxLines = 1,
@@ -1375,7 +1283,7 @@ private fun QuickStartSemanticTile(
                             fontSize = 9.5.sp,
                             fontWeight = FontWeight.Bold
                         ),
-                        color = ObsidianPalette.Background,
+                        color = Color.White,
                         modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                     )
                 }
@@ -1385,7 +1293,7 @@ private fun QuickStartSemanticTile(
 }
 
 /**
- * Clean compact featured module banner (Price Tracker & Wallpaper Studio) without dead zero counters.
+ * Clean flat borderless 18dp "For you" row (Price Tracker & Wallpaper Studio) with colored "Open" label.
  */
 @Composable
 private fun FeaturedModuleBanner(
@@ -1403,7 +1311,7 @@ private fun FeaturedModuleBanner(
         reduceAnimations = reduceAnimations,
         pressedScale = 0.985f
     )
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(18.dp)
 
     Surface(
         modifier = modifier
@@ -1418,84 +1326,68 @@ private fun FeaturedModuleBanner(
             ),
         shape = shape,
         color = ObsidianPalette.Surface,
-        border = BorderStroke(1.dp, ObsidianPalette.Border)
+        border = null,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp
     ) {
-        Box(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(
-                    Brush.horizontalGradient(
-                        listOf(
-                            accent.copy(alpha = 0.08f),
-                            Color.Transparent
-                        )
-                    )
-                )
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 13.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                ProCategoryIconBadge(
-                    icon = icon,
-                    accent = accent,
-                    containerSize = 42.dp,
-                    iconSize = 20.dp,
-                    cornerRadius = 12.dp
-                )
+            ProCategoryIconBadge(
+                icon = icon,
+                accent = accent,
+                containerSize = 46.dp,
+                iconSize = 22.dp,
+                cornerRadius = 14.dp
+            )
 
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = title,
-                            style = MaterialTheme.typography.titleSmall.copy(
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.5.sp
-                            ),
-                            color = ObsidianPalette.TextPrimary,
-                            maxLines = 1
-                        )
-                        if (!badgeText.isNullOrBlank()) {
-                            ProToolBadgePill(text = badgeText, accent = accent)
-                        }
-                    }
                     Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontSize = 12.sp,
-                            lineHeight = 16.sp
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp
                         ),
-                        color = ObsidianPalette.TextSecondary,
+                        color = ObsidianPalette.TextPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    if (!badgeText.isNullOrBlank()) {
+                        ProToolBadgePill(text = badgeText, accent = accent)
+                    }
                 }
-
-                Surface(
-                    shape = CircleShape,
-                    color = accent.copy(alpha = 0.16f),
-                    border = BorderStroke(1.dp, accent.copy(alpha = 0.32f))
-                ) {
-                    Text(
-                        text = buttonLabel,
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 12.sp
-                        ),
-                        color = accent,
-                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp)
-                    )
-                }
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontSize = 12.5.sp,
+                        lineHeight = 17.sp
+                    ),
+                    color = ObsidianPalette.TextSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
+
+            Text(
+                text = buttonLabel,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp
+                ),
+                color = accent,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
         }
     }
 }
@@ -1513,23 +1405,23 @@ private fun CompactBannerCard(
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(15.dp),
-        color = accent.copy(alpha = 0.11f),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.32f))
+        shape = RoundedCornerShape(18.dp),
+        color = ObsidianPalette.Surface,
+        border = null
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             ProCategoryIconBadge(
                 icon = icon,
                 accent = accent,
-                containerSize = 36.dp,
-                iconSize = 18.dp,
-                cornerRadius = 10.dp
+                containerSize = 40.dp,
+                iconSize = 20.dp,
+                cornerRadius = 14.dp
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -1551,20 +1443,23 @@ private fun CompactBannerCard(
                 shape = CircleShape,
                 color = accent,
                 modifier = Modifier
+                    .minimumInteractiveComponentSize()
                     .clip(CircleShape)
                     .clickable(onClick = onAction)
             ) {
                 Text(
                     text = actionLabel,
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                    color = ObsidianPalette.Background,
-                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                    color = Color.White,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                 )
             }
             if (onDismiss != null) {
                 IconButton(
                     onClick = onDismiss,
-                    modifier = Modifier.testTag("banner_dismiss_btn")
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("banner_dismiss_btn")
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
@@ -1589,11 +1484,11 @@ private fun SearchSimpleRow(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(18.dp))
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(18.dp),
         color = ObsidianPalette.Surface,
-        border = BorderStroke(1.dp, ObsidianPalette.Border)
+        border = null
     ) {
         Row(
             modifier = Modifier
@@ -1728,8 +1623,8 @@ private fun EditQuickStartDialog(
             Button(
                 onClick = { onSave(selected.toList()) },
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = ObsidianPalette.CatTransfer,
-                    contentColor = ObsidianPalette.Background
+                    containerColor = ObsidianPalette.HeroCard,
+                    contentColor = Color.White
                 )
             ) {
                 Text("Save", fontWeight = FontWeight.SemiBold)

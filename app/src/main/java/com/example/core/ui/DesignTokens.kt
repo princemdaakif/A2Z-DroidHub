@@ -25,9 +25,9 @@ import androidx.compose.ui.unit.dp
  * - Strictly two font weights: Normal & SemiBold
  */
 object DesignTokens {
-    val BoxRadius: Dp = 24.dp
+    val BoxRadius: Dp = 18.dp
     val ChipRadius: Dp = 14.dp
-    val IconContainerRadius: Dp = 16.dp
+    val IconContainerRadius: Dp = 14.dp
 
     val BoxShape: RoundedCornerShape = RoundedCornerShape(BoxRadius)
     val ChipShape: RoundedCornerShape = RoundedCornerShape(ChipRadius)
@@ -69,7 +69,7 @@ object DesignTokens {
     fun onTonalAccentContainer(): Color = MaterialTheme.colorScheme.onPrimaryContainer
 
     @Composable
-    fun heroCardSurface(): Color = MaterialTheme.colorScheme.surfaceContainerHigh
+    fun heroCardSurface(): Color = com.example.ui.theme.LocalDroidHubColors.current.heroCard
 }
 
 @Composable

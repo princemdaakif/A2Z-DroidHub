@@ -83,16 +83,10 @@ fun ObsidianGroupedSectionCard(
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
-        color = ObsidianPalette.ElevatedGroupSurface,
-        border = BorderStroke(
-            1.dp,
-            Brush.verticalGradient(
-                listOf(
-                    ObsidianPalette.ElevatedGroupBorderTop,
-                    ObsidianPalette.ElevatedGroupBorder
-                )
-            )
-        )
+        color = ObsidianPalette.Surface,
+        border = null,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
@@ -141,7 +135,7 @@ fun GroupedToolListCard(
                 modifier = Modifier.testTag("${rowTagPrefix}_${tool.id}")
             )
             if (index < tools.lastIndex) {
-                ObsidianInsetDivider(startInset = 66.dp, endInset = 14.dp)
+                ObsidianInsetDivider(startInset = 68.dp, endInset = 14.dp)
             }
         }
     }
@@ -149,7 +143,7 @@ fun GroupedToolListCard(
 
 /**
  * Calm, detail-rich, beginner-friendly tool row designed to live inside [ObsidianGroupedSectionCard]:
- * - Left: 40dp softly tinted rounded-square icon (12dp radius)
+ * - Left: 42dp softly tinted rounded-square icon (14dp radius)
  * - Center: SemiBold 15sp title, clean 2-line 12.5sp plain-English description, 1-2 muted micro-tags
  * - Right: Star favorite toggle + crisp chevron
  * Supports long-press to open [ToolQuickInfoSheet].
@@ -165,7 +159,7 @@ fun GroupedToolRow(
     modifier: Modifier = Modifier
 ) {
     val accent = categoryAccentColor(tool.category)
-    val microTags = remember(tool.id) { toolMicroTagsFor(tool) }
+    val microTags = toolMicroTagsFor(tool)
     val haptic = LocalHapticFeedback.current
 
     Row(
@@ -186,9 +180,9 @@ fun GroupedToolRow(
         ProCategoryIconBadge(
             icon = tool.icon,
             accent = accent,
-            containerSize = 40.dp,
-            iconSize = 20.dp,
-            cornerRadius = 12.dp
+            containerSize = 42.dp,
+            iconSize = 21.dp,
+            cornerRadius = 14.dp
         )
 
         Spacer(Modifier.width(12.dp))
@@ -266,15 +260,14 @@ fun ToolMicroTagChip(
     tag: ToolMicroTag,
     modifier: Modifier = Modifier
 ) {
-    val bgColor = tag.accent?.copy(alpha = 0.12f) ?: ObsidianPalette.SubCard
+    val bgColor = tag.accent?.copy(alpha = 0.14f) ?: ObsidianPalette.SubCard
     val textColor = tag.accent ?: ObsidianPalette.TextSecondary
-    val borderColor = tag.accent?.copy(alpha = 0.24f) ?: ObsidianPalette.Border
 
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(6.dp),
+        shape = RoundedCornerShape(8.dp),
         color = bgColor,
-        border = BorderStroke(0.5.dp, borderColor)
+        border = null
     ) {
         Text(
             text = tag.label,
@@ -285,7 +278,7 @@ fun ToolMicroTagChip(
             ),
             color = textColor,
             maxLines = 1,
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.5.dp)
         )
     }
 }
@@ -307,13 +300,11 @@ fun GroupedCategoryRow(
     modifier: Modifier = Modifier
 ) {
     val accent = categoryAccentColor(category)
-    val categoryTierPill = remember(category) {
-        when (category) {
-            ToolCategory.NETWORK_PRIVACY -> "Privacy" to ObsidianPalette.CatNetwork
-            ToolCategory.PRO_SHIZUKU -> "Shizuku · No Root" to ObsidianPalette.CatPro
-            ToolCategory.ROOT_SUPERUSER -> "Root Required" to ObsidianPalette.CatRoot
-            else -> null
-        }
+    val categoryTierPill = when (category) {
+        ToolCategory.NETWORK_PRIVACY -> "Privacy" to ObsidianPalette.CatNetwork
+        ToolCategory.PRO_SHIZUKU -> "Shizuku · No Root" to ObsidianPalette.CatPro
+        ToolCategory.ROOT_SUPERUSER -> "Root Required" to ObsidianPalette.CatRoot
+        else -> null
     }
     val mixedModeHint = remember(category, showMixedModeHint) {
         if (!showMixedModeHint) null
@@ -425,7 +416,7 @@ fun GroupedCategoryRow(
             Surface(
                 shape = CircleShape,
                 color = ObsidianPalette.CountPillBg,
-                border = BorderStroke(0.75.dp, ObsidianPalette.CountPillBorder)
+                border = null
             ) {
                 Text(
                     text = toolCount.toString(),
@@ -492,12 +483,13 @@ fun QuickFilterToggleBar(
 
             Surface(
                 modifier = Modifier
+                    .minimumInteractiveComponentSize()
                     .clip(CircleShape)
                     .clickable { onSelect(filter) }
                     .testTag("quick_filter_${filter.name.lowercase()}"),
                 shape = CircleShape,
-                color = bg,
-                border = BorderStroke(0.75.dp, borderColor)
+                color = if (bg == Color.Transparent) ObsidianPalette.Surface else bg,
+                border = null
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
@@ -544,7 +536,7 @@ fun ToolQuickInfoSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val accent = categoryAccentColor(tool.category)
-    val info = remember(tool.id) { toolQuickInfoFor(tool) }
+    val info = toolQuickInfoFor(tool)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -615,9 +607,9 @@ fun ToolQuickInfoSheet(
 
             // What this tool does
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(18.dp),
                 color = ObsidianPalette.SubCard,
-                border = BorderStroke(1.dp, ObsidianPalette.GroupBorder),
+                border = null,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -645,9 +637,9 @@ fun ToolQuickInfoSheet(
 
             // Permissions / Requirements
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(18.dp),
                 color = ObsidianPalette.SubCard,
-                border = BorderStroke(1.dp, ObsidianPalette.GroupBorder),
+                border = null,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -670,7 +662,7 @@ fun ToolQuickInfoSheet(
                         Surface(
                             shape = CircleShape,
                             color = info.requirementAccent.copy(alpha = 0.14f),
-                            border = BorderStroke(0.75.dp, info.requirementAccent.copy(alpha = 0.3f))
+                            border = null
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
@@ -719,7 +711,7 @@ fun ToolQuickInfoSheet(
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = accent,
-                            contentColor = ObsidianPalette.Background
+                            contentColor = Color.White
                         ),
                         modifier = Modifier
                             .fillMaxWidth()

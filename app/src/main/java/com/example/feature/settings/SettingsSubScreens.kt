@@ -129,15 +129,14 @@ internal fun SettingsCategorySubScreen(
                         listOf(
                             AppThemeMode.LIGHT to "Light",
                             AppThemeMode.DARK to "Dark",
-                            AppThemeMode.AMOLED to "AMOLED",
-                            AppThemeMode.SYSTEM to "System"
+                            AppThemeMode.SYSTEM to "System default"
                         ).forEachIndexed { idx, (mode, label) ->
                             SettingsRadioRow(
                                 title = label,
-                                selected = settings.themeMode == mode,
+                                selected = settings.themeMode == mode || (mode == AppThemeMode.DARK && settings.themeMode == AppThemeMode.AMOLED),
                                 onClick = { viewModel.setThemeMode(mode) }
                             )
-                            if (idx < 3) SettingsDivider()
+                            if (idx < 2) SettingsDivider()
                         }
                     }
                 }

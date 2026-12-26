@@ -29,7 +29,7 @@ private val Context.settingsDataStore: DataStore<Preferences> by preferencesData
 
 @Immutable
 data class UserSettings(
-    val themeMode: AppThemeMode = AppThemeMode.AMOLED,
+    val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val dynamicColorEnabled: Boolean = false,
     val accent: AppAccent = AppAccent.TEAL,
     val languageCode: String = "en",
@@ -286,7 +286,7 @@ class PreferencesRepository @Inject constructor(
     val settingsFlow: Flow<UserSettings> = context.settingsDataStore.data.map { prefs ->
         UserSettings(
             themeMode = prefs[Keys.THEME_MODE]?.let { runCatching { AppThemeMode.valueOf(it) }.getOrNull() }
-                ?: AppThemeMode.AMOLED,
+                ?: AppThemeMode.SYSTEM,
             dynamicColorEnabled = prefs[Keys.DYNAMIC_COLOR] ?: false,
             accent = AppAccent.fromStoredName(prefs[Keys.ACCENT]),
             languageCode = prefs[Keys.LANGUAGE] ?: "en",

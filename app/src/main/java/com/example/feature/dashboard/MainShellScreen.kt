@@ -71,13 +71,12 @@ private enum class MainShellTab(
     val label: String,
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector,
-    val accent: Color,
     val testTag: String
 ) {
-    HOME("Home", Icons.Rounded.Home, Icons.Outlined.Home, ObsidianPalette.CatTransfer, "nav_tab_home"),
-    TOOLS("Tools", Icons.Rounded.Build, Icons.Outlined.Build, ObsidianPalette.CatGaming, "nav_tab_tools"),
-    STORE("App Store", Icons.Rounded.Apps, Icons.Outlined.Apps, ObsidianPalette.CatApps, "nav_tab_store"),
-    DEVICE("Device", Icons.Rounded.Devices, Icons.Outlined.Devices, ObsidianPalette.CatDevice, "nav_tab_device")
+    HOME("Home", Icons.Rounded.Home, Icons.Outlined.Home, "nav_tab_home"),
+    TOOLS("Tools", Icons.Rounded.Build, Icons.Outlined.Build, "nav_tab_tools"),
+    STORE("App Store", Icons.Rounded.Apps, Icons.Outlined.Apps, "nav_tab_store"),
+    DEVICE("Device", Icons.Rounded.Devices, Icons.Outlined.Devices, "nav_tab_device")
 }
 
 /**
@@ -159,9 +158,9 @@ fun MainShellScreen(
                                 )
                             },
                             colors = NavigationRailItemDefaults.colors(
-                                selectedIconColor = tab.accent,
-                                selectedTextColor = tab.accent,
-                                indicatorColor = tab.accent.copy(alpha = 0.16f),
+                                selectedIconColor = ObsidianPalette.NavSelected,
+                                selectedTextColor = ObsidianPalette.NavSelected,
+                                indicatorColor = Color.Transparent,
                                 unselectedIconColor = ObsidianPalette.TextSecondary,
                                 unselectedTextColor = ObsidianPalette.TextSecondary
                             ),
@@ -214,7 +213,7 @@ fun MainShellScreen(
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 bottomBar = {
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        HorizontalDivider(thickness = 1.dp, color = ObsidianPalette.Border)
+                        HorizontalDivider(thickness = 0.5.dp, color = ObsidianPalette.InsetDivider)
                         NavigationBar(
                             containerColor = ObsidianPalette.NavBarBg,
                             tonalElevation = 0.dp,
@@ -237,16 +236,16 @@ fun MainShellScreen(
                                         Text(
                                             text = tab.label,
                                             style = MaterialTheme.typography.labelSmall.copy(
-                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                                fontSize = 11.sp
+                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                                fontSize = 11.5.sp
                                             ),
                                             maxLines = 1
                                         )
                                     },
                                     colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = tab.accent,
-                                        selectedTextColor = tab.accent,
-                                        indicatorColor = tab.accent.copy(alpha = 0.16f),
+                                        selectedIconColor = ObsidianPalette.NavSelected,
+                                        selectedTextColor = ObsidianPalette.NavSelected,
+                                        indicatorColor = Color.Transparent,
                                         unselectedIconColor = ObsidianPalette.TextSecondary,
                                         unselectedTextColor = ObsidianPalette.TextSecondary
                                     ),

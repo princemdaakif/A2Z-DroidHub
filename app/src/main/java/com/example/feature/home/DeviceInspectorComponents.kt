@@ -105,6 +105,7 @@ import java.util.Locale
 
 private val AccentGreen = Color(0xFF4ADE80)
 
+@Composable
 fun deviceCategoryAccent(cat: DeviceInfoCategory): Color = when (cat) {
     DeviceInfoCategory.OVERVIEW -> ObsidianPalette.CatApps         // Indigo #818CF8
     DeviceInfoCategory.BATTERY -> ObsidianPalette.CatBattery       // Emerald #34D399
@@ -1615,6 +1616,7 @@ private fun ExportOptionRow(
     }
 }
 
+@Composable
 fun highlightedAnnotatedText(text: String, query: String, highlightColor: Color): AnnotatedString {
     if (query.isBlank()) return AnnotatedString(text)
     return buildAnnotatedString {

@@ -603,7 +603,13 @@ fun RootPowerMenuScreen(
     var isCheckingRoot by remember { mutableStateOf(false) }
     var pendingAction by remember { mutableStateOf<PowerActionSpec?>(null) }
 
-    val actions = remember {
+    val cBattery = ObsidianPalette.CatBattery
+    val cTransfer = ObsidianPalette.CatTransfer
+    val cStorage = ObsidianPalette.CatStorage
+    val cPro = ObsidianPalette.CatPro
+    val cRootWarm = ObsidianPalette.CatRootWarm
+    val cRoot = ObsidianPalette.CatRoot
+    val actions = remember(cBattery, cTransfer, cStorage, cPro, cRootWarm, cRoot) {
         listOf(
             PowerActionSpec(
                 id = "reboot_system",
@@ -611,7 +617,7 @@ fun RootPowerMenuScreen(
                 subtitle = "Perform a clean Android OS restart",
                 command = "svc power reboot || reboot",
                 icon = Icons.Rounded.RestartAlt,
-                accent = ObsidianPalette.CatBattery
+                accent = cBattery
             ),
             PowerActionSpec(
                 id = "reboot_recovery",
@@ -619,7 +625,7 @@ fun RootPowerMenuScreen(
                 subtitle = "Boot directly into TWRP / OrangeFox / Stock Recovery",
                 command = "svc power reboot recovery || reboot recovery",
                 icon = Icons.Rounded.PowerSettingsNew,
-                accent = ObsidianPalette.CatTransfer
+                accent = cTransfer
             ),
             PowerActionSpec(
                 id = "reboot_bootloader",
@@ -627,7 +633,7 @@ fun RootPowerMenuScreen(
                 subtitle = "Boot directly into Fastboot / Bootloader mode",
                 command = "svc power reboot bootloader || reboot bootloader",
                 icon = Icons.Rounded.Bolt,
-                accent = ObsidianPalette.CatStorage
+                accent = cStorage
             ),
             PowerActionSpec(
                 id = "reboot_download",
@@ -635,7 +641,7 @@ fun RootPowerMenuScreen(
                 subtitle = "Boot into OEM Download (Odin) or EDL flash mode",
                 command = "svc power reboot download || reboot download || reboot edl",
                 icon = Icons.Rounded.PowerSettingsNew,
-                accent = ObsidianPalette.CatPro
+                accent = cPro
             ),
             PowerActionSpec(
                 id = "soft_reboot",
@@ -643,7 +649,7 @@ fun RootPowerMenuScreen(
                 subtitle = "Restart Android runtime & framework without full kernel reboot",
                 command = "setprop ctl.restart zygote",
                 icon = Icons.Rounded.Refresh,
-                accent = ObsidianPalette.CatRootWarm
+                accent = cRootWarm
             ),
             PowerActionSpec(
                 id = "restart_systemui",
@@ -651,7 +657,7 @@ fun RootPowerMenuScreen(
                 subtitle = "Reload status bar, QS panel & launcher surface immediately",
                 command = "pkill -f com.android.systemui || killall com.android.systemui",
                 icon = Icons.Rounded.Refresh,
-                accent = ObsidianPalette.CatRoot
+                accent = cRoot
             )
         )
     }

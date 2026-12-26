@@ -5,16 +5,18 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Build
@@ -36,7 +39,6 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material.icons.rounded.SwapHoriz
-import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -48,7 +50,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -60,55 +61,109 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.core.ui.rememberSpringPressInteraction
 import com.example.feature.tools.ToolCategory
+import com.example.ui.theme.LocalDroidHubColors
 
 /**
- * High-Contrast Obsidian visual tokens shared across Home, Tools, and Category screens.
+ * Theme-aware visual tokens shared across Home, Tools, Store, Device, and all tool screens.
+ * Resolves dynamically from [LocalDroidHubColors] for Light, Dark, and System Default themes.
  */
 object ObsidianPalette {
-    val Background = Color(0xFF0B0C10)
-    val Surface = Color(0xFF14161D)
-    val SurfaceElevated = Color(0xFF1A1D26)
-    val SubCard = Color(0xFF101218)
-    val GroupBorder = Color(0xFF1F2330)
-    val Border = Color(0xFF222634)
-    val InsetDivider = Color(0xFF222634)
-    val BorderStrong = Color(0xFF2E3446)
-    val ElevatedGroupSurface = Color(0xFF13161E)
-    val ElevatedGroupBorderTop = Color(0xFF2B3246)
-    val ElevatedGroupBorder = Color(0xFF232838)
-    val CategoryDivider = Color(0xFF1F2432)
-    val CountPillBg = Color(0xFF1C212E)
-    val CountPillBorder = Color(0xFF2B3245)
-    val CountPillText = Color(0xFFCBD5E1)
-    val CatTitle = Color(0xFFF5F7FA)
-    val CatDescription = Color(0xFF94A3B8)
+    val Background: Color
+        @Composable get() = LocalDroidHubColors.current.background
+    val Surface: Color
+        @Composable get() = LocalDroidHubColors.current.surface
+    val SurfaceElevated: Color
+        @Composable get() = LocalDroidHubColors.current.surfaceElevated
+    val SubCard: Color
+        @Composable get() = LocalDroidHubColors.current.subCard
+    val GroupBorder: Color
+        @Composable get() = Color.Transparent
+    val Border: Color
+        @Composable get() = LocalDroidHubColors.current.border
+    val InsetDivider: Color
+        @Composable get() = LocalDroidHubColors.current.divider
+    val BorderStrong: Color
+        @Composable get() = LocalDroidHubColors.current.borderStrong
+    val ElevatedGroupSurface: Color
+        @Composable get() = LocalDroidHubColors.current.surface
+    val ElevatedGroupBorderTop: Color
+        @Composable get() = Color.Transparent
+    val ElevatedGroupBorder: Color
+        @Composable get() = Color.Transparent
+    val CategoryDivider: Color
+        @Composable get() = LocalDroidHubColors.current.divider
+    val CountPillBg: Color
+        @Composable get() = LocalDroidHubColors.current.countPillBg
+    val CountPillBorder: Color
+        @Composable get() = Color.Transparent
+    val CountPillText: Color
+        @Composable get() = LocalDroidHubColors.current.countPillText
+    val CatTitle: Color
+        @Composable get() = LocalDroidHubColors.current.textPrimary
+    val CatDescription: Color
+        @Composable get() = LocalDroidHubColors.current.textSecondary
 
-    val TextPrimary = Color(0xFFF3F4F6)
-    val TextSecondary = Color(0xFF9CA3AF)
-    val TextMuted = Color(0xFF6B7280)
+    val TextPrimary: Color
+        @Composable get() = LocalDroidHubColors.current.textPrimary
+    val TextSecondary: Color
+        @Composable get() = LocalDroidHubColors.current.textSecondary
+    val TextMuted: Color
+        @Composable get() = LocalDroidHubColors.current.textMuted
 
-    val NavBarBg = Color(0xFF0F1117)
-    val NavIndicator = Color(0xFF1E2433)
+    val HeroCard: Color
+        @Composable get() = LocalDroidHubColors.current.heroCard
+    val HeroText: Color
+        @Composable get() = LocalDroidHubColors.current.heroText
+    val HeroTextMuted: Color
+        @Composable get() = LocalDroidHubColors.current.heroTextMuted
 
-    // Semantic category accents
-    val CatTransfer = Color(0xFF38BDF8)    // Cyan
-    val CatApps = Color(0xFF818CF8)        // Indigo
-    val CatNetwork = Color(0xFF60A5FA)     // Blue
-    val CatDevice = Color(0xFF2DD4BF)      // Teal
-    val CatBattery = Color(0xFF34D399)     // Emerald
-    val CatStorage = Color(0xFFFBBF24)     // Amber
-    val CatMedia = Color(0xFFFB7185)       // Rose
-    val CatGaming = Color(0xFFFB923C)      // Orange
-    val CatPro = Color(0xFFA78BFA)         // Violet
-    val CatRoot = Color(0xFFFB7185)        // Rose / Superuser
-    val CatRootWarm = Color(0xFFFB923C)    // Warm Red-Orange accent
-    val CatCustomize = Color(0xFFF472B6)   // Pink
-    val CatUtilities = Color(0xFF94A3B8)   // Sky/Slate
+    val NavBarBg: Color
+        @Composable get() = LocalDroidHubColors.current.navBarBg
+    val NavIndicator: Color
+        @Composable get() = LocalDroidHubColors.current.navSelected.copy(alpha = 0.14f)
+    val NavSelected: Color
+        @Composable get() = LocalDroidHubColors.current.navSelected
 
-    val StarGold = Color(0xFFFBBF24)
-    val ProgressTrack = Color(0xFF222634)
+    val ActiveChipBg: Color
+        @Composable get() = LocalDroidHubColors.current.activeChipBg
+    val ActiveChipText: Color
+        @Composable get() = LocalDroidHubColors.current.activeChipText
+
+    // Semantic category accents tuned per theme
+    val CatTransfer: Color
+        @Composable get() = LocalDroidHubColors.current.catTransfer
+    val CatApps: Color
+        @Composable get() = LocalDroidHubColors.current.catApps
+    val CatNetwork: Color
+        @Composable get() = LocalDroidHubColors.current.catNetwork
+    val CatDevice: Color
+        @Composable get() = LocalDroidHubColors.current.catDevice
+    val CatBattery: Color
+        @Composable get() = LocalDroidHubColors.current.catBattery
+    val CatStorage: Color
+        @Composable get() = LocalDroidHubColors.current.catStorage
+    val CatMedia: Color
+        @Composable get() = LocalDroidHubColors.current.catMedia
+    val CatGaming: Color
+        @Composable get() = LocalDroidHubColors.current.catGaming
+    val CatPro: Color
+        @Composable get() = LocalDroidHubColors.current.catPro
+    val CatRoot: Color
+        @Composable get() = LocalDroidHubColors.current.catRoot
+    val CatRootWarm: Color
+        @Composable get() = LocalDroidHubColors.current.catGaming
+    val CatCustomize: Color
+        @Composable get() = LocalDroidHubColors.current.catCustomize
+    val CatUtilities: Color
+        @Composable get() = LocalDroidHubColors.current.catUtilities
+
+    val StarGold: Color
+        @Composable get() = LocalDroidHubColors.current.starGold
+    val ProgressTrack: Color
+        @Composable get() = LocalDroidHubColors.current.progressTrack
 }
 
+@Composable
 fun categoryAccentColor(category: ToolCategory): Color = when (category) {
     ToolCategory.TRANSFER_SHARE -> ObsidianPalette.CatTransfer
     ToolCategory.APPS_PACKAGES -> ObsidianPalette.CatApps
@@ -137,6 +192,30 @@ fun dashboardCategoryIcon(category: ToolCategory): ImageVector = when (category)
     ToolCategory.ROOT_SUPERUSER -> Icons.Rounded.Shield
     ToolCategory.CUSTOMIZE -> Icons.Rounded.Palette
     ToolCategory.UTILITIES -> Icons.Rounded.Build
+}
+
+fun dashboardCategoryDisplayTitle(category: ToolCategory): String = when (category) {
+    ToolCategory.TRANSFER_SHARE -> "Transfer and Share"
+    ToolCategory.APPS_PACKAGES -> "Apps and Manager"
+    ToolCategory.NETWORK_PRIVACY -> "Network and Privacy"
+    ToolCategory.DEVICE_HEALTH -> "Device and Health"
+    ToolCategory.BATTERY_POWER -> "Battery and Power"
+    ToolCategory.STORAGE_CLEANER -> "Storage and Cleaner"
+    ToolCategory.MEDIA_DOWNLOADER -> "Media and Downloader"
+    ToolCategory.AUTOMATION_GAMING -> "Automation and Gaming"
+    ToolCategory.PRO_SHIZUKU -> "Pro (Shizuku)"
+    ToolCategory.ROOT_SUPERUSER -> "Root and LSPosed"
+    ToolCategory.CUSTOMIZE -> "Customize"
+    ToolCategory.UTILITIES -> "Utilities"
+}
+
+fun dashboardCategoryCountLabel(category: ToolCategory, count: Int): String {
+    val noun = if (count == 1) "tool" else "tools"
+    return when (category) {
+        ToolCategory.PRO_SHIZUKU -> "$count $noun, no root"
+        ToolCategory.ROOT_SUPERUSER -> "$count $noun, needs root"
+        else -> "$count $noun"
+    }
 }
 
 fun dashboardCategorySubtitle(category: ToolCategory): String = when (category) {
@@ -170,33 +249,24 @@ fun shortCategoryLabel(category: ToolCategory): String = when (category) {
 }
 
 /**
- * Refined dual-layer glowing semantic icon container:
- * soft vertical gradient fill (20% -> 8% opacity) + crisp 1dp accent border (30% opacity) + centered vector icon.
+ * Clean flat soft-tinted icon container (14dp corner radius by default, no borders, no gradients).
  */
 @Composable
 fun ProCategoryIconBadge(
     icon: ImageVector,
     accent: Color,
     modifier: Modifier = Modifier,
-    containerSize: Dp = 42.dp,
-    iconSize: Dp = 20.dp,
-    cornerRadius: Dp = 12.dp,
+    containerSize: Dp = 44.dp,
+    iconSize: Dp = 22.dp,
+    cornerRadius: Dp = 14.dp,
     contentDescription: String? = null
 ) {
-    val shape = RoundedCornerShape(cornerRadius)
+    val iconAlpha = LocalDroidHubColors.current.iconBoxAlpha
     Box(
         modifier = modifier
             .size(containerSize)
-            .clip(shape)
-            .background(
-                Brush.verticalGradient(
-                    listOf(
-                        accent.copy(alpha = 0.20f),
-                        accent.copy(alpha = 0.08f)
-                    )
-                )
-            )
-            .border(1.dp, accent.copy(alpha = 0.30f), shape),
+            .clip(RoundedCornerShape(cornerRadius))
+            .background(accent.copy(alpha = iconAlpha)),
         contentAlignment = Alignment.Center
     ) {
         Icon(
@@ -209,7 +279,159 @@ fun ProCategoryIconBadge(
 }
 
 /**
- * Full-width Pro Category list row — eliminates orphan grid cards and explains each section clearly.
+ * Signature 2-column category grid card matching Home "Browse by category" and All Tools:
+ * - Flat borderless 18dp rounded card
+ * - Soft tinted 14dp icon box at top-left
+ * - Bold Poppins title (never clips even on 2 lines!)
+ * - Clear live tool count ("X tools", "X tools, no root", "X tools, needs root")
+ */
+@Composable
+fun DroidHubCategoryGridCard(
+    category: ToolCategory,
+    toolCount: Int,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    badgeCount: Int = 0,
+    reduceAnimations: Boolean = false
+) {
+    val accent = categoryAccentColor(category)
+    val (interactionSource, scale) = rememberSpringPressInteraction(
+        reduceAnimations = reduceAnimations,
+        pressedScale = 0.97f
+    )
+    val shape = RoundedCornerShape(18.dp)
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .fillMaxHeight()
+            .heightIn(min = 128.dp)
+            .scale(scale)
+            .clip(shape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(),
+                role = Role.Button,
+                onClick = onClick
+            ),
+        shape = shape,
+        color = ObsidianPalette.Surface,
+        border = null,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                ProCategoryIconBadge(
+                    icon = dashboardCategoryIcon(category),
+                    accent = accent,
+                    containerSize = 44.dp,
+                    iconSize = 22.dp,
+                    cornerRadius = 14.dp
+                )
+                if (badgeCount > 0) {
+                    Surface(
+                        shape = CircleShape,
+                        color = accent.copy(alpha = LocalDroidHubColors.current.iconBoxAlpha)
+                    ) {
+                        Text(
+                            text = if (badgeCount > 9) "9+ new" else "$badgeCount new",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = accent,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    text = dashboardCategoryDisplayTitle(category),
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.5.sp,
+                        lineHeight = 19.sp
+                    ),
+                    color = ObsidianPalette.TextPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = dashboardCategoryCountLabel(category, toolCount),
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp
+                    ),
+                    color = ObsidianPalette.TextSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Equal-height 2-column category grid helper shared by Home and All Tools.
+ */
+@Composable
+fun DroidHubCategoryTwoColumnGrid(
+    categories: List<ToolCategory>,
+    countProvider: (ToolCategory) -> Int,
+    onOpenCategory: (ToolCategory) -> Unit,
+    modifier: Modifier = Modifier,
+    badgeProvider: (ToolCategory) -> Int = { 0 },
+    reduceAnimations: Boolean = false,
+    tagPrefix: String = "category_tile",
+    rowModifierProvider: (@Composable (ToolCategory) -> Modifier)? = null
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        categories.chunked(2).forEach { pair ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                pair.forEach { cat ->
+                    val extra = rowModifierProvider?.invoke(cat) ?: Modifier
+                    DroidHubCategoryGridCard(
+                        category = cat,
+                        toolCount = countProvider(cat),
+                        badgeCount = badgeProvider(cat),
+                        reduceAnimations = reduceAnimations,
+                        onClick = { onOpenCategory(cat) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .then(extra)
+                            .testTag("${tagPrefix}_${cat.name.lowercase()}")
+                    )
+                }
+                if (pair.size == 1) {
+                    Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Full-width category list row (flat borderless 18dp card).
  */
 @Composable
 fun ProCategoryListRow(
@@ -225,7 +447,7 @@ fun ProCategoryListRow(
         reduceAnimations = reduceAnimations,
         pressedScale = 0.985f
     )
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(18.dp)
     Surface(
         modifier = modifier
             .fillMaxWidth()
@@ -239,7 +461,7 @@ fun ProCategoryListRow(
             ),
         shape = shape,
         color = ObsidianPalette.Surface,
-        border = BorderStroke(1.dp, ObsidianPalette.Border)
+        border = null
     ) {
         Row(
             modifier = Modifier
@@ -252,8 +474,8 @@ fun ProCategoryListRow(
                 icon = dashboardCategoryIcon(category),
                 accent = accent,
                 containerSize = 44.dp,
-                iconSize = 21.dp,
-                cornerRadius = 13.dp
+                iconSize = 22.dp,
+                cornerRadius = 14.dp
             )
 
             Column(
@@ -265,7 +487,7 @@ fun ProCategoryListRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = category.title,
+                        text = dashboardCategoryDisplayTitle(category),
                         style = MaterialTheme.typography.titleSmall.copy(
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 15.sp
@@ -277,7 +499,7 @@ fun ProCategoryListRow(
                     if (badgeCount > 0) {
                         Surface(
                             shape = CircleShape,
-                            color = accent.copy(alpha = 0.16f)
+                            color = accent.copy(alpha = LocalDroidHubColors.current.iconBoxAlpha)
                         ) {
                             Text(
                                 text = "$badgeCount new",
@@ -309,8 +531,7 @@ fun ProCategoryListRow(
             ) {
                 Surface(
                     shape = CircleShape,
-                    color = ObsidianPalette.SubCard,
-                    border = BorderStroke(1.dp, ObsidianPalette.Border)
+                    color = ObsidianPalette.CountPillBg
                 ) {
                     Text(
                         text = toolCount.toString(),
@@ -318,7 +539,7 @@ fun ProCategoryListRow(
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 11.sp
                         ),
-                        color = ObsidianPalette.TextSecondary,
+                        color = ObsidianPalette.CountPillText,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     )
                 }
@@ -334,8 +555,7 @@ fun ProCategoryListRow(
 }
 
 /**
- * Full-width Pro Tool row with 42dp semantic icon container, bold title + plain-English description,
- * optional Pro · Shizuku or Popular badge (never Free), star favorite toggle, and chevron.
+ * Full-width Pro Tool row (flat borderless 18dp card with 14dp soft tinted icon box).
  */
 @Composable
 fun ProToolListRow(
@@ -351,7 +571,7 @@ fun ProToolListRow(
         reduceAnimations = reduceAnimations,
         pressedScale = 0.985f
     )
-    val shape = RoundedCornerShape(15.dp)
+    val shape = RoundedCornerShape(18.dp)
 
     Surface(
         modifier = modifier
@@ -366,7 +586,7 @@ fun ProToolListRow(
             ),
         shape = shape,
         color = ObsidianPalette.Surface,
-        border = BorderStroke(1.dp, ObsidianPalette.Border)
+        border = null
     ) {
         Row(
             modifier = Modifier
@@ -377,9 +597,9 @@ fun ProToolListRow(
             ProCategoryIconBadge(
                 icon = tool.icon,
                 accent = accent,
-                containerSize = 42.dp,
-                iconSize = 20.dp,
-                cornerRadius = 12.dp
+                containerSize = 44.dp,
+                iconSize = 21.dp,
+                cornerRadius = 14.dp
             )
 
             Spacer(Modifier.width(12.dp))
@@ -405,12 +625,12 @@ fun ProToolListRow(
                     )
                     if (tool.tier == ToolTier.ROOT) {
                         ProToolBadgePill(
-                            text = "Requires Root",
+                            text = "Needs root",
                             accent = ObsidianPalette.CatRoot
                         )
                     } else if (tool.tier == ToolTier.PRO) {
                         ProToolBadgePill(
-                            text = "Pro · Shizuku",
+                            text = "Shizuku",
                             accent = ObsidianPalette.CatPro
                         )
                     } else if (tool.isPopular) {
@@ -467,8 +687,7 @@ fun ProToolBadgePill(
     Surface(
         modifier = modifier,
         shape = CircleShape,
-        color = accent.copy(alpha = 0.14f),
-        border = BorderStroke(0.75.dp, accent.copy(alpha = 0.28f))
+        color = accent.copy(alpha = LocalDroidHubColors.current.iconBoxAlpha)
     ) {
         Text(
             text = text,
@@ -478,7 +697,7 @@ fun ProToolBadgePill(
             ),
             color = accent,
             maxLines = 1,
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.5.dp)
         )
     }
 }
@@ -486,6 +705,7 @@ fun ProToolBadgePill(
 /**
  * Plain-English beginner tip for technical tools (Shizuku, Firewall, DNS, Debloater, Automation).
  */
+@Composable
 fun beginnerGuideForTool(toolId: String): Pair<String, Color>? = when (toolId) {
     "shizuku_debloater" ->
         "Safely remove pre-installed apps for your user profile with 1-tap restore. Uses Shizuku (No Root needed)." to ObsidianPalette.CatPro
@@ -538,9 +758,8 @@ fun BeginnerToolGuideBanner(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 6.dp)
                 .testTag("beginner_tool_guide_banner"),
-            shape = RoundedCornerShape(12.dp),
-            color = accent.copy(alpha = 0.11f),
-            border = BorderStroke(1.dp, accent.copy(alpha = 0.28f))
+            shape = RoundedCornerShape(14.dp),
+            color = accent.copy(alpha = LocalDroidHubColors.current.iconBoxAlpha)
         ) {
             Row(
                 modifier = Modifier
@@ -567,14 +786,14 @@ fun BeginnerToolGuideBanner(
                 IconButton(
                     onClick = onDismiss,
                     modifier = Modifier
-                        .size(34.dp)
+                        .minimumInteractiveComponentSize()
                         .testTag("beginner_guide_dismiss_btn")
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = "Dismiss tip",
                         tint = ObsidianPalette.TextSecondary,
-                        modifier = Modifier.size(15.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                 }
             }

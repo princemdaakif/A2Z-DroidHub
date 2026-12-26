@@ -76,34 +76,60 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import com.example.ui.theme.LocalDroidHubColors
 
 /**
- * Shared dark-obsidian Google Play Store palette used across StoreScreen and AppDetailScreen.
+ * Theme-aware Store palette mapped to [LocalDroidHubColors] (Light, Dark, System default).
  */
 object PlayStoreColors {
-    val Canvas = Color(0xFF0B0C10)
-    val Surface = Color(0xFF14161D)
-    val SurfaceElevated = Color(0xFF1C1F29)
-    val Border = Color(0xFF262B38)
-    val AccentBlue = Color(0xFF60A5FA)
-    val AccentBlueSoft = Color(0xFF162742)
-    val AccentEmerald = Color(0xFF34D399)
-    val AccentEmeraldSoft = Color(0xFF0F2D24)
-    val AccentAmber = Color(0xFFFBBF24)
-    val AccentRose = Color(0xFFFB7185)
-    val TextPrimary = Color(0xFFF3F4F6)
-    val TextSecondary = Color(0xFF9CA3AF)
-    val TextTertiary = Color(0xFF6B7280)
+    val Canvas: Color
+        @Composable get() = LocalDroidHubColors.current.background
+    val Surface: Color
+        @Composable get() = LocalDroidHubColors.current.surface
+    val SurfaceElevated: Color
+        @Composable get() = LocalDroidHubColors.current.surfaceElevated
+    val Border: Color
+        @Composable get() = LocalDroidHubColors.current.divider
+    val AccentBlue: Color
+        @Composable get() = LocalDroidHubColors.current.navSelected
+    val AccentBlueSoft: Color
+        @Composable get() = LocalDroidHubColors.current.navSelected.copy(
+            alpha = LocalDroidHubColors.current.iconBoxAlpha
+        )
+    val AccentEmerald: Color
+        @Composable get() = LocalDroidHubColors.current.catBattery
+    val AccentEmeraldSoft: Color
+        @Composable get() = LocalDroidHubColors.current.catBattery.copy(
+            alpha = LocalDroidHubColors.current.iconBoxAlpha
+        )
+    val AccentAmber: Color
+        @Composable get() = LocalDroidHubColors.current.catStorage
+    val AccentRose: Color
+        @Composable get() = LocalDroidHubColors.current.catMedia
+    val TextPrimary: Color
+        @Composable get() = LocalDroidHubColors.current.textPrimary
+    val TextSecondary: Color
+        @Composable get() = LocalDroidHubColors.current.textSecondary
+    val TextTertiary: Color
+        @Composable get() = LocalDroidHubColors.current.textMuted
 
-    // Compatibility aliases mapped cleanly to obsidian tokens
-    val Background = Canvas
-    val SurfaceHigh = SurfaceElevated
-    val PrimaryBlue = AccentBlue
-    val OnPrimaryBlue = Color(0xFF062040)
-    val BlueContainer = AccentBlueSoft
-    val OnBlueContainer = Color(0xFFDBEAFE)
-    val Divider = Border
-    val Track = Color(0xFF222734)
+    // Compatibility aliases mapped cleanly to active theme tokens
+    val Background: Color
+        @Composable get() = Canvas
+    val SurfaceHigh: Color
+        @Composable get() = SurfaceElevated
+    val PrimaryBlue: Color
+        @Composable get() = LocalDroidHubColors.current.heroCard
+    val OnPrimaryBlue: Color
+        @Composable get() = Color.White
+    val BlueContainer: Color
+        @Composable get() = AccentBlueSoft
+    val OnBlueContainer: Color
+        @Composable get() = LocalDroidHubColors.current.navSelected
+    val Divider: Color
+        @Composable get() = Border
+    val Track: Color
+        @Composable get() = LocalDroidHubColors.current.progressTrack
 }
 
 fun formatCompactSizeMb(bytes: Long): String {
@@ -193,27 +219,21 @@ fun PlayStoreCategoryTile(
             .testTag("category_tile_${title.lowercase().replace(Regex("[^a-z0-9]+"), "_")}"),
         shape = RoundedCornerShape(18.dp),
         color = PlayStoreColors.Surface,
-        border = androidx.compose.foundation.BorderStroke(1.dp, PlayStoreColors.Border)
+        border = null,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp
     ) {
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.horizontalGradient(
-                        listOf(
-                            accent.copy(alpha = 0.14f),
-                            PlayStoreColors.Surface
-                        )
-                    )
-                )
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(accent.copy(alpha = 0.18f)),
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(accent.copy(alpha = if (LocalDroidHubColors.current.isDark) 0.18f else 0.12f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -454,7 +474,7 @@ internal fun matchesOnlineAppDownloaderCategory(
     return when (category) {
         AppDownloaderCategory.VIDEO -> looksLikeVideo
         AppDownloaderCategory.UTILITIES -> !looksLikeVideo
-        else -> true
+        AppDownloaderCategory.ALL, AppDownloaderCategory.OPEN_SOURCE -> true
     }
 }
 
@@ -469,6 +489,8 @@ fun AppDownloaderCategoryBar(
     onSelect: (AppDownloaderCategory) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalDroidHubColors.current
+    val isDark = palette.isDark
     LazyRow(
         modifier = modifier
             .fillMaxWidth()
@@ -490,22 +512,25 @@ fun AppDownloaderCategoryBar(
                 label = "catBg_${cat.id}"
             )
             val contentColor by animateColorAsState(
-                targetValue = if (isSelected) Color(0xFF0B0C10) else PlayStoreColors.TextPrimary,
+                targetValue = if (isSelected) Color.White else PlayStoreColors.TextPrimary,
                 animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
                 label = "catFg_${cat.id}"
             )
             val borderColor by animateColorAsState(
-                targetValue = if (isSelected) Color(0xFFF3F4F6) else PlayStoreColors.Border,
+                targetValue = when {
+                    isSelected -> if (isDark) Color.White.copy(alpha = 0.85f) else palette.textPrimary
+                    else -> Color.Transparent
+                },
                 animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
                 label = "catBorder_${cat.id}"
             )
             val liftOffset by animateDpAsState(
-                targetValue = if (isSelected) (-2).dp else 0.dp,
+                targetValue = if (isSelected) (-1).dp else 0.dp,
                 animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
                 label = "catLift_${cat.id}"
             )
             val count = counts[cat] ?: 0
-            val shape = RoundedCornerShape(10.dp)
+            val shape = RoundedCornerShape(14.dp)
 
             Box(
                 modifier = Modifier
@@ -513,20 +538,22 @@ fun AppDownloaderCategoryBar(
                     .drawBehind {
                         if (isSelected) {
                             drawRoundRect(
-                                color = Color(0xFF000000),
-                                topLeft = Offset(3.dp.toPx(), 4.dp.toPx()),
+                                color = if (isDark) Color.Black.copy(alpha = 0.7f) else accent.copy(alpha = 0.25f),
+                                topLeft = Offset(2.dp.toPx(), 3.dp.toPx()),
                                 size = Size(size.width, size.height),
-                                cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx())
+                                cornerRadius = CornerRadius(14.dp.toPx(), 14.dp.toPx())
                             )
                         }
                     }
                     .graphicsLayer {
-                        translationX = liftOffset.toPx() * 0.5f
                         translationY = liftOffset.toPx()
                     }
                     .clip(shape)
                     .background(bgColor)
-                    .border(BorderStroke(if (isSelected) 2.dp else 1.5.dp, borderColor), shape)
+                    .let { base ->
+                        if (isSelected) base.border(BorderStroke(1.dp, borderColor.copy(alpha = 0.25f)), shape)
+                        else base
+                    }
                     .clickable { onSelect(cat) }
                     .padding(horizontal = 13.dp, vertical = 10.dp)
                     .testTag("downloader_category_${cat.id}")
@@ -538,33 +565,31 @@ fun AppDownloaderCategoryBar(
                     Icon(
                         imageVector = cat.icon,
                         contentDescription = null,
-                        tint = contentColor,
+                        tint = if (isSelected) contentColor else accent,
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = cat.label.uppercase(),
+                        text = cat.label,
                         color = contentColor,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 0.5.sp,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1
                     )
                     if (count > 0) {
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
+                                .clip(RoundedCornerShape(8.dp))
                                 .background(
-                                    if (isSelected) Color(0xFF0B0C10).copy(alpha = 0.22f)
-                                    else PlayStoreColors.SurfaceElevated
+                                    if (isSelected) Color.White.copy(alpha = 0.22f)
+                                    else PlayStoreColors.Track
                                 )
-                                .padding(horizontal = 5.dp, vertical = 1.dp)
+                                .padding(horizontal = 6.dp, vertical = 1.dp)
                         ) {
                             Text(
                                 text = count.toString(),
                                 color = contentColor,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold,
                                 maxLines = 1
                             )
                         }
@@ -591,40 +616,36 @@ fun NeoBrutalistVersionStatusBadge(
         if (raw.isBlank()) "" else "v${VersionComparator.normalize(raw)}"
     }
 
-    val (label, accent, bgColor, shouldPulse) = remember(status, cleanVersion) {
-        when (status) {
-            AppInstallStatus.UPDATE_AVAILABLE -> Quadruple(
-                if (cleanVersion.isNotBlank()) "UPDATE $cleanVersion" else "UPDATE",
-                PlayStoreColors.AccentAmber,
-                Color(0xFF281E06),
-                true
-            )
-            AppInstallStatus.INSTALLED -> Quadruple(
-                if (cleanVersion.isNotBlank()) "$cleanVersion · LIVE" else "UP TO DATE",
-                PlayStoreColors.AccentEmerald,
-                Color(0xFF09231B),
-                true
-            )
-            AppInstallStatus.SYSTEM_CONFLICT -> Quadruple(
-                "CONFLICT",
-                PlayStoreColors.AccentRose,
-                Color(0xFF2B0E17),
-                false
-            )
-            AppInstallStatus.VERSION_UNKNOWN -> Quadruple(
-                cleanVersion.ifBlank { "CHECK" },
-                Color(0xFF94A3B8),
-                Color(0xFF171B24),
-                false
-            )
-            AppInstallStatus.NOT_INSTALLED -> Quadruple(
-                cleanVersion.ifBlank { "LATEST" },
-                PlayStoreColors.AccentBlue,
-                Color(0xFF0D1D34),
-                true
-            )
-        }
+    val palette = LocalDroidHubColors.current
+    val isDark = palette.isDark
+    val (label, accent, shouldPulse) = when (status) {
+        AppInstallStatus.UPDATE_AVAILABLE -> Triple(
+            if (cleanVersion.isNotBlank()) "UPDATE $cleanVersion" else "UPDATE",
+            palette.catStorage,
+            true
+        )
+        AppInstallStatus.INSTALLED -> Triple(
+            if (cleanVersion.isNotBlank()) "$cleanVersion · LIVE" else "UP TO DATE",
+            palette.catBattery,
+            true
+        )
+        AppInstallStatus.SYSTEM_CONFLICT -> Triple(
+            "CONFLICT",
+            palette.catMedia,
+            false
+        )
+        AppInstallStatus.VERSION_UNKNOWN -> Triple(
+            cleanVersion.ifBlank { "CHECK" },
+            palette.textSecondary,
+            false
+        )
+        AppInstallStatus.NOT_INSTALLED -> Triple(
+            cleanVersion.ifBlank { "LATEST" },
+            palette.navSelected,
+            true
+        )
     }
+    val bgColor = accent.copy(alpha = if (isDark) 0.20f else 0.12f)
 
     val pulseTransition = rememberInfiniteTransition(label = "versionBadgeGlow")
     val glowAlpha by pulseTransition.animateFloat(
@@ -715,11 +736,4 @@ fun NeoBrutalistVersionStatusBadge(
         }
     }
 }
-
-private data class Quadruple<A, B, C, D>(
-    val first: A,
-    val second: B,
-    val third: C,
-    val fourth: D
-)
 

@@ -1212,10 +1212,11 @@ fun TransferProgressRingScreen(
         }
 
         item(key = "progress_ring_card") {
+            val progressTrackColor = ObsidianPalette.ProgressTrack
             Surface(
-                shape = RoundedCornerShape(22.dp),
+                shape = RoundedCornerShape(18.dp),
                 color = ObsidianPalette.Surface,
-                border = BorderStroke(1.dp, ObsidianPalette.Border),
+                border = null,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -1229,7 +1230,7 @@ fun TransferProgressRingScreen(
                         Canvas(modifier = Modifier.fillMaxSize()) {
                             val stroke = 13.dp.toPx()
                             drawArc(
-                                color = ObsidianPalette.Border,
+                                color = progressTrackColor,
                                 startAngle = -90f,
                                 sweepAngle = 360f,
                                 useCenter = false,

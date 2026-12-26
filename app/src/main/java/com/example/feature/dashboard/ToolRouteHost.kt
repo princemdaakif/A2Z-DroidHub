@@ -301,7 +301,7 @@ fun ToolRouteHost(
         )
     }
 
-    val beginnerGuide = remember(baseToolId) { beginnerGuideForTool(baseToolId) }
+    val beginnerGuide = beginnerGuideForTool(baseToolId)
     var guideDismissed by rememberSaveable(baseToolId) { mutableStateOf(false) }
     val registryEntry = remember(baseToolId) { ToolRegistry.findById(baseToolId) }
     var showQuickInfoSheet by rememberSaveable(baseToolId) { mutableStateOf(false) }

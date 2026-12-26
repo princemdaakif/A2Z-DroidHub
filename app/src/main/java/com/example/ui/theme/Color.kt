@@ -3,38 +3,242 @@ package com.example.ui.theme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
 // Shared semantic feedback tokens
-val SemanticGood = Color(0xFF2E7D32)
-val SemanticGoodDark = Color(0xFF81C784)
-val SemanticWarn = Color(0xFFEF6C00)
-val SemanticWarnDark = Color(0xFFFFB74D)
+val SemanticGood = Color(0xFF15803D)
+val SemanticGoodDark = Color(0xFF34D399)
+val SemanticWarn = Color(0xFFB45309)
+val SemanticWarnDark = Color(0xFFFBBF24)
+
+// Exact A2Z DroidHub Light & Dark Theme Tokens
+val LightBackground = Color(0xFFEEF1F8)
+val LightCard = Color(0xFFFFFFFF)
+val LightCardElevated = Color(0xFFF5F7FC)
+val LightTextPrimary = Color(0xFF141B34)
+val LightTextSecondary = Color(0xFF5B6482)
+val LightTextMuted = Color(0xFF7A83A0)
+val LightHeroCard = Color(0xFF2447D5)
+val LightDivider = Color(0xFFE3E8F3)
+
+val DarkBackground = Color(0xFF0E1220)
+val DarkCard = Color(0xFF1A2035)
+val DarkCardElevated = Color(0xFF222A44)
+val DarkTextPrimary = Color(0xFFEEF1FB)
+val DarkTextSecondary = Color(0xFFA3ACCB)
+val DarkTextMuted = Color(0xFF7F89AB)
+val DarkHeroCard = Color(0xFF2B48C4)
+val DarkDivider = Color(0xFF262F4A)
 
 // AMOLED pure black & crisp slate surface tokens
 val AmoledBlack = Color(0xFF000000)
-val AmoledSurfaceContainer = Color(0xFF0B0F14)
-val AmoledSurfaceVariant = Color(0xFF131922)
-val AmoledSurfaceHighest = Color(0xFF1B2330)
-val AmoledOutlineHairline = Color(0xFF263242)
+val AmoledSurfaceContainer = Color(0xFF14192A)
+val AmoledSurfaceVariant = Color(0xFF1A2035)
+val AmoledSurfaceHighest = Color(0xFF222A44)
+val AmoledOutlineHairline = Color(0xFF262F4A)
 
 // Kept for backward compatibility if referenced directly
-val TealPrimaryLight = Color(0xFF006780)
-val TealPrimaryDark = Color(0xFF5DD5FA)
-val TealPrimaryContainerLight = Color(0xFFB8EAFF)
-val TealPrimaryContainerDark = Color(0xFF004D61)
+val TealPrimaryLight = LightHeroCard
+val TealPrimaryDark = Color(0xFF5E82FF)
+val TealPrimaryContainerLight = Color(0xFFDDE5FF)
+val TealPrimaryContainerDark = Color(0xFF1F3270)
+
+@Immutable
+data class DroidHubPalette(
+    val isDark: Boolean,
+    val background: Color,
+    val surface: Color,
+    val surfaceElevated: Color,
+    val subCard: Color,
+    val divider: Color,
+    val border: Color,
+    val borderStrong: Color,
+    val textPrimary: Color,
+    val textSecondary: Color,
+    val textMuted: Color,
+    val heroCard: Color,
+    val heroText: Color,
+    val heroTextMuted: Color,
+    val navBarBg: Color,
+    val navSelected: Color,
+    val navUnselected: Color,
+    val activeChipBg: Color,
+    val activeChipText: Color,
+    val countPillBg: Color,
+    val countPillText: Color,
+    val iconBoxAlpha: Float,
+    // Category & semantic accents tuned for contrast in each mode
+    val catTransfer: Color,
+    val catApps: Color,
+    val catNetwork: Color,
+    val catDevice: Color,
+    val catBattery: Color,
+    val catStorage: Color,
+    val catMedia: Color,
+    val catGaming: Color,
+    val catPro: Color,
+    val catRoot: Color,
+    val catCustomize: Color,
+    val catUtilities: Color,
+    val starGold: Color,
+    val progressTrack: Color
+)
+
+val LightDroidHubPalette = DroidHubPalette(
+    isDark = false,
+    background = LightBackground,
+    surface = LightCard,
+    surfaceElevated = LightCardElevated,
+    subCard = Color(0xFFF3F6FC),
+    divider = LightDivider,
+    border = Color(0xFFE3E8F3),
+    borderStrong = Color(0xFFD0D7E8),
+    textPrimary = LightTextPrimary,
+    textSecondary = LightTextSecondary,
+    textMuted = LightTextMuted,
+    heroCard = LightHeroCard,
+    heroText = Color(0xFFFFFFFF),
+    heroTextMuted = Color(0xFFDCE4FF),
+    navBarBg = LightCard,
+    navSelected = LightHeroCard,
+    navUnselected = LightTextSecondary,
+    activeChipBg = LightTextPrimary,
+    activeChipText = Color(0xFFFFFFFF),
+    countPillBg = Color(0xFFEEF1F8),
+    countPillText = LightTextSecondary,
+    iconBoxAlpha = 0.12f,
+    catTransfer = Color(0xFF0284C7),
+    catApps = Color(0xFF5B4BDB),
+    catNetwork = Color(0xFF2447D5),
+    catDevice = Color(0xFF0D9488),
+    catBattery = Color(0xFF15803D),
+    catStorage = Color(0xFFB45309),
+    catMedia = Color(0xFFBE123C),
+    catGaming = Color(0xFFC2410C),
+    catPro = Color(0xFF6D28D9),
+    catRoot = Color(0xFFB91C1C),
+    catCustomize = Color(0xFFBE185D),
+    catUtilities = Color(0xFF475569),
+    starGold = Color(0xFFD97706),
+    progressTrack = Color(0xFFE2E8F5)
+)
+
+val DarkDroidHubPalette = DroidHubPalette(
+    isDark = true,
+    background = DarkBackground,
+    surface = DarkCard,
+    surfaceElevated = DarkCardElevated,
+    subCard = Color(0xFF14192A),
+    divider = DarkDivider,
+    border = Color(0xFF262F4A),
+    borderStrong = Color(0xFF333F61),
+    textPrimary = DarkTextPrimary,
+    textSecondary = DarkTextSecondary,
+    textMuted = DarkTextMuted,
+    heroCard = DarkHeroCard,
+    heroText = Color(0xFFFFFFFF),
+    heroTextMuted = Color(0xFFD8E1FF),
+    navBarBg = Color(0xFF14192B),
+    navSelected = Color(0xFF6B8FFF),
+    navUnselected = DarkTextSecondary,
+    activeChipBg = DarkTextPrimary,
+    activeChipText = DarkBackground,
+    countPillBg = Color(0xFF252D48),
+    countPillText = DarkTextSecondary,
+    iconBoxAlpha = 0.18f,
+    catTransfer = Color(0xFF38BDF8),
+    catApps = Color(0xFF9198FF),
+    catNetwork = Color(0xFF699EFF),
+    catDevice = Color(0xFF2DD4BF),
+    catBattery = Color(0xFF34D399),
+    catStorage = Color(0xFFFBBF24),
+    catMedia = Color(0xFFFB7185),
+    catGaming = Color(0xFFFB923C),
+    catPro = Color(0xFFB093FF),
+    catRoot = Color(0xFFF87171),
+    catCustomize = Color(0xFFF472B6),
+    catUtilities = Color(0xFF94A3B8),
+    starGold = Color(0xFFFBBF24),
+    progressTrack = Color(0xFF28314D)
+)
+
+val LocalDroidHubColors = staticCompositionLocalOf<DroidHubPalette> {
+    DarkDroidHubPalette
+}
 
 enum class AppThemeMode(val label: String) {
-    SYSTEM("System"),
+    SYSTEM("System default"),
     LIGHT("Light"),
     DARK("Dark"),
     AMOLED("AMOLED")
 }
 
+fun buildDroidHubColorScheme(
+    useDark: Boolean,
+    isAmoled: Boolean = false
+): ColorScheme {
+    val palette = if (useDark) DarkDroidHubPalette else LightDroidHubPalette
+    val bg = if (isAmoled) AmoledBlack else palette.background
+    val card = if (isAmoled) AmoledSurfaceContainer else palette.surface
+    return if (useDark) {
+        darkColorScheme(
+            primary = palette.navSelected,
+            onPrimary = Color(0xFFFFFFFF),
+            primaryContainer = palette.heroCard,
+            onPrimaryContainer = Color(0xFFFFFFFF),
+            secondary = palette.catTransfer,
+            onSecondary = Color(0xFF0A1628),
+            secondaryContainer = Color(0xFF1F2B4D),
+            onSecondaryContainer = palette.textPrimary,
+            tertiary = palette.catDevice,
+            onTertiary = Color(0xFF052220),
+            background = bg,
+            onBackground = palette.textPrimary,
+            surface = card,
+            onSurface = palette.textPrimary,
+            surfaceVariant = palette.surfaceElevated,
+            onSurfaceVariant = palette.textSecondary,
+            surfaceContainerLowest = if (isAmoled) AmoledBlack else Color(0xFF0B0E1A),
+            surfaceContainerLow = card,
+            surfaceContainer = card,
+            surfaceContainerHigh = palette.surfaceElevated,
+            surfaceContainerHighest = Color(0xFF2B3554),
+            outline = palette.borderStrong,
+            outlineVariant = palette.divider
+        )
+    } else {
+        lightColorScheme(
+            primary = palette.heroCard,
+            onPrimary = Color(0xFFFFFFFF),
+            primaryContainer = Color(0xFFDCE4FF),
+            onPrimaryContainer = palette.textPrimary,
+            secondary = palette.catTransfer,
+            onSecondary = Color(0xFFFFFFFF),
+            secondaryContainer = Color(0xFFE0F2FE),
+            onSecondaryContainer = palette.textPrimary,
+            tertiary = palette.catDevice,
+            onTertiary = Color(0xFFFFFFFF),
+            background = bg,
+            onBackground = palette.textPrimary,
+            surface = card,
+            onSurface = palette.textPrimary,
+            surfaceVariant = palette.surfaceElevated,
+            onSurfaceVariant = palette.textSecondary,
+            surfaceContainerLowest = Color(0xFFFFFFFF),
+            surfaceContainerLow = card,
+            surfaceContainer = card,
+            surfaceContainerHigh = palette.surfaceElevated,
+            surfaceContainerHighest = Color(0xFFE2E7F3),
+            outline = palette.borderStrong,
+            outlineVariant = palette.divider
+        )
+    }
+}
+
 /**
- * 8 Curated Theme Palettes:
- * Ocean, Sunset, Violet, Rose, Mint, Gold, Graphite, Forest.
- * Also maps legacy enum keys (TEAL, BLUE, EMERALD, INDIGO, CORAL) cleanly via fromStoredName().
+ * Curated accents kept for backward compatibility with PreferencesRepository & Settings gallery.
  */
 enum class AppAccent(
     val label: String,
@@ -53,20 +257,20 @@ enum class AppAccent(
     val darkCard: Color
 ) {
     OCEAN(
-        label = "Ocean",
-        tagline = "Crisp Pacific blue & reef cyan",
-        lightPrimary = Color(0xFF006780),
-        darkPrimary = Color(0xFF5DD5FA),
-        lightContainer = Color(0xFFB8EAFF),
-        darkContainer = Color(0xFF004D61),
-        lightSecondary = Color(0xFF3E6373),
-        darkSecondary = Color(0xFFA7CBD9),
-        lightTertiary = Color(0xFF1558B0),
-        darkTertiary = Color(0xFF91C3FF),
-        lightSurface = Color(0xFFF5FAFD),
-        darkSurface = Color(0xFF0B1317),
-        lightCard = Color(0xFFECF4F8),
-        darkCard = Color(0xFF131D22)
+        label = "DroidHub Blue",
+        tagline = "Signature calm blue & soft slate",
+        lightPrimary = LightHeroCard,
+        darkPrimary = DarkHeroCard,
+        lightContainer = Color(0xFFDCE4FF),
+        darkContainer = Color(0xFF1F3270),
+        lightSecondary = Color(0xFF0284C7),
+        darkSecondary = Color(0xFF38BDF8),
+        lightTertiary = Color(0xFF0D9488),
+        darkTertiary = Color(0xFF2DD4BF),
+        lightSurface = LightBackground,
+        darkSurface = DarkBackground,
+        lightCard = LightCard,
+        darkCard = DarkCard
     ),
     SUNSET(
         label = "Sunset",
@@ -79,10 +283,10 @@ enum class AppAccent(
         darkSecondary = Color(0xFFE7BDB2),
         lightTertiary = Color(0xFF8C5A00),
         darkTertiary = Color(0xFFFFBA4B),
-        lightSurface = Color(0xFFFFF8F6),
-        darkSurface = Color(0xFF16100E),
-        lightCard = Color(0xFFF9EFEA),
-        darkCard = Color(0xFF211815)
+        lightSurface = LightBackground,
+        darkSurface = DarkBackground,
+        lightCard = LightCard,
+        darkCard = DarkCard
     ),
     VIOLET(
         label = "Violet",
@@ -95,10 +299,10 @@ enum class AppAccent(
         darkSecondary = Color(0xFFC7C4DF),
         lightTertiary = Color(0xFF844675),
         darkTertiary = Color(0xFFF6ADE0),
-        lightSurface = Color(0xFFF8F7FE),
-        darkSurface = Color(0xFF0E0E18),
-        lightCard = Color(0xFFEFEFFA),
-        darkCard = Color(0xFF171725)
+        lightSurface = LightBackground,
+        darkSurface = DarkBackground,
+        lightCard = LightCard,
+        darkCard = DarkCard
     ),
     ROSE(
         label = "Rose",
@@ -111,10 +315,10 @@ enum class AppAccent(
         darkSecondary = Color(0xFFE2BDC6),
         lightTertiary = Color(0xFF86532B),
         darkTertiary = Color(0xFFFCBA89),
-        lightSurface = Color(0xFFFFF8F8),
-        darkSurface = Color(0xFF170F12),
-        lightCard = Color(0xFFF9EEF1),
-        darkCard = Color(0xFF22171B)
+        lightSurface = LightBackground,
+        darkSurface = DarkBackground,
+        lightCard = LightCard,
+        darkCard = DarkCard
     ),
     MINT(
         label = "Mint",
@@ -127,10 +331,10 @@ enum class AppAccent(
         darkSecondary = Color(0xFFB1CCC4),
         lightTertiary = Color(0xFF3E6375),
         darkTertiary = Color(0xFFA6CBE0),
-        lightSurface = Color(0xFFF4FBF8),
-        darkSurface = Color(0xFF0B1412),
-        lightCard = Color(0xFFEBF5F1),
-        darkCard = Color(0xFF131E1B)
+        lightSurface = LightBackground,
+        darkSurface = DarkBackground,
+        lightCard = LightCard,
+        darkCard = DarkCard
     ),
     GOLD(
         label = "Gold",
@@ -143,10 +347,10 @@ enum class AppAccent(
         darkSecondary = Color(0xFFDDC2A1),
         lightTertiary = Color(0xFF516440),
         darkTertiary = Color(0xFFB7CEA2),
-        lightSurface = Color(0xFFFFF9F2),
-        darkSurface = Color(0xFF15110A),
-        lightCard = Color(0xFFF8F0E5),
-        darkCard = Color(0xFF201A11)
+        lightSurface = LightBackground,
+        darkSurface = DarkBackground,
+        lightCard = LightCard,
+        darkCard = DarkCard
     ),
     GRAPHITE(
         label = "Graphite",
@@ -159,10 +363,10 @@ enum class AppAccent(
         darkSecondary = Color(0xFFBAC8D8),
         lightTertiary = Color(0xFF5F5A6F),
         darkTertiary = Color(0xFFC8C2DA),
-        lightSurface = Color(0xFFF6F8FA),
-        darkSurface = Color(0xFF0F1215),
-        lightCard = Color(0xFFEDEFF3),
-        darkCard = Color(0xFF181C21)
+        lightSurface = LightBackground,
+        darkSurface = DarkBackground,
+        lightCard = LightCard,
+        darkCard = DarkCard
     ),
     FOREST(
         label = "Forest",
@@ -175,87 +379,13 @@ enum class AppAccent(
         darkSecondary = Color(0xFFB8CCB4),
         lightTertiary = Color(0xFF39656B),
         darkTertiary = Color(0xFFA1CED5),
-        lightSurface = Color(0xFFF5FBF3),
-        darkSurface = Color(0xFF0C140D),
-        lightCard = Color(0xFFECF4E9),
-        darkCard = Color(0xFF141E15)
+        lightSurface = LightBackground,
+        darkSurface = DarkBackground,
+        lightCard = LightCard,
+        darkCard = DarkCard
     );
 
-    fun toColorScheme(useDark: Boolean): ColorScheme = if (useDark) {
-        darkColorScheme(
-            primary = darkPrimary,
-            onPrimary = Color(0xFF0B1418),
-            primaryContainer = darkContainer,
-            onPrimaryContainer = lightContainer,
-            secondary = darkSecondary,
-            onSecondary = Color(0xFF152026),
-            secondaryContainer = darkContainer.copy(alpha = 0.65f),
-            onSecondaryContainer = lightContainer,
-            tertiary = darkTertiary,
-            onTertiary = Color(0xFF181424),
-            tertiaryContainer = darkContainer.copy(alpha = 0.5f),
-            onTertiaryContainer = lightContainer,
-            background = darkSurface,
-            onBackground = Color(0xFFE3E7EA),
-            surface = darkSurface,
-            onSurface = Color(0xFFE3E7EA),
-            surfaceVariant = darkCard.copy(alpha = 0.9f),
-            onSurfaceVariant = Color(0xFFC1C8CE),
-            surfaceContainerLowest = Color(0xFF080C0F),
-            surfaceContainerLow = darkCard,
-            surfaceContainer = darkCard,
-            surfaceContainerHigh = Color(
-                red = (darkCard.red + 0.04f).coerceAtMost(1f),
-                green = (darkCard.green + 0.04f).coerceAtMost(1f),
-                blue = (darkCard.blue + 0.04f).coerceAtMost(1f),
-                alpha = 1f
-            ),
-            surfaceContainerHighest = Color(
-                red = (darkCard.red + 0.08f).coerceAtMost(1f),
-                green = (darkCard.green + 0.08f).coerceAtMost(1f),
-                blue = (darkCard.blue + 0.08f).coerceAtMost(1f),
-                alpha = 1f
-            ),
-            outlineVariant = Color(0xFF3D474E)
-        )
-    } else {
-        lightColorScheme(
-            primary = lightPrimary,
-            onPrimary = Color(0xFFFFFFFF),
-            primaryContainer = lightContainer,
-            onPrimaryContainer = Color(0xFF0D1820),
-            secondary = lightSecondary,
-            onSecondary = Color(0xFFFFFFFF),
-            secondaryContainer = lightContainer.copy(alpha = 0.65f),
-            onSecondaryContainer = Color(0xFF101D26),
-            tertiary = lightTertiary,
-            onTertiary = Color(0xFFFFFFFF),
-            tertiaryContainer = lightContainer.copy(alpha = 0.5f),
-            onTertiaryContainer = Color(0xFF181228),
-            background = lightSurface,
-            onBackground = Color(0xFF161C20),
-            surface = lightSurface,
-            onSurface = Color(0xFF161C20),
-            surfaceVariant = lightCard,
-            onSurfaceVariant = Color(0xFF424A50),
-            surfaceContainerLowest = Color(0xFFFFFFFF),
-            surfaceContainerLow = lightCard,
-            surfaceContainer = lightCard,
-            surfaceContainerHigh = Color(
-                red = (lightCard.red - 0.03f).coerceAtLeast(0f),
-                green = (lightCard.green - 0.03f).coerceAtLeast(0f),
-                blue = (lightCard.blue - 0.03f).coerceAtLeast(0f),
-                alpha = 1f
-            ),
-            surfaceContainerHighest = Color(
-                red = (lightCard.red - 0.06f).coerceAtLeast(0f),
-                green = (lightCard.green - 0.06f).coerceAtLeast(0f),
-                blue = (lightCard.blue - 0.06f).coerceAtLeast(0f),
-                alpha = 1f
-            ),
-            outlineVariant = Color(0xFFC2CBD2)
-        )
-    }
+    fun toColorScheme(useDark: Boolean): ColorScheme = buildDroidHubColorScheme(useDark = useDark)
 
     companion object {
         val TEAL: AppAccent get() = OCEAN

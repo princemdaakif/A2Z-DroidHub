@@ -2094,7 +2094,11 @@ private fun PlayStoreTopChrome(
                 animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
                 label = "searchGlowAlpha"
             )
-            val searchShape = RoundedCornerShape(16.dp)
+            val searchGlowAccent = PlayStoreColors.AccentBlue
+            val searchShadowColor = com.example.ui.theme.LocalDroidHubColors.current.let {
+                if (it.isDark) Color.Black.copy(alpha = 0.55f) else Color.Black.copy(alpha = 0.06f)
+            }
+            val searchShape = RoundedCornerShape(26.dp)
             Surface(
                 shape = searchShape,
                 color = PlayStoreColors.Surface,
@@ -2107,17 +2111,17 @@ private fun PlayStoreTopChrome(
                         if (searchGlowAlpha > 0.01f) {
                             val spread = 3.dp.toPx()
                             drawRoundRect(
-                                color = PlayStoreColors.AccentBlue.copy(alpha = searchGlowAlpha),
+                                color = searchGlowAccent.copy(alpha = searchGlowAlpha),
                                 topLeft = Offset(-spread, -spread),
                                 size = Size(size.width + spread * 2f, size.height + spread * 2f),
-                                cornerRadius = CornerRadius(19.dp.toPx(), 19.dp.toPx())
+                                cornerRadius = CornerRadius(29.dp.toPx(), 29.dp.toPx())
                             )
                         }
                         drawRoundRect(
-                            color = Color.Black.copy(alpha = 0.65f),
-                            topLeft = Offset(2.dp.toPx(), 3.dp.toPx()),
+                            color = searchShadowColor,
+                            topLeft = Offset(0f, 2.dp.toPx()),
                             size = Size(size.width, size.height),
-                            cornerRadius = CornerRadius(16.dp.toPx(), 16.dp.toPx())
+                            cornerRadius = CornerRadius(26.dp.toPx(), 26.dp.toPx())
                         )
                     }
                     .height(52.dp)

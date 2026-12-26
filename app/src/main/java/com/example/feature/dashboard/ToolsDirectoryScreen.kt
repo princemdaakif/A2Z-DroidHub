@@ -307,69 +307,53 @@ fun ToolsDirectoryScreen(
             .background(ObsidianPalette.Background)
             .statusBarsPadding()
     ) {
-        // Compact Header + Search Pill + Pro Access-Tier Switcher
+        // Header + 4 stacked filter chips + mode setup status + search bar
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "All Tools",
-                        style = MaterialTheme.typography.titleLarge.copy(
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 21.sp,
-                            letterSpacing = (-0.3).sp
-                        ),
-                        color = ObsidianPalette.CatTitle
-                    )
+                Text(
+                    text = "All tools",
+                    style = MaterialTheme.typography.headlineMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 26.sp,
+                        letterSpacing = (-0.4).sp
+                    ),
+                    color = ObsidianPalette.TextPrimary
+                )
+                if (selectedCategory != null || starredOnly) {
                     Surface(
                         shape = CircleShape,
-                        color = accessMode.accent.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, accessMode.accent.copy(alpha = 0.30f))
+                        color = ObsidianPalette.Surface,
+                        border = null,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(CircleShape)
+                            .clickable {
+                                selectedCategoryKey = CATEGORY_FILTER_ALL
+                                starredOnly = false
+                            }
                     ) {
                         Text(
-                            text = "${filteredTools.size} tools",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 11.sp,
-                                fontFeatureSettings = "tnum"
-                            ),
-                            color = accessMode.accent,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                            text = "All categories",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = ObsidianPalette.NavSelected,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                         )
                     }
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "Hold for info",
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                        color = ObsidianPalette.TextMuted
-                    )
+                } else {
                     ModesGuideHelpButton(
                         onClick = { showCompareModesSheet = true }
                     )
                 }
             }
-
-            ToolsDirectorySearchBar(
-                query = searchQuery,
-                onQueryChange = { searchQuery = it },
-                placeholder = "Search across Normal, Shizuku & Root tools...",
-                modifier = Modifier.testTag("tools_dir_search_field")
-            )
 
             ProAccessTierSwitcher(
                 selectedMode = accessMode,
@@ -384,116 +368,25 @@ fun ToolsDirectoryScreen(
                 },
                 modifier = Modifier.testTag("tools_access_segmented_switcher")
             )
+
+            ToolsDirectorySearchBar(
+                query = searchQuery,
+                onQueryChange = { searchQuery = it },
+                placeholder = "Search ${ToolRegistry.allTools.size} tools",
+                modifier = Modifier.testTag("tools_dir_search_field")
+            )
         }
 
-        // Scrollable Body with Sticky Category Chips + Dynamic Mode Explainer + Tools
+        // Scrollable Body with mode setup status + Compare modes + 2-column category cards (or tool list when searching/filtering)
         LazyColumn(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .testTag("tools_directory_list"),
             contentPadding = PaddingValues(bottom = 26.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            stickyHeader(key = "tools_sticky_filter_bar") {
-                Surface(
-                    color = ObsidianPalette.Background,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 2.dp, bottom = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (!isSearching) {
-                            LazyRow(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("tools_filter_chips_row"),
-                                contentPadding = PaddingValues(horizontal = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                item(key = "chip_starred") {
-                                    SemanticFilterPill(
-                                        label = "Starred",
-                                        selected = starredOnly,
-                                        accent = ObsidianPalette.StarGold,
-                                        showStar = true,
-                                        count = modePoolTools.count { it.id in state.favoriteToolIds },
-                                        onClick = { starredOnly = !starredOnly },
-                                        modifier = Modifier.testTag("tools_chip_starred")
-                                    )
-                                }
-                                if (availableCategories.size > 1) {
-                                    item(key = "chip_all") {
-                                        SemanticFilterPill(
-                                            label = if (accessMode == AccessModeTab.ALL) "All Categories" else "All ${accessMode.title}",
-                                            selected = selectedCategoryKey == CATEGORY_FILTER_ALL,
-                                            accent = accessMode.accent,
-                                            onClick = { selectedCategoryKey = CATEGORY_FILTER_ALL },
-                                            modifier = Modifier.testTag("tools_chip_all")
-                                        )
-                                    }
-                                    items(availableCategories, key = { "chip_${it.name}" }) { cat ->
-                                        val catCount = remember(cat, accessMode) {
-                                            val list = ToolRegistry.toolsForCategory(cat)
-                                            val tier = accessMode.tier
-                                            if (tier == null) list.size else list.count { it.tier == tier }
-                                        }
-                                        SemanticFilterPill(
-                                            label = shortCategoryLabel(cat),
-                                            selected = selectedCategoryKey == cat.name,
-                                            accent = categoryAccentColor(cat),
-                                            count = catCount,
-                                            onClick = { selectedCategoryKey = cat.name },
-                                            modifier = Modifier.testTag("tools_chip_${cat.name.lowercase()}")
-                                        )
-                                    }
-                                }
-                            }
-                        } else {
-                            LazyRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                contentPadding = PaddingValues(horizontal = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                item(key = "search_scope_all") {
-                                    SemanticFilterPill(
-                                        label = "All Modes (Normal + Shizuku + Root)",
-                                        selected = searchAllSections,
-                                        accent = ObsidianPalette.CatTransfer,
-                                        onClick = { searchAllSections = true },
-                                        modifier = Modifier.testTag("search_scope_all_pill")
-                                    )
-                                }
-                                if (accessMode != AccessModeTab.ALL) {
-                                    item(key = "search_scope_cur") {
-                                        SemanticFilterPill(
-                                            label = "${accessMode.title} Only",
-                                            selected = !searchAllSections,
-                                            accent = accessMode.accent,
-                                            onClick = { searchAllSections = false },
-                                            modifier = Modifier.testTag("search_scope_cur_pill")
-                                        )
-                                    }
-                                }
-                                item(key = "search_starred") {
-                                    SemanticFilterPill(
-                                        label = "Starred",
-                                        selected = starredOnly,
-                                        accent = ObsidianPalette.StarGold,
-                                        showStar = true,
-                                        onClick = { starredOnly = !starredOnly }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Dynamic Contextual Mode Explainer Card (when not searching)
+            // Mode setup status + "Compare modes" link (kept directly below the chips as requested)
             if (!isSearching) {
                 item(key = "tools_mode_explainer_card") {
                     DynamicModeExplainerCard(
@@ -532,6 +425,88 @@ fun ToolsDirectoryScreen(
                 }
             }
 
+            if (isSearching || selectedCategory != null || starredOnly) {
+                item(key = "tools_filter_pills_row") {
+                    LazyRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("tools_filter_chips_row"),
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (!isSearching) {
+                            item(key = "chip_starred") {
+                                SemanticFilterPill(
+                                    label = "Starred",
+                                    selected = starredOnly,
+                                    accent = ObsidianPalette.StarGold,
+                                    showStar = true,
+                                    count = modePoolTools.count { it.id in state.favoriteToolIds },
+                                    onClick = { starredOnly = !starredOnly },
+                                    modifier = Modifier.testTag("tools_chip_starred")
+                                )
+                            }
+                            if (availableCategories.size > 1) {
+                                item(key = "chip_all") {
+                                    SemanticFilterPill(
+                                        label = if (accessMode == AccessModeTab.ALL) "All Categories" else "All ${accessMode.title}",
+                                        selected = selectedCategoryKey == CATEGORY_FILTER_ALL,
+                                        accent = accessMode.accent,
+                                        onClick = { selectedCategoryKey = CATEGORY_FILTER_ALL },
+                                        modifier = Modifier.testTag("tools_chip_all")
+                                    )
+                                }
+                                items(availableCategories, key = { "chip_${it.name}" }) { cat ->
+                                    val catCount = remember(cat, accessMode) {
+                                        val list = ToolRegistry.toolsForCategory(cat)
+                                        val tier = accessMode.tier
+                                        if (tier == null) list.size else list.count { it.tier == tier }
+                                    }
+                                    SemanticFilterPill(
+                                        label = shortCategoryLabel(cat),
+                                        selected = selectedCategoryKey == cat.name,
+                                        accent = categoryAccentColor(cat),
+                                        count = catCount,
+                                        onClick = { selectedCategoryKey = cat.name },
+                                        modifier = Modifier.testTag("tools_chip_${cat.name.lowercase()}")
+                                    )
+                                }
+                            }
+                        } else {
+                            item(key = "search_scope_all") {
+                                SemanticFilterPill(
+                                    label = "All modes",
+                                    selected = searchAllSections,
+                                    accent = ObsidianPalette.NavSelected,
+                                    onClick = { searchAllSections = true },
+                                    modifier = Modifier.testTag("search_scope_all_pill")
+                                )
+                            }
+                            if (accessMode != AccessModeTab.ALL) {
+                                item(key = "search_scope_cur") {
+                                    SemanticFilterPill(
+                                        label = "${accessMode.title} only",
+                                        selected = !searchAllSections,
+                                        accent = accessMode.accent,
+                                        onClick = { searchAllSections = false },
+                                        modifier = Modifier.testTag("search_scope_cur_pill")
+                                    )
+                                }
+                            }
+                            item(key = "search_starred") {
+                                SemanticFilterPill(
+                                    label = "Starred",
+                                    selected = starredOnly,
+                                    accent = ObsidianPalette.StarGold,
+                                    showStar = true,
+                                    onClick = { starredOnly = !starredOnly }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             if (filteredTools.isEmpty()) {
                 item(key = "tools_empty_state") {
                     Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 20.dp)) {
@@ -541,10 +516,26 @@ fun ToolsDirectoryScreen(
                             subtitle = if (starredOnly && !isSearching) {
                                 "Tap the star icon on any tool to pin it to your favorites."
                             } else {
-                                "Try another keyword or switch access mode above."
+                                "Try another keyword or switch filter above."
                             }
                         )
                     }
+                }
+            } else if (!isSearching && selectedCategory == null && !starredOnly) {
+                // Default view: 2-column category cards matching reference images
+                item(key = "tools_category_two_col_grid") {
+                    DroidHubCategoryTwoColumnGrid(
+                        categories = availableCategories,
+                        countProvider = { cat ->
+                            val list = ToolRegistry.toolsForCategory(cat)
+                            val tier = accessMode.tier
+                            if (tier == null) list.size else list.count { it.tier == tier }
+                        },
+                        reduceAnimations = reduceAnimations,
+                        onOpenCategory = { cat -> selectedCategoryKey = cat.name },
+                        tagPrefix = "tools_cat_card",
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
                 }
             } else if (isSearching) {
                 val searchModes = if (searchAllSections || accessMode == AccessModeTab.ALL) {
@@ -599,7 +590,7 @@ fun ToolsDirectoryScreen(
                         }
                     }
                 }
-            } else if (selectedCategory == null && availableCategories.size > 1) {
+            } else if (starredOnly && selectedCategory == null) {
                 groupedCategories.forEach { (cat, tools) ->
                     item(key = "cat_group_${accessMode.name}_${cat.name}") {
                         Column(
@@ -664,7 +655,7 @@ fun ToolsDirectoryScreen(
                                         fontWeight = FontWeight.SemiBold,
                                         fontSize = 12.5.sp
                                     ),
-                                    color = selectedCategory?.let(::categoryAccentColor) ?: accessMode.accent
+                                    color = if (selectedCategory != null) categoryAccentColor(selectedCategory) else accessMode.accent
                                 )
                                 Text(
                                     text = "${subTools.size}",
@@ -701,10 +692,12 @@ internal fun ToolsDirectorySearchBar(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .height(48.dp),
+            .height(50.dp),
         shape = CircleShape,
         color = ObsidianPalette.Surface,
-        border = BorderStroke(1.dp, ObsidianPalette.ElevatedGroupBorder)
+        border = null,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp
     ) {
         Row(
             modifier = Modifier
@@ -784,11 +777,8 @@ internal fun SemanticFilterPill(
                 onClick = onClick
             ),
         shape = CircleShape,
-        color = if (selected) accent.copy(alpha = 0.20f) else ObsidianPalette.Surface,
-        border = BorderStroke(
-            width = 0.8.dp,
-            color = if (selected) accent.copy(alpha = 0.50f) else ObsidianPalette.ElevatedGroupBorder
-        )
+        color = if (selected) accent.copy(alpha = 0.16f) else ObsidianPalette.Surface,
+        border = null
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -849,7 +839,7 @@ internal fun CategoryDirectorySectionHeader(
         Surface(
             shape = CircleShape,
             color = ObsidianPalette.CountPillBg,
-            border = BorderStroke(0.75.dp, ObsidianPalette.CountPillBorder)
+            border = null
         ) {
             Text(
                 text = "$toolCount",

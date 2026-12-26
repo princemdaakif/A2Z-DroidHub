@@ -29,6 +29,7 @@ data class ToolQuickInfo(
  * Computes 1–2 concise, meaningful micro-tags for any of the 109 tools.
  * Keeps rows calm, informative, and free of noisy badge spam.
  */
+@androidx.compose.runtime.Composable
 fun toolMicroTagsFor(tool: ToolRegistryEntry): List<ToolMicroTag> {
     val tags = mutableListOf<ToolMicroTag>()
 
@@ -140,6 +141,7 @@ fun toolMicroTagsFor(tool: ToolRegistryEntry): List<ToolMicroTag> {
 /**
  * Returns plain-English Quick Info Sheet details for any tool.
  */
+@androidx.compose.runtime.Composable
 fun toolQuickInfoFor(tool: ToolRegistryEntry): ToolQuickInfo {
     val isRootTool = tool.tier == ToolTier.ROOT
     val isShizukuPro = tool.tier == ToolTier.PRO

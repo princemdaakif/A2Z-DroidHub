@@ -77,13 +77,20 @@ import com.example.feature.shizuku.ShizukuStatus
 enum class AccessModeTab(
     val title: String,
     val subtitle: String,
-    val tier: ToolTier?,
-    val accent: Color
+    val tier: ToolTier?
 ) {
-    ALL("All", "All Modes", null, ObsidianPalette.CatTransfer),
-    NORMAL("Normal", "No Root Needed", ToolTier.FREE, ObsidianPalette.CatBattery),
-    SHIZUKU("Shizuku", "No-Root ADB Pro", ToolTier.PRO, ObsidianPalette.CatPro),
-    ROOT("Root", "Superuser & LSPosed", ToolTier.ROOT, ObsidianPalette.CatRoot)
+    ALL("All", "All Modes", null),
+    NORMAL("Ready", "No Root Needed", ToolTier.FREE),
+    SHIZUKU("Shizuku", "No-Root ADB Pro", ToolTier.PRO),
+    ROOT("Root", "Superuser & LSPosed", ToolTier.ROOT);
+
+    val accent: Color
+        @Composable get() = when (this) {
+            ALL -> ObsidianPalette.HeroCard
+            NORMAL -> ObsidianPalette.CatBattery
+            SHIZUKU -> ObsidianPalette.CatPro
+            ROOT -> ObsidianPalette.CatRoot
+        }
 }
 
 @Immutable
@@ -100,9 +107,10 @@ fun ModesGuideHelpButton(
     Surface(
         shape = CircleShape,
         color = ObsidianPalette.Surface,
-        border = BorderStroke(1.dp, ObsidianPalette.BorderStrong),
+        border = null,
         modifier = modifier
-            .size(32.dp)
+            .minimumInteractiveComponentSize()
+            .size(38.dp)
             .clip(CircleShape)
             .clickable(
                 indication = androidx.compose.material3.ripple(),
@@ -117,14 +125,15 @@ fun ModesGuideHelpButton(
                 imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
                 contentDescription = "Compare access modes guide",
                 tint = ObsidianPalette.TextSecondary,
-                modifier = Modifier.size(17.dp)
+                modifier = Modifier.size(18.dp)
             )
         }
     }
 }
 
 /**
- * Pro Access-Tier Switcher (`All` | `Normal` | `Shizuku` | `Root`) with live status dots & tool counts.
+ * 4-column stacked filter chips (`All` | `Ready` | `Shizuku` | `Root`) with bold label on top
+ * and live numeric count below. Selected chip uses inverted high-contrast styling.
  */
 @Composable
 fun ProAccessTierSwitcher(
@@ -136,69 +145,34 @@ fun ProAccessTierSwitcher(
     modifier: Modifier = Modifier,
     horizontalPadding: PaddingValues = PaddingValues(0.dp)
 ) {
-    LazyRow(
+    Row(
         modifier = modifier
             .fillMaxWidth()
+            .padding(horizontalPadding)
             .testTag("pro_access_tier_switcher"),
-        contentPadding = horizontalPadding,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        items(AccessModeTab.entries, key = { "mode_pill_${it.name}" }) { mode ->
+        AccessModeTab.entries.forEach { mode ->
             val isSelected = selectedMode == mode
             val count = modeCounts[mode] ?: 0
-            val dotVisual: ModeDotVisual? = when (mode) {
-                AccessModeTab.ALL -> null
-                AccessModeTab.NORMAL -> ModeDotVisual(
-                    fill = ObsidianPalette.CatBattery,
-                    ring = ObsidianPalette.CatBattery
-                )
-                AccessModeTab.SHIZUKU -> when (shizukuStatus) {
-                    ShizukuStatus.READY -> ModeDotVisual(
-                        fill = ObsidianPalette.CatPro,
-                        ring = ObsidianPalette.CatPro
-                    )
-                    ShizukuStatus.PERMISSION_REQUIRED -> ModeDotVisual(
-                        fill = ObsidianPalette.CatStorage,
-                        ring = ObsidianPalette.CatStorage
-                    )
-                    else -> ModeDotVisual(
-                        fill = null,
-                        ring = ObsidianPalette.CatPro.copy(alpha = 0.55f)
-                    )
-                }
-                AccessModeTab.ROOT -> when (rootEnv.accessState) {
-                    RootAccessState.ROOT_GRANTED -> ModeDotVisual(
-                        fill = ObsidianPalette.CatRoot,
-                        ring = ObsidianPalette.CatRoot
-                    )
-                    RootAccessState.ROOT_DETECTED_NEEDS_GRANT -> ModeDotVisual(
-                        fill = ObsidianPalette.CatStorage,
-                        ring = ObsidianPalette.CatStorage
-                    )
-                    RootAccessState.NOT_ROOTED -> ModeDotVisual(
-                        fill = null,
-                        ring = ObsidianPalette.TextMuted.copy(alpha = 0.7f)
-                    )
-                }
-            }
-
-            val pillBg = if (isSelected) {
-                mode.accent.copy(alpha = 0.16f)
+            val pillBg = if (isSelected) ObsidianPalette.ActiveChipBg else ObsidianPalette.Surface
+            val titleColor = if (isSelected) ObsidianPalette.ActiveChipText else ObsidianPalette.TextPrimary
+            val countColor = if (isSelected) {
+                ObsidianPalette.ActiveChipText.copy(alpha = 0.88f)
             } else {
-                ObsidianPalette.Surface
-            }
-            val pillBorder = if (isSelected) {
-                mode.accent.copy(alpha = 0.52f)
-            } else {
-                ObsidianPalette.ElevatedGroupBorder
+                ObsidianPalette.TextSecondary
             }
 
             Surface(
-                shape = CircleShape,
+                shape = RoundedCornerShape(18.dp),
                 color = pillBg,
-                border = BorderStroke(if (isSelected) 1.2.dp else 1.dp, pillBorder),
+                border = null,
+                tonalElevation = 0.dp,
+                shadowElevation = 0.dp,
                 modifier = Modifier
-                    .clip(CircleShape)
+                    .weight(1f)
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(18.dp))
                     .clickable(
                         indication = androidx.compose.material3.ripple(),
                         interactionSource = null,
@@ -207,52 +181,35 @@ fun ProAccessTierSwitcher(
                     )
                     .testTag("access_tier_pill_${mode.name.lowercase()}")
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp, vertical = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    if (dotVisual != null) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .let { base ->
-                                    if (dotVisual.fill != null) {
-                                        base.background(dotVisual.fill)
-                                    } else {
-                                        base.border(1.5.dp, dotVisual.ring, CircleShape)
-                                    }
-                                }
-                        )
-                    }
                     Text(
                         text = mode.title,
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                            fontSize = 12.5.sp
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.5.sp
                         ),
-                        color = if (isSelected) ObsidianPalette.TextPrimary else ObsidianPalette.TextSecondary,
+                        color = titleColor,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = count.toString(),
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.5.sp,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = countColor,
                         maxLines = 1,
                         softWrap = false
                     )
-                    Surface(
-                        shape = CircleShape,
-                        color = if (isSelected) mode.accent.copy(alpha = 0.22f) else ObsidianPalette.CountPillBg
-                    ) {
-                        Text(
-                            text = count.toString(),
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 10.5.sp,
-                                fontFeatureSettings = "tnum"
-                            ),
-                            color = if (isSelected) mode.accent else ObsidianPalette.TextMuted,
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp)
-                        )
-                    }
                 }
             }
         }
@@ -293,22 +250,13 @@ fun DynamicModeExplainerCard(
         modifier = modifier
             .fillMaxWidth()
             .testTag("mode_explainer_card"),
-        shape = shape,
-        color = ObsidianPalette.ElevatedGroupSurface,
-        border = BorderStroke(1.dp, borderColor)
+        shape = RoundedCornerShape(18.dp),
+        color = ObsidianPalette.Surface,
+        border = null,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            accent.copy(alpha = if (selectedMode == AccessModeTab.ALL) 0.04f else 0.10f),
-                            Color.Transparent
-                        )
-                    )
-                )
-        ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
             AnimatedContent(
                 targetState = selectedMode to collapsed,
                 transitionSpec = {
@@ -482,7 +430,7 @@ private fun OverviewReadinessChip(
             ),
         shape = RoundedCornerShape(10.dp),
         color = ObsidianPalette.SubCard,
-        border = BorderStroke(0.75.dp, accent.copy(alpha = 0.25f))
+        border = null
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
@@ -823,7 +771,7 @@ private fun ExplainerHeaderRow(
         IconButton(
             onClick = onCollapse,
             modifier = Modifier
-                .size(28.dp)
+                .minimumInteractiveComponentSize()
                 .testTag("mode_explainer_collapse_btn")
         ) {
             Icon(
@@ -847,9 +795,9 @@ private fun ExplainerHighlightChipsRow(
     ) {
         chips.forEach { label ->
             Surface(
-                shape = RoundedCornerShape(7.dp),
-                color = accent.copy(alpha = 0.11f),
-                border = BorderStroke(0.6.dp, accent.copy(alpha = 0.25f))
+                shape = RoundedCornerShape(8.dp),
+                color = accent.copy(alpha = 0.12f),
+                border = null
             ) {
                 Text(
                     text = label,
@@ -968,8 +916,8 @@ fun CompareModesBottomSheet(
             Button(
                 onClick = onDismiss,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = ObsidianPalette.CatTransfer,
-                    contentColor = ObsidianPalette.Background
+                    containerColor = ObsidianPalette.HeroCard,
+                    contentColor = Color.White
                 ),
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
@@ -996,9 +944,9 @@ private fun CompareModeDetailCard(
     onExtraAction: (() -> Unit)? = null
 ) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         color = ObsidianPalette.ElevatedGroupSurface,
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.34f))
+        border = null
     ) {
         Column(
             modifier = Modifier
