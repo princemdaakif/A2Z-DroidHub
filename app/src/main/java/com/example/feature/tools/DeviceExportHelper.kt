@@ -8,13 +8,19 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.graphics.pdf.PdfDocument
 import androidx.core.content.FileProvider
 import com.example.feature.home.DeviceDashboardSnapshot
+import com.example.feature.home.DeviceInfoCategoryReport
 import com.example.feature.home.NOT_SUPPORTED
+import com.example.feature.home.advertisedRamGb
 import com.example.feature.home.formatBytes
+import com.example.feature.home.formatUnifiedStorage
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
@@ -22,6 +28,7 @@ import java.util.Date
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.math.max
 
 @Singleton
 class DeviceExportHelper @Inject constructor(
@@ -88,6 +95,409 @@ class DeviceExportHelper @Inject constructor(
         val file = File(getExportsDir(), "A2Z_Device_Report_${timestamp()}.txt")
         file.writeText(buildTextReport(snap))
         file
+    }
+
+    fun buildJsonReport(
+        snap: DeviceDashboardSnapshot,
+        reports: List<DeviceInfoCategoryReport> = emptyList()
+    ): String {
+        val generatedIso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssZ", Locale.US).format(Date())
+        val root = JSONObject().apply {
+            put("app", "A2Z DroidHub")
+            put("schemaVersion", 1)
+            put("generatedAt", generatedIso)
+            put("uptime", snap.uptimeFormatted)
+            put("uptimeMs", snap.uptimeMs)
+
+            put("device", JSONObject().apply {
+                put("marketingName", snap.device.marketingName.ifBlank { "${snap.device.brand} ${snap.device.model}" })
+                put("brand", snap.device.brand)
+                put("model", snap.device.model)
+                put("androidVersion", snap.device.androidVersion)
+                put("apiLevel", snap.device.apiLevel)
+                put("securityPatch", snap.device.securityPatch)
+                put("buildNumber", snap.device.buildNumber)
+                put("kernelVersion", snap.device.kernelVersion)
+                put("resolution", snap.device.resolution)
+                put("densityDpi", snap.device.densityDpi)
+                put("refreshRateCurrentHz", snap.device.refreshInfo.currentHz)
+                put("refreshRateMaxHz", snap.device.refreshInfo.maxHz)
+                put("rootStatus", snap.device.rootStatus)
+            })
+
+            put("battery", JSONObject().apply {
+                put("percentage", snap.battery.percentage)
+                put("status", snap.battery.statusText)
+                put("plugType", snap.battery.plugTypeText)
+                put("temperatureC", snap.battery.temperatureC.toDouble())
+                put("voltageMv", snap.battery.voltageMv)
+                put("currentMa", snap.battery.currentMa)
+                put("powerWatts", snap.battery.powerWatts.toDouble())
+                put("health", snap.battery.healthText)
+                put("technology", snap.battery.technology)
+                put("healthPercentEstimate", snap.battery.healthPercentEstimate ?: JSONObject.NULL)
+                put("designCapacityMah", snap.battery.designCapacityMah ?: JSONObject.NULL)
+                put("estimatedFullCapacityMah", snap.battery.estimatedFullCapacityMah ?: JSONObject.NULL)
+                put("cycleCount", snap.battery.cycleCount ?: JSONObject.NULL)
+            })
+
+            put("memory", JSONObject().apply {
+                put("ramUsedBytes", snap.ram.usedBytes)
+                put("ramTotalBytes", snap.ram.totalBytes)
+                put("ramUsedFraction", snap.ram.usedFraction.toDouble())
+                put("ramAdvertisedGb", advertisedRamGb(snap.ram.totalBytes))
+                put("storageInternalUsedBytes", snap.storage.internalUsedBytes)
+                put("storageInternalFreeBytes", snap.storage.internalFreeBytes)
+                put("storageInternalTotalBytes", snap.storage.internalTotalBytes)
+                put("hasSdCard", snap.storage.hasSdCard)
+                if (snap.storage.hasSdCard) {
+                    put("sdUsedBytes", snap.storage.sdUsedBytes)
+                    put("sdTotalBytes", snap.storage.sdTotalBytes)
+                }
+            })
+
+            put("cpuGpu", JSONObject().apply {
+                put("socName", snap.cpu.socName)
+                put("cores", snap.cpu.cores)
+                put("architecture", snap.cpu.architecture)
+                put("gpuRenderer", snap.cpu.gpuRenderer)
+                put("gpuVendor", snap.cpu.gpuVendor)
+                val freqs = JSONArray()
+                snap.cpu.coreFrequenciesMhz.forEach { freqs.put(it) }
+                put("coreFrequenciesMhz", freqs)
+            })
+
+            put("network", JSONObject().apply {
+                put("transportType", snap.network.transportType)
+                put("signalStrength", snap.network.signalStrengthText)
+                put("localIpAddress", snap.network.localIpAddress)
+                put("privateDnsMode", snap.network.privateDnsMode)
+                put("privateDnsHost", snap.network.privateDnsHost)
+            })
+
+            put("sensorsCount", snap.sensors.size)
+            val sensorsArray = JSONArray()
+            snap.sensors.forEach { sensor ->
+                sensorsArray.put(JSONObject().apply {
+                    put("name", sensor.name)
+                    put("vendor", sensor.vendor)
+                    put("type", sensor.typeName)
+                })
+            }
+            put("sensors", sensorsArray)
+
+            if (reports.isNotEmpty()) {
+                val categoriesArray = JSONArray()
+                reports.forEach { report ->
+                    val rowsArray = JSONArray()
+                    report.rows.forEach { row ->
+                        rowsArray.put(JSONObject().apply {
+                            put("label", row.label)
+                            put("value", row.value)
+                            put("source", row.source.name)
+                        })
+                    }
+                    categoriesArray.put(JSONObject().apply {
+                        put("id", report.category.id)
+                        put("title", report.category.title)
+                        put("summary", report.summary)
+                        put("rows", rowsArray)
+                    })
+                }
+                put("categories", categoriesArray)
+            }
+        }
+        return root.toString(2)
+    }
+
+    suspend fun exportJsonFile(
+        snap: DeviceDashboardSnapshot,
+        reports: List<DeviceInfoCategoryReport> = emptyList()
+    ): File = withContext(Dispatchers.IO) {
+        val file = File(getExportsDir(), "A2Z_Device_Report_${timestamp()}.json")
+        file.writeText(buildJsonReport(snap, reports))
+        file
+    }
+
+    internal fun buildReportSections(
+        snap: DeviceDashboardSnapshot,
+        reports: List<DeviceInfoCategoryReport> = emptyList()
+    ): List<Pair<String, List<Pair<String, String>>>> = if (reports.isNotEmpty()) {
+        reports.map { report ->
+            report.category.title to report.rows.map { it.label to it.value }
+        }
+    } else {
+        listOf(
+            "Device & Display" to listOf(
+                "Model" to "${snap.device.brand} ${snap.device.model}",
+                "OS / API" to "${snap.device.androidVersion} (API ${snap.device.apiLevel})",
+                "Security Patch" to snap.device.securityPatch,
+                "Build Number" to snap.device.buildNumber,
+                "Kernel" to snap.device.kernelVersion,
+                "Display" to "${snap.device.resolution} · ${snap.device.densityDpi} DPI",
+                "Refresh Rate" to "${snap.device.refreshInfo.currentHz} Hz (Max ${snap.device.refreshInfo.maxHz} Hz)",
+                "Root Status" to snap.device.rootStatus
+            ),
+            "Battery" to listOf(
+                "Level / State" to "${snap.battery.percentage}% (${snap.battery.statusText}, ${snap.battery.plugTypeText})",
+                "Temperature" to String.format(Locale.US, "%.1f °C", snap.battery.temperatureC),
+                "Voltage / Current" to "${snap.battery.voltageMv} mV · ${snap.battery.currentMa} mA",
+                "Power" to String.format(Locale.US, "%.2f W", snap.battery.powerWatts),
+                "Health / Tech" to "${snap.battery.healthText} · ${snap.battery.technology}",
+                "Design Capacity" to (snap.battery.designCapacityMah?.let { "$it mAh" } ?: NOT_SUPPORTED),
+                "Cycle Count" to (snap.battery.cycleCount?.toString() ?: NOT_SUPPORTED)
+            ),
+            "CPU & GPU" to listOf(
+                "SoC" to "${snap.cpu.socName} (${snap.cpu.cores} cores · ${snap.cpu.architecture})",
+                "GPU" to "${snap.cpu.gpuRenderer} (${snap.cpu.gpuVendor})",
+                "Core Clocks" to snap.cpu.coreFrequenciesMhz.mapIndexed { i, f -> "C$i=${f}MHz" }.joinToString(", ")
+            ),
+            "Network & DNS" to listOf(
+                "Connection" to "${snap.network.transportType} (${snap.network.signalStrengthText})",
+                "Local IP" to snap.network.localIpAddress,
+                "Private DNS" to "${snap.network.privateDnsMode} (${snap.network.privateDnsHost})"
+            ),
+            "Sensors (${snap.sensors.size})" to snap.sensors.take(30).map { s ->
+                s.name to "${s.vendor} · ${s.typeName}"
+            }
+        )
+    }
+
+    suspend fun exportPdfFile(
+        snap: DeviceDashboardSnapshot,
+        reports: List<DeviceInfoCategoryReport> = emptyList()
+    ): File = withContext(Dispatchers.IO) {
+        val pageWidth = 595
+        val pageHeight = 842
+        val marginX = 32f
+        val contentWidth = pageWidth - marginX * 2f
+        val headerBottom = 112f
+        val footerTop = pageHeight - 40f
+
+        val pdf = PdfDocument()
+        try {
+            var pageNumber = 1
+            var pageInfo = PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNumber).create()
+            var page = pdf.startPage(pageInfo)
+            var canvas = page.canvas
+
+        val bgHeaderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#0F172A") }
+        val accentLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#38BDF8") }
+        val cardFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#F8FAFC") }
+        val cardBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#CBD5E1")
+            style = Paint.Style.STROKE
+            strokeWidth = 0.8f
+        }
+        val altRowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#F1F5F9") }
+        val barBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E2E8F0") }
+        val dividerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#E2E8F0")
+            strokeWidth = 0.6f
+        }
+
+        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 18f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+        val subtitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#94A3B8")
+            textSize = 9.5f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+        }
+        val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#38BDF8")
+            textSize = 8.5f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+        val sectionTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#0F172A")
+            textSize = 11.5f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+        val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#475569")
+            textSize = 8.8f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+        val valuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#0F172A")
+            textSize = 8.8f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+        }
+        val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#64748B")
+            textSize = 7.8f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+        }
+
+        val generatedAt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date())
+        val deviceTitle = snap.device.marketingName.ifBlank { "${snap.device.brand} ${snap.device.model}" }
+
+        fun drawFooter(c: Canvas, pNum: Int) {
+            c.drawLine(marginX, footerTop - 6f, pageWidth - marginX, footerTop - 6f, dividerPaint)
+            c.drawText("A2Z DroidHub · Offline Hardware Report · $generatedAt", marginX, footerTop + 8f, footerPaint)
+            val numText = "Page $pNum"
+            c.drawText(numText, pageWidth - marginX - footerPaint.measureText(numText), footerTop + 8f, footerPaint)
+        }
+
+        fun drawPageHeader(c: Canvas, fullBanner: Boolean) {
+            if (fullBanner) {
+                c.drawRect(0f, 0f, pageWidth.toFloat(), headerBottom, bgHeaderPaint)
+                c.drawRect(0f, headerBottom - 3.5f, pageWidth.toFloat(), headerBottom, accentLinePaint)
+                c.drawText("A2Z DROIDHUB · HARDWARE SPECIFICATION REPORT", marginX, 34f, badgePaint)
+                c.drawText(deviceTitle.take(42), marginX, 62f, titlePaint)
+                c.drawText(
+                    "${snap.device.brand} ${snap.device.model} · ${snap.device.androidVersion} (API ${snap.device.apiLevel}) · Patch ${snap.device.securityPatch}",
+                    marginX,
+                    82f,
+                    subtitlePaint
+                )
+                c.drawText(
+                    "Display ${snap.device.resolution} · ${snap.device.refreshInfo.currentHz}/${snap.device.refreshInfo.maxHz} Hz · Uptime ${snap.uptimeFormatted}",
+                    marginX,
+                    97f,
+                    subtitlePaint
+                )
+            } else {
+                c.drawRect(0f, 0f, pageWidth.toFloat(), 44f, bgHeaderPaint)
+                c.drawRect(0f, 41.5f, pageWidth.toFloat(), 44f, accentLinePaint)
+                c.drawText("A2Z DroidHub — $deviceTitle", marginX, 27f, badgePaint)
+                val dateRight = generatedAt
+                c.drawText(dateRight, pageWidth - marginX - subtitlePaint.measureText(dateRight), 27f, subtitlePaint)
+            }
+        }
+
+        drawPageHeader(canvas, fullBanner = true)
+        var y = headerBottom + 18f
+
+        fun startNewPage() {
+            drawFooter(canvas, pageNumber)
+            pdf.finishPage(page)
+            pageNumber += 1
+            pageInfo = PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNumber).create()
+            page = pdf.startPage(pageInfo)
+            canvas = page.canvas
+            drawPageHeader(canvas, fullBanner = false)
+            y = 62f
+        }
+
+        fun ensureSpace(neededHeight: Float) {
+            if (y + neededHeight > footerTop - 16f) {
+                startNewPage()
+            }
+        }
+
+        // Summary utilization card
+        val summaryHeight = 82f
+        val summaryRect = RectF(marginX, y, pageWidth - marginX, y + summaryHeight)
+        canvas.drawRoundRect(summaryRect, 8f, 8f, cardFillPaint)
+        canvas.drawRoundRect(summaryRect, 8f, 8f, cardBorderPaint)
+
+        val storageFraction = if (snap.storage.internalTotalBytes > 0L) {
+            (snap.storage.internalUsedBytes.toFloat() / snap.storage.internalTotalBytes.toFloat()).coerceIn(0f, 1f)
+        } else 0f
+        val metrics = listOf(
+            Triple("Battery", "${snap.battery.percentage}% · ${String.format(Locale.US, "%.1f°C", snap.battery.temperatureC)}", (snap.battery.percentage / 100f).coerceIn(0f, 1f)),
+            Triple("RAM", "${formatBytes(snap.ram.usedBytes)} / ${formatBytes(snap.ram.totalBytes)}", snap.ram.usedFraction.coerceIn(0f, 1f)),
+            Triple("Storage", "${formatUnifiedStorage(snap.storage.internalFreeBytes)} free / ${formatUnifiedStorage(snap.storage.internalTotalBytes)}", storageFraction)
+        )
+        val colGap = 14f
+        val colWidth = (contentWidth - 28f - colGap * 2f) / 3f
+        val barColors = listOf("#10B981", "#6366F1", "#0EA5E9")
+        metrics.forEachIndexed { idx, (label, detail, fraction) ->
+            val x = marginX + 14f + idx * (colWidth + colGap)
+            canvas.drawText(label.uppercase(Locale.US), x, y + 22f, labelPaint)
+            canvas.drawText(detail.take(26), x, y + 38f, valuePaint)
+            val barTrack = RectF(x, y + 48f, x + colWidth, y + 57f)
+            canvas.drawRoundRect(barTrack, 4f, 4f, barBgPaint)
+            val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor(barColors[idx]) }
+            val fillWidth = max(6f, colWidth * fraction)
+            canvas.drawRoundRect(RectF(x, y + 48f, x + fillWidth, y + 57f), 4f, 4f, fillPaint)
+            val pctText = "${(fraction * 100).toInt()}% used"
+            canvas.drawText(if (idx == 0) "${snap.battery.statusText}" else pctText, x, y + 71f, footerPaint)
+        }
+        y += summaryHeight + 18f
+
+        fun wrapText(text: String, paint: Paint, maxWidth: Float): List<String> {
+            val clean = text.replace("\r", "").replace("\n", " ").trim()
+            if (clean.isEmpty()) return listOf("—")
+            if (paint.measureText(clean) <= maxWidth) return listOf(clean)
+            val lines = mutableListOf<String>()
+            val words = clean.split(" ")
+            var current = StringBuilder()
+            for (word in words) {
+                val candidate = if (current.isEmpty()) word else "$current $word"
+                if (paint.measureText(candidate) <= maxWidth) {
+                    current = StringBuilder(candidate)
+                } else {
+                    if (current.isNotEmpty()) {
+                        lines += current.toString()
+                        current = StringBuilder()
+                    }
+                    if (paint.measureText(word) <= maxWidth) {
+                        current.append(word)
+                    } else {
+                        var chunk = StringBuilder()
+                        for (ch in word) {
+                            if (paint.measureText(chunk.toString() + ch) > maxWidth && chunk.isNotEmpty()) {
+                                lines += chunk.toString()
+                                chunk = StringBuilder()
+                            }
+                            chunk.append(ch)
+                        }
+                        if (chunk.isNotEmpty()) current = chunk
+                    }
+                }
+                if (lines.size >= 4) break
+            }
+            if (current.isNotEmpty() && lines.size < 4) lines += current.toString()
+            return if (lines.isEmpty()) listOf("—") else lines
+        }
+
+        val sections = buildReportSections(snap, reports)
+
+        val labelColWidth = contentWidth * 0.36f
+        val valueColWidth = contentWidth - labelColWidth - 20f
+
+        sections.forEach { (sectionTitle, rows) ->
+            ensureSpace(44f)
+            canvas.drawRect(marginX, y, marginX + 4f, y + 14f, accentLinePaint)
+            canvas.drawText(sectionTitle, marginX + 10f, y + 11f, sectionTitlePaint)
+            y += 20f
+
+            rows.forEachIndexed { rowIndex, (key, value) ->
+                val wrappedVal = wrapText(value, valuePaint, valueColWidth)
+                val rowHeight = max(17f, wrappedVal.size * 11.5f + 6f)
+                if (y + rowHeight > footerTop - 14f) {
+                    startNewPage()
+                    canvas.drawRect(marginX, y, marginX + 4f, y + 14f, accentLinePaint)
+                    canvas.drawText("$sectionTitle (cont.)", marginX + 10f, y + 11f, sectionTitlePaint)
+                    y += 20f
+                }
+                if (rowIndex % 2 == 0) {
+                    canvas.drawRect(marginX, y, pageWidth - marginX, y + rowHeight, altRowPaint)
+                }
+                canvas.drawText(key.take(34), marginX + 6f, y + 12f, labelPaint)
+                wrappedVal.forEachIndexed { lineIdx, line ->
+                    canvas.drawText(line, marginX + labelColWidth + 10f, y + 12f + lineIdx * 11.5f, valuePaint)
+                }
+                y += rowHeight
+                canvas.drawLine(marginX, y, pageWidth - marginX, y, dividerPaint)
+            }
+            y += 14f
+        }
+
+            drawFooter(canvas, pageNumber)
+            pdf.finishPage(page)
+
+            val file = File(getExportsDir(), "A2Z_Device_Report_${timestamp()}.pdf")
+            FileOutputStream(file).use { out -> pdf.writeTo(out) }
+            file
+        } finally {
+            runCatching { pdf.close() }
+        }
     }
 
     suspend fun exportShareImage(

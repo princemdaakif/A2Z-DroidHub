@@ -79,8 +79,11 @@ import com.example.feature.tools.network.BluetoothScannerScreen
 import com.example.feature.tools.network.DataUsageMonitorScreen
 import com.example.feature.tools.network.IpDnsLeakTestScreen
 import com.example.feature.tools.network.LocalAdBlockVpnSection
+import com.example.feature.tools.network.NetworkDiagnosticsScreen
 import com.example.feature.tools.network.NetworkExtendedViewModel
 import com.example.feature.tools.network.NetworkScannerSection
+import com.example.feature.tools.network.QrGeneratorMode
+import com.example.feature.tools.network.QrGeneratorScreen
 import com.example.feature.tools.network.TracerouteDnsLookupScreen
 import com.example.feature.tools.network.WhoisSslCheckerScreen
 import com.example.feature.tools.network.WifiAnalyzerScreen
@@ -524,13 +527,13 @@ fun ToolRouteHost(
                     onUpdateExcludedApps = toolsViewModel::setVpnExcludedApps,
                     modifier = contentModifier
                 )
-                "network_speed" -> NetworkToolsSection(state, toolsViewModel, modifier = contentModifier)
+                "network_speed" -> NetworkDiagnosticsScreen(state, toolsViewModel, modifier = contentModifier)
                 "wifi_info" -> WifiInfoSection(modifier = contentModifier)
                 "wifi_analyzer" -> {
                     val vm: NetworkExtendedViewModel = hiltViewModel()
                     WifiAnalyzerScreen(viewModel = vm, modifier = contentModifier)
                 }
-                "wifi_qr" -> WifiQrShareSection(modifier = contentModifier)
+                "wifi_qr" -> QrGeneratorScreen(initialMode = QrGeneratorMode.WIFI, modifier = contentModifier)
                 "network_scanner" -> NetworkScannerSection(modifier = contentModifier)
                 "data_usage" -> {
                     val vm: NetworkExtendedViewModel = hiltViewModel()

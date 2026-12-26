@@ -112,7 +112,7 @@ fun ToolsDirectoryScreen(
     var searchAllSections by rememberSaveable { mutableStateOf(true) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var infoSheetToolId by rememberSaveable { mutableStateOf<String?>(null) }
-    var explainerCollapsed by rememberSaveable { mutableStateOf(false) }
+    var explainerCollapsed by rememberSaveable { mutableStateOf(true) }
     var showCompareModesSheet by remember { mutableStateOf(false) }
     var isRecheckingRoot by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()

@@ -303,6 +303,16 @@ fun HomeScreen(
     if (showExportSheet) {
         ExportDeviceReportBottomSheet(
             onDismiss = { showExportSheet = false },
+            onExportPdf = {
+                viewModel.exportAsPdf { msg ->
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                }
+            },
+            onExportJson = {
+                viewModel.exportAsJson { msg ->
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                }
+            },
             onCopyText = {
                 if (viewModel.copyAllReport()) {
                     Toast.makeText(context, "Copied full device report", Toast.LENGTH_SHORT).show()

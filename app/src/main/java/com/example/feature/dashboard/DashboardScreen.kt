@@ -52,6 +52,9 @@ import androidx.compose.material.icons.rounded.Lan
 import androidx.compose.material.icons.rounded.NearMe
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.NetworkCheck
+import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.ShoppingBag
 import androidx.compose.material.icons.rounded.Star
@@ -171,7 +174,7 @@ fun DashboardScreen(
     var showEditQuickAccess by remember { mutableStateOf(false) }
     var infoSheetToolId by remember { mutableStateOf<String?>(null) }
     var homeAccessMode by rememberSaveable { mutableStateOf(AccessModeTab.ALL) }
-    var explainerCollapsed by rememberSaveable { mutableStateOf(false) }
+    var explainerCollapsed by rememberSaveable { mutableStateOf(true) }
     var showCompareModesSheet by remember { mutableStateOf(false) }
     var isRecheckingRoot by remember { mutableStateOf(false) }
 
@@ -724,6 +727,65 @@ fun DashboardScreen(
                                             border = BorderStroke(1.dp, ObsidianPalette.Border)
                                         )
                                     }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 3b) Clean 1-Tap Quick Utilities (Ping/Ports, QR Maker, Device Report)
+                item(key = "home_quick_utilities_strip") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("home_quick_utilities_strip"),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val quickItems = listOf(
+                            Triple("Network Diag", Icons.Rounded.NetworkCheck, "tool/network_speed" to ObsidianPalette.CatTransfer),
+                            Triple("QR Maker", Icons.Rounded.QrCode2, "tool/wifi_qr" to ObsidianPalette.CatDevice),
+                            Triple("Device Report", Icons.Rounded.Description, "device_info" to ObsidianPalette.CatBattery)
+                        )
+                        quickItems.forEach { (label, icon, routeAndColor) ->
+                            val (route, accent) = routeAndColor
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = ObsidianPalette.Surface,
+                                border = BorderStroke(1.dp, ObsidianPalette.Border),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable {
+                                        if (route == "device_info") {
+                                            onOpenDeviceInfo()
+                                        } else {
+                                            val toolId = route.removePrefix("tool/")
+                                            viewModel.recordToolOpened(toolId)
+                                            onOpenRoute(route)
+                                        }
+                                    }
+                                    .testTag("home_quick_${label.lowercase().replace(" ", "_")}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = null,
+                                        tint = accent,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = ObsidianPalette.TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
                         }

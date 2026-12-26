@@ -374,11 +374,11 @@ object ToolRegistry {
             keywords = "vault hide photos files encrypt secret locker biometric pin"
         ),
         ToolRegistryEntry(
-            "network_speed", "Speed Test, Ping & IP",
-            "Test internet download speed, ping latency & view your public IP",
+            "network_speed", "Network Diagnostics",
+            "Live latency monitor, IP ping tester, port checker, speed test & public IP",
             Icons.Rounded.NetworkCheck, ToolCategory.NETWORK_PRIVACY, "Wi-Fi & Diagnostics",
-            shortHint = "Speed test",
-            keywords = "internet speed test ping latency bandwidth ip isp"
+            shortHint = "Ping & ports",
+            keywords = "internet speed test ping latency monitor jitter port checker scanner bandwidth ip isp diagnostics"
         ),
         ToolRegistryEntry(
             "wifi_info", "Wi-Fi Info",
@@ -395,11 +395,11 @@ object ToolRegistry {
             keywords = "wifi analyzer channel graph congestion router signal"
         ),
         ToolRegistryEntry(
-            "wifi_qr", "Wi-Fi QR Share",
-            "Create a scannable QR code so guests can join your Wi-Fi instantly",
+            "wifi_qr", "QR Code Generator",
+            "Create scannable QR codes for text, URLs, or Wi-Fi credentials with save & share",
             Icons.Rounded.QrCode2, ToolCategory.NETWORK_PRIVACY, "Wi-Fi & Diagnostics",
-            shortHint = "Wi-Fi QR",
-            keywords = "wifi qr code share password connect guest"
+            shortHint = "QR maker",
+            keywords = "qr code generator creator text url link wifi password share save zxing"
         ),
         ToolRegistryEntry(
             "network_scanner", "Network Scanner",

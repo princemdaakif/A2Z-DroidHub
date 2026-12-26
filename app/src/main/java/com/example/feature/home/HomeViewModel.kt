@@ -461,6 +461,46 @@ class HomeViewModel @Inject constructor(
         }
     }
 
+    fun exportAsPdf(onStatus: (String) -> Unit = {}) {
+        viewModelScope.launch {
+            val result = runCatching {
+                val snap = _uiState.value.snapshot.takeIf { it.device.model.isNotBlank() } ?: collector.collectSnapshot()
+                val reports = _uiState.value.reports.ifEmpty {
+                    withContext(Dispatchers.Default) {
+                        detailedCollector.collectAll(snap, batteryTracking.value)
+                    }
+                }
+                exportHelper.exportPdfFile(snap, reports)
+            }
+            result.onSuccess { file ->
+                onStatus("Saved PDF report (${file.name})")
+                exportHelper.shareFile(file, "application/pdf", "Share Device PDF Report")
+            }.onFailure { err ->
+                onStatus("PDF export failed: ${err.message ?: "unknown error"}")
+            }
+        }
+    }
+
+    fun exportAsJson(onStatus: (String) -> Unit = {}) {
+        viewModelScope.launch {
+            val result = runCatching {
+                val snap = _uiState.value.snapshot.takeIf { it.device.model.isNotBlank() } ?: collector.collectSnapshot()
+                val reports = _uiState.value.reports.ifEmpty {
+                    withContext(Dispatchers.Default) {
+                        detailedCollector.collectAll(snap, batteryTracking.value)
+                    }
+                }
+                exportHelper.exportJsonFile(snap, reports)
+            }
+            result.onSuccess { file ->
+                onStatus("Saved JSON report (${file.name})")
+                exportHelper.shareFile(file, "application/json", "Share Device JSON Report")
+            }.onFailure { err ->
+                onStatus("JSON export failed: ${err.message ?: "unknown error"}")
+            }
+        }
+    }
+
     fun exportAsImage() {
         viewModelScope.launch {
             val snap = _uiState.value.snapshot.takeIf { it.device.model.isNotBlank() } ?: collector.collectSnapshot()

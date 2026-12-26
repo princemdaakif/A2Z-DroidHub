@@ -36,6 +36,7 @@ import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DeveloperBoard
@@ -47,6 +48,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Sensors
@@ -1488,6 +1490,8 @@ private fun MiniToggleRow(
 @Composable
 fun ExportDeviceReportBottomSheet(
     onDismiss: () -> Unit,
+    onExportPdf: () -> Unit = {},
+    onExportJson: () -> Unit = {},
     onCopyText: () -> Unit,
     onShareMarkdown: () -> Unit,
     onSaveShareSpecCard: () -> Unit
@@ -1512,18 +1516,34 @@ fun ExportDeviceReportBottomSheet(
                 color = ObsidianPalette.TextPrimary
             )
             Text(
-                text = "Share complete hardware specs or a clean obsidian spec card image.",
+                text = "Save formatted hardware specs offline as PDF, JSON, image card, or text.",
                 style = MaterialTheme.typography.bodySmall,
                 color = ObsidianPalette.TextSecondary
             )
             Spacer(Modifier.height(2.dp))
             ExportOptionRow(
-                icon = Icons.Rounded.ContentCopy,
-                title = "Copy Text Report",
-                subtitle = "Copy all 12 spec categories to clipboard",
-                accent = ObsidianPalette.CatApps,
-                testTag = "home_copy_all_btn",
-                onClick = { onDismiss(); onCopyText() }
+                icon = Icons.Rounded.PictureAsPdf,
+                title = "Export PDF Report",
+                subtitle = "Formatted A4 hardware report with bars & spec tables",
+                accent = ObsidianPalette.CatMedia,
+                testTag = "home_export_pdf_btn",
+                onClick = { onDismiss(); onExportPdf() }
+            )
+            ExportOptionRow(
+                icon = Icons.Rounded.Code,
+                title = "Export JSON Report",
+                subtitle = "Structured hardware, battery, sensor & category data",
+                accent = ObsidianPalette.CatDevice,
+                testTag = "home_export_json_btn",
+                onClick = { onDismiss(); onExportJson() }
+            )
+            ExportOptionRow(
+                icon = Icons.Rounded.Image,
+                title = "Save / Share Spec Card Image",
+                subtitle = "Dark obsidian A2Z DroidHub summary card",
+                accent = ObsidianPalette.CatBattery,
+                testTag = "home_export_img",
+                onClick = { onDismiss(); onSaveShareSpecCard() }
             )
             ExportOptionRow(
                 icon = Icons.Rounded.Description,
@@ -1534,12 +1554,12 @@ fun ExportDeviceReportBottomSheet(
                 onClick = { onDismiss(); onShareMarkdown() }
             )
             ExportOptionRow(
-                icon = Icons.Rounded.Image,
-                title = "Save / Share Spec Card Image",
-                subtitle = "Dark obsidian A2Z DroidHub summary card for WhatsApp",
-                accent = ObsidianPalette.CatBattery,
-                testTag = "home_export_img",
-                onClick = { onDismiss(); onSaveShareSpecCard() }
+                icon = Icons.Rounded.ContentCopy,
+                title = "Copy Text Report",
+                subtitle = "Copy all 12 spec categories to clipboard",
+                accent = ObsidianPalette.CatApps,
+                testTag = "home_copy_all_btn",
+                onClick = { onDismiss(); onCopyText() }
             )
         }
     }
