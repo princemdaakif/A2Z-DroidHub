@@ -48,9 +48,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -61,15 +63,31 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.core.ui.CleanCard
 import com.example.core.ui.CleanEmptyState
+import com.example.core.ui.DroidHubCard
+import com.example.core.ui.DroidHubDialog
+import com.example.core.ui.DroidHubEmptyState
+import com.example.core.ui.DroidHubErrorState
+import com.example.core.ui.DroidHubPrimaryButton
+import com.example.core.ui.DroidHubProgressCard
+import com.example.core.ui.DroidHubSearchBar
+import com.example.core.ui.DroidHubSecondaryButton
+import com.example.core.ui.DroidHubShapes
+import com.example.core.ui.DroidHubSwitchRow
+import com.example.core.ui.DroidHubToolHeaderCard
+import com.example.core.ui.DroidHubType
 import com.example.core.ui.PermissionRationaleDialog
 import com.example.core.ui.SectionHeader
-import com.example.core.ui.SubtleStatusChip
+import com.example.core.ui.droidHubTokens
 import com.example.data.local.UserSettings
 import com.example.feature.home.formatBytes
 import com.example.feature.home.formatDurationShort
@@ -77,6 +95,7 @@ import com.example.feature.store.InstallResultReceiver
 import com.example.feature.tools.InstalledAppRecord
 import com.example.feature.tools.ToolsRepository
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -106,11 +125,14 @@ fun BackgroundAppMonitorSection(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val t = droidHubTokens()
     val scope = rememberCoroutineScope()
     var hasPermission by remember { mutableStateOf(toolsRepository.hasUsageStatsPermission()) }
     var showRationale by remember { mutableStateOf(false) }
     var entries by remember { mutableStateOf<List<BackgroundAppEntry>>(emptyList()) }
     var isLoading by remember { mutableStateOf(false) }
+    var loadError by remember { mutableStateOf<String?>(null) }
     val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.US) }
 
     fun refresh() {
@@ -118,96 +140,166 @@ fun BackgroundAppMonitorSection(
         if (!hasPermission) return
         scope.launch {
             isLoading = true
-            entries = withContext(Dispatchers.IO) {
-                val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
-                    ?: return@withContext emptyList()
-                val pm = context.packageManager
-                val end = System.currentTimeMillis()
-                val start = end - 24L * 3600_000L
-                val stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, start, end).orEmpty()
-                val currentBucket = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    bucketLabel(usm.appStandbyBucket)
-                } else "Standard"
-                stats.groupBy { it.packageName }
-                    .mapNotNull { (pkg, list) ->
-                        val fg = list.sumOf { it.totalTimeInForeground }
-                        val last = list.maxOfOrNull { it.lastTimeUsed } ?: 0L
-                        if (fg <= 0L && last <= 0L) return@mapNotNull null
-                        val label = runCatching {
-                            pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
-                        }.getOrDefault(pkg)
-                        val bucket = if (pkg == context.packageName) currentBucket else "Monitored"
-                        BackgroundAppEntry(label, pkg, fg, last, bucket)
-                    }
-                    .sortedByDescending { it.foregroundMs }
-                    .take(40)
-            }
+            loadError = null
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
+                        ?: return@withContext emptyList()
+                    val pm = context.packageManager
+                    val end = System.currentTimeMillis()
+                    val start = end - 24L * 3600_000L
+                    val stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, start, end).orEmpty()
+                    val currentBucket = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        bucketLabel(usm.appStandbyBucket)
+                    } else "Standard"
+                    stats.groupBy { it.packageName }
+                        .mapNotNull { (pkg, list) ->
+                            val fg = list.sumOf { it.totalTimeInForeground }
+                            val last = list.maxOfOrNull { it.lastTimeUsed } ?: 0L
+                            if (fg <= 0L && last <= 0L) return@mapNotNull null
+                            val label = runCatching {
+                                pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+                            }.getOrDefault(pkg)
+                            val bucket = if (pkg == context.packageName) currentBucket else "Monitored"
+                            BackgroundAppEntry(label, pkg, fg, last, bucket)
+                        }
+                        .sortedByDescending { it.foregroundMs }
+                        .take(40)
+                }
+            }.onSuccess { entries = it }
+                .onFailure { loadError = it.localizedMessage ?: "Could not read usage statistics." }
             isLoading = false
         }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val granted = toolsRepository.hasUsageStatsPermission()
+                val changed = granted != hasPermission
+                hasPermission = granted
+                if (granted && (changed || entries.isEmpty())) {
+                    refresh()
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     LaunchedEffect(Unit) { refresh() }
 
     LazyColumn(
-        modifier = modifier.fillMaxSize().testTag("tool_bg_app_monitor"),
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("tool_bg_app_monitor"),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        if (!hasPermission) {
-            item(key = "bg_perm_card") {
-                CleanCard {
-                    Text("Usage access required", style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "Grant Usage Access so DroidHub can inspect foreground usage, last-active times, and Android standby buckets locally.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    FilledTonalButton(onClick = { showRationale = true }, modifier = Modifier.fillMaxWidth()) {
-                        Text("Grant Usage Access")
-                    }
+        item(key = "bg_header") {
+            DroidHubToolHeaderCard(
+                icon = Icons.Rounded.Refresh,
+                title = "Background Monitor",
+                description = "See active apps from the last 24 hours and tap any app to open App Info or Force Stop.",
+                primaryButtonLabel = if (hasPermission) {
+                    if (isLoading) "Refreshing…" else "Refresh activity"
+                } else {
+                    "Grant Usage Access"
+                },
+                primaryButtonIcon = if (hasPermission) Icons.Rounded.Refresh else null,
+                primaryButtonLoading = isLoading,
+                onPrimaryClick = {
+                    if (hasPermission) refresh() else showRationale = true
                 }
-            }
-        } else {
-            item(key = "bg_hdr") {
-                CleanCard {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                        Column(Modifier.weight(1f)) {
-                            Text("24-hour app activity", style = MaterialTheme.typography.titleMedium)
-                            Text("${entries.size} active packages · Tap any app for App Info / Force Stop", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        IconButton(onClick = ::refresh) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = "Refresh")
-                        }
-                    }
-                }
-            }
+            )
+        }
 
-            if (isLoading) {
-                item(key = "bg_loading") {
-                    CleanCard {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                            Text("Reading usage statistics…")
-                        }
+        when {
+            !hasPermission -> {
+                item(key = "bg_perm_card") {
+                    DroidHubCard {
+                        Text("Usage Access required", style = DroidHubType.cardTitle, color = t.textPrimary)
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "Android protects usage stats behind Usage Access. Turn it on so A2Z DroidHub can show foreground usage, last-active times, and standby limits locally.",
+                            style = DroidHubType.body,
+                            color = t.textSecondary
+                        )
                     }
                 }
-            } else {
+            }
+            loadError != null -> {
+                item(key = "bg_error") {
+                    DroidHubErrorState(
+                        message = loadError ?: "Could not read usage statistics.",
+                        onRetry = ::refresh
+                    )
+                }
+            }
+            isLoading && entries.isEmpty() -> {
+                item(key = "bg_loading") {
+                    DroidHubProgressCard(
+                        title = "Reading 24-hour activity…",
+                        subtitle = "Checking app usage and Android standby buckets locally."
+                    )
+                }
+            }
+            entries.isEmpty() -> {
+                item(key = "bg_empty") {
+                    DroidHubEmptyState(
+                        icon = Icons.Rounded.Refresh,
+                        title = "No recent app activity",
+                        description = "Android has not recorded active apps in the last 24 hours yet."
+                    )
+                }
+            }
+            else -> {
+                item(key = "bg_count") {
+                    Text(
+                        text = "${entries.size} active apps in the last 24 hours",
+                        style = DroidHubType.sectionLabel,
+                        color = t.textSecondary,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
+                }
                 items(entries, key = { it.packageName }) { item ->
-                    CleanCard(onClick = { openAppDetails(context, item.packageName) }) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(item.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    DroidHubCard(onClick = { openAppDetails(context, item.packageName) }) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
-                                    "Active ${formatDurationShort(item.foregroundMs)} · Last used ${if (item.lastUsedMs > 0) timeFmt.format(Date(item.lastUsedMs)) else "—"}",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    text = item.name,
+                                    style = DroidHubType.itemTitle,
+                                    color = t.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "Active ${formatDurationShort(item.foregroundMs)} · Last used ${if (item.lastUsedMs > 0) timeFmt.format(Date(item.lastUsedMs)) else "—"}",
+                                    style = DroidHubType.caption,
+                                    color = t.textSecondary
                                 )
                             }
-                            SubtleStatusChip(item.standbyBucketLabel)
-                            Spacer(Modifier.width(4.dp))
-                            Icon(Icons.Rounded.OpenInNew, contentDescription = "Open App Info", modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Surface(
+                                shape = DroidHubShapes.Pill,
+                                color = t.accent.copy(alpha = t.iconBoxAlpha)
+                            ) {
+                                Text(
+                                    text = item.standbyBucketLabel,
+                                    style = DroidHubType.caption.copy(fontWeight = FontWeight.SemiBold),
+                                    color = t.accent,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                            Icon(
+                                Icons.Rounded.OpenInNew,
+                                contentDescription = "Open App Info",
+                                modifier = Modifier.size(18.dp),
+                                tint = t.textSecondary
+                            )
                         }
                     }
                 }
@@ -216,18 +308,26 @@ fun BackgroundAppMonitorSection(
     }
 
     if (showRationale) {
-        PermissionRationaleDialog(
+        DroidHubDialog(
             title = "Usage Access permission",
-            message = "Android protects app usage statistics behind Usage Access. DroidHub reads these stats strictly on-device to show active background and foreground apps.",
+            onDismissRequest = { showRationale = false },
             confirmLabel = "Open settings",
             onConfirm = {
                 showRationale = false
                 runCatching {
-                    context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
+                    context.startActivity(
+                        Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                    )
                 }
             },
-            onDismiss = { showRationale = false }
-        )
+            dismissLabel = "Cancel"
+        ) {
+            Text(
+                text = "Android protects app usage statistics behind Usage Access. DroidHub reads these stats strictly on-device to show active background and foreground apps.",
+                style = DroidHubType.body,
+                color = t.textSecondary
+            )
+        }
     }
 }
 
@@ -249,62 +349,146 @@ fun ApkBackupSection(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val t = droidHubTokens()
     val scope = rememberCoroutineScope()
     val backupDir = remember {
         File(context.getExternalFilesDir("apk_backups") ?: context.filesDir, "saved").apply { mkdirs() }
     }
     var backups by remember { mutableStateOf<List<File>>(emptyList()) }
+    var isLoadingBackups by remember { mutableStateOf(true) }
+    var loadError by remember { mutableStateOf<String?>(null) }
     var search by remember { mutableStateOf("") }
+    var debouncedSearch by remember { mutableStateOf("") }
     var busyPkg by remember { mutableStateOf<String?>(null) }
+    var restoringName by remember { mutableStateOf<String?>(null) }
 
     fun reloadBackups() {
-        backups = backupDir.listFiles()?.filter { it.isFile && (it.name.endsWith(".apk") || it.name.endsWith(".apks")) }
-            ?.sortedByDescending { it.lastModified() }
-            .orEmpty()
+        scope.launch {
+            isLoadingBackups = true
+            loadError = null
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    backupDir.mkdirs()
+                    backupDir.listFiles()
+                        ?.filter { it.isFile && (it.name.endsWith(".apk") || it.name.endsWith(".apks")) }
+                        ?.sortedByDescending { it.lastModified() }
+                        .orEmpty()
+                }
+            }.onSuccess { backups = it }
+                .onFailure { loadError = it.localizedMessage ?: "Could not read saved APK backups." }
+            isLoadingBackups = false
+        }
     }
 
     LaunchedEffect(Unit) { reloadBackups() }
 
-    val userApps = remember(apps, search) {
-        val q = search.trim().lowercase()
-        apps.filter { !it.isSystemApp && (q.isBlank() || it.name.lowercase().contains(q) || it.packageName.lowercase().contains(q)) }
+    LaunchedEffect(search) {
+        val q = search.trim()
+        if (q.isEmpty()) {
+            debouncedSearch = ""
+        } else {
+            delay(400L)
+            debouncedSearch = q
+        }
+    }
+
+    val userApps = remember(apps, debouncedSearch) {
+        val q = debouncedSearch.lowercase()
+        apps.filter {
+            !it.isSystemApp && (q.isBlank() || it.name.lowercase().contains(q) || it.packageName.lowercase().contains(q))
+        }
     }
 
     LazyColumn(
-        modifier = modifier.fillMaxSize().testTag("tool_apk_backup"),
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("tool_apk_backup"),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item(key = "bak_saved_hdr") {
-            SectionHeader("Saved backups (${backups.size})")
+        item(key = "bak_header") {
+            DroidHubToolHeaderCard(
+                icon = Icons.Rounded.Backup,
+                title = "APK Backup",
+                description = "Save base and split APKs locally so you can reinstall your apps anytime.",
+                primaryButtonLabel = if (isLoadingBackups) "Refreshing…" else "Refresh backups",
+                primaryButtonIcon = Icons.Rounded.Refresh,
+                primaryButtonLoading = isLoadingBackups,
+                onPrimaryClick = ::reloadBackups
+            )
         }
-        if (backups.isEmpty()) {
-            item(key = "bak_none") {
-                CleanCard {
-                    Text(
-                        "No APK backups yet. Back up any installed app below — split APKs are bundled into a single .apks archive.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+
+        item(key = "bak_saved_hdr") {
+            Text(
+                text = "Saved backups (${backups.size})",
+                style = DroidHubType.sectionLabel,
+                color = t.textSecondary,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+        }
+
+        when {
+            loadError != null -> {
+                item(key = "bak_error") {
+                    DroidHubErrorState(
+                        message = loadError ?: "Could not load backups.",
+                        onRetry = ::reloadBackups
                     )
                 }
             }
-        } else {
-            items(backups, key = { it.absolutePath }) { file ->
-                CleanCard {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(file.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(formatBytes(file.length()), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        FilledTonalButton(onClick = {
-                            scope.launch {
-                                val res = installApkOrBundleFile(context, file)
-                                onNotify(res.getOrElse { "Restore failed: ${it.localizedMessage}" })
+            isLoadingBackups && backups.isEmpty() -> {
+                item(key = "bak_loading") {
+                    DroidHubProgressCard(
+                        title = "Reading saved backups…",
+                        subtitle = "Scanning your local APK backup folder."
+                    )
+                }
+            }
+            backups.isEmpty() -> {
+                item(key = "bak_none") {
+                    DroidHubEmptyState(
+                        icon = Icons.Rounded.Backup,
+                        title = "No APK backups yet",
+                        description = "Back up any app below. Split APKs are saved together as a single .apks file."
+                    )
+                }
+            }
+            else -> {
+                items(backups, key = { it.absolutePath }) { file ->
+                    DroidHubCard(contentPadding = PaddingValues(14.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = file.name,
+                                    style = DroidHubType.itemTitle,
+                                    color = t.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = formatBytes(file.length()),
+                                    style = DroidHubType.caption,
+                                    color = t.textSecondary
+                                )
                             }
-                        }) {
-                            Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Restore")
+                            DroidHubSecondaryButton(
+                                label = if (restoringName == file.name) "Opening…" else "Restore",
+                                icon = Icons.Rounded.Restore,
+                                enabled = restoringName == null,
+                                contentColor = t.accent,
+                                onClick = {
+                                    scope.launch {
+                                        restoringName = file.name
+                                        val res = installApkOrBundleFile(context, file)
+                                        restoringName = null
+                                        onNotify(res.getOrElse { "Restore failed: ${it.localizedMessage}" })
+                                    }
+                                }
+                            )
                         }
                     }
                 }
@@ -312,44 +496,70 @@ fun ApkBackupSection(
         }
 
         item(key = "bak_apps_hdr") {
-            SectionHeader("Installed user apps (${userApps.size})")
-            OutlinedTextField(
-                value = search,
-                onValueChange = { search = it },
-                placeholder = { Text("Search apps to back up") },
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Installed user apps (${userApps.size})",
+                    style = DroidHubType.sectionLabel,
+                    color = t.textSecondary,
+                    modifier = Modifier.padding(top = 4.dp, start = 4.dp)
+                )
+                DroidHubSearchBar(
+                    query = search,
+                    onQueryChange = { search = it },
+                    placeholder = "Search apps to back up",
+                    testTag = "apk_backup_search"
+                )
+            }
         }
 
-        items(userApps, key = { it.packageName }) { app ->
-            CleanCard {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(app.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(
-                            "v${app.versionName} · ${formatBytes(app.apkSizeBytes)}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    FilledTonalButton(
-                        enabled = busyPkg == null,
-                        onClick = {
-                            scope.launch {
-                                busyPkg = app.packageName
-                                val result = withContext(Dispatchers.IO) { backupAppWithSplits(context, app, backupDir) }
-                                busyPkg = null
-                                reloadBackups()
-                                result.onSuccess { f -> onNotify("Backed up ${app.name} -> ${f.name}") }
-                                    .onFailure { e -> onNotify("Backup failed: ${e.localizedMessage}") }
-                            }
-                        }
+        if (userApps.isEmpty()) {
+            item(key = "bak_apps_empty") {
+                DroidHubEmptyState(
+                    icon = Icons.Rounded.Search,
+                    title = "No matching apps",
+                    description = if (apps.isEmpty()) "App list is still loading." else "Try a different search word.",
+                    actionLabel = if (search.isNotEmpty()) "Clear search" else null,
+                    onAction = if (search.isNotEmpty()) ({ search = "" }) else null
+                )
+            }
+        } else {
+            items(userApps, key = { it.packageName }) { app ->
+                DroidHubCard(contentPadding = PaddingValues(14.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(Icons.Rounded.Backup, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(if (busyPkg == app.packageName) "Saving…" else "Back up")
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = app.name,
+                                style = DroidHubType.itemTitle,
+                                color = t.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "v${app.versionName} · ${formatBytes(app.apkSizeBytes)}",
+                                style = DroidHubType.caption,
+                                color = t.textSecondary
+                            )
+                        }
+                        DroidHubSecondaryButton(
+                            label = if (busyPkg == app.packageName) "Saving…" else "Back up",
+                            icon = Icons.Rounded.Backup,
+                            enabled = busyPkg == null,
+                            contentColor = t.accent,
+                            onClick = {
+                                scope.launch {
+                                    busyPkg = app.packageName
+                                    val result = withContext(Dispatchers.IO) { backupAppWithSplits(context, app, backupDir) }
+                                    busyPkg = null
+                                    reloadBackups()
+                                    result.onSuccess { f -> onNotify("Backed up ${app.name} -> ${f.name}") }
+                                        .onFailure { e -> onNotify("Backup failed: ${e.localizedMessage}") }
+                                }
+                            }
+                        )
                     }
                 }
             }
@@ -388,11 +598,14 @@ fun SplitApkInstallerSection(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val t = droidHubTokens()
     val scope = rememberCoroutineScope()
     var selectedName by remember { mutableStateOf<String?>(null) }
     var stagedFile by remember { mutableStateOf<File?>(null) }
     var innerApkNames by remember { mutableStateOf<List<String>>(emptyList()) }
     var isInstalling by remember { mutableStateOf(false) }
+    var isStaging by remember { mutableStateOf(false) }
+    var stageError by remember { mutableStateOf<String?>(null) }
     var showInstallPermDialog by remember { mutableStateOf(false) }
     var skipScanPro by remember { mutableStateOf(false) }
     var showPlayProtectSheet by remember { mutableStateOf(false) }
@@ -403,21 +616,25 @@ fun SplitApkInstallerSection(
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
-            val (name, file, parts) = withContext(Dispatchers.IO) {
-                val displayName = resolveDisplayName(context, uri) ?: "package.apk"
-                val stagingDir = File(context.cacheDir, "split_installer").apply {
-                    deleteRecursively()
-                    mkdirs()
-                }
-                val target = File(stagingDir, displayName)
-                context.contentResolver.openInputStream(uri)?.use { inp ->
-                    FileOutputStream(target).use { out -> inp.copyTo(out) }
-                }
-                val discovered = if (displayName.lowercase().endsWith(".apk")) {
-                    listOf(displayName)
-                } else {
-                    val found = mutableListOf<String>()
-                    runCatching {
+            isStaging = true
+            stageError = null
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val displayName = resolveDisplayName(context, uri) ?: "package.apk"
+                    val stagingDir = File(context.cacheDir, "split_installer").apply {
+                        deleteRecursively()
+                        mkdirs()
+                    }
+                    val target = File(stagingDir, displayName)
+                    val stream = context.contentResolver.openInputStream(uri)
+                        ?: error("Could not read the selected file.")
+                    stream.use { inp ->
+                        FileOutputStream(target).use { out -> inp.copyTo(out) }
+                    }
+                    val discovered = if (displayName.lowercase().endsWith(".apk")) {
+                        listOf(displayName)
+                    } else {
+                        val found = mutableListOf<String>()
                         ZipInputStream(FileInputStream(target)).use { zis ->
                             var entry = zis.nextEntry
                             while (entry != null) {
@@ -427,56 +644,93 @@ fun SplitApkInstallerSection(
                                 entry = zis.nextEntry
                             }
                         }
+                        found
                     }
-                    found
+                    Triple(displayName, target, discovered)
                 }
-                Triple(displayName, target, discovered)
+            }.onSuccess { (name, file, parts) ->
+                selectedName = name
+                stagedFile = file
+                innerApkNames = parts
+                if (parts.isEmpty()) {
+                    stageError = "No APK files were found inside $name."
+                }
+            }.onFailure { err ->
+                stageError = err.localizedMessage ?: "Failed to open the selected archive."
             }
-            selectedName = name
-            stagedFile = file
-            innerApkNames = parts
+            isStaging = false
         }
     }
 
     LazyColumn(
-        modifier = modifier.fillMaxSize().testTag("tool_split_installer"),
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("tool_split_installer"),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item(key = "split_pick_card") {
-            CleanCard {
-                Text("Install APK / APKS / XAPK", style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "Pick any local .apk, .apks, or .xapk bundle. Split APKs are unpacked and committed atomically using Android's PackageInstaller session.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+            DroidHubToolHeaderCard(
+                icon = Icons.Rounded.FolderOpen,
+                title = "APK / Split Installer",
+                description = "Install local .apk, .apks, and .xapk app bundles using Android's installer.",
+                primaryButtonLabel = if (isStaging) "Reading file…" else "Choose .apk / .apks / .xapk",
+                primaryButtonIcon = Icons.Rounded.FolderOpen,
+                primaryButtonLoading = isStaging,
+                primaryButtonTestTag = "pick_split_apk_btn",
+                onPrimaryClick = { picker.launch(arrayOf("*/*")) }
+            )
+        }
+
+        stageError?.let { err ->
+            item(key = "split_stage_error") {
+                DroidHubErrorState(
+                    title = "Could not load file",
+                    message = err,
+                    retryLabel = "Pick another file",
+                    onRetry = { picker.launch(arrayOf("*/*")) }
                 )
-                Spacer(Modifier.height(12.dp))
-                FilledTonalButton(
-                    onClick = { picker.launch(arrayOf("*/*")) },
-                    modifier = Modifier.fillMaxWidth().testTag("pick_split_apk_btn")
-                ) {
-                    Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Choose .apk / .apks / .xapk file")
-                }
             }
         }
 
-        stagedFile?.let { file ->
+        val file = stagedFile
+        if (file == null && !isStaging && stageError == null) {
+            item(key = "split_empty") {
+                DroidHubEmptyState(
+                    icon = Icons.Rounded.InstallMobile,
+                    title = "No bundle selected",
+                    description = "Pick an .apk, .apks, or .xapk file from storage to preview and install it."
+                )
+            }
+        } else if (file != null) {
             item(key = "split_staged") {
-                CleanCard {
-                    Text(selectedName ?: file.name, style = MaterialTheme.typography.titleMedium)
+                DroidHubCard {
                     Text(
-                        "${formatBytes(file.length())} · ${innerApkNames.size} APK part(s)",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = selectedName ?: file.name,
+                        style = DroidHubType.cardTitle,
+                        color = t.textPrimary
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "${formatBytes(file.length())} · ${innerApkNames.size} APK part(s)",
+                        style = DroidHubType.caption,
+                        color = t.textSecondary
                     )
                     if (innerApkNames.isNotEmpty()) {
                         Spacer(Modifier.height(8.dp))
                         innerApkNames.take(8).forEach { part ->
-                            Text("• $part", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                text = "• $part",
+                                style = DroidHubType.caption,
+                                color = t.textSecondary
+                            )
+                        }
+                        if (innerApkNames.size > 8) {
+                            Text(
+                                text = "• +${innerApkNames.size - 8} more parts",
+                                style = DroidHubType.caption,
+                                color = t.textMuted
+                            )
                         }
                     }
                     var rowInstallStatus by remember(file.absolutePath) { mutableStateOf<String?>(null) }
@@ -491,31 +745,19 @@ fun SplitApkInstallerSection(
                         }
                     }
 
-                    Spacer(Modifier.height(10.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Skip the install scan for this install (Pro)", style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                "Uses Shizuku to turn off verifier scan only during this install and immediately restores it afterward. Lowers protection for this install.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                    Spacer(Modifier.height(12.dp))
+                    DroidHubSwitchRow(
+                        title = "Skip the install scan (Pro)",
+                        subtitle = "Uses Shizuku to pause the install verifier only for this install, then restores it. Lowers protection briefly.",
+                        checked = skipScanPro,
+                        switchTestTag = "split_skip_scan_pro_switch",
+                        onCheckedChange = { enable ->
+                            if (enable && com.example.feature.shizuku.ShizukuManager.refreshStatus(context) != com.example.feature.shizuku.ShizukuStatus.READY) {
+                                com.example.feature.shizuku.ShizukuManager.requestPermission()
+                            }
+                            skipScanPro = enable
                         }
-                        androidx.compose.material3.Switch(
-                            checked = skipScanPro,
-                            onCheckedChange = { enable ->
-                                if (enable && com.example.feature.shizuku.ShizukuManager.refreshStatus(context) != com.example.feature.shizuku.ShizukuStatus.READY) {
-                                    com.example.feature.shizuku.ShizukuManager.requestPermission()
-                                }
-                                skipScanPro = enable
-                            },
-                            modifier = Modifier.testTag("split_skip_scan_pro_switch")
-                        )
-                    }
+                    )
 
                     val doInstall = {
                         scope.launch {
@@ -569,9 +811,12 @@ fun SplitApkInstallerSection(
                     }
                     runInstallTrigger = { doInstall() }
 
-                    Spacer(Modifier.height(12.dp))
-                    Button(
-                        enabled = !isInstalling && innerApkNames.isNotEmpty(),
+                    Spacer(Modifier.height(14.dp))
+                    DroidHubPrimaryButton(
+                        label = if (isInstalling) "Installing…" else "Install bundle",
+                        icon = Icons.Rounded.InstallMobile,
+                        loading = isInstalling,
+                        enabled = innerApkNames.isNotEmpty(),
                         onClick = {
                             if (!skipScanPro && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
                                 showInstallPermDialog = true
@@ -579,35 +824,33 @@ fun SplitApkInstallerSection(
                                 doInstall()
                             }
                         },
-                        modifier = Modifier.fillMaxWidth().testTag("commit_split_apk_btn")
-                    ) {
-                        Icon(Icons.Rounded.InstallMobile, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(if (isInstalling) "Installing…" else "Install bundle")
-                    }
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("commit_split_apk_btn")
+                    )
+
                     rowInstallStatus?.let { statusLine ->
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(10.dp))
                         val isError = statusLine.contains("error", ignoreCase = true) ||
                             statusLine.contains("failed", ignoreCase = true) ||
                             statusLine.contains("block", ignoreCase = true)
                         Text(
                             text = statusLine,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                            style = DroidHubType.caption.copy(fontWeight = FontWeight.Medium),
+                            color = if (isError) t.error else t.accent,
                             modifier = Modifier.testTag("split_apk_install_status")
                         )
                         if (isError && com.example.feature.store.PlayProtectHelper.isPlayProtectBlocked(null, statusLine)) {
-                            Spacer(Modifier.height(6.dp))
-                            OutlinedButton(
+                            Spacer(Modifier.height(8.dp))
+                            DroidHubSecondaryButton(
+                                label = "Play Protect help",
                                 onClick = {
                                     playProtectStillBlocked = statusLine.contains("still blocks", ignoreCase = true)
                                     playProtectSubtitle = statusLine
                                     showPlayProtectSheet = true
                                 },
                                 modifier = Modifier.testTag("split_open_play_protect_help_btn")
-                            ) {
-                                Text("Play Protect help")
-                            }
+                            )
                         }
                     }
                 }
@@ -625,9 +868,9 @@ fun SplitApkInstallerSection(
     }
 
     if (showInstallPermDialog) {
-        PermissionRationaleDialog(
+        DroidHubDialog(
             title = "Allow app installs",
-            message = "Android requires permission for A2Z DroidHub to hand local APK/APKS/XAPK bundles to the system installer.",
+            onDismissRequest = { showInstallPermDialog = false },
             confirmLabel = "Open permission",
             onConfirm = {
                 showInstallPermDialog = false
@@ -638,8 +881,14 @@ fun SplitApkInstallerSection(
                     )
                 }
             },
-            onDismiss = { showInstallPermDialog = false }
-        )
+            dismissLabel = "Cancel"
+        ) {
+            Text(
+                text = "Android requires permission for A2Z DroidHub to hand local APK/APKS/XAPK bundles to the system installer.",
+                style = DroidHubType.body,
+                color = t.textSecondary
+            )
+        }
     }
 }
 

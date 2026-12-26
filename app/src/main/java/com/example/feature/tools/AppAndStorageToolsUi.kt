@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -35,22 +36,38 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.ui.CleanCard
 import com.example.core.ui.CleanEmptyState
+import com.example.core.ui.DroidHubCard
+import com.example.core.ui.DroidHubEmptyState
+import com.example.core.ui.DroidHubErrorState
+import com.example.core.ui.DroidHubProgressCard
+import com.example.core.ui.DroidHubSearchBar
+import com.example.core.ui.DroidHubSecondaryButton
+import com.example.core.ui.DroidHubShapes
+import com.example.core.ui.DroidHubSwitchRow
+import com.example.core.ui.DroidHubToolHeaderCard
+import com.example.core.ui.DroidHubType
 import com.example.core.ui.SectionHeader
 import com.example.core.ui.SubtleStatusChip
+import com.example.core.ui.droidHubTokens
 import com.example.feature.home.formatBytes
+import kotlinx.coroutines.delay
 
 @Composable
 fun AppManagerSection(
@@ -59,6 +76,20 @@ fun AppManagerSection(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val t = droidHubTokens()
+    var searchDraft by remember(state.appSearchQuery) { mutableStateOf(state.appSearchQuery) }
+
+    LaunchedEffect(searchDraft) {
+        val trimmed = searchDraft.trim()
+        if (trimmed == state.appSearchQuery) return@LaunchedEffect
+        if (trimmed.isEmpty()) {
+            viewModel.updateAppSearchQuery("")
+        } else {
+            delay(400L)
+            viewModel.updateAppSearchQuery(trimmed)
+        }
+    }
+
     val filteredApps = remember(state.apps, state.showSystemApps, state.appSearchQuery) {
         val q = state.appSearchQuery.trim().lowercase()
         state.apps.filter { app ->
@@ -68,119 +99,155 @@ fun AppManagerSection(
     }
 
     LazyColumn(
-        modifier = modifier.fillMaxSize().testTag("tools_app_manager_list"),
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("tools_app_manager_list"),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        item(key = "app_mgr_header") {
+            DroidHubToolHeaderCard(
+                icon = Icons.Rounded.Apps,
+                title = "App Manager",
+                description = "View installed user and system apps, check sizes, and export or share APKs.",
+                primaryButtonLabel = if (state.isLoadingApps) "Refreshing…" else "Refresh app list",
+                primaryButtonIcon = Icons.Rounded.Refresh,
+                primaryButtonLoading = state.isLoadingApps,
+                primaryButtonTestTag = "app_manager_refresh_btn",
+                onPrimaryClick = { viewModel.refreshApps() }
+            )
+        }
+
         item(key = "app_mgr_controls") {
-            CleanCard {
-                OutlinedTextField(
-                    value = state.appSearchQuery,
-                    onValueChange = viewModel::updateAppSearchQuery,
-                    placeholder = { Text("Search installed apps") },
-                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("app_manager_search")
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                DroidHubSearchBar(
+                    query = searchDraft,
+                    onQueryChange = { searchDraft = it },
+                    placeholder = "Search installed apps",
+                    testTag = "app_manager_search"
                 )
-                Spacer(Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text("Show system apps", style = MaterialTheme.typography.bodyMedium)
-                        Text(
-                            "${filteredApps.size} apps shown",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
+                DroidHubCard(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)) {
+                    DroidHubSwitchRow(
+                        title = "Show system apps",
+                        subtitle = "${filteredApps.size} apps shown",
                         checked = state.showSystemApps,
                         onCheckedChange = viewModel::toggleShowSystemApps,
-                        modifier = Modifier.testTag("app_manager_system_switch")
+                        switchTestTag = "app_manager_system_switch"
                     )
                 }
             }
         }
 
-        if (state.isLoadingApps) {
+        if (state.isLoadingApps && state.apps.isEmpty()) {
             item(key = "apps_loading") {
-                CleanCard {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                        Text("Loading installed packages…", style = MaterialTheme.typography.bodyMedium)
-                    }
-                }
+                DroidHubProgressCard(
+                    title = "Loading installed apps…",
+                    subtitle = "Reading app labels, versions, and APK sizes from this device."
+                )
+            }
+        } else if (!state.isLoadingApps && state.apps.isEmpty()) {
+            item(key = "apps_load_error") {
+                DroidHubErrorState(
+                    title = "No apps loaded",
+                    message = "Could not read installed apps yet. Tap below to load them.",
+                    retryLabel = "Try again",
+                    onRetry = { viewModel.refreshApps() }
+                )
             }
         } else if (filteredApps.isEmpty()) {
             item(key = "apps_empty") {
-                CleanEmptyState(
+                DroidHubEmptyState(
                     icon = Icons.Rounded.Apps,
                     title = "No matching apps",
-                    subtitle = "Adjust your search query or enable system apps."
+                    description = "Try a different search word or turn on Show system apps.",
+                    actionLabel = if (searchDraft.isNotEmpty()) "Clear search" else null,
+                    onAction = if (searchDraft.isNotEmpty()) ({
+                        searchDraft = ""
+                        viewModel.updateAppSearchQuery("")
+                    }) else null
                 )
             }
         } else {
             items(filteredApps, key = { it.packageName }) { app ->
-                CleanCard {
+                DroidHubCard {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Column(Modifier.weight(1f)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
                                 text = app.name,
-                                style = MaterialTheme.typography.titleMedium,
+                                style = DroidHubType.itemTitle,
+                                color = t.textPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = app.packageName,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = DroidHubType.caption,
+                                color = t.textMuted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            Spacer(Modifier.height(4.dp))
                             Text(
                                 text = "v${app.versionName} · ${formatBytes(app.apkSizeBytes)} · API ${app.targetSdk}",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                style = DroidHubType.caption.copy(fontWeight = FontWeight.Medium),
+                                color = t.textSecondary
                             )
                         }
                         if (app.isSystemApp) {
-                            SubtleStatusChip("System")
+                            Surface(
+                                shape = DroidHubShapes.Pill,
+                                color = t.accent.copy(alpha = t.iconBoxAlpha)
+                            ) {
+                                Text(
+                                    text = "System",
+                                    style = DroidHubType.caption.copy(fontWeight = FontWeight.SemiBold),
+                                    color = t.accent,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
                         }
                     }
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(12.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        OutlinedButton(
+                        DroidHubSecondaryButton(
+                            label = "Extract",
+                            icon = Icons.Rounded.FileDownload,
                             onClick = { viewModel.extractApk(app, shareImmediately = false) },
                             modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Rounded.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Extract")
-                        }
-                        OutlinedButton(
+                        )
+                        DroidHubSecondaryButton(
+                            label = "Share",
+                            icon = Icons.Rounded.Share,
                             onClick = { viewModel.extractApk(app, shareImmediately = true) },
                             modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = { openAppInfoSettings(context, app.packageName) },
+                            modifier = Modifier.size(48.dp)
                         ) {
-                            Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Share")
-                        }
-                        IconButton(onClick = { openAppInfoSettings(context, app.packageName) }) {
-                            Icon(Icons.Rounded.Settings, contentDescription = "App info settings")
+                            Icon(
+                                Icons.Rounded.Settings,
+                                contentDescription = "App info settings",
+                                tint = t.textSecondary
+                            )
                         }
                         if (!app.isSystemApp) {
-                            IconButton(onClick = { requestUninstall(context, app.packageName) }) {
-                                Icon(Icons.Rounded.Delete, contentDescription = "Uninstall ${app.name}")
+                            IconButton(
+                                onClick = { requestUninstall(context, app.packageName) },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Delete,
+                                    contentDescription = "Uninstall ${app.name}",
+                                    tint = t.error
+                                )
                             }
                         }
                     }

@@ -48,18 +48,15 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -68,20 +65,27 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.core.ui.CleanEmptyState
-import com.example.core.ui.DesignTokens
-import com.example.core.ui.DsColors
-import com.example.core.ui.DsSpace
-import com.example.core.ui.DsSurfaceCard
+import com.example.core.ui.DroidHubCard
+import com.example.core.ui.DroidHubDialog
+import com.example.core.ui.DroidHubEmptyState
+import com.example.core.ui.DroidHubErrorState
+import com.example.core.ui.DroidHubPrimaryButton
+import com.example.core.ui.DroidHubProgressCard
+import com.example.core.ui.DroidHubSearchBar
+import com.example.core.ui.DroidHubSecondaryButton
+import com.example.core.ui.DroidHubShapes
+import com.example.core.ui.DroidHubToolHeaderCard
+import com.example.core.ui.DroidHubType
 import com.example.core.ui.DsType
+import com.example.core.ui.droidHubTokens
 import com.example.feature.home.formatBytes
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
@@ -439,34 +443,30 @@ object ApkAnalyzerEngine {
             val len = apkFile.length()
             if (len < 64) return false
             val magic = "APK Sig Block 42".toByteArray(Charsets.US_ASCII)
-            apkFile.inputStream().use { ins ->
-                // Check central directory offset via EOCD or scan tail/middle cheaply if compact;
-                // Using RandomAccessFile to locate EOCD (last 64KB max) and check CD offset - 16.
-                java.io.RandomAccessFile(apkFile, "r").use { raf ->
-                    val searchStart = (len - 65560L).coerceAtLeast(0L)
-                    raf.seek(searchStart)
-                    val tail = ByteArray((len - searchStart).toInt())
-                    raf.readFully(tail)
-                    var eocdPos = -1
-                    for (i in tail.size - 22 downTo 0) {
-                        if (tail[i] == 0x50.toByte() && tail[i + 1] == 0x4B.toByte() &&
-                            tail[i + 2] == 0x05.toByte() && tail[i + 3] == 0x06.toByte()
-                        ) {
-                            eocdPos = i
-                            break
-                        }
+            java.io.RandomAccessFile(apkFile, "r").use { raf ->
+                val searchStart = (len - 65560L).coerceAtLeast(0L)
+                raf.seek(searchStart)
+                val tail = ByteArray((len - searchStart).toInt())
+                raf.readFully(tail)
+                var eocdPos = -1
+                for (i in tail.size - 22 downTo 0) {
+                    if (tail[i] == 0x50.toByte() && tail[i + 1] == 0x4B.toByte() &&
+                        tail[i + 2] == 0x05.toByte() && tail[i + 3] == 0x06.toByte()
+                    ) {
+                        eocdPos = i
+                        break
                     }
-                    if (eocdPos < 0 || eocdPos + 20 > tail.size) return false
-                    val cdOffset = ((tail[eocdPos + 16].toLong() and 0xFF)) or
-                        ((tail[eocdPos + 17].toLong() and 0xFF) shl 8) or
-                        ((tail[eocdPos + 18].toLong() and 0xFF) shl 16) or
-                        ((tail[eocdPos + 19].toLong() and 0xFF) shl 24)
-                    if (cdOffset < 24L || cdOffset > len) return false
-                    raf.seek(cdOffset - 16L)
-                    val probe = ByteArray(16)
-                    raf.readFully(probe)
-                    probe.contentEquals(magic)
                 }
+                if (eocdPos < 0 || eocdPos + 20 > tail.size) return false
+                val cdOffset = ((tail[eocdPos + 16].toLong() and 0xFF)) or
+                    ((tail[eocdPos + 17].toLong() and 0xFF) shl 8) or
+                    ((tail[eocdPos + 18].toLong() and 0xFF) shl 16) or
+                    ((tail[eocdPos + 19].toLong() and 0xFF) shl 24)
+                if (cdOffset < 24L || cdOffset > len) return false
+                raf.seek(cdOffset - 16L)
+                val probe = ByteArray(16)
+                raf.readFully(probe)
+                probe.contentEquals(magic)
             }
         }.getOrDefault(false)
     }
@@ -485,15 +485,29 @@ fun ApkAnalyzerScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val t = droidHubTokens()
     val scope = rememberCoroutineScope()
 
     var isBusy by remember { mutableStateOf(false) }
     var analysis by remember { mutableStateOf<ApkAnalysisResult?>(null) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var showAppPicker by remember { mutableStateOf(false) }
+    var isLoadingInstalled by remember { mutableStateOf(false) }
+    var installedLoadError by remember { mutableStateOf<String?>(null) }
     var installedList by remember { mutableStateOf<List<InstalledApkListItem>>(emptyList()) }
     var appFilterQuery by remember { mutableStateOf("") }
+    var debouncedFilter by remember { mutableStateOf("") }
     var showOtherPermissions by remember { mutableStateOf(false) }
+
+    LaunchedEffect(appFilterQuery) {
+        val q = appFilterQuery.trim()
+        if (q.isEmpty()) {
+            debouncedFilter = ""
+        } else {
+            delay(400L)
+            debouncedFilter = q
+        }
+    }
 
     val apkPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -510,6 +524,28 @@ fun ApkAnalyzerScreen(
         }
     }
 
+    fun launchApkFilePicker() {
+        apkPicker.launch(
+            arrayOf(
+                "application/vnd.android.package-archive",
+                "application/octet-stream",
+                "*/*"
+            )
+        )
+    }
+
+    fun loadInstalledPickerList() {
+        scope.launch {
+            isLoadingInstalled = true
+            installedLoadError = null
+            runCatching {
+                withContext(Dispatchers.IO) { ApkAnalyzerEngine.loadInstalledApps(context) }
+            }.onSuccess { installedList = it }
+                .onFailure { installedLoadError = it.localizedMessage ?: "Could not load installed apps." }
+            isLoadingInstalled = false
+        }
+    }
+
     fun copyText(label: String, value: String) {
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         cm.setPrimaryClip(ClipData.newPlainText(label, value))
@@ -520,126 +556,78 @@ fun ApkAnalyzerScreen(
         modifier = modifier
             .fillMaxSize()
             .testTag("tool_apk_analyzer"),
-        contentPadding = PaddingValues(DsSpace.lg),
-        verticalArrangement = Arrangement.spacedBy(DsSpace.md)
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item(key = "apk_analyzer_header") {
-            DsSurfaceCard(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(46.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(MaterialTheme.colorScheme.primaryContainer),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.VerifiedUser,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-                    Column(Modifier.weight(1f)) {
-                        Text("APK Analyzer & Signature Verifier", style = DsType.sectionTitle)
-                        Text(
-                            "Inspect APK manifests, v1/v2+ signing schemes, X.509 certificates, hashes & risk flags.",
-                            style = DsType.bodySecondary,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Button(
-                        onClick = {
-                            apkPicker.launch(
-                                arrayOf(
-                                    "application/vnd.android.package-archive",
-                                    "application/octet-stream",
-                                    "*/*"
-                                )
-                            )
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("apk_pick_file_btn")
-                    ) {
-                        Icon(Icons.Rounded.FileOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Pick APK")
-                    }
-                    FilledTonalButton(
+            DroidHubToolHeaderCard(
+                icon = Icons.Rounded.VerifiedUser,
+                title = "APK Analyzer & Signature",
+                description = "Check any APK or installed app for permissions, signing certificates, hashes, and safety flags.",
+                primaryButtonLabel = "Pick APK file",
+                primaryButtonIcon = Icons.Rounded.FileOpen,
+                primaryButtonTestTag = "apk_pick_file_btn",
+                onPrimaryClick = ::launchApkFilePicker,
+                extraContent = {
+                    DroidHubSecondaryButton(
+                        label = "Inspect installed app",
+                        icon = Icons.Rounded.Apps,
                         onClick = {
                             showAppPicker = true
-                            if (installedList.isEmpty()) {
-                                scope.launch(Dispatchers.IO) {
-                                    val apps = ApkAnalyzerEngine.loadInstalledApps(context)
-                                    withContext(Dispatchers.Main) { installedList = apps }
-                                }
-                            }
+                            if (installedList.isEmpty()) loadInstalledPickerList()
                         },
                         modifier = Modifier
-                            .weight(1f)
+                            .fillMaxWidth()
                             .testTag("apk_pick_installed_btn")
-                    ) {
-                        Icon(Icons.Rounded.Apps, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Installed App")
-                    }
+                    )
                 }
-            }
+            )
         }
 
         if (isBusy) {
             item(key = "apk_loading") {
-                DsSurfaceCard {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.5.dp)
-                        Text("Inspecting package, certificates & SHA-256…", style = DsType.body)
-                    }
-                }
+                DroidHubProgressCard(
+                    title = "Inspecting package…",
+                    subtitle = "Checking manifest flags, signing certificates, and SHA-256 fingerprint."
+                )
             }
         }
 
         errorMsg?.let { err ->
             item(key = "apk_err") {
-                DsSurfaceCard(containerColor = MaterialTheme.colorScheme.errorContainer) {
-                    Text(err, style = DsType.body, color = MaterialTheme.colorScheme.onErrorContainer)
-                }
+                DroidHubErrorState(
+                    title = "Could not inspect APK",
+                    message = err,
+                    retryLabel = "Pick another APK",
+                    onRetry = ::launchApkFilePicker
+                )
             }
         }
 
         val current = analysis
-        if (current == null && !isBusy) {
+        if (current == null && !isBusy && errorMsg == null) {
             item(key = "apk_empty") {
-                CleanEmptyState(
+                DroidHubEmptyState(
                     icon = Icons.Rounded.Android,
-                    title = "No APK or app inspected yet",
-                    subtitle = "Choose an .apk file from storage or pick an installed app to verify its signing certificate and permissions."
+                    title = "No APK inspected yet",
+                    description = "Choose an .apk file from storage or pick an installed app to verify its signature and permissions."
                 )
             }
         } else if (current != null) {
             // Package Summary
             item(key = "apk_pkg_summary") {
-                DsSurfaceCard {
-                    Text(current.sourceLabel, style = DsType.labelSmall, color = MaterialTheme.colorScheme.primary)
-                    Spacer(Modifier.height(4.dp))
-                    Text(current.appName, style = DsType.titleLarge)
+                DroidHubCard {
                     Text(
-                        current.packageName,
+                        text = current.sourceLabel,
+                        style = DroidHubType.caption.copy(fontWeight = FontWeight.SemiBold),
+                        color = t.accent
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(current.appName, style = DroidHubType.pageTitle, color = t.textPrimary)
+                    Text(
+                        text = current.packageName,
                         style = DsType.monoLabel,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = t.textSecondary
                     )
                     Spacer(Modifier.height(10.dp))
                     FlowRow(
@@ -655,38 +643,19 @@ fun ApkAnalyzerScreen(
                     if (current.nativeAbis.isNotEmpty()) {
                         Spacer(Modifier.height(10.dp))
                         Text(
-                            "Native ABIs: ${current.nativeAbis.joinToString(", ")}",
-                            style = DsType.bodySecondary,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = "Native ABIs: ${current.nativeAbis.joinToString(", ")}",
+                            style = DroidHubType.caption,
+                            color = t.textSecondary
                         )
                     }
                     Spacer(Modifier.height(10.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                            .clickable { copyText("APK SHA-256", current.fileSha256) }
-                            .padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text("APK SHA-256", style = DsType.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(
-                                current.fileSha256,
-                                style = DsType.monoLabel,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy SHA-256", modifier = Modifier.size(18.dp))
-                    }
+                    FingerprintRow("APK SHA-256", current.fileSha256) { copyText("APK SHA-256", current.fileSha256) }
                 }
             }
 
             // Signing Verification & X.509 Certificates
             item(key = "apk_signature_section") {
-                DsSurfaceCard {
+                DroidHubCard {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -695,38 +664,42 @@ fun ApkAnalyzerScreen(
                         Icon(
                             imageVector = if (validSig) Icons.Rounded.CheckCircle else Icons.Rounded.WarningAmber,
                             contentDescription = null,
-                            tint = if (validSig) DsColors.Success else DsColors.Warning
+                            tint = if (validSig) t.success else t.warning
                         )
                         Text(
                             text = if (current.certificates.isNotEmpty()) {
-                                "Signature Verified (${current.certificates.size} cert${if (current.certificates.size > 1) "s" else ""})"
+                                "Signature verified (${current.certificates.size} cert${if (current.certificates.size > 1) "s" else ""})"
                             } else {
-                                "No Signing Certificate Found"
+                                "No signing certificate found"
                             },
-                            style = DsType.sectionTitle
+                            style = DroidHubType.cardTitle,
+                            color = t.textPrimary
                         )
                     }
                     Spacer(Modifier.height(8.dp))
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         SchemeBadge("APK Sig v2/v3+ Block", current.hasApkSigBlockV2Plus)
                         SchemeBadge("JAR v1 (META-INF)", current.hasV1JarSignature)
                     }
 
                     current.certificates.forEachIndexed { idx, cert ->
                         Spacer(Modifier.height(12.dp))
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                        HorizontalDivider(color = t.divider)
                         Spacer(Modifier.height(10.dp))
-                        Text("Signer #${idx + 1} · ${cert.signatureAlg}", style = DsType.titleSmall)
+                        Text("Signer #${idx + 1} · ${cert.signatureAlg}", style = DroidHubType.itemTitle, color = t.textPrimary)
                         Spacer(Modifier.height(4.dp))
                         CertMetaLine("Subject", cert.subject)
                         CertMetaLine("Issuer", cert.issuer)
                         CertMetaLine("Validity", "${cert.validFrom} to ${cert.validUntil}" + if (cert.isExpired) " (EXPIRED)" else "")
                         CertMetaLine("Serial", cert.serialHex)
-                        Spacer(Modifier.height(6.dp))
+                        Spacer(Modifier.height(8.dp))
                         FingerprintRow("SHA-256", cert.sha256) { copyText("Cert SHA-256", cert.sha256) }
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(6.dp))
                         FingerprintRow("SHA-1", cert.sha1) { copyText("Cert SHA-1", cert.sha1) }
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(6.dp))
                         FingerprintRow("MD5", cert.md5) { copyText("Cert MD5", cert.md5) }
                     }
                 }
@@ -734,10 +707,10 @@ fun ApkAnalyzerScreen(
 
             // Security Flags & Components
             item(key = "apk_security_flags") {
-                DsSurfaceCard {
+                DroidHubCard {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Rounded.Security, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Text("Manifest Flags & Components", style = DsType.sectionTitle)
+                        Icon(Icons.Rounded.Security, contentDescription = null, tint = t.accent)
+                        Text("Manifest flags & components", style = DroidHubType.cardTitle, color = t.textPrimary)
                     }
                     Spacer(Modifier.height(10.dp))
                     FlowRow(
@@ -750,7 +723,7 @@ fun ApkAnalyzerScreen(
                         FlagChip("Cleartext HTTP", current.securityFlags.usesCleartextTraffic, warnWhenTrue = true)
                         FlagChip("System App", current.securityFlags.isSystemApp, warnWhenTrue = false)
                     }
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(14.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         ComponentCount("Activities", current.activityCount)
                         ComponentCount("Services", current.serviceCount)
@@ -762,49 +735,58 @@ fun ApkAnalyzerScreen(
 
             // Permissions
             item(key = "apk_permissions") {
-                DsSurfaceCard {
+                DroidHubCard {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Icons.Rounded.Shield, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Text("Permissions (${current.dangerousPermissions.size + current.otherPermissions.size})", style = DsType.sectionTitle)
+                            Icon(Icons.Rounded.Shield, contentDescription = null, tint = t.accent)
+                            Text(
+                                text = "Permissions (${current.dangerousPermissions.size + current.otherPermissions.size})",
+                                style = DroidHubType.cardTitle,
+                                color = t.textPrimary
+                            )
                         }
                         if (current.otherPermissions.isNotEmpty()) {
                             TextButton(onClick = { showOtherPermissions = !showOtherPermissions }) {
-                                Text(if (showOtherPermissions) "Hide standard" else "Show all")
+                                Text(
+                                    text = if (showOtherPermissions) "Hide standard" else "Show all",
+                                    style = DroidHubType.caption.copy(fontWeight = FontWeight.SemiBold),
+                                    color = t.accent
+                                )
                             }
                         }
                     }
+                    Spacer(Modifier.height(4.dp))
                     if (current.dangerousPermissions.isEmpty()) {
                         Text(
-                            "No sensitive/dangerous runtime permissions declared.",
-                            style = DsType.bodySecondary,
-                            color = DsColors.Success
+                            text = "No sensitive or dangerous runtime permissions declared.",
+                            style = DroidHubType.body,
+                            color = t.success
                         )
                     } else {
                         Text(
-                            "Sensitive / Runtime (${current.dangerousPermissions.size})",
-                            style = DsType.label,
-                            color = DsColors.Warning
+                            text = "Sensitive / Runtime (${current.dangerousPermissions.size})",
+                            style = DroidHubType.sectionLabel,
+                            color = t.warning
                         )
                         Spacer(Modifier.height(6.dp))
                         current.dangerousPermissions.forEach { perm ->
-                            Text("• ${perm.removePrefix("android.permission.")}", style = DsType.monoLabel)
+                            Text("• ${perm.removePrefix("android.permission.")}", style = DsType.monoLabel, color = t.textPrimary)
                         }
                     }
                     if (showOtherPermissions && current.otherPermissions.isNotEmpty()) {
                         Spacer(Modifier.height(10.dp))
                         Text(
-                            "Other (${current.otherPermissions.size})",
-                            style = DsType.label,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = "Other (${current.otherPermissions.size})",
+                            style = DroidHubType.sectionLabel,
+                            color = t.textSecondary
                         )
                         Spacer(Modifier.height(4.dp))
                         current.otherPermissions.forEach { perm ->
-                            Text("• ${perm.removePrefix("android.permission.")}", style = DsType.labelSmall)
+                            Text("• ${perm.removePrefix("android.permission.")}", style = DroidHubType.caption, color = t.textSecondary)
                         }
                     }
                 }
@@ -813,32 +795,54 @@ fun ApkAnalyzerScreen(
     }
 
     if (showAppPicker) {
-        val filtered = remember(installedList, appFilterQuery) {
-            val q = appFilterQuery.trim().lowercase()
+        val filtered = remember(installedList, debouncedFilter) {
+            val q = debouncedFilter.lowercase()
             if (q.isBlank()) installedList
             else installedList.filter {
                 it.appName.lowercase().contains(q) || it.packageName.lowercase().contains(q)
             }
         }
-        AlertDialog(
+        DroidHubDialog(
+            title = "Select installed app",
+            icon = Icons.Rounded.Apps,
             onDismissRequest = { showAppPicker = false },
-            title = { Text("Select Installed App", style = DsType.sectionTitle) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = appFilterQuery,
-                        onValueChange = { appFilterQuery = it },
-                        placeholder = { Text("Filter by name or package") },
-                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    LazyColumn(modifier = Modifier.heightIn(max = 340.dp)) {
+            confirmLabel = "Close",
+            onConfirm = { showAppPicker = false }
+        ) {
+            DroidHubSearchBar(
+                query = appFilterQuery,
+                onQueryChange = { appFilterQuery = it },
+                placeholder = "Filter by name or package",
+                testTag = "apk_picker_search"
+            )
+            when {
+                isLoadingInstalled -> {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 20.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = t.accent)
+                        Spacer(Modifier.width(10.dp))
+                        Text("Loading installed apps…", style = DroidHubType.body, color = t.textSecondary)
+                    }
+                }
+                installedLoadError != null -> {
+                    Text(installedLoadError ?: "Could not load apps.", style = DroidHubType.body, color = t.error)
+                    DroidHubSecondaryButton(label = "Try again", onClick = ::loadInstalledPickerList, modifier = Modifier.fillMaxWidth())
+                }
+                filtered.isEmpty() -> {
+                    Text("No matching apps found.", style = DroidHubType.body, color = t.textSecondary)
+                }
+                else -> {
+                    LazyColumn(modifier = Modifier.heightIn(max = 320.dp)) {
                         items(filtered.take(120), key = { it.packageName }) { item ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(DroidHubShapes.InnerCard)
                                     .clickable {
                                         showAppPicker = false
                                         scope.launch {
@@ -850,46 +854,56 @@ fun ApkAnalyzerScreen(
                                             isBusy = false
                                         }
                                     }
-                                    .padding(vertical = 8.dp, horizontal = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                    .padding(vertical = 10.dp, horizontal = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Column(Modifier.weight(1f)) {
-                                    Text(item.appName, style = DsType.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(
-                                        "${item.packageName} · v${item.versionName}",
-                                        style = DsType.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        text = item.appName,
+                                        style = DroidHubType.itemTitle,
+                                        color = t.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${item.packageName} · v${item.versionName}",
+                                        style = DroidHubType.caption,
+                                        color = t.textSecondary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
                                 if (item.isSystem) {
-                                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                                        Text("SYS", style = DsType.labelSmall, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                                    Surface(shape = DroidHubShapes.Pill, color = t.cardSub) {
+                                        Text(
+                                            text = "SYS",
+                                            style = DroidHubType.caption.copy(fontWeight = FontWeight.SemiBold),
+                                            color = t.textSecondary,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
                                     }
                                 }
                             }
                         }
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { showAppPicker = false }) { Text("Close") }
             }
-        )
+        }
     }
 }
 
 @Composable
 private fun MetaPill(text: String) {
+    val t = droidHubTokens()
     Surface(
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f))
+        shape = DroidHubShapes.Pill,
+        color = t.cardSub
     ) {
         Text(
             text = text,
-            style = DsType.labelSmall.copy(fontWeight = DesignTokens.WeightStrong),
+            style = DroidHubType.caption.copy(fontWeight = FontWeight.SemiBold),
+            color = t.textPrimary,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
         )
     }
@@ -897,63 +911,72 @@ private fun MetaPill(text: String) {
 
 @Composable
 private fun SchemeBadge(label: String, present: Boolean) {
-    val bg = if (present) DsColors.Success.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainerHigh
-    val fg = if (present) DsColors.Success else MaterialTheme.colorScheme.onSurfaceVariant
-    Surface(shape = CircleShape, color = bg) {
+    val t = droidHubTokens()
+    val bg = if (present) t.success.copy(alpha = t.iconBoxAlpha) else t.cardSub
+    val fg = if (present) t.success else t.textSecondary
+    Surface(shape = DroidHubShapes.Pill, color = bg) {
         Text(
             text = if (present) "$label: Present" else "$label: No",
-            style = DsType.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+            style = DroidHubType.caption.copy(fontWeight = FontWeight.SemiBold),
             color = fg,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
         )
     }
 }
 
 @Composable
 private fun CertMetaLine(label: String, value: String) {
+    val t = droidHubTokens()
     Row(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
-        Text("$label: ", style = DsType.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, style = DsType.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text("$label: ", style = DroidHubType.caption.copy(fontWeight = FontWeight.Medium), color = t.textSecondary)
+        Text(value, style = DroidHubType.caption, color = t.textPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @Composable
 private fun FingerprintRow(label: String, hex: String, onCopy: () -> Unit) {
+    val t = droidHubTokens()
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clip(DroidHubShapes.InnerCard)
+            .background(t.cardSub)
             .clickable(onClick = onCopy)
-            .padding(horizontal = 10.dp, vertical = 7.dp),
+            .padding(start = 12.dp, top = 6.dp, bottom = 6.dp, end = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f)) {
-            Text(label, style = DsType.labelSmall, color = MaterialTheme.colorScheme.primary)
-            Text(hex, style = DsType.monoLabel, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(label, style = DroidHubType.caption.copy(fontWeight = FontWeight.SemiBold), color = t.accent)
+            Text(hex, style = DsType.monoLabel, color = t.textPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
-        IconButton(onClick = onCopy, modifier = Modifier.size(32.dp)) {
-            Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy $label", modifier = Modifier.size(16.dp))
+        IconButton(onClick = onCopy, modifier = Modifier.size(48.dp)) {
+            Icon(
+                Icons.Rounded.ContentCopy,
+                contentDescription = "Copy $label",
+                tint = t.textSecondary,
+                modifier = Modifier.size(18.dp)
+            )
         }
     }
 }
 
 @Composable
 private fun FlagChip(label: String, enabled: Boolean, warnWhenTrue: Boolean) {
+    val t = droidHubTokens()
     val bg = when {
-        enabled && warnWhenTrue -> DsColors.Warning.copy(alpha = 0.18f)
-        enabled -> MaterialTheme.colorScheme.primaryContainer
-        else -> MaterialTheme.colorScheme.surfaceContainerHigh
+        enabled && warnWhenTrue -> t.warning.copy(alpha = t.iconBoxAlpha)
+        enabled -> t.accent.copy(alpha = t.iconBoxAlpha)
+        else -> t.cardSub
     }
     val fg = when {
-        enabled && warnWhenTrue -> DsColors.Warning
-        enabled -> MaterialTheme.colorScheme.onPrimaryContainer
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
+        enabled && warnWhenTrue -> t.warning
+        enabled -> t.accent
+        else -> t.textSecondary
     }
-    Surface(shape = CircleShape, color = bg) {
+    Surface(shape = DroidHubShapes.Pill, color = bg) {
         Text(
             text = "$label: ${if (enabled) "Yes" else "No"}",
-            style = DsType.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+            style = DroidHubType.caption.copy(fontWeight = FontWeight.SemiBold),
             color = fg,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
         )
@@ -962,8 +985,9 @@ private fun FlagChip(label: String, enabled: Boolean, warnWhenTrue: Boolean) {
 
 @Composable
 private fun ComponentCount(label: String, count: Int) {
+    val t = droidHubTokens()
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(count.toString(), style = DsType.mono)
-        Text(label, style = DsType.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(count.toString(), style = DroidHubType.cardTitle, color = t.textPrimary)
+        Text(label, style = DroidHubType.caption, color = t.textSecondary)
     }
 }

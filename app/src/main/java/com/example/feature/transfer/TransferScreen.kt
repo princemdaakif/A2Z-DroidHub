@@ -11,7 +11,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -24,6 +23,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,15 +32,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NearMe
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PhonelinkSetup
@@ -48,18 +45,12 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Wifi
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -68,7 +59,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -79,7 +69,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -100,18 +89,22 @@ import com.example.R
 import com.example.core.flavor.FlavorFeatures
 import com.example.core.network.BatterySleepGuideDialog
 import com.example.core.network.ConnectionDoctorDialog
-import com.example.core.network.LanPermissionBanner
-import com.example.core.network.LanServerControlCard
 import com.example.core.network.LanServerRegistry
-import com.example.core.ui.DsIcon
-import com.example.core.ui.DsRadius
-import com.example.core.ui.DsSectionHeader
-import com.example.core.ui.DsSpace
-import com.example.core.ui.DsSurfaceCard
-import com.example.core.ui.DsType
+import com.example.core.ui.DroidHubCard
+import com.example.core.ui.DroidHubDialog
+import com.example.core.ui.DroidHubEmptyState
+import com.example.core.ui.DroidHubErrorState
+import com.example.core.ui.DroidHubIconBox
+import com.example.core.ui.DroidHubPrimaryButton
+import com.example.core.ui.DroidHubSecondaryButton
+import com.example.core.ui.DroidHubSetupBanner
+import com.example.core.ui.DroidHubShapes
+import com.example.core.ui.DroidHubSwitchRow
+import com.example.core.ui.DroidHubTopBar
+import com.example.core.ui.DroidHubType
 import com.example.core.ui.MlKitQrScannerView
+import com.example.core.ui.droidHubTokens
 import com.example.data.local.TransferHistoryEntity
-import com.example.feature.dashboard.ObsidianPalette
 import com.example.feature.home.formatBytes
 import com.google.android.gms.common.api.ResolvableApiException
 import com.google.android.gms.location.LocationRequest
@@ -123,10 +116,7 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Google Quick Share-style Transfer & Phone Clone screen:
- * - Instant visibility toggle ("Ready to receive") on Home
- * - Bidirectional nearby discovery (NSD mDNS + UDP + Wi-Fi Direct / QR)
- * - 1-tap Send, Receive, and full Phone Clone ("Copy my old phone")
+ * Quick Share & Phone Clone flow screen using the unified A2Z DroidHub Light/Dark design system.
  */
 @Composable
 fun TransferScreen(
@@ -141,6 +131,7 @@ fun TransferScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val t = droidHubTokens()
 
     var showHomeRenameDialog by remember { mutableStateOf(false) }
     var homeRenameInput by remember(state.friendlyName) { mutableStateOf(state.friendlyName) }
@@ -213,27 +204,19 @@ fun TransferScreen(
 
     val openFilesLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments()
-    ) { uris ->
-        viewModel.addDocumentUris(uris)
-    }
+    ) { uris -> viewModel.addDocumentUris(uris) }
 
     val pickPhotosLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia()
-    ) { uris ->
-        viewModel.addDocumentUris(uris)
-    }
+    ) { uris -> viewModel.addDocumentUris(uris) }
 
     val pickFolderLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
-    ) { uri ->
-        viewModel.addFolderTreeUri(uri)
-    }
+    ) { uri -> viewModel.addFolderTreeUri(uri) }
 
     val importCloneLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) viewModel.importUniversalCloneUri(uri)
-    }
+    ) { uri -> if (uri != null) viewModel.importUniversalCloneUri(uri) }
 
     LaunchedEffect(state.statusSnackbar) {
         val msg = state.statusSnackbar ?: return@LaunchedEffect
@@ -281,47 +264,27 @@ fun TransferScreen(
     Scaffold(
         modifier = modifier.fillMaxSize(),
         snackbarHost = { SnackbarHost(snackbarHostState) },
-        containerColor = ObsidianPalette.Background
+        containerColor = t.background
     ) { innerPadding ->
         Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
             if (state.flow != TransferFlowType.HOME) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(ObsidianPalette.Background)
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(
-                        onClick = handleBackNavigation,
-                        modifier = Modifier.testTag("transfer_sub_back_btn")
-                    ) {
-                        Icon(
-                            Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = stringResource(R.string.cd_back),
-                            tint = ObsidianPalette.TextPrimary
-                        )
-                    }
-                    Text(
-                        text = when (state.flow) {
-                            TransferFlowType.SEND -> "Send Files"
-                            TransferFlowType.RECEIVE -> "Receive Files"
-                            TransferFlowType.CLONE_ROLE,
-                            TransferFlowType.CLONE_OLD,
-                            TransferFlowType.CLONE_NEW -> "Phone Clone"
-                            TransferFlowType.HELP -> stringResource(R.string.transfer_help_title)
-                            TransferFlowType.WEB_RECEIVE -> "Receive from Browser"
-                            TransferFlowType.RECEIVED_FROM_APPS -> "Received Files"
-                            TransferFlowType.DIAGNOSTICS -> "Transfer Diagnostics"
-                            TransferFlowType.SAVE_INCOMING_SHARED -> "Save Received Files"
-                            TransferFlowType.HOME -> stringResource(R.string.title_transfer)
-                        },
-                        color = ObsidianPalette.TextPrimary,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                HorizontalDivider(color = ObsidianPalette.Border)
+                DroidHubTopBar(
+                    title = when (state.flow) {
+                        TransferFlowType.SEND -> "Send files"
+                        TransferFlowType.RECEIVE -> "Receive files"
+                        TransferFlowType.CLONE_ROLE,
+                        TransferFlowType.CLONE_OLD,
+                        TransferFlowType.CLONE_NEW -> "Phone Clone"
+                        TransferFlowType.HELP -> stringResource(R.string.transfer_help_title)
+                        TransferFlowType.WEB_RECEIVE -> "Receive from browser"
+                        TransferFlowType.RECEIVED_FROM_APPS -> "Received files"
+                        TransferFlowType.DIAGNOSTICS -> "Transfer diagnostics"
+                        TransferFlowType.SAVE_INCOMING_SHARED -> "Save received files"
+                        TransferFlowType.HOME -> stringResource(R.string.title_transfer)
+                    },
+                    onBack = handleBackNavigation,
+                    backTestTag = "transfer_sub_back_btn"
+                )
             }
 
             when {
@@ -341,25 +304,16 @@ fun TransferScreen(
                     onOpenReceivedApps = { viewModel.openReceivedFromApps() },
                     onOpenDiagnostics = { viewModel.openDiagnostics() },
                     onContinueClone = { viewModel.continueSavedClone() },
-                    onDismissClone = { viewModel.dismissSavedClone() },
-                    onRequestLanPerms = {
-                        val missing = LanServerRegistry.missingLanPermissions(context)
-                        if (missing.isNotEmpty()) lanPermLauncher.launch(missing.toTypedArray())
-                    },
-                    onShowSnackbar = viewModel::showStatusSnackbar
+                    onDismissClone = { viewModel.dismissSavedClone() }
                 )
 
                 state.flow == TransferFlowType.HELP -> TransferHelpGuideScreen()
 
-                state.flow == TransferFlowType.WEB_RECEIVE -> WebReceiveSubScreen(
-                    localWifiIp = state.localWifiIp
-                )
+                state.flow == TransferFlowType.WEB_RECEIVE -> WebReceiveSubScreen(localWifiIp = state.localWifiIp)
 
                 state.flow == TransferFlowType.RECEIVED_FROM_APPS -> ReceivedFromOtherAppsSubScreen()
 
-                state.flow == TransferFlowType.DIAGNOSTICS -> TransferDiagnosticsSubScreen(
-                    transferLogDao = viewModel.transferLogDao
-                )
+                state.flow == TransferFlowType.DIAGNOSTICS -> TransferDiagnosticsSubScreen(transferLogDao = viewModel.transferLogDao)
 
                 state.flow == TransferFlowType.SAVE_INCOMING_SHARED -> SaveIncomingSharedScreen(
                     stagedFiles = state.customPickedFiles,
@@ -391,9 +345,7 @@ fun TransferScreen(
                             onAlreadyEnabled = { viewModel.recheckReadinessAndAdvanceIfReady() }
                         )
                     },
-                    onRequestPermissions = {
-                        permLauncher.launch(viewModel.getRequiredPermissionsForCurrentFlow())
-                    },
+                    onRequestPermissions = { permLauncher.launch(viewModel.getRequiredPermissionsForCurrentFlow()) },
                     onCancel = handleBackNavigation
                 )
 
@@ -438,13 +390,13 @@ fun TransferScreen(
                     val isClone = state.flow == TransferFlowType.CLONE_OLD || state.flow == TransferFlowType.CLONE_NEW
                     val title = when {
                         state.stage == TransferStage.Connecting -> "Connecting to ${state.connectedPeerName.ifBlank { "phone" }}…"
-                        isReceiver -> "Ready to Receive"
-                        else -> "Scanning Nearby Phones"
+                        isReceiver -> "Ready to receive"
+                        else -> "Finding nearby phones"
                     }
                     val subtitle = if (isReceiver) {
                         "Keep the other phone nearby — connects automatically with no PIN."
                     } else {
-                        "Tap the nearby phone below to start immediately."
+                        "Tap the nearby phone below to start right away."
                     }
                     RadarDiscoveryScreen(
                         title = title,
@@ -493,27 +445,19 @@ fun TransferScreen(
                         )
                     } else {
                         Box(
-                            Modifier
-                                .fillMaxSize()
-                                .background(ObsidianPalette.Background)
-                                .padding(DsSpace.xl),
+                            Modifier.fillMaxSize().background(t.background).padding(24.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(16.dp)
                             ) {
-                                TransferPipelineStepper(
-                                    activeStepIndex = 1,
-                                    accent = ObsidianPalette.CatTransfer
-                                )
-                                Spacer(Modifier.height(8.dp))
-                                CircularProgressIndicator(color = ObsidianPalette.CatTransfer)
+                                TransferPipelineStepper(activeStepIndex = 1, accent = t.accent)
+                                CircularProgressIndicator(color = t.accent)
                                 Text(
                                     text = "Connecting with ${state.connectedPeerName.ifBlank { "nearby phone" }}…",
-                                    color = ObsidianPalette.TextPrimary,
-                                    fontSize = 17.sp,
-                                    fontWeight = FontWeight.Bold,
+                                    style = DroidHubType.cardTitle,
+                                    color = t.textPrimary,
                                     textAlign = TextAlign.Center
                                 )
                             }
@@ -556,129 +500,85 @@ fun TransferScreen(
                     onRetryRestore = { viewModel.runCloneRestore() }
                 )
 
-                state.stage == TransferStage.Failed -> TransferErrorScreen(
-                    title = state.errorTitle ?: "Transfer stopped",
-                    message = state.errorMessage ?: "Please try again.",
-                    fixLabel = state.errorFixLabel,
-                    onFix = handleBackNavigation
-                )
+                state.stage == TransferStage.Failed -> Box(
+                    modifier = Modifier.fillMaxSize().background(t.background).padding(20.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    DroidHubErrorState(
+                        title = state.errorTitle ?: "Transfer stopped",
+                        message = state.errorMessage ?: "Please try again.",
+                        retryLabel = state.errorFixLabel,
+                        onRetry = handleBackNavigation
+                    )
+                }
             }
         }
     }
 
     if (showHomeRenameDialog) {
-        AlertDialog(
+        DroidHubDialog(
+            title = stringResource(R.string.transfer_your_phone_name),
             onDismissRequest = { showHomeRenameDialog = false },
-            containerColor = ObsidianPalette.Surface,
-            titleContentColor = ObsidianPalette.TextPrimary,
-            textContentColor = ObsidianPalette.TextSecondary,
-            title = { Text(stringResource(R.string.transfer_your_phone_name), fontWeight = FontWeight.Bold) },
-            text = {
-                OutlinedTextField(
-                    value = homeRenameInput,
-                    onValueChange = { homeRenameInput = it },
-                    singleLine = true,
-                    label = { Text("Device name") },
-                    modifier = Modifier.fillMaxWidth()
-                )
+            confirmLabel = "Save",
+            onConfirm = {
+                viewModel.updateFriendlyName(homeRenameInput)
+                showHomeRenameDialog = false
             },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.updateFriendlyName(homeRenameInput)
-                        showHomeRenameDialog = false
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = ObsidianPalette.CatTransfer,
-                        contentColor = ObsidianPalette.Background
-                    )
-                ) { Text("Save", fontWeight = FontWeight.Bold) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showHomeRenameDialog = false }) {
-                    Text("Cancel", color = ObsidianPalette.TextSecondary)
-                }
-            }
-        )
+            dismissLabel = "Cancel"
+        ) {
+            OutlinedTextField(
+                value = homeRenameInput,
+                onValueChange = { homeRenameInput = it },
+                singleLine = true,
+                label = { Text("Device name") },
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
     }
 
-    // Optional QR Fallback Dialog (no PIN or hotspot clutter)
     if (state.showQrDialog) {
-        AlertDialog(
+        DroidHubDialog(
+            title = "Quick QR connect",
             onDismissRequest = { viewModel.toggleQrDialog(false) },
-            containerColor = ObsidianPalette.Surface,
-            titleContentColor = ObsidianPalette.TextPrimary,
-            textContentColor = ObsidianPalette.TextSecondary,
-            title = { Text("Quick QR Connect", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        text = "Scan this QR on the other phone to connect directly.",
-                        color = ObsidianPalette.TextSecondary,
-                        fontSize = 13.sp,
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(Modifier.height(DsSpace.md))
-                    state.qrBitmap?.let { bmp ->
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = Color.White,
-                            border = BorderStroke(1.dp, ObsidianPalette.Border)
-                        ) {
-                            Image(
-                                bitmap = bmp.asImageBitmap(),
-                                contentDescription = "Connection QR code",
-                                modifier = Modifier
-                                    .padding(DsSpace.md)
-                                    .size(204.dp)
-                            )
-                        }
+            confirmLabel = "Done"
+        ) {
+            Text(
+                text = "Scan this QR on the other phone to connect directly.",
+                style = DroidHubType.caption,
+                color = t.textSecondary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
+            state.qrBitmap?.let { bmp ->
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Surface(shape = RoundedCornerShape(18.dp), color = Color.White) {
+                        Image(
+                            bitmap = bmp.asImageBitmap(),
+                            contentDescription = "Connection QR code",
+                            modifier = Modifier.padding(14.dp).size(204.dp)
+                        )
                     }
                 }
-            },
-            confirmButton = {
-                Button(
-                    onClick = { viewModel.toggleQrDialog(false) },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = ObsidianPalette.CatTransfer,
-                        contentColor = ObsidianPalette.Background
-                    )
-                ) { Text("Done", fontWeight = FontWeight.Bold) }
             }
-        )
+        }
     }
 
-    // Scan QR Camera Overlay Dialog
     if (state.showQrScanner) {
-        AlertDialog(
+        DroidHubDialog(
+            title = stringResource(R.string.transfer_scan_code),
             onDismissRequest = { viewModel.toggleQrScanner(false) },
-            containerColor = ObsidianPalette.Surface,
-            titleContentColor = ObsidianPalette.TextPrimary,
-            title = { Text(stringResource(R.string.transfer_scan_code), fontWeight = FontWeight.Bold) },
-            text = {
-                Box(modifier = Modifier.fillMaxWidth().height(260.dp).clip(RoundedCornerShape(16.dp))) {
-                    MlKitQrScannerView(
-                        onBarcodeDetected = { raw -> viewModel.connectByQrText(raw) },
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { viewModel.toggleQrScanner(false) }) {
-                    Text("Close", color = ObsidianPalette.CatTransfer, fontWeight = FontWeight.SemiBold)
-                }
+            confirmLabel = "Close"
+        ) {
+            Box(modifier = Modifier.fillMaxWidth().height(260.dp).clip(RoundedCornerShape(16.dp))) {
+                MlKitQrScannerView(
+                    onBarcodeDetected = { raw -> viewModel.connectByQrText(raw) },
+                    modifier = Modifier.fillMaxSize()
+                )
             }
-        )
+        }
     }
 }
 
-/**
- * Google Quick Share-style Transfer Home:
- * - Live Device Visibility & instant "Ready to receive" switch
- * - Expressive Send & Receive action tiles
- * - Full-width Phone Clone card
- * - Recent encrypted transfers
- */
 @Composable
 private fun TransferHomeContent(
     state: TransferUiState,
@@ -693,442 +593,300 @@ private fun TransferHomeContent(
     onOpenReceivedApps: () -> Unit,
     onOpenDiagnostics: () -> Unit,
     onContinueClone: () -> Unit,
-    onDismissClone: () -> Unit,
-    onRequestLanPerms: () -> Unit,
-    onShowSnackbar: (String) -> Unit
+    onDismissClone: () -> Unit
 ) {
     val context = LocalContext.current
+    val t = droidHubTokens()
     var showHomeDoctorDialog by remember { mutableStateOf(false) }
     var showHomeSleepGuide by remember { mutableStateOf(false) }
-    val missingLanPerms = remember(state.isQuickReceiveEnabled) {
-        LanServerRegistry.missingLanPermissions(context)
-    }
+
     LazyColumn(
-        modifier = Modifier.fillMaxSize().testTag("transfer_home_list"),
-        contentPadding = PaddingValues(DsSpace.lg),
-        verticalArrangement = Arrangement.spacedBy(DsSpace.lg)
+        modifier = Modifier.fillMaxSize().background(t.background).testTag("transfer_home_list"),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Quick Share Visibility Status Card
         item(key = "quick_share_visibility_card") {
-            val statusGradient = Brush.linearGradient(
-                colors = listOf(
-                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                    MaterialTheme.colorScheme.surfaceContainerLow
-                )
-            )
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = DsRadius.shapeLg,
-                color = Color.Transparent,
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (state.isQuickReceiveEnabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
-                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                )
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(statusGradient)
-                        .padding(DsSpace.lg),
-                    verticalArrangement = Arrangement.spacedBy(DsSpace.md)
+            DroidHubCard(shape = DroidHubShapes.Hero) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.NearMe,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(26.dp)
-                            )
-                        }
-                        Spacer(Modifier.width(DsSpace.md))
-                        Column(Modifier.weight(1f)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .clip(DsRadius.shapeSm)
-                                    .clickable(onClick = onEditName)
-                                    .padding(vertical = 2.dp)
-                            ) {
-                                Text(
-                                    text = state.friendlyName,
-                                    style = DsType.sectionTitle,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Spacer(Modifier.width(DsSpace.xs))
-                                Icon(
-                                    imageVector = Icons.Rounded.Edit,
-                                    contentDescription = stringResource(R.string.transfer_edit_name),
-                                    modifier = Modifier.size(16.dp),
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                            Text(
-                                text = when {
-                                    state.isQuickReceiveEnabled -> "Visible to nearby DroidHub phones"
-                                    state.localWifiIp.isNotBlank() -> "Wi-Fi ready · Offline & AES-256 encrypted"
-                                    else -> "Offline transfer · Same Wi-Fi or Direct QR"
-                                },
-                                style = DsType.label,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        IconButton(
-                            onClick = onOpenHelp,
-                            modifier = Modifier.testTag("transfer_help_btn")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
-                                contentDescription = stringResource(R.string.cd_help),
-                                modifier = Modifier.size(DsIcon.size)
-                            )
-                        }
-                    }
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-
-                    // Instant Quick Share "Visible / Ready to receive" toggle
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
+                    DroidHubIconBox(icon = Icons.Rounded.NearMe, tint = t.accent, size = 48.dp, iconSize = 24.dp)
+                    Column(Modifier.weight(1f)) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(DsSpace.sm),
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .heightIn(min = 36.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(onClick = onEditName)
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Wifi,
-                                contentDescription = null,
-                                tint = if (state.isQuickReceiveEnabled) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp)
+                            Text(
+                                text = state.friendlyName,
+                                style = DroidHubType.cardTitle,
+                                color = t.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-                            Column {
-                    Text(
-                        text = "Ready to receive nearby",
-                        style = DsType.body.copy(fontWeight = FontWeight.Medium)
-                    )
-                    Text(
-                        text = if (state.isQuickReceiveEnabled) "Nearby senders can connect automatically"
-                        else "Turn on so nearby phones can send instantly",
-                        style = DsType.label,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                            Spacer(Modifier.width(6.dp))
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = stringResource(R.string.transfer_edit_name),
+                                modifier = Modifier.size(16.dp),
+                                tint = t.accent
+                            )
+                        }
+                        Text(
+                            text = when {
+                                state.isQuickReceiveEnabled -> "Visible to nearby DroidHub phones"
+                                state.localWifiIp.isNotBlank() -> "Wi-Fi ready · Encrypted offline transfer"
+                                else -> "Offline transfer · Wi-Fi or QR code"
+                            },
+                            style = DroidHubType.caption,
+                            color = t.textSecondary
+                        )
+                    }
+                    IconButton(
+                        onClick = onOpenHelp,
+                        modifier = Modifier.size(48.dp).testTag("transfer_help_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
+                            contentDescription = stringResource(R.string.cd_help),
+                            tint = t.textSecondary
+                        )
+                    }
                 }
-            }
-            Switch(
-                checked = state.isQuickReceiveEnabled,
-                onCheckedChange = onToggleQuickReceive,
-                modifier = Modifier.testTag("quick_receive_home_switch")
-            )
-        }
-                }
+                Spacer(Modifier.height(10.dp))
+                HorizontalDivider(color = t.divider)
+                Spacer(Modifier.height(8.dp))
+                DroidHubSwitchRow(
+                    title = "Ready to receive nearby",
+                    subtitle = if (state.isQuickReceiveEnabled) "Nearby senders can connect automatically" else "Turn on so nearby phones can send",
+                    checked = state.isQuickReceiveEnabled,
+                    onCheckedChange = onToggleQuickReceive,
+                    icon = Icons.Rounded.Wifi,
+                    iconTint = if (state.isQuickReceiveEnabled) t.success else t.textSecondary,
+                    switchTestTag = "quick_receive_home_switch"
+                )
             }
         }
 
-        // Two Expressive Quick Share Cards: Send & Receive
         item(key = "quick_share_primary_tiles") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(DsSpace.md)
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 BigTransferTileButton(
                     icon = Icons.Rounded.ArrowUpward,
                     label = stringResource(R.string.transfer_send),
                     subtitle = "Photos, apps & files",
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    tint = t.accent,
+                    containerColor = t.heroCard,
+                    contentColor = Color.White,
                     onClick = onSend,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(164.dp)
-                        .testTag("transfer_big_send_btn")
+                    modifier = Modifier.weight(1f).height(148.dp).testTag("transfer_big_send_btn")
                 )
                 BigTransferTileButton(
                     icon = Icons.Rounded.ArrowDownward,
                     label = stringResource(R.string.transfer_receive),
                     subtitle = "Auto-scan nearby",
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    tint = t.success,
+                    containerColor = t.card,
+                    contentColor = t.textPrimary,
                     onClick = onReceive,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(164.dp)
-                        .testTag("transfer_big_receive_btn")
+                    modifier = Modifier.weight(1f).height(148.dp).testTag("transfer_big_receive_btn")
                 )
             }
         }
 
-        // Phone Clone Full-Width Feature Card
         item(key = "quick_share_clone_card") {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(DsRadius.shapeLg)
-                    .clickable(onClick = onCopyOldPhone)
-                    .testTag("transfer_copy_old_phone_btn"),
-                shape = DsRadius.shapeLg,
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+            DroidHubCard(
+                onClick = onCopyOldPhone,
+                modifier = Modifier.testTag("transfer_copy_old_phone_btn")
             ) {
                 Row(
-                    modifier = Modifier.padding(DsSpace.lg),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(56.dp)
-                            .clip(DsRadius.shapeSm)
-                            .background(MaterialTheme.colorScheme.tertiaryContainer),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.PhonelinkSetup,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                            modifier = Modifier.size(30.dp)
-                        )
-                    }
-                    Spacer(Modifier.width(DsSpace.md))
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(DsSpace.xs)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(DsSpace.sm)
-                        ) {
-                            Text(
-                                text = "Phone Clone",
-                                style = DsType.screenTitle
-                            )
-                            Surface(
-                                shape = DsRadius.shapeSm,
-                                color = MaterialTheme.colorScheme.primaryContainer
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Lock,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(12.dp),
-                                        tint = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
-                                    Text(
-                                        text = "Encrypted",
-                                        style = DsType.label,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
-                                }
-                            }
-                        }
+                    DroidHubIconBox(
+                        icon = Icons.Rounded.PhonelinkSetup,
+                        tint = if (t.isDark) Color(0xFF9198FF) else Color(0xFF5B4BDB),
+                        size = 48.dp,
+                        iconSize = 24.dp
+                    )
+                    Column(Modifier.weight(1f)) {
+                        Text("Phone Clone", style = DroidHubType.cardTitle, color = t.textPrimary)
                         Text(
                             text = stringResource(R.string.transfer_copy_old_phone_sub),
-                            style = DsType.bodySecondary,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            style = DroidHubType.caption,
+                            color = t.textSecondary
                         )
                     }
-                    Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = t.textMuted)
                 }
             }
         }
 
-        // Continue interrupted Clone banner (if checkpoint exists)
         state.resumableCheckpoint?.let { cp ->
             item(key = "continue_clone_card") {
-                DsSurfaceCard(containerColor = MaterialTheme.colorScheme.tertiaryContainer) {
+                DroidHubCard {
                     Text(
-                        "Continue Phone Clone (${cp.completedFiles}/${cp.totalFiles} files)",
-                        style = DsType.titleSmall,
-                        color = MaterialTheme.colorScheme.onTertiaryContainer
+                        text = "Continue Phone Clone (${cp.completedFiles}/${cp.totalFiles} files)",
+                        style = DroidHubType.itemTitle,
+                        color = t.textPrimary
                     )
+                    Spacer(Modifier.height(2.dp))
                     Text(
-                        "Resume your interrupted transfer with ${cp.peerName} without duplicating already copied items.",
-                        style = DsType.bodySmall,
-                        color = MaterialTheme.colorScheme.onTertiaryContainer
+                        text = "Resume your interrupted transfer with ${cp.peerName}.",
+                        style = DroidHubType.caption,
+                        color = t.textSecondary
                     )
-                    Spacer(Modifier.height(DsSpace.sm))
-                    Row(horizontalArrangement = Arrangement.spacedBy(DsSpace.sm)) {
-                        Button(
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        DroidHubPrimaryButton(
+                            label = "Continue clone",
                             onClick = onContinueClone,
                             modifier = Modifier.weight(1f).testTag("continue_clone_btn")
-                        ) { Text("Continue Clone") }
-                        TextButton(onClick = onDismissClone) { Text("Dismiss") }
+                        )
+                        DroidHubSecondaryButton(label = "Dismiss", onClick = onDismissClone)
                     }
                 }
             }
         }
 
-        // Universal Transfer & System Integrations Card
         item(key = "universal_tools_card") {
-            DsSurfaceCard {
-                Text("Universal Compatibility (Any Phone or PC)", style = DsType.titleSmall)
+            DroidHubCard {
+                Text("Works with any phone or PC", style = DroidHubType.cardTitle, color = t.textPrimary)
+                Spacer(Modifier.height(2.dp))
                 Text(
-                    "Works with iPhone, PC, Mac, Quick Share & Easy Share — no app required on the other device.",
-                    style = DsType.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = "Use a browser on iPhone, PC, or Mac — no extra app needed.",
+                    style = DroidHubType.caption,
+                    color = t.textSecondary
                 )
-                Spacer(Modifier.height(DsSpace.sm))
-                Row(horizontalArrangement = Arrangement.spacedBy(DsSpace.sm), modifier = Modifier.fillMaxWidth()) {
-                    FilledTonalButton(
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    DroidHubPrimaryButton(
+                        label = "Browser receive",
                         onClick = onOpenWebReceive,
                         modifier = Modifier.weight(1f).testTag("open_web_receive_btn")
-                    ) { Text("Browser Receive") }
-                    OutlinedButton(
+                    )
+                    DroidHubSecondaryButton(
+                        label = "Downloads",
                         onClick = onOpenReceivedApps,
                         modifier = Modifier.weight(1f).testTag("open_received_apps_btn")
-                    ) { Text("Downloads") }
+                    )
                 }
-                Spacer(Modifier.height(DsSpace.xs))
-                Row(horizontalArrangement = Arrangement.spacedBy(DsSpace.sm), modifier = Modifier.fillMaxWidth()) {
-                    OutlinedButton(
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    DroidHubSecondaryButton(
+                        label = "Quick Share",
                         onClick = { SystemShareLaunchers.openQuickShareReceive(context) },
                         modifier = Modifier.weight(1f).testTag("sys_quick_share_btn")
-                    ) { Text("Quick Share") }
-                    OutlinedButton(
+                    )
+                    DroidHubSecondaryButton(
+                        label = "Easy Share",
                         onClick = { SystemShareLaunchers.openEasyShareReceive(context) },
                         modifier = Modifier.weight(1f).testTag("sys_easy_share_btn")
-                    ) { Text("Easy Share") }
+                    )
                 }
-                Spacer(Modifier.height(DsSpace.xs))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(DsSpace.sm)
-                ) {
-                    TextButton(
-                        onClick = onOpenDiagnostics,
-                        modifier = Modifier.fillMaxWidth().testTag("open_transfer_diagnostics_btn")
-                    ) { Text("Transfer Diagnostics & Logs") }
-                }
-            }
-        }
-        if (showHomeDoctorDialog) {
-            item(key = "home_doctor_dialog_host") {
-                ConnectionDoctorDialog(
-                    serviceId = LanServerRegistry.SERVICE_QUICK_SHARE,
-                    serviceLabel = "Quick Share over Wi-Fi",
-                    activePort = state.quickShareWebPort.takeIf { it > 0 } ?: 8082,
-                    selectedIp = state.localWifiIp.ifBlank { null },
-                    onDismiss = { showHomeDoctorDialog = false },
-                    onOpenSleepGuide = {
-                        showHomeDoctorDialog = false
-                        showHomeSleepGuide = true
-                    }
-                )
-            }
-        }
-        if (showHomeSleepGuide) {
-            item(key = "home_sleep_guide_host") {
-                BatterySleepGuideDialog(
-                    batteryExempt = LanServerRegistry.isBatteryOptimizationExempt(context),
-                    onRequestIgnoreBatteryOpt = {
-                        runCatching { context.startActivity(LanServerRegistry.buildBatteryOptimizationIntent(context)) }
-                    },
-                    onOpenAppInfo = {
-                        runCatching {
-                            context.startActivity(
-                                Intent(
-                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                    android.net.Uri.parse("package:${context.packageName}")
-                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            )
-                        }
-                    },
-                    onDismiss = { showHomeSleepGuide = false }
+                Spacer(Modifier.height(8.dp))
+                DroidHubSecondaryButton(
+                    label = "Transfer diagnostics & logs",
+                    onClick = onOpenDiagnostics,
+                    contentColor = t.accent,
+                    modifier = Modifier.fillMaxWidth().testTag("open_transfer_diagnostics_btn")
                 )
             }
         }
 
-        // Recent transfers list
         item(key = "recent_hdr") {
-            DsSectionHeader(stringResource(R.string.transfer_recent))
+            Text(
+                text = stringResource(R.string.transfer_recent),
+                style = DroidHubType.sectionLabel,
+                color = t.textSecondary,
+                modifier = Modifier.padding(start = 4.dp)
+            )
         }
 
         if (recent.isEmpty()) {
             item(key = "recent_empty") {
-                DsSurfaceCard {
-                    Text(
-                        text = stringResource(R.string.transfer_recent_empty),
-                        style = DsType.bodySecondary,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                DroidHubEmptyState(
+                    icon = Icons.Rounded.NearMe,
+                    title = "No transfers yet",
+                    description = stringResource(R.string.transfer_recent_empty)
+                )
             }
         } else {
             item(key = "recent_card") {
                 val fmt = remember { SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()) }
-                DsSurfaceCard(contentPadding = PaddingValues(vertical = DsSpace.xs)) {
+                DroidHubCard(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)) {
                     recent.forEachIndexed { idx, entry ->
+                        val isSend = entry.direction.contains("SEND")
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = DsSpace.lg, vertical = DsSpace.md),
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.secondaryContainer),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = if (entry.direction.contains("SEND")) Icons.Rounded.ArrowUpward else Icons.Rounded.ArrowDownward,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                            Spacer(Modifier.width(DsSpace.md))
+                            DroidHubIconBox(
+                                icon = if (isSend) Icons.Rounded.ArrowUpward else Icons.Rounded.ArrowDownward,
+                                tint = if (isSend) t.accent else t.success,
+                                size = 38.dp,
+                                iconSize = 18.dp
+                            )
+                            Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
-                                val verb = if (entry.direction.contains("SEND")) "Sent" else "Received"
+                                val verb = if (isSend) "Sent" else "Received"
                                 val kind = if (entry.mode == "PHONE_CLONE") "phone copy" else "files"
-                                Text(
-                                    text = "$verb ${entry.fileCount} $kind",
-                                    style = DsType.body.copy(fontWeight = FontWeight.Medium)
-                                )
+                                Text("$verb ${entry.fileCount} $kind", style = DroidHubType.itemTitle, color = t.textPrimary)
                                 Text(
                                     text = "${entry.peerName} · ${formatBytes(entry.totalBytes)} · ${fmt.format(Date(entry.timestampMs))}",
-                                    style = DsType.label,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = DroidHubType.caption,
+                                    color = t.textSecondary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            Icon(
-                                imageVector = Icons.Rounded.CheckCircle,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
+                            Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = t.success, modifier = Modifier.size(20.dp))
                         }
-                        if (idx < recent.lastIndex) {
-                            HorizontalDivider(
-                                modifier = Modifier.padding(horizontal = DsSpace.lg),
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                            )
-                        }
+                        if (idx < recent.lastIndex) HorizontalDivider(color = t.divider)
                     }
                 }
             }
         }
+    }
+
+    // Dialogs hosted outside LazyColumn so scrolling never dismisses them
+    if (showHomeDoctorDialog) {
+        ConnectionDoctorDialog(
+            serviceId = LanServerRegistry.SERVICE_QUICK_SHARE,
+            serviceLabel = "Quick Share over Wi-Fi",
+            activePort = state.quickShareWebPort.takeIf { it > 0 } ?: 8082,
+            selectedIp = state.localWifiIp.ifBlank { null },
+            onDismiss = { showHomeDoctorDialog = false },
+            onOpenSleepGuide = {
+                showHomeDoctorDialog = false
+                showHomeSleepGuide = true
+            }
+        )
+    }
+    if (showHomeSleepGuide) {
+        BatterySleepGuideDialog(
+            batteryExempt = LanServerRegistry.isBatteryOptimizationExempt(context),
+            onRequestIgnoreBatteryOpt = {
+                runCatching { context.startActivity(LanServerRegistry.buildBatteryOptimizationIntent(context)) }
+            },
+            onOpenAppInfo = {
+                runCatching {
+                    context.startActivity(
+                        Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            android.net.Uri.parse("package:${context.packageName}")
+                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                }
+            },
+            onDismiss = { showHomeSleepGuide = false }
+        )
     }
 }
 
@@ -1137,43 +895,40 @@ private fun BigTransferTileButton(
     icon: ImageVector,
     label: String,
     subtitle: String,
+    tint: Color,
     containerColor: Color,
     contentColor: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isLightText = contentColor == Color.White
     Surface(
         modifier = modifier
-            .clip(DsRadius.shapeLg)
+            .clip(DroidHubShapes.Hero)
             .clickable(onClick = onClick),
-        shape = DsRadius.shapeLg,
+        shape = DroidHubShapes.Hero,
         color = containerColor
     ) {
         Column(
-            modifier = Modifier.fillMaxSize().padding(DsSpace.lg),
+            modifier = Modifier.fillMaxSize().padding(16.dp),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Box(
                 modifier = Modifier
-                    .size(56.dp)
-                    .clip(CircleShape)
-                    .background(contentColor.copy(alpha = 0.14f)),
+                    .size(50.dp)
+                    .clip(DroidHubShapes.IconBox)
+                    .background(if (isLightText) Color.White.copy(alpha = 0.2f) else tint.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(icon, contentDescription = null, tint = contentColor, modifier = Modifier.size(32.dp))
+                Icon(icon, contentDescription = null, tint = if (isLightText) Color.White else tint, modifier = Modifier.size(26.dp))
             }
-            Spacer(Modifier.height(DsSpace.md))
-            Text(
-                text = label,
-                style = DsType.screenTitle,
-                color = contentColor
-            )
-            Spacer(Modifier.height(2.dp))
+            Spacer(Modifier.height(12.dp))
+            Text(text = label, style = DroidHubType.cardTitle, color = contentColor)
             Text(
                 text = subtitle,
-                style = DsType.label,
-                color = contentColor.copy(alpha = 0.8f),
+                style = DroidHubType.caption,
+                color = contentColor.copy(alpha = 0.78f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -1190,232 +945,111 @@ private fun CloneRoleSelectionScreen(
     onExportUniversalZip: () -> Unit,
     onImportUniversalClone: () -> Unit
 ) {
+    val t = droidHubTokens()
     var showZipTools by remember { mutableStateOf(false) }
 
     LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(ObsidianPalette.Background)
-            .padding(horizontal = 16.dp),
-        contentPadding = PaddingValues(top = 18.dp, bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        modifier = Modifier.fillMaxSize().background(t.background),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        item(key = "clone_intro") {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Phone Clone", style = DroidHubType.pageTitle.copy(fontSize = 22.sp), color = t.textPrimary)
                 Text(
-                    text = "Phone Clone",
-                    color = ObsidianPalette.TextPrimary,
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.ExtraBold
-                )
-                Text(
-                    text = "Works just like Share & Receive — pick Old or New Phone and connect automatically without PIN or hotspot.",
-                    color = ObsidianPalette.TextSecondary,
-                    fontSize = 13.sp,
-                    lineHeight = 18.sp
+                    text = "Pick Old or New Phone to copy apps, photos, videos, and contacts offline.",
+                    style = DroidHubType.body,
+                    color = t.textSecondary
                 )
             }
         }
 
-        item {
-            val oldGradient = Brush.linearGradient(
-                listOf(
-                    ObsidianPalette.CatApps.copy(alpha = 0.24f),
-                    ObsidianPalette.Surface
-                )
-            )
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
-                    .clickable(onClick = onOldPhone)
-                    .testTag("clone_role_old_btn"),
-                shape = RoundedCornerShape(20.dp),
-                color = Color.Transparent,
-                border = BorderStroke(1.dp, ObsidianPalette.CatApps.copy(alpha = 0.42f))
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(oldGradient)
-                        .padding(18.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(54.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(ObsidianPalette.CatApps.copy(alpha = 0.2f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.PhoneAndroid,
-                            contentDescription = null,
-                            tint = ObsidianPalette.CatApps,
-                            modifier = Modifier.size(30.dp)
+        item(key = "clone_old_btn") {
+            val purple = if (t.isDark) Color(0xFF9198FF) else Color(0xFF5B4BDB)
+            DroidHubCard(onClick = onOldPhone, modifier = Modifier.testTag("clone_role_old_btn")) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    DroidHubIconBox(icon = Icons.Rounded.PhoneAndroid, tint = purple, size = 50.dp, iconSize = 26.dp)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Old phone · Send", style = DroidHubType.cardTitle, color = t.textPrimary)
+                        Text(
+                            text = "Choose apps, photos, videos & contacts to send",
+                            style = DroidHubType.caption,
+                            color = t.textSecondary
                         )
                     }
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(
-                            text = "Old Phone · Send Clone",
-                            color = ObsidianPalette.TextPrimary,
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Pick apps, photos, videos & contacts, then tap your new phone",
-                            color = ObsidianPalette.TextSecondary,
-                            fontSize = 12.5.sp,
-                            lineHeight = 17.sp
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
-                        contentDescription = null,
-                        tint = ObsidianPalette.CatApps
-                    )
+                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = t.textMuted)
                 }
             }
         }
 
-        item {
-            val newGradient = Brush.linearGradient(
-                listOf(
-                    ObsidianPalette.CatBattery.copy(alpha = 0.24f),
-                    ObsidianPalette.Surface
-                )
-            )
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
-                    .clickable(onClick = onNewPhone)
-                    .testTag("clone_role_new_btn"),
-                shape = RoundedCornerShape(20.dp),
-                color = Color.Transparent,
-                border = BorderStroke(1.dp, ObsidianPalette.CatBattery.copy(alpha = 0.42f))
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(newGradient)
-                        .padding(18.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(54.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(ObsidianPalette.CatBattery.copy(alpha = 0.2f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Smartphone,
-                            contentDescription = null,
-                            tint = ObsidianPalette.CatBattery,
-                            modifier = Modifier.size(30.dp)
+        item(key = "clone_new_btn") {
+            DroidHubCard(onClick = onNewPhone, modifier = Modifier.testTag("clone_role_new_btn")) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    DroidHubIconBox(icon = Icons.Rounded.Smartphone, tint = t.success, size = 50.dp, iconSize = 26.dp)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("New phone · Receive", style = DroidHubType.cardTitle, color = t.textPrimary)
+                        Text(
+                            text = "Wait nearby and receive everything automatically",
+                            style = DroidHubType.caption,
+                            color = t.textSecondary
                         )
                     }
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(
-                            text = "New Phone · Receive Clone",
-                            color = ObsidianPalette.TextPrimary,
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Auto-scan nearby and receive everything from your old phone",
-                            color = ObsidianPalette.TextSecondary,
-                            fontSize = 12.5.sp,
-                            lineHeight = 17.sp
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
-                        contentDescription = null,
-                        tint = ObsidianPalette.CatBattery
-                    )
+                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = t.textMuted)
                 }
             }
         }
 
-        item {
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = ObsidianPalette.Surface,
-                border = BorderStroke(1.dp, ObsidianPalette.Border),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { showZipTools = !showZipTools }
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                "Offline ZIP Backup",
-                                color = ObsidianPalette.TextPrimary,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                "Optional archive export or import",
-                                color = ObsidianPalette.TextSecondary,
-                                fontSize = 11.5.sp
-                            )
+        item(key = "clone_zip_backup") {
+            DroidHubCard {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clickable { showZipTools = !showZipTools },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Offline ZIP backup", style = DroidHubType.itemTitle, color = t.textPrimary)
+                        Text("Export or import a portable backup archive", style = DroidHubType.caption, color = t.textSecondary)
+                    }
+                    Text(
+                        text = if (showZipTools) "Hide" else "Options",
+                        style = DroidHubType.caption.copy(fontWeight = FontWeight.SemiBold),
+                        color = t.accent
+                    )
+                }
+                if (showZipTools || universalBusy || universalStatus.isNotBlank()) {
+                    Spacer(Modifier.height(10.dp))
+                    HorizontalDivider(color = t.divider)
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = "Includes Contacts (.vcf), Calendar (.ics), ${if (FlavorFeatures.isFullVersion) "SMS/Call Logs" else "Call Logs"} (.xml), and User Apps (.apk).",
+                        style = DroidHubType.caption,
+                        color = t.textSecondary
+                    )
+                    if (universalStatus.isNotBlank()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(universalStatus, style = DroidHubType.caption.copy(fontWeight = FontWeight.Medium), color = t.accent)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    if (universalBusy) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = t.accent)
+                            Text("Building backup archive…", style = DroidHubType.caption, color = t.textSecondary)
                         }
-                        Text(
-                            text = if (showZipTools) "Hide" else "Options",
-                            color = ObsidianPalette.CatTransfer,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                    if (showZipTools || universalBusy || universalStatus.isNotBlank()) {
-                        HorizontalDivider(color = ObsidianPalette.Border)
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                "Export Contacts (.vcf), Calendar (.ics), ${if (FlavorFeatures.isFullVersion) "SMS/Call Logs" else "Call Logs"} (.xml), and User Apps (.apk) into a standard ZIP.",
-                                color = ObsidianPalette.TextSecondary,
-                                fontSize = 12.sp,
-                                lineHeight = 17.sp
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                            DroidHubPrimaryButton(
+                                label = "Export ZIP",
+                                onClick = onExportUniversalZip,
+                                modifier = Modifier.weight(1f).testTag("universal_clone_export_btn")
                             )
-                            if (universalStatus.isNotBlank()) {
-                                Text(universalStatus, color = ObsidianPalette.CatTransfer, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                            }
-                            if (universalBusy) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = ObsidianPalette.CatTransfer)
-                                    Text("Building archive…", color = ObsidianPalette.TextSecondary, fontSize = 12.5.sp)
-                                }
-                            } else {
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                                    Button(
-                                        onClick = onExportUniversalZip,
-                                        shape = RoundedCornerShape(12.dp),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = ObsidianPalette.CatTransfer,
-                                            contentColor = ObsidianPalette.Background
-                                        ),
-                                        modifier = Modifier.weight(1f).height(48.dp).testTag("universal_clone_export_btn")
-                                    ) { Text("Export ZIP", fontWeight = FontWeight.Bold) }
-                                    OutlinedButton(
-                                        onClick = onImportUniversalClone,
-                                        shape = RoundedCornerShape(12.dp),
-                                        border = BorderStroke(1.dp, ObsidianPalette.BorderStrong),
-                                        modifier = Modifier.weight(1f).height(48.dp).testTag("universal_clone_import_btn")
-                                    ) { Text("Import ZIP", color = ObsidianPalette.TextPrimary) }
-                                }
-                            }
+                            DroidHubSecondaryButton(
+                                label = "Import ZIP",
+                                onClick = onImportUniversalClone,
+                                modifier = Modifier.weight(1f).testTag("universal_clone_import_btn")
+                            )
                         }
                     }
                 }
@@ -1433,6 +1067,7 @@ private fun CloneOldPhoneChecklistScreen(
     onRequestPersonalPermissions: () -> Unit,
     onStart: () -> Unit
 ) {
+    val t = droidHubTokens()
     val selectableCategories = state.cloneCategories.filter {
         FlavorFeatures.isFullVersion || it.category != CloneCategory.SMS_MMS
     }
@@ -1440,34 +1075,23 @@ private fun CloneOldPhoneChecklistScreen(
     val selectedBytes = state.cloneCategories.filter { it.selected }.sumOf { it.estimatedBytes }
     val selectedCats = state.cloneCategories.count { it.selected }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(ObsidianPalette.Background)
-    ) {
+    Column(modifier = Modifier.fillMaxSize().background(t.background)) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = "Select data to clone",
-                    color = ObsidianPalette.TextPrimary,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
+            Text("Select data to copy", style = DroidHubType.cardTitle, color = t.textPrimary, modifier = Modifier.weight(1f))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("All", color = ObsidianPalette.TextSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                Text("All", style = DroidHubType.caption.copy(fontWeight = FontWeight.SemiBold), color = t.textSecondary)
                 Switch(
                     checked = allSelected,
                     onCheckedChange = onSelectEverything,
                     colors = SwitchDefaults.colors(
-                        checkedThumbColor = ObsidianPalette.Background,
-                        checkedTrackColor = ObsidianPalette.CatApps
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = t.heroCard,
+                        uncheckedThumbColor = Color.White,
+                        uncheckedBorderColor = Color.Transparent
                     ),
                     modifier = Modifier.testTag("clone_select_everything_switch")
                 )
@@ -1475,61 +1099,27 @@ private fun CloneOldPhoneChecklistScreen(
         }
 
         if (state.cloneMissingOptionalPerms) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                shape = RoundedCornerShape(14.dp),
-                color = ObsidianPalette.CatApps.copy(alpha = 0.14f),
-                border = BorderStroke(1.dp, ObsidianPalette.CatApps.copy(alpha = 0.35f))
-            ) {
-                Row(
-                    modifier = Modifier.padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Security,
-                        contentDescription = null,
-                        tint = ObsidianPalette.CatApps
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        text = if (FlavorFeatures.isFullVersion) {
-                            "Allow Contacts (.vcf), SMS & Call Logs to include them in the clone."
-                        } else {
-                            "Allow Contacts (.vcf) & Call Logs to include them in the clone."
-                        },
-                        color = ObsidianPalette.TextPrimary,
-                        fontSize = 12.sp,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Button(
-                        onClick = onRequestPersonalPermissions,
-                        shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = ObsidianPalette.CatApps,
-                            contentColor = ObsidianPalette.Background
-                        )
-                    ) {
-                        Text("Allow", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                    }
-                }
+            Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                DroidHubSetupBanner(
+                    title = "Include personal items",
+                    description = if (FlavorFeatures.isFullVersion) {
+                        "Allow Contacts, SMS & Call Logs to copy them."
+                    } else {
+                        "Allow Contacts & Call Logs to copy them."
+                    },
+                    actionLabel = "Allow access",
+                    onAction = onRequestPersonalPermissions,
+                    icon = Icons.Rounded.Security,
+                    accent = t.accent
+                )
             }
         }
 
         if (state.isScanningClone) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    CircularProgressIndicator(color = ObsidianPalette.CatApps)
-                    Text(
-                        "Scanning apps, photos, videos & contacts…",
-                        color = ObsidianPalette.TextSecondary,
-                        fontSize = 13.sp
-                    )
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    CircularProgressIndicator(color = t.accent)
+                    Text("Scanning apps, photos, videos & contacts…", style = DroidHubType.caption, color = t.textSecondary)
                 }
             }
         } else {
@@ -1550,60 +1140,27 @@ private fun CloneOldPhoneChecklistScreen(
                 items(state.cloneCategories, key = { it.category.name }) { item ->
                     val isLockedLite = item.category == CloneCategory.SMS_MMS && !FlavorFeatures.isFullVersion
                     val selected = item.selected && !isLockedLite
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable(enabled = !isLockedLite) { onToggleCategory(item.category) },
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (selected) ObsidianPalette.CatApps.copy(alpha = 0.14f) else ObsidianPalette.Surface,
-                        border = BorderStroke(
-                            1.dp,
-                            if (selected) ObsidianPalette.CatApps.copy(alpha = 0.45f) else ObsidianPalette.Border
-                        )
+                    DroidHubCard(
+                        color = if (selected) t.accent.copy(alpha = if (t.isDark) 0.16f else 0.08f) else t.card,
+                        contentPadding = PaddingValues(12.dp),
+                        onClick = if (!isLockedLite) { { onToggleCategory(item.category) } } else null
                     ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(42.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(
-                                        if (selected) ObsidianPalette.CatApps.copy(alpha = 0.22f)
-                                        else ObsidianPalette.SubCard
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = cloneCategoryIcon(item.category),
-                                    contentDescription = null,
-                                    tint = if (selected) ObsidianPalette.CatApps else ObsidianPalette.TextSecondary,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            DroidHubIconBox(
+                                icon = cloneCategoryIcon(item.category),
+                                tint = if (selected) t.accent else t.textSecondary,
+                                size = 42.dp,
+                                iconSize = 20.dp
+                            )
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
-                                val title = if (item.category == CloneCategory.CONTACTS) {
-                                    "Contacts (.vcf)"
-                                } else {
-                                    item.category.label
-                                }
+                                val title = if (item.category == CloneCategory.CONTACTS) "Contacts (.vcf)" else item.category.label
+                                Text(title, style = DroidHubType.itemTitle, color = t.textPrimary)
                                 Text(
-                                    text = title,
-                                    color = ObsidianPalette.TextPrimary,
-                                    fontSize = 14.5.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = if (isLockedLite) {
-                                        "Available in Full version — requires SMS permission"
-                                    } else {
-                                        "${item.count} items · ${formatBytes(item.estimatedBytes)}"
-                                    },
-                                    color = ObsidianPalette.TextSecondary,
-                                    fontSize = 12.sp
+                                    text = if (isLockedLite) "Requires SMS permission (Full version)"
+                                    else "${item.count} items · ${formatBytes(item.estimatedBytes)}",
+                                    style = DroidHubType.caption,
+                                    color = t.textSecondary
                                 )
                             }
                             Checkbox(
@@ -1611,9 +1168,9 @@ private fun CloneOldPhoneChecklistScreen(
                                 enabled = !isLockedLite,
                                 onCheckedChange = { if (!isLockedLite) onToggleCategory(item.category) },
                                 colors = CheckboxDefaults.colors(
-                                    checkedColor = ObsidianPalette.CatApps,
-                                    checkmarkColor = ObsidianPalette.Background,
-                                    uncheckedColor = ObsidianPalette.TextMuted
+                                    checkedColor = t.heroCard,
+                                    checkmarkColor = Color.White,
+                                    uncheckedColor = t.textMuted
                                 )
                             )
                         }
@@ -1622,11 +1179,7 @@ private fun CloneOldPhoneChecklistScreen(
             }
         }
 
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            color = ObsidianPalette.Surface,
-            border = BorderStroke(1.dp, ObsidianPalette.Border)
-        ) {
+        Surface(modifier = Modifier.fillMaxWidth(), color = t.card) {
             Column(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -1636,104 +1189,16 @@ private fun CloneOldPhoneChecklistScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "$selectedCats categories · ${formatBytes(selectedBytes)}",
-                        color = ObsidianPalette.TextPrimary,
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = estimateCloneDurationText(selectedBytes),
-                        color = ObsidianPalette.CatBattery,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    Text("$selectedCats selected · ${formatBytes(selectedBytes)}", style = DroidHubType.itemTitle, color = t.textPrimary)
+                    Text(estimateCloneDurationText(selectedBytes), style = DroidHubType.caption.copy(fontWeight = FontWeight.SemiBold), color = t.success)
                 }
-                Button(
-                    onClick = onStart,
+                DroidHubPrimaryButton(
+                    label = "Find nearby phones",
+                    icon = Icons.Rounded.PlayArrow,
                     enabled = selectedCats > 0,
-                    modifier = Modifier.fillMaxWidth().height(54.dp).testTag("clone_start_btn"),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = ObsidianPalette.CatApps,
-                        contentColor = ObsidianPalette.Background
-                    )
-                ) {
-                    Icon(Icons.Rounded.PlayArrow, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Scan Nearby Phones", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun TransferErrorScreen(
-    title: String,
-    message: String,
-    fixLabel: String,
-    onFix: () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(ObsidianPalette.Background)
-            .padding(20.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Surface(
-            shape = RoundedCornerShape(22.dp),
-            color = ObsidianPalette.Surface,
-            border = BorderStroke(1.dp, ObsidianPalette.CatMedia.copy(alpha = 0.4f)),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier.padding(22.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(64.dp)
-                        .clip(CircleShape)
-                        .background(ObsidianPalette.CatMedia.copy(alpha = 0.14f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ErrorOutline,
-                        contentDescription = null,
-                        tint = ObsidianPalette.CatMedia,
-                        modifier = Modifier.size(36.dp)
-                    )
-                }
-                Text(
-                    title,
-                    color = ObsidianPalette.TextPrimary,
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center
+                    onClick = onStart,
+                    modifier = Modifier.fillMaxWidth().testTag("clone_start_btn")
                 )
-                Text(
-                    text = message,
-                    color = ObsidianPalette.TextSecondary,
-                    fontSize = 13.5.sp,
-                    textAlign = TextAlign.Center,
-                    lineHeight = 19.sp
-                )
-                Spacer(Modifier.height(6.dp))
-                Button(
-                    onClick = onFix,
-                    modifier = Modifier.fillMaxWidth().height(50.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = ObsidianPalette.CatTransfer,
-                        contentColor = ObsidianPalette.Background
-                    )
-                ) {
-                    Text(fixLabel, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                }
             }
         }
     }

@@ -6,17 +6,18 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -38,7 +39,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -48,80 +48,86 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.feature.dashboard.ObsidianPalette
+import com.example.core.ui.DroidHubCard
+import com.example.core.ui.DroidHubIconBox
+import com.example.core.ui.DroidHubShapes
+import com.example.core.ui.DroidHubType
+import com.example.core.ui.droidHubTokens
 import com.example.feature.home.formatBytes
 import kotlin.math.PI
 import kotlin.math.sin
 
 /**
- * 5-stage animated pipeline header:
- * Connecting -> Handshaking -> Transferring -> Verifying -> Done
+ * 5-stage pipeline header:
+ * Connect -> Handshake -> Transfer -> Verify -> Done
  */
 @Composable
 fun TransferPipelineStepper(
-    activeStepIndex: Int, // 0..4
-    accent: Color = ObsidianPalette.CatTransfer,
+    activeStepIndex: Int,
+    accent: Color? = null,
     modifier: Modifier = Modifier
 ) {
+    val t = droidHubTokens()
+    val effectiveAccent = accent ?: t.accent
     val steps = listOf("Connect", "Handshake", "Transfer", "Verify", "Done")
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(ObsidianPalette.Surface)
-            .padding(horizontal = 10.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+    DroidHubCard(
+        modifier = modifier,
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp)
     ) {
-        steps.forEachIndexed { idx, label ->
-            val completed = idx < activeStepIndex
-            val active = idx == activeStepIndex
-            val dotColor = when {
-                completed -> ObsidianPalette.CatBattery
-                active -> accent
-                else -> ObsidianPalette.BorderStrong
-            }
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.weight(1f)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(if (active) 12.dp else 9.dp)
-                        .clip(CircleShape)
-                        .background(dotColor)
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = label,
-                    color = when {
-                        active -> ObsidianPalette.TextPrimary
-                        completed -> ObsidianPalette.CatBattery
-                        else -> ObsidianPalette.TextMuted
-                    },
-                    fontSize = 10.sp,
-                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            if (idx < steps.lastIndex) {
-                Box(
-                    modifier = Modifier
-                        .width(12.dp)
-                        .height(2.dp)
-                        .background(
-                            if (idx < activeStepIndex) ObsidianPalette.CatBattery
-                            else ObsidianPalette.Border
-                        )
-                )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            steps.forEachIndexed { idx, label ->
+                val completed = idx < activeStepIndex
+                val active = idx == activeStepIndex
+                val dotColor = when {
+                    completed -> t.success
+                    active -> effectiveAccent
+                    else -> t.divider
+                }
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(if (active) 12.dp else 9.dp)
+                            .clip(CircleShape)
+                            .background(dotColor)
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = label,
+                        style = DroidHubType.caption.copy(
+                            fontSize = 10.5.sp,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                        ),
+                        color = when {
+                            active -> t.textPrimary
+                            completed -> t.success
+                            else -> t.textMuted
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (idx < steps.lastIndex) {
+                    Box(
+                        modifier = Modifier
+                            .width(10.dp)
+                            .height(2.dp)
+                            .background(if (idx < activeStepIndex) t.success else t.divider)
+                    )
+                }
             }
         }
     }
 }
 
 /**
- * Smooth 60fps animated horizontal data-transfer wave.
+ * Animated horizontal data-transfer wave. Stops animating when paused to save battery.
  */
 @Composable
 fun AnimatedTransferWaveBar(
@@ -129,16 +135,21 @@ fun AnimatedTransferWaveBar(
     isPaused: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val transition = rememberInfiniteTransition(label = "transfer_wave")
-    val phase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2.0 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "wave_phase"
-    )
+    val phase = if (isPaused) {
+        0f
+    } else {
+        val transition = rememberInfiniteTransition(label = "transfer_wave")
+        val animated by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2.0 * PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1200, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "wave_phase"
+        )
+        animated
+    }
     Canvas(
         modifier = modifier
             .fillMaxWidth()
@@ -146,25 +157,23 @@ fun AnimatedTransferWaveBar(
     ) {
         val midY = size.height / 2f
         val amp = if (isPaused) 2f else size.height * 0.28f
-        val activePhase = if (isPaused) 0f else phase
         val path = Path()
         val steps = 48
         for (i in 0..steps) {
             val x = (i.toFloat() / steps) * size.width
-            val rad = (i.toFloat() / steps) * (4f * PI.toFloat()) - activePhase
+            val rad = (i.toFloat() / steps) * (4f * PI.toFloat()) - phase
             val y = midY + sin(rad) * amp
             if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
         }
         drawPath(
             path = path,
-            color = accent.copy(alpha = 0.85f),
+            color = accent.copy(alpha = 0.88f),
             style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
         )
-        // Secondary subtle ghost wave
         val path2 = Path()
         for (i in 0..steps) {
             val x = (i.toFloat() / steps) * size.width
-            val rad = (i.toFloat() / steps) * (4f * PI.toFloat()) - activePhase * 1.4f + 1.2f
+            val rad = (i.toFloat() / steps) * (4f * PI.toFloat()) - phase * 1.4f + 1.2f
             val y = midY + sin(rad) * (amp * 0.65f)
             if (i == 0) path2.moveTo(x, y) else path2.lineTo(x, y)
         }
@@ -177,7 +186,7 @@ fun AnimatedTransferWaveBar(
 }
 
 /**
- * Animated Old Phone -> New Phone transfer visual for Phone Clone live progress.
+ * Old Phone -> New Phone transfer visual for Phone Clone live progress.
  */
 @Composable
 fun PhoneCloneBridgeVisual(
@@ -185,68 +194,45 @@ fun PhoneCloneBridgeVisual(
     isPaused: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val accent = if (isSending) ObsidianPalette.CatTransfer else ObsidianPalette.CatApps
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = ObsidianPalette.Surface,
-        border = BorderStroke(1.dp, ObsidianPalette.Border),
-        modifier = modifier.fillMaxWidth()
-    ) {
+    val t = droidHubTokens()
+    val accent = if (isSending) t.accent else Color(0xFF6D5CE7)
+    DroidHubCard(modifier = modifier, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(ObsidianPalette.CatTransfer.copy(alpha = 0.14f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PhoneAndroid,
-                        contentDescription = "Old Phone",
-                        tint = ObsidianPalette.CatTransfer,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
+                DroidHubIconBox(
+                    icon = Icons.Rounded.PhoneAndroid,
+                    tint = t.accent,
+                    size = 44.dp,
+                    iconSize = 22.dp,
+                    contentDescription = "Old Phone"
+                )
                 Spacer(Modifier.height(4.dp))
-                Text("Old Phone", color = ObsidianPalette.TextSecondary, fontSize = 11.sp)
+                Text("Old phone", style = DroidHubType.caption.copy(fontSize = 11.sp), color = t.textSecondary)
             }
-
             Box(modifier = Modifier.weight(1f)) {
                 AnimatedTransferWaveBar(accent = accent, isPaused = isPaused)
             }
-
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(ObsidianPalette.CatBattery.copy(alpha = 0.14f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Smartphone,
-                        contentDescription = "New Phone",
-                        tint = ObsidianPalette.CatBattery,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
+                DroidHubIconBox(
+                    icon = Icons.Rounded.Smartphone,
+                    tint = t.success,
+                    size = 44.dp,
+                    iconSize = 22.dp,
+                    contentDescription = "New Phone"
+                )
                 Spacer(Modifier.height(4.dp))
-                Text("New Phone", color = ObsidianPalette.TextSecondary, fontSize = 11.sp)
+                Text("New phone", style = DroidHubType.caption.copy(fontSize = 11.sp), color = t.textSecondary)
             }
         }
     }
 }
 
 /**
- * "Save To" pill showing current destination (Internal Storage/Download/A2Z-DroidHub or SD Card)
- * with instant switching when an SD card is mounted.
+ * "Save To" card showing current destination with instant switching when an SD card is mounted.
  */
 @Composable
 fun StorageDestinationPill(
@@ -256,80 +242,69 @@ fun StorageDestinationPill(
     onSelect: (StorageDestination) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val t = droidHubTokens()
     val hasSd = available.any { it.destination == StorageDestination.SD_CARD }
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = ObsidianPalette.Surface,
-        border = BorderStroke(1.dp, ObsidianPalette.Border),
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("storage_destination_pill")
+    DroidHubCard(
+        modifier = modifier.testTag("storage_destination_pill"),
+        contentPadding = PaddingValues(14.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            DroidHubIconBox(
+                icon = if (selected == StorageDestination.SD_CARD) Icons.Rounded.SdStorage else Icons.Rounded.Folder,
+                tint = t.success,
+                size = 38.dp,
+                iconSize = 20.dp
+            )
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = "Save to",
+                    style = DroidHubType.caption.copy(fontWeight = FontWeight.SemiBold, fontSize = 11.sp),
+                    color = t.textMuted
+                )
+                Text(
+                    text = displayPath,
+                    style = DroidHubType.itemTitle.copy(fontSize = 13.sp),
+                    color = t.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        if (hasSd) {
+            Spacer(Modifier.height(10.dp))
             Row(
-                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(
-                    imageVector = if (selected == StorageDestination.SD_CARD) Icons.Rounded.SdStorage else Icons.Rounded.Folder,
-                    contentDescription = null,
-                    tint = ObsidianPalette.CatBattery,
-                    modifier = Modifier.size(18.dp)
-                )
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = "Save To",
-                        color = ObsidianPalette.TextMuted,
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = displayPath,
-                        color = ObsidianPalette.TextPrimary,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-            if (hasSd) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    available.forEach { root ->
-                        val isChosen = root.destination == selected
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (isChosen) ObsidianPalette.CatBattery.copy(alpha = 0.16f) else ObsidianPalette.SubCard,
-                            border = BorderStroke(
-                                1.dp,
-                                if (isChosen) ObsidianPalette.CatBattery.copy(alpha = 0.55f) else ObsidianPalette.Border
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { onSelect(root.destination) }
-                                .testTag("save_dest_${root.destination.name.lowercase()}")
+                available.forEach { root ->
+                    val isChosen = root.destination == selected
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isChosen) t.success.copy(alpha = t.iconBoxAlpha) else t.cardSub,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onSelect(root.destination) }
+                            .testTag("save_dest_${root.destination.name.lowercase()}")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
-                            ) {
-                                Text(
-                                    text = "${root.label} (${formatBytes(root.availableBytes)} free)",
-                                    color = if (isChosen) ObsidianPalette.CatBattery else ObsidianPalette.TextSecondary,
-                                    fontSize = 11.sp,
-                                    fontWeight = if (isChosen) FontWeight.Bold else FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                            Text(
+                                text = "${root.label} (${formatBytes(root.availableBytes)} free)",
+                                style = DroidHubType.caption.copy(
+                                    fontWeight = if (isChosen) FontWeight.SemiBold else FontWeight.Medium,
+                                    fontSize = 11.5.sp
+                                ),
+                                color = if (isChosen) t.success else t.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
@@ -339,7 +314,7 @@ fun StorageDestinationPill(
 }
 
 /**
- * Per-file transfer queue card showing completed checkmarks, current active item, and upcoming files.
+ * Per-file transfer queue card showing completed checkmarks, active item, and upcoming files.
  */
 @Composable
 fun LiveFileQueueCard(
@@ -347,113 +322,85 @@ fun LiveFileQueueCard(
     isClone: Boolean,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = ObsidianPalette.Surface,
-        border = BorderStroke(1.dp, ObsidianPalette.Border),
-        modifier = modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text(
-                text = if (isClone) "CATEGORY & FILE QUEUE" else "TRANSFER QUEUE",
-                color = ObsidianPalette.TextMuted,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.7.sp
-            )
+    val t = droidHubTokens()
+    DroidHubCard(modifier = modifier, contentPadding = PaddingValues(14.dp)) {
+        Text(
+            text = if (isClone) "Transfer queue" else "Files in queue",
+            style = DroidHubType.sectionLabel,
+            color = t.textSecondary
+        )
+        Spacer(Modifier.height(8.dp))
 
-            if (isClone && (progress.completedCategories.isNotEmpty() || progress.currentCategory.isNotBlank())) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    val chips = (progress.completedCategories + listOfNotNull(progress.currentCategory.takeIf { it.isNotBlank() })).take(4)
-                    chips.forEach { cat ->
-                        val isDone = cat in progress.completedCategories && cat != progress.currentCategory
-                        Surface(
-                            shape = CircleShape,
-                            color = if (isDone) ObsidianPalette.CatBattery.copy(alpha = 0.14f)
-                            else ObsidianPalette.CatTransfer.copy(alpha = 0.14f)
+        if (isClone && (progress.completedCategories.isNotEmpty() || progress.currentCategory.isNotBlank())) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                val chips = (progress.completedCategories + listOfNotNull(progress.currentCategory.takeIf { it.isNotBlank() })).take(4)
+                chips.forEach { cat ->
+                    val isDone = cat in progress.completedCategories && cat != progress.currentCategory
+                    val tint = if (isDone) t.success else t.accent
+                    Surface(
+                        shape = CircleShape,
+                        color = tint.copy(alpha = t.iconBoxAlpha)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (isDone) Icons.Rounded.CheckCircle else Icons.Rounded.Sync,
-                                    contentDescription = null,
-                                    tint = if (isDone) ObsidianPalette.CatBattery else ObsidianPalette.CatTransfer,
-                                    modifier = Modifier.size(12.dp)
-                                )
-                                Text(
-                                    text = cat,
-                                    color = ObsidianPalette.TextPrimary,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1
-                                )
-                            }
+                            Icon(
+                                imageVector = if (isDone) Icons.Rounded.CheckCircle else Icons.Rounded.Sync,
+                                contentDescription = null,
+                                tint = tint,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(cat, style = DroidHubType.caption.copy(fontSize = 11.sp), color = t.textPrimary, maxLines = 1)
                         }
                     }
                 }
             }
+        }
 
-            // Active file row
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (progress.currentFileName.isNotBlank()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(ObsidianPalette.CatTransfer.copy(alpha = 0.10f))
-                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                        .clip(DroidHubShapes.InnerCard)
+                        .background(t.accent.copy(alpha = t.iconBoxAlpha))
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Sync,
-                        contentDescription = null,
-                        tint = ObsidianPalette.CatTransfer,
-                        modifier = Modifier.size(16.dp)
-                    )
+                    Icon(Icons.Rounded.Sync, contentDescription = null, tint = t.accent, modifier = Modifier.size(16.dp))
                     Text(
                         text = progress.currentFileName,
-                        color = ObsidianPalette.TextPrimary,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        style = DroidHubType.caption.copy(fontWeight = FontWeight.SemiBold),
+                        color = t.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
                     Text(
                         text = if (progress.isVerifying) "Verifying" else "Active",
-                        color = ObsidianPalette.CatTransfer,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
+                        style = DroidHubType.caption.copy(fontWeight = FontWeight.SemiBold, fontSize = 11.sp),
+                        color = t.accent
                     )
                 }
             }
 
-            // Recently completed files with green checkmarks
             progress.completedFileNames.takeLast(4).reversed().forEach { name ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.CheckCircle,
-                        contentDescription = "Verified",
-                        tint = ObsidianPalette.CatBattery,
-                        modifier = Modifier.size(15.dp)
-                    )
+                    Icon(Icons.Rounded.CheckCircle, contentDescription = "Verified", tint = t.success, modifier = Modifier.size(15.dp))
                     Text(
                         text = name,
-                        color = ObsidianPalette.TextSecondary,
-                        fontSize = 12.sp,
+                        style = DroidHubType.caption,
+                        color = t.textSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
@@ -461,23 +408,17 @@ fun LiveFileQueueCard(
                 }
             }
 
-            // Upcoming queued files
             progress.queuedFileNames.take(3).forEach { name ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.RadioButtonUnchecked,
-                        contentDescription = "Queued",
-                        tint = ObsidianPalette.TextMuted,
-                        modifier = Modifier.size(14.dp)
-                    )
+                    Icon(Icons.Rounded.RadioButtonUnchecked, contentDescription = "Queued", tint = t.textMuted, modifier = Modifier.size(14.dp))
                     Text(
                         text = name,
-                        color = ObsidianPalette.TextMuted,
-                        fontSize = 12.sp,
+                        style = DroidHubType.caption,
+                        color = t.textMuted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)

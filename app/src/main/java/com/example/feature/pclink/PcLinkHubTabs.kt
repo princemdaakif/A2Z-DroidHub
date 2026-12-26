@@ -2,21 +2,22 @@ package com.example.feature.pclink
 
 import android.content.Context
 import android.os.Build
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -32,22 +33,16 @@ import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.Wifi
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -55,6 +50,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -68,8 +65,18 @@ import com.example.core.network.LanServerControlCard
 import com.example.core.network.LanServerRegistry
 import com.example.core.network.NetworkAddressResolver
 import com.example.core.network.SubnetCheckStatus
-import com.example.core.ui.DsSpace
-import com.example.core.ui.DsType
+import com.example.core.ui.DroidHubCard
+import com.example.core.ui.DroidHubChip
+import com.example.core.ui.DroidHubDialog
+import com.example.core.ui.DroidHubEmptyState
+import com.example.core.ui.DroidHubErrorState
+import com.example.core.ui.DroidHubIconBox
+import com.example.core.ui.DroidHubPrimaryButton
+import com.example.core.ui.DroidHubSecondaryButton
+import com.example.core.ui.DroidHubSetupBanner
+import com.example.core.ui.DroidHubShapes
+import com.example.core.ui.DroidHubTokens
+import com.example.core.ui.DroidHubType
 import com.example.feature.transfer.TransferCrypto
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -78,6 +85,7 @@ import java.util.Locale
 @OptIn(ExperimentalLayoutApi::class)
 internal fun LazyListScope.pcLinkOverviewItems(
     context: Context,
+    colors: DroidHubTokens,
     state: PcLinkState,
     activeIp: String,
     wifiSsid: String,
@@ -99,41 +107,19 @@ internal fun LazyListScope.pcLinkOverviewItems(
 
     if (!hasStorageAccess) {
         item(key = "storage_perm_banner") {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                color = PcLinkColors.Card,
-                border = BorderStroke(1.dp, PcLinkColors.Amber.copy(alpha = 0.4f))
-            ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(DsSpace.sm)
-                ) {
-                    Icon(Icons.Rounded.Security, contentDescription = null, tint = PcLinkColors.Amber)
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) "All Files Access recommended"
-                            else "Storage permission required",
-                            style = DsType.titleSmall,
-                            color = PcLinkColors.TextPrimary
-                        )
-                        Text(
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
-                                "Grant access so PC Link can share Downloads, DCIM, or full storage."
-                            else "Allow Read & Write storage permission for Android 9–10.",
-                            style = DsType.bodySmall,
-                            color = PcLinkColors.TextSecondary
-                        )
-                    }
-                    FilledTonalButton(
-                        onClick = onRequestStoragePerm,
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("pclink_grant_all_files")
-                    ) { Text("Grant") }
-                }
-            }
+            DroidHubSetupBanner(
+                title = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) "All Files Access recommended" else "Storage permission needed",
+                description = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    "Grant access so PC Link can share Downloads, DCIM, or full storage."
+                } else {
+                    "Allow Read & Write storage permission for Android 9–10."
+                },
+                actionLabel = "Grant access",
+                onAction = onRequestStoragePerm,
+                icon = Icons.Rounded.Security,
+                accent = colors.warning,
+                actionTestTag = "pclink_grant_all_files"
+            )
         }
     }
 
@@ -158,206 +144,154 @@ internal fun LazyListScope.pcLinkOverviewItems(
                 NetworkAddressResolver.analyzeSubnetCompatibility(effectiveIp, pcIpDraft)
             }
 
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("pclink_troubleshoot_card"),
-                shape = RoundedCornerShape(18.dp),
-                color = PcLinkColors.Card,
-                border = BorderStroke(1.dp, PcLinkColors.Border)
-            ) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            DroidHubCard(modifier = Modifier.testTag("pclink_troubleshoot_card")) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Rounded.Usb, contentDescription = null, tint = PcLinkColors.Emerald, modifier = Modifier.size(20.dp))
+                        DroidHubIconBox(icon = Icons.Rounded.Usb, tint = colors.success, size = 36.dp, iconSize = 18.dp)
+                        Text(
+                            text = "Ethernet & USB fix",
+                            style = DroidHubType.cardTitle,
+                            color = colors.textPrimary
+                        )
+                    }
+                    state.selfCheckOk?.let { ok ->
+                        val badgeColor = if (ok) colors.success else colors.warning
+                        Surface(shape = CircleShape, color = badgeColor.copy(alpha = colors.iconBoxAlpha)) {
                             Text(
-                                "Timed Out? Ethernet & USB Fix",
-                                style = DsType.titleSmall,
-                                color = PcLinkColors.TextPrimary,
-                                fontWeight = FontWeight.Bold
+                                text = if (ok) "HTTP ready" else "Check port",
+                                style = DroidHubType.caption.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                                color = badgeColor,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                             )
                         }
-                        if (state.selfCheckOk != null) {
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = (if (state.selfCheckOk) PcLinkColors.Emerald else PcLinkColors.Amber).copy(alpha = 0.14f),
-                                border = BorderStroke(
-                                    1.dp,
-                                    (if (state.selfCheckOk) PcLinkColors.Emerald else PcLinkColors.Amber).copy(alpha = 0.4f)
-                                )
-                            ) {
-                                Text(
-                                    text = if (state.selfCheckOk) "HTTP Ready" else "Check Port",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (state.selfCheckOk) PcLinkColors.Emerald else PcLinkColors.Amber,
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                                )
-                            }
-                        }
                     }
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = if (state.isUsbOnlyMode) {
+                        "USB Cable mode is active (127.0.0.1). Run the ADB command on your PC or turn on Wi-Fi."
+                    } else {
+                        val ssidLabel = wifiSsid.takeIf { it.isNotBlank() }?.let { "Wi-Fi $it" } ?: "the same Wi-Fi"
+                        "If your PC uses Ethernet while your phone is on $ssidLabel ($effectiveIp), use USB Cable mode below."
+                    },
+                    style = DroidHubType.caption,
+                    color = colors.textSecondary
+                )
 
-                    Text(
-                        text = if (state.isUsbOnlyMode) {
-                            "Phone is in USB Cable mode (127.0.0.1). Run the ADB command below on your PC or turn on Wi-Fi / Hotspot."
-                        } else {
-                            val ssidLabel = wifiSsid.takeIf { it.isNotBlank() }?.let { "Wi-Fi $it" } ?: "same Wi-Fi"
-                            "If your desktop PC uses Ethernet cable (often 172.x or 10.x) while your phone is on $ssidLabel ($effectiveIp), routers block the connection. Use Wi-Fi on PC or USB Cable Mode below."
-                        },
-                        style = DsType.bodySmall,
-                        color = PcLinkColors.TextSecondary
-                    )
-
-                    if (!state.isUsbOnlyMode && effectiveIp.isNotBlank()) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            OutlinedTextField(
-                                value = pcIpDraft,
-                                onValueChange = { pcIpDraft = it },
-                                singleLine = true,
-                                label = { Text("Check PC IP (e.g. 172.21.12.65)") },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("pclink_pc_ip_check_input")
-                            )
-                            OutlinedButton(
-                                onClick = { pcIpDraft = "172.21.12.10" },
-                                border = BorderStroke(1.dp, PcLinkColors.Border),
-                                modifier = Modifier.height(48.dp)
-                            ) {
-                                Text("172.x?", color = PcLinkColors.Amber, fontSize = 12.sp)
-                            }
-                        }
-
-                        if (subnetCheck.status != SubnetCheckStatus.EMPTY) {
-                            val diagTint = when (subnetCheck.status) {
-                                SubnetCheckStatus.SAME_SUBNET -> PcLinkColors.Emerald
-                                SubnetCheckStatus.SUBNET_MISMATCH, SubnetCheckStatus.INVALID -> PcLinkColors.Rose
-                                else -> PcLinkColors.Amber
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = diagTint.copy(alpha = 0.11f),
-                                border = BorderStroke(1.dp, diagTint.copy(alpha = 0.4f)),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("pclink_subnet_diagnosis")
-                            ) {
-                                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    Text(subnetCheck.headline, style = DsType.titleSmall, color = diagTint, fontWeight = FontWeight.Bold)
-                                    Text(subnetCheck.advice, style = DsType.bodySmall, color = PcLinkColors.TextPrimary)
-                                }
-                            }
-                        }
-                    }
-
-                    HorizontalDivider(color = PcLinkColors.Border)
-
-                    Text(
-                        "USB Cable Mode (Works Without Same Wi-Fi)",
-                        style = DsType.labelMedium,
-                        color = PcLinkColors.Emerald,
-                        fontWeight = FontWeight.Bold
-                    )
-
-                    CredentialRow(
-                        label = "Step 1 · Run on PC terminal (ADB)",
-                        value = adbCmd,
-                        copyTag = "pclink_copy_adb_cmd_btn",
-                        onCopy = onCopy
-                    )
-                    CredentialRow(
-                        label = "Step 2 · Open on PC Chrome / Edge",
-                        value = usbLocalUrl,
-                        copyTag = "pclink_copy_localhost_url_btn",
-                        onCopy = onCopy
-                    )
-
+                if (!state.isUsbOnlyMode && effectiveIp.isNotBlank()) {
+                    Spacer(Modifier.height(10.dp))
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        OutlinedButton(
-                            onClick = {
-                                runCatching { context.startActivity(LanServerRegistry.buildTetheringSettingsIntent(context)) }
-                            },
-                            border = BorderStroke(1.dp, PcLinkColors.Border),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("pclink_usb_tether_btn")
-                        ) {
-                            Text("USB Tethering", color = PcLinkColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        OutlinedTextField(
+                            value = pcIpDraft,
+                            onValueChange = { pcIpDraft = it },
+                            singleLine = true,
+                            label = { Text("Check PC IP") },
+                            modifier = Modifier.weight(1f).testTag("pclink_pc_ip_check_input")
+                        )
+                        DroidHubSecondaryButton(
+                            label = "172.x?",
+                            onClick = { pcIpDraft = "172.21.12.10" },
+                            contentColor = colors.warning
+                        )
+                    }
+
+                    if (subnetCheck.status != SubnetCheckStatus.EMPTY) {
+                        Spacer(Modifier.height(8.dp))
+                        val diagTint = when (subnetCheck.status) {
+                            SubnetCheckStatus.SAME_SUBNET -> colors.success
+                            SubnetCheckStatus.SUBNET_MISMATCH, SubnetCheckStatus.INVALID -> colors.error
+                            else -> colors.warning
                         }
-                        OutlinedButton(
-                            onClick = {
-                                PcLinkController.refreshInterfaces(context)
-                                onNotify("Network interfaces refreshed")
-                            },
-                            border = BorderStroke(1.dp, PcLinkColors.Border),
+                        Column(
                             modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("pclink_refresh_ip_btn")
+                                .fillMaxWidth()
+                                .clip(DroidHubShapes.InnerCard)
+                                .background(diagTint.copy(alpha = colors.iconBoxAlpha))
+                                .padding(10.dp)
+                                .testTag("pclink_subnet_diagnosis"),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = null, tint = PcLinkColors.Blue, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Refresh IP", color = PcLinkColors.Blue, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(subnetCheck.headline, style = DroidHubType.itemTitle.copy(fontSize = 13.sp), color = diagTint)
+                            Text(subnetCheck.advice, style = DroidHubType.caption, color = colors.textPrimary)
                         }
                     }
+                }
+
+                Spacer(Modifier.height(12.dp))
+                HorizontalDivider(color = colors.divider)
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = "USB cable mode (works without Wi-Fi)",
+                    style = DroidHubType.sectionLabel,
+                    color = colors.success
+                )
+                Spacer(Modifier.height(8.dp))
+                CredentialRow(colors, "Step 1 · Run on PC (ADB)", adbCmd, "pclink_copy_adb_cmd_btn", onCopy)
+                Spacer(Modifier.height(8.dp))
+                CredentialRow(colors, "Step 2 · Open in PC browser", usbLocalUrl, "pclink_copy_localhost_url_btn", onCopy)
+                Spacer(Modifier.height(10.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    DroidHubSecondaryButton(
+                        label = "USB tethering",
+                        onClick = {
+                            runCatching { context.startActivity(LanServerRegistry.buildTetheringSettingsIntent(context)) }
+                        },
+                        modifier = Modifier.weight(1f).testTag("pclink_usb_tether_btn")
+                    )
+                    DroidHubSecondaryButton(
+                        label = "Refresh IP",
+                        icon = Icons.Rounded.Refresh,
+                        onClick = {
+                            PcLinkController.refreshInterfaces(context)
+                            onNotify("Network interfaces refreshed")
+                        },
+                        contentColor = colors.accent,
+                        modifier = Modifier.weight(1f).testTag("pclink_refresh_ip_btn")
+                    )
                 }
             }
         }
 
         item(key = "pclink_pin_status") {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                color = PcLinkColors.Card,
-                border = BorderStroke(1.dp, PcLinkColors.Border)
-            ) {
+            DroidHubCard {
                 Row(
-                    modifier = Modifier.padding(16.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text(
-                            if (state.pinLockEnabled) "Browser PIN" else "Open LAN Access",
-                            style = DsType.labelMedium,
-                            color = PcLinkColors.TextSecondary
+                            text = if (state.pinLockEnabled) "Browser PIN" else "Open LAN access",
+                            style = DroidHubType.caption,
+                            color = colors.textSecondary
                         )
                         Text(
-                            if (state.pinLockEnabled) state.pin4 else "PIN Disabled",
-                            fontSize = 24.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (state.pinLockEnabled) PcLinkColors.Blue else PcLinkColors.Amber,
-                            fontFamily = FontFamily.Monospace
+                            text = if (state.pinLockEnabled) state.pin4 else "PIN disabled",
+                            style = DroidHubType.pageTitle.copy(fontFamily = FontFamily.Monospace, fontSize = 24.sp),
+                            color = if (state.pinLockEnabled) colors.accent else colors.warning
                         )
                     }
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = if (state.readOnlyEnabled) PcLinkColors.Amber.copy(alpha = 0.14f) else PcLinkColors.Emerald.copy(alpha = 0.14f),
-                        border = BorderStroke(
-                            1.dp,
-                            if (state.readOnlyEnabled) PcLinkColors.Amber.copy(alpha = 0.4f) else PcLinkColors.Emerald.copy(alpha = 0.4f)
-                        )
-                    ) {
+                    val modeColor = if (state.readOnlyEnabled) colors.warning else colors.success
+                    Surface(shape = CircleShape, color = modeColor.copy(alpha = colors.iconBoxAlpha)) {
                         Text(
-                            if (state.readOnlyEnabled) "Read-Only" else "Read & Write",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (state.readOnlyEnabled) PcLinkColors.Amber else PcLinkColors.Emerald,
+                            text = if (state.readOnlyEnabled) "Read-only" else "Read & write",
+                            style = DroidHubType.caption.copy(fontWeight = FontWeight.SemiBold),
+                            color = modeColor,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                         )
                     }
@@ -370,151 +304,122 @@ internal fun LazyListScope.pcLinkOverviewItems(
         var showCustomDialog by remember { mutableStateOf(false) }
         var customPathDraft by remember(state.customRootPath) { mutableStateOf(state.customRootPath) }
 
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
-            color = PcLinkColors.Card,
-            border = BorderStroke(1.dp, PcLinkColors.Border)
-        ) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Rounded.Folder, contentDescription = null, tint = PcLinkColors.Blue, modifier = Modifier.size(18.dp))
-                    Text("Shared Folder", style = DsType.titleSmall, color = PcLinkColors.TextPrimary, fontWeight = FontWeight.Bold)
-                }
-                Text(
-                    if (state.isRunning) "Stop server to switch the shared root folder."
-                    else "Choose what your PC browser and FTP client can see.",
-                    style = DsType.bodySmall,
-                    color = PcLinkColors.TextSecondary
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    PcLinkRootPreset.entries.forEach { preset ->
-                        val selected = state.rootPreset == preset
-                        FilterChip(
-                            selected = selected,
-                            enabled = !state.isRunning,
-                            onClick = {
-                                if (preset == PcLinkRootPreset.CUSTOM) {
-                                    showCustomDialog = true
-                                } else {
-                                    PcLinkController.setRootPreset(context, preset)
-                                    onNotify("Shared folder set to ${preset.label}")
-                                }
-                            },
-                            label = { Text(preset.label, fontSize = 12.sp) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = PcLinkColors.Blue.copy(alpha = 0.2f),
-                                selectedLabelColor = PcLinkColors.Blue
-                            ),
-                            modifier = Modifier.testTag("pclink_root_${preset.id}")
-                        )
-                    }
+        DroidHubCard {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                DroidHubIconBox(icon = Icons.Rounded.Folder, tint = colors.accent, size = 36.dp, iconSize = 18.dp)
+                Text("Shared folder", style = DroidHubType.cardTitle, color = colors.textPrimary)
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = if (state.isRunning) "Stop the server to change the shared folder." else "Pick what your PC browser and FTP client can view.",
+                style = DroidHubType.caption,
+                color = colors.textSecondary
+            )
+            Spacer(Modifier.height(10.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                PcLinkRootPreset.entries.forEach { preset ->
+                    DroidHubChip(
+                        label = preset.label,
+                        selected = state.rootPreset == preset,
+                        enabled = !state.isRunning,
+                        onClick = {
+                            if (preset == PcLinkRootPreset.CUSTOM) {
+                                showCustomDialog = true
+                            } else {
+                                PcLinkController.setRootPreset(context, preset)
+                                onNotify("Shared folder set to ${preset.label}")
+                            }
+                        },
+                        modifier = Modifier.testTag("pclink_root_${preset.id}")
+                    )
                 }
             }
         }
 
         if (showCustomDialog) {
-            AlertDialog(
+            DroidHubDialog(
+                title = "Custom folder",
                 onDismissRequest = { showCustomDialog = false },
-                containerColor = PcLinkColors.Card,
-                title = { Text("Custom Shared Folder", color = PcLinkColors.TextPrimary) },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            "Enter an existing directory path on your device (e.g. /storage/emulated/0/Music).",
-                            style = DsType.bodySmall,
-                            color = PcLinkColors.TextSecondary
-                        )
-                        OutlinedTextField(
-                            value = customPathDraft,
-                            onValueChange = { customPathDraft = it },
-                            singleLine = true,
-                            label = { Text("Folder path") },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
+                confirmLabel = "Save",
+                onConfirm = {
+                    PcLinkController.setCustomRootPath(context, customPathDraft)
+                    showCustomDialog = false
+                    onNotify("Custom folder saved")
                 },
-                confirmButton = {
-                    TextButton(onClick = {
-                        PcLinkController.setCustomRootPath(context, customPathDraft)
-                        showCustomDialog = false
-                        onNotify("Custom folder saved")
-                    }) { Text("Save", color = PcLinkColors.Blue) }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showCustomDialog = false }) { Text("Cancel") }
-                }
-            )
+                dismissLabel = "Cancel"
+            ) {
+                Text(
+                    text = "Enter an existing folder path (for example /storage/emulated/0/Music).",
+                    style = DroidHubType.caption,
+                    color = colors.textSecondary
+                )
+                OutlinedTextField(
+                    value = customPathDraft,
+                    onValueChange = { customPathDraft = it },
+                    singleLine = true,
+                    label = { Text("Folder path") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
         }
     }
 
     item(key = "pclink_controls") {
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
-            color = PcLinkColors.Card,
-            border = BorderStroke(1.dp, PcLinkColors.Border)
-        ) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Security & Battery Controls", style = DsType.titleSmall, color = PcLinkColors.TextPrimary, fontWeight = FontWeight.Bold)
-
+        DroidHubCard {
+            Text("Security & battery", style = DroidHubType.cardTitle, color = colors.textPrimary)
+            Spacer(Modifier.height(10.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SettingToggleRow(
-                    title = "4-Digit PIN Protection",
-                    subtitle = "Require PIN before browsing, streaming, or syncing clipboard",
+                    colors = colors,
+                    title = "4-digit PIN lock",
+                    subtitle = "Ask for a PIN before browsing or syncing clipboard",
                     checked = state.pinLockEnabled,
                     enabled = !state.isRunning,
                     tag = "pclink_pin_toggle",
                     onToggle = { PcLinkController.setPinLockPreference(context, it) }
                 )
-
                 SettingToggleRow(
-                    title = "Read-Only Guest Mode",
-                    subtitle = "Allow downloads & previews while blocking uploads, renames, and deletes",
+                    colors = colors,
+                    title = "Read-only guest mode",
+                    subtitle = "Allow downloads while blocking uploads and deletes",
                     checked = state.readOnlyEnabled,
                     enabled = true,
                     tag = "pclink_readonly_toggle",
                     onToggle = { PcLinkController.toggleReadOnly(context, it) }
                 )
-
                 SettingToggleRow(
-                    title = "Companion FTP Server",
-                    subtitle = "Enable port 2121 for Windows Explorer, FileZilla, or Solid Explorer",
+                    colors = colors,
+                    title = "Companion FTP server",
+                    subtitle = "Port 2121 for Windows Explorer, FileZilla, or Solid Explorer",
                     checked = state.ftpEnabled,
                     enabled = true,
                     tag = "pclink_ftp_toggle",
                     onToggle = { PcLinkController.toggleFtp(context, it) }
                 )
-
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Idle Auto-Stop Timer", style = DsType.titleSmall, color = PcLinkColors.TextPrimary)
-                    Text(
-                        "Automatically stop server to save battery when no browser or FTP activity occurs.",
-                        style = DsType.bodySmall,
-                        color = PcLinkColors.TextSecondary
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        PcLinkIdleTimeout.entries.forEach { opt ->
-                            val selected = state.idleTimeoutMinutes == opt.minutes
-                            FilterChip(
-                                selected = selected,
-                                onClick = {
-                                    PcLinkController.setIdleTimeoutMinutes(context, opt.minutes)
-                                    onNotify("Auto-stop set to ${opt.label}")
-                                },
-                                label = { Text(opt.label, fontSize = 12.sp) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = PcLinkColors.Emerald.copy(alpha = 0.2f),
-                                    selectedLabelColor = PcLinkColors.Emerald
-                                ),
-                                modifier = Modifier.testTag("pclink_idle_${opt.minutes}")
-                            )
-                        }
+                HorizontalDivider(color = colors.divider)
+                Text("Auto-stop timer", style = DroidHubType.itemTitle, color = colors.textPrimary)
+                Text(
+                    text = "Stops the server when idle to save battery.",
+                    style = DroidHubType.caption,
+                    color = colors.textSecondary
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    PcLinkIdleTimeout.entries.forEach { opt ->
+                        DroidHubChip(
+                            label = opt.label,
+                            selected = state.idleTimeoutMinutes == opt.minutes,
+                            onClick = {
+                                PcLinkController.setIdleTimeoutMinutes(context, opt.minutes)
+                                onNotify("Auto-stop set to ${opt.label}")
+                            },
+                            modifier = Modifier.testTag("pclink_idle_${opt.minutes}")
+                        )
                     }
                 }
             }
@@ -528,27 +433,21 @@ internal fun LazyListScope.pcLinkOverviewItems(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Recent Activity", style = DsType.titleSmall, color = PcLinkColors.TextPrimary, fontWeight = FontWeight.Bold)
-                TextButton(onClick = { PcLinkController.clearActivityLog() }) {
-                    Text("Clear", color = PcLinkColors.Blue)
+                Text("Recent activity", style = DroidHubType.sectionLabel, color = colors.textSecondary)
+                TextButton(
+                    onClick = { PcLinkController.clearActivityLog() },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Clear", color = colors.accent)
                 }
             }
         }
         items(state.activityLog.take(8), key = { "act_${it.id}" }) { entry ->
             val timeStr = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(entry.timestampMs))
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                color = PcLinkColors.Card,
-                border = BorderStroke(1.dp, PcLinkColors.Border)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(timeStr, fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = PcLinkColors.TextSecondary)
-                    Text(entry.message, style = DsType.bodySmall, color = PcLinkColors.TextPrimary, modifier = Modifier.weight(1f))
+            DroidHubCard(contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(timeStr, style = DroidHubType.caption.copy(fontFamily = FontFamily.Monospace, fontSize = 11.sp), color = colors.textMuted)
+                    Text(entry.message, style = DroidHubType.caption, color = colors.textPrimary, modifier = Modifier.weight(1f))
                 }
             }
         }
@@ -557,61 +456,62 @@ internal fun LazyListScope.pcLinkOverviewItems(
 
 internal fun LazyListScope.ftpHubItems(
     context: Context,
+    colors: DroidHubTokens,
     state: PcLinkState,
     activeIp: String,
     effectiveFtpUrl: String,
     onCopy: (String, String) -> Unit
 ) {
     item(key = "ftp_status_card") {
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
-            color = PcLinkColors.Card,
-            border = BorderStroke(1.dp, if (state.isRunning && state.ftpEnabled) PcLinkColors.Emerald.copy(alpha = 0.45f) else PcLinkColors.Border)
-        ) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(
-                        Icons.Rounded.FolderShared,
-                        contentDescription = null,
-                        tint = if (state.ftpEnabled) PcLinkColors.Emerald else PcLinkColors.TextSecondary
-                    )
-                    Column(Modifier.weight(1f)) {
-                        Text("FTP Companion Server", style = DsType.titleMedium, color = PcLinkColors.TextPrimary, fontWeight = FontWeight.Bold)
-                        Text(
-                            when {
-                                state.isRunning && state.ftpEnabled -> "${state.ftpActiveClients} client(s) connected · Port ${state.ftpPort}"
-                                state.ftpEnabled -> "Enabled · Starts with PC Link"
-                                else -> "Disabled · Turn on for FileZilla or Explorer"
-                            },
-                            style = DsType.bodySmall,
-                            color = PcLinkColors.TextSecondary
-                        )
-                    }
-                    Switch(
-                        checked = state.ftpEnabled,
-                        onCheckedChange = { PcLinkController.toggleFtp(context, it) },
-                        modifier = Modifier.testTag("ftp_tab_toggle")
-                    )
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = PcLinkColors.Amber.copy(alpha = 0.11f),
-                    border = BorderStroke(1.dp, PcLinkColors.Amber.copy(alpha = 0.35f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
+        DroidHubCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                DroidHubIconBox(
+                    icon = Icons.Rounded.FolderShared,
+                    tint = if (state.ftpEnabled) colors.success else colors.textSecondary,
+                    size = 42.dp,
+                    iconSize = 20.dp
+                )
+                Column(Modifier.weight(1f)) {
+                    Text("FTP server", style = DroidHubType.cardTitle, color = colors.textPrimary)
                     Text(
-                        "Chrome, Edge, and Safari no longer open ftp:// links. Use the PC Link HTTP tab for browsers, or connect with an FTP app below.",
-                        style = DsType.bodySmall,
-                        color = PcLinkColors.TextPrimary,
-                        modifier = Modifier.padding(10.dp)
+                        when {
+                            state.isRunning && state.ftpEnabled -> "${state.ftpActiveClients} client(s) connected · Port ${state.ftpPort}"
+                            state.ftpEnabled -> "Enabled · Starts with PC Link"
+                            else -> "Off · Turn on for FileZilla or Explorer"
+                        },
+                        style = DroidHubType.caption,
+                        color = colors.textSecondary
                     )
                 }
+                Switch(
+                    checked = state.ftpEnabled,
+                    onCheckedChange = { PcLinkController.toggleFtp(context, it) },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = colors.heroCard,
+                        uncheckedThumbColor = Color.White,
+                        uncheckedBorderColor = Color.Transparent
+                    ),
+                    modifier = Modifier.testTag("ftp_tab_toggle")
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(DroidHubShapes.InnerCard)
+                    .background(colors.warning.copy(alpha = colors.iconBoxAlpha))
+                    .padding(10.dp)
+            ) {
+                Text(
+                    text = "Modern browsers no longer open ftp:// links. Use the PC Link tab in browsers, or an FTP app with the details below.",
+                    style = DroidHubType.caption,
+                    color = colors.textPrimary
+                )
             }
         }
     }
@@ -619,39 +519,30 @@ internal fun LazyListScope.ftpHubItems(
     if (state.isRunning && state.ftpEnabled && effectiveFtpUrl.isNotBlank()) {
         item(key = "ftp_credentials_card") {
             var guideTab by remember { mutableIntStateOf(0) }
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
-                color = PcLinkColors.Card,
-                border = BorderStroke(1.dp, PcLinkColors.Border)
-            ) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    CredentialRow("FTP URL", effectiveFtpUrl, "pclink_copy_ftp_url_btn", onCopy)
-                    CredentialRow("Host", activeIp, "ftp_copy_host_btn", onCopy)
-                    CredentialRow("Port", state.ftpPort.toString(), "ftp_copy_port_btn", onCopy)
-                    CredentialRow("Username", "droidhub", "ftp_copy_user_btn", onCopy)
-                    CredentialRow("Password", state.pin4, "ftp_copy_pass_btn", onCopy)
+            DroidHubCard {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CredentialRow(colors, "FTP URL", effectiveFtpUrl, "pclink_copy_ftp_url_btn", onCopy)
+                    CredentialRow(colors, "Host", activeIp, "ftp_copy_host_btn", onCopy)
+                    CredentialRow(colors, "Port", state.ftpPort.toString(), "ftp_copy_port_btn", onCopy)
+                    CredentialRow(colors, "Username", "droidhub", "ftp_copy_user_btn", onCopy)
+                    CredentialRow(colors, "Password", state.pin4, "ftp_copy_pass_btn", onCopy)
 
-                    Spacer(Modifier.height(2.dp))
+                    Spacer(Modifier.height(4.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("Explorer", "FileZilla", "Android").forEachIndexed { idx, label ->
-                            FilterChip(
-                                selected = guideTab == idx,
-                                onClick = { guideTab = idx },
-                                label = { Text(label, fontSize = 12.sp) }
-                            )
+                            DroidHubChip(label = label, selected = guideTab == idx, onClick = { guideTab = idx })
                         }
                     }
                     val steps = when (guideTab) {
                         0 -> listOf(
                             "1. Open Windows File Explorer (Win + E).",
                             "2. Paste $effectiveFtpUrl in the address bar and press Enter.",
-                            "3. Sign in with Username droidhub and Password ${state.pin4}."
+                            "3. Sign in with droidhub and password ${state.pin4}."
                         )
                         1 -> listOf(
-                            "1. Open FileZilla Client on Windows, macOS, or Linux.",
+                            "1. Open FileZilla on Windows, macOS, or Linux.",
                             "2. Enter Host $activeIp, Port ${state.ftpPort}, User droidhub, Pass ${state.pin4}.",
-                            "3. Click Quickconnect (Passive mode enabled)."
+                            "3. Click Quickconnect."
                         )
                         else -> listOf(
                             "1. Open Solid Explorer, Material Files, or Cx File Explorer.",
@@ -659,7 +550,7 @@ internal fun LazyListScope.ftpHubItems(
                             "3. Enter Host $activeIp, Port ${state.ftpPort}, User droidhub, Pass ${state.pin4}."
                         )
                     }
-                    steps.forEach { Text(it, style = DsType.bodySmall, color = PcLinkColors.TextSecondary) }
+                    steps.forEach { Text(it, style = DroidHubType.caption, color = colors.textSecondary) }
                 }
             }
         }
@@ -668,76 +559,58 @@ internal fun LazyListScope.ftpHubItems(
 
 internal fun LazyListScope.clipboardHubItems(
     context: Context,
+    colors: DroidHubTokens,
     state: PcLinkState,
     onCopy: (String, String) -> Unit,
     onNotify: (String) -> Unit
 ) {
     item(key = "clipboard_sync_composer") {
         var draftText by remember { mutableStateOf("") }
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
-            color = PcLinkColors.Card,
-            border = BorderStroke(1.dp, PcLinkColors.Border)
-        ) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Live Phone ↔ PC Clipboard", style = DsType.titleMedium, color = PcLinkColors.TextPrimary, fontWeight = FontWeight.Bold)
-                Text(
-                    if (state.isRunning) "Anything pushed here syncs immediately with the open PC Link browser page."
-                    else "Start PC Link to sync clipboard live with your computer browser.",
-                    style = DsType.bodySmall,
-                    color = PcLinkColors.TextSecondary
+        DroidHubCard {
+            Text("Shared clipboard", style = DroidHubType.cardTitle, color = colors.textPrimary)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = if (state.isRunning) "Text sent here syncs immediately with your PC browser." else "Start PC Link to sync text with your PC.",
+                style = DroidHubType.caption,
+                color = colors.textSecondary
+            )
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = draftText,
+                onValueChange = { draftText = it },
+                placeholder = { Text("Paste a link, code snippet, or note…") },
+                minLines = 3,
+                maxLines = 6,
+                modifier = Modifier.fillMaxWidth().testTag("pclink_clipboard_input")
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                DroidHubPrimaryButton(
+                    label = if (draftText.isNotBlank()) "Send note" else "Send phone clip",
+                    icon = Icons.Rounded.Send,
+                    onClick = {
+                        if (draftText.isNotBlank()) {
+                            PcLinkController.pushPhoneClipboardToPc(context, draftText)
+                            draftText = ""
+                            onNotify("Sent to shared clipboard")
+                        } else {
+                            val ok = PcLinkController.pushPhoneClipboardToPc(context)
+                            onNotify(if (ok) "Shared phone clipboard" else "Phone clipboard is empty")
+                        }
+                    },
+                    modifier = Modifier.weight(1f).testTag("pclink_clipboard_push_btn")
                 )
-                OutlinedTextField(
-                    value = draftText,
-                    onValueChange = { draftText = it },
-                    placeholder = { Text("Paste a link, code snippet, or note to share with PC…") },
-                    minLines = 3,
-                    maxLines = 6,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("pclink_clipboard_input")
+                DroidHubSecondaryButton(
+                    label = "Load",
+                    onClick = {
+                        val clip = PcLinkController.refreshPhoneClipboard(context)
+                        if (clip.isNotBlank()) draftText = clip
+                        onNotify(if (clip.isNotBlank()) "Loaded current clipboard" else "Clipboard is empty")
+                    }
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Button(
-                        onClick = {
-                            if (draftText.isNotBlank()) {
-                                PcLinkController.pushPhoneClipboardToPc(context, draftText)
-                                draftText = ""
-                                onNotify("Pushed to synced clipboard")
-                            } else {
-                                val ok = PcLinkController.pushPhoneClipboardToPc(context)
-                                onNotify(if (ok) "Shared phone clipboard" else "Phone clipboard is empty")
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = PcLinkColors.Blue,
-                            contentColor = PcLinkColors.Bg
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("pclink_clipboard_push_btn")
-                    ) {
-                        Icon(Icons.Rounded.Send, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (draftText.isNotBlank()) "Push Note" else "Send Phone Clip", fontWeight = FontWeight.Bold)
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            val clip = PcLinkController.refreshPhoneClipboard(context)
-                            if (clip.isNotBlank()) draftText = clip
-                            onNotify(if (clip.isNotBlank()) "Loaded current clipboard" else "Clipboard is empty")
-                        },
-                        border = BorderStroke(1.dp, PcLinkColors.Border),
-                        modifier = Modifier.height(48.dp)
-                    ) {
-                        Text("Load", color = PcLinkColors.TextPrimary)
-                    }
-                }
             }
         }
     }
@@ -749,45 +622,44 @@ internal fun LazyListScope.clipboardHubItems(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Synced History", style = DsType.titleSmall, color = PcLinkColors.TextPrimary, fontWeight = FontWeight.Bold)
-                TextButton(onClick = { PcLinkController.clearClipboardHistory() }) {
-                    Text("Clear All", color = PcLinkColors.Rose)
+                Text("Synced history", style = DroidHubType.sectionLabel, color = colors.textSecondary)
+                TextButton(
+                    onClick = { PcLinkController.clearClipboardHistory() },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Clear all", color = colors.error)
                 }
             }
         }
         items(state.clipboardHistory, key = { "clip_${it.id}" }) { item ->
             val ts = SimpleDateFormat("HH:mm", Locale.US).format(Date(item.timestampMs))
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                color = PcLinkColors.Card,
-                border = BorderStroke(1.dp, PcLinkColors.Border)
-            ) {
-                Row(
-                    modifier = Modifier.padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+            DroidHubCard(contentPadding = PaddingValues(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            "${item.source} · $ts",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (item.source == "PC") PcLinkColors.Emerald else PcLinkColors.Blue
+                            text = "${item.source} · $ts",
+                            style = DroidHubType.caption.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                            color = if (item.source == "PC") colors.success else colors.accent
                         )
                         Text(
-                            item.text,
-                            style = DsType.bodySmall,
-                            color = PcLinkColors.TextPrimary,
+                            text = item.text,
+                            style = DroidHubType.caption,
+                            color = colors.textPrimary,
                             maxLines = 3,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    IconButton(onClick = { onCopy("Clipboard item", item.text) }) {
-                        Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy text", tint = PcLinkColors.Blue)
+                    IconButton(
+                        onClick = { onCopy("Clipboard item", item.text) },
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy text", tint = colors.accent)
                     }
-                    IconButton(onClick = { PcLinkController.removeClipboardItem(item.id) }) {
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete item", tint = PcLinkColors.TextSecondary)
+                    IconButton(
+                        onClick = { PcLinkController.removeClipboardItem(item.id) },
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete item", tint = colors.textSecondary)
                     }
                 }
             }
@@ -797,8 +669,10 @@ internal fun LazyListScope.clipboardHubItems(
 
 internal fun LazyListScope.doctorHubItems(
     context: Context,
+    colors: DroidHubTokens,
     report: ConnectionDoctorReport?,
     isRunning: Boolean,
+    errorMsg: String?,
     batteryExempt: Boolean,
     logs: List<LanRequestLogEntry>,
     onRunDoctor: () -> Unit,
@@ -806,80 +680,77 @@ internal fun LazyListScope.doctorHubItems(
     onClearLogs: () -> Unit
 ) {
     item(key = "doctor_actions") {
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
-            color = PcLinkColors.Card,
-            border = BorderStroke(1.dp, PcLinkColors.Border)
-        ) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        DroidHubCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    DroidHubIconBox(icon = Icons.Rounded.HealthAndSafety, tint = colors.accent, size = 38.dp, iconSize = 20.dp)
+                    Text("Connection doctor", style = DroidHubType.cardTitle, color = colors.textPrimary)
+                }
+                if (report != null && report.selfTestLatencyMs > 0L) {
+                    Text(
+                        text = "${report.selfTestLatencyMs} ms",
+                        style = DroidHubType.caption.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold),
+                        color = colors.success
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                DroidHubPrimaryButton(
+                    label = if (isRunning) "Checking…" else "Run checks",
+                    icon = Icons.Rounded.Refresh,
+                    loading = isRunning,
+                    onClick = onRunDoctor,
+                    modifier = Modifier.weight(1f).testTag("doctor_run_btn")
+                )
+                DroidHubSecondaryButton(
+                    label = "Wi-Fi",
+                    icon = Icons.Rounded.Wifi,
+                    onClick = { runCatching { context.startActivity(LanServerRegistry.buildWifiSettingsIntent()) } }
+                )
+            }
+            if (!batteryExempt) {
+                Spacer(Modifier.height(10.dp))
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(DroidHubShapes.InnerCard)
+                        .background(colors.warning.copy(alpha = colors.iconBoxAlpha))
+                        .padding(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Rounded.HealthAndSafety, contentDescription = null, tint = PcLinkColors.Blue)
-                        Text("Wireless Connection Doctor", style = DsType.titleSmall, color = PcLinkColors.TextPrimary, fontWeight = FontWeight.Bold)
-                    }
-                    if (report != null && report.selfTestLatencyMs > 0L) {
-                        Text("${report.selfTestLatencyMs} ms", fontSize = 11.sp, color = PcLinkColors.Emerald, fontFamily = FontFamily.Monospace)
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        enabled = !isRunning,
-                        onClick = onRunDoctor,
-                        colors = ButtonDefaults.buttonColors(containerColor = PcLinkColors.Blue, contentColor = PcLinkColors.Bg),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("doctor_run_btn")
+                    Icon(Icons.Rounded.BatteryChargingFull, contentDescription = null, tint = colors.warning)
+                    Text(
+                        text = "Battery saver can pause transfers when the screen locks.",
+                        style = DroidHubType.caption,
+                        color = colors.textPrimary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        onClick = {
+                            runCatching { context.startActivity(LanServerRegistry.buildBatteryOptimizationIntent(context)) }
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp)
                     ) {
-                        if (isRunning) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = PcLinkColors.Bg)
-                        } else {
-                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                        }
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (isRunning) "Checking…" else "Run Checks", fontWeight = FontWeight.Bold)
-                    }
-                    OutlinedButton(
-                        onClick = { runCatching { context.startActivity(LanServerRegistry.buildWifiSettingsIntent()) } },
-                        border = BorderStroke(1.dp, PcLinkColors.Border),
-                        modifier = Modifier.height(48.dp)
-                    ) {
-                        Icon(Icons.Rounded.Wifi, contentDescription = "Wi-Fi Settings", tint = PcLinkColors.TextPrimary, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Wi-Fi", color = PcLinkColors.TextPrimary)
-                    }
-                }
-                if (!batteryExempt) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = PcLinkColors.Amber.copy(alpha = 0.12f),
-                        border = BorderStroke(1.dp, PcLinkColors.Amber.copy(alpha = 0.35f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(Icons.Rounded.BatteryChargingFull, contentDescription = null, tint = PcLinkColors.Amber)
-                            Text(
-                                "Battery optimization can pause transfers when screen locks.",
-                                style = DsType.bodySmall,
-                                color = PcLinkColors.TextPrimary,
-                                modifier = Modifier.weight(1f)
-                            )
-                            TextButton(onClick = {
-                                runCatching { context.startActivity(LanServerRegistry.buildBatteryOptimizationIntent(context)) }
-                            }) { Text("Fix", color = PcLinkColors.Amber, fontWeight = FontWeight.Bold) }
-                        }
+                        Text("Fix", color = colors.warning, fontWeight = FontWeight.Bold)
                     }
                 }
             }
+        }
+    }
+
+    if (errorMsg != null) {
+        item(key = "doctor_err") {
+            DroidHubErrorState(
+                title = "Checks failed",
+                message = errorMsg,
+                onRetry = onRunDoctor
+            )
         }
     }
 
@@ -891,27 +762,18 @@ internal fun LazyListScope.doctorHubItems(
                 else -> Icons.Rounded.ErrorOutline
             }
             val tint = when {
-                check.passed -> PcLinkColors.Emerald
-                check.isWarningOnly -> PcLinkColors.Amber
-                else -> PcLinkColors.Rose
+                check.passed -> colors.success
+                check.isWarningOnly -> colors.warning
+                else -> colors.error
             }
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                color = PcLinkColors.Card,
-                border = BorderStroke(1.dp, tint.copy(alpha = 0.25f))
-            ) {
-                Row(
-                    modifier = Modifier.padding(12.dp),
-                    verticalAlignment = Alignment.Top,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
+            DroidHubCard(contentPadding = PaddingValues(12.dp)) {
+                Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Icon(icon, contentDescription = check.title, tint = tint, modifier = Modifier.size(20.dp))
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(check.title, style = DsType.titleSmall, color = PcLinkColors.TextPrimary, fontWeight = FontWeight.SemiBold)
-                        Text(check.summary, style = DsType.bodySmall, color = PcLinkColors.TextSecondary)
+                        Text(check.title, style = DroidHubType.itemTitle.copy(fontSize = 13.5.sp), color = colors.textPrimary)
+                        Text(check.summary, style = DroidHubType.caption, color = colors.textSecondary)
                         if (!check.passed && check.fixHint.isNotBlank()) {
-                            Text(check.fixHint, style = DsType.bodySmall, color = tint)
+                            Text(check.fixHint, style = DroidHubType.caption, color = tint)
                         }
                     }
                 }
@@ -925,58 +787,44 @@ internal fun LazyListScope.doctorHubItems(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("LAN Request Log (${logs.size})", style = DsType.titleSmall, color = PcLinkColors.TextPrimary, fontWeight = FontWeight.Bold)
+            Text("Request log (${logs.size})", style = DroidHubType.sectionLabel, color = colors.textSecondary)
             Row {
-                TextButton(onClick = onCopyLogs) { Text("Copy", color = PcLinkColors.Blue) }
-                TextButton(onClick = onClearLogs) { Text("Clear", color = PcLinkColors.TextSecondary) }
+                TextButton(onClick = onCopyLogs, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("Copy", color = colors.accent)
+                }
+                TextButton(onClick = onClearLogs, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("Clear", color = colors.textSecondary)
+                }
             }
         }
     }
+
     if (logs.isEmpty()) {
         item(key = "doctor_logs_empty") {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                color = PcLinkColors.Card,
-                border = BorderStroke(1.dp, PcLinkColors.Border)
-            ) {
-                Text(
-                    "No HTTP requests logged yet. Start PC Link and open the link on your PC.",
-                    style = DsType.bodySmall,
-                    color = PcLinkColors.TextSecondary,
-                    modifier = Modifier.padding(14.dp)
-                )
-            }
+            DroidHubEmptyState(
+                icon = Icons.Rounded.HealthAndSafety,
+                title = "No requests yet",
+                description = "Start PC Link and open the link on your computer to see HTTP logs here."
+            )
         }
     } else {
         items(logs.take(15), key = { "log_${it.id}" }) { entry ->
             val ts = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(entry.timestampMs))
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                color = PcLinkColors.Card,
-                border = BorderStroke(1.dp, PcLinkColors.Border)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(ts, fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = PcLinkColors.TextSecondary)
+            DroidHubCard(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(ts, style = DroidHubType.caption.copy(fontFamily = FontFamily.Monospace, fontSize = 11.sp), color = colors.textMuted)
                     Text(
-                        "${entry.method} ${entry.path}",
-                        style = DsType.bodySmall,
-                        color = PcLinkColors.TextPrimary,
+                        text = "${entry.method} ${entry.path}",
+                        style = DroidHubType.caption,
+                        color = colors.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
                     Text(
-                        entry.statusCode.toString(),
-                        fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        color = if (entry.statusCode < 400) PcLinkColors.Emerald else PcLinkColors.Rose
+                        text = entry.statusCode.toString(),
+                        style = DroidHubType.caption.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold),
+                        color = if (entry.statusCode < 400) colors.success else colors.error
                     )
                 }
             }
@@ -984,8 +832,9 @@ internal fun LazyListScope.doctorHubItems(
     }
 }
 
-@androidx.compose.runtime.Composable
+@Composable
 private fun SettingToggleRow(
+    colors: DroidHubTokens,
     title: String,
     subtitle: String,
     checked: Boolean,
@@ -994,58 +843,60 @@ private fun SettingToggleRow(
     onToggle: (Boolean) -> Unit
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, style = DsType.titleSmall, color = PcLinkColors.TextPrimary)
-            Text(subtitle, style = DsType.bodySmall, color = PcLinkColors.TextSecondary)
+            Text(title, style = DroidHubType.itemTitle, color = if (enabled) colors.textPrimary else colors.textMuted)
+            Text(subtitle, style = DroidHubType.caption, color = colors.textSecondary)
         }
         Switch(
             checked = checked,
             enabled = enabled,
             onCheckedChange = onToggle,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = colors.heroCard,
+                uncheckedThumbColor = Color.White,
+                uncheckedBorderColor = Color.Transparent
+            ),
             modifier = Modifier.testTag(tag)
         )
     }
 }
 
-@androidx.compose.runtime.Composable
+@Composable
 private fun CredentialRow(
+    colors: DroidHubTokens,
     label: String,
     value: String,
     copyTag: String,
     onCopy: (String, String) -> Unit
 ) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        color = PcLinkColors.Raised,
-        border = BorderStroke(1.dp, PcLinkColors.Border)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(DroidHubShapes.InnerCard)
+            .background(colors.cardSub)
+            .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
+        Column(Modifier.weight(1f)) {
+            Text(label, style = DroidHubType.caption.copy(fontSize = 11.sp), color = colors.textSecondary)
+            Text(
+                text = value,
+                style = DroidHubType.itemTitle.copy(fontFamily = FontFamily.Monospace, fontSize = 13.sp),
+                color = colors.accent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        IconButton(
+            onClick = { onCopy(label, value) },
+            modifier = Modifier.size(48.dp).testTag(copyTag)
         ) {
-            Column(Modifier.weight(1f)) {
-                Text(label, fontSize = 11.sp, color = PcLinkColors.TextSecondary)
-                Text(
-                    value,
-                    style = DsType.bodyMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = PcLinkColors.Blue,
-                    fontFamily = FontFamily.Monospace,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            IconButton(
-                onClick = { onCopy(label, value) },
-                modifier = Modifier.testTag(copyTag)
-            ) {
-                Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy $label", tint = PcLinkColors.Emerald)
-            }
+            Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy $label", tint = colors.success)
         }
     }
 }
