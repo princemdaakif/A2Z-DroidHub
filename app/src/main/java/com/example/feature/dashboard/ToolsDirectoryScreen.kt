@@ -158,8 +158,15 @@ fun ToolsDirectoryScreen(
         }
     }
 
+    var lastScrolledFilterKey by rememberSaveable {
+        mutableStateOf("${accessMode.name}|$selectedCategoryKey|$starredOnly")
+    }
     LaunchedEffect(accessMode, selectedCategoryKey, starredOnly) {
-        listState.scrollToItem(0)
+        val currentKey = "${accessMode.name}|$selectedCategoryKey|$starredOnly"
+        if (currentKey != lastScrolledFilterKey) {
+            lastScrolledFilterKey = currentKey
+            listState.scrollToItem(0)
+        }
     }
 
     var debouncedQuery by remember { mutableStateOf("") }

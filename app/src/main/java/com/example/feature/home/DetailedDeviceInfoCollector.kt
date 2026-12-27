@@ -139,6 +139,17 @@ class DetailedDeviceInfoCollector @Inject constructor(
     private val cachedCameraSummary: String by lazy { buildCameraSummary() }
     private val cachedApexCount: Int? by lazy { queryApexModuleCount() }
 
+    private val cachedStaticOverview: StaticOverviewDetails by lazy { queryStaticOverviewDetails() }
+    private val cachedStaticProcessor: StaticProcessorDetails by lazy { queryStaticProcessorDetails() }
+    private val cachedHasDolby: Boolean by lazy { queryHasDolby() }
+    private val cachedStaticAudioHaptics: StaticAudioHapticsDetails by lazy { queryStaticAudioHaptics() }
+    private val cachedAppCounts: Pair<Int, Int> by lazy { queryInstalledAppCounts() }
+    private val cachedStaticSystemProps: StaticSystemProps by lazy { queryStaticSystemProps() }
+    private val cachedStaticSecurityProps: StaticSecurityProps by lazy { queryStaticSecurityProps() }
+    private val cachedGpuReport: DeviceInfoCategoryReport by lazy { buildGpuInternal() }
+    private val cachedCameraReport: DeviceInfoCategoryReport by lazy { buildCameraInternal() }
+    private val cachedSensorsReport: DeviceInfoCategoryReport by lazy { buildSensorsInternal() }
+
     private data class GlDetails(
         val vendor: String,
         val renderer: String,
@@ -161,6 +172,47 @@ class DetailedDeviceInfoCollector @Inject constructor(
         val formatSupport: Map<String, String>
     )
 
+    private data class StaticOverviewDetails(
+        val oemSkin: String?,
+        val verifiedBoot: String?,
+        val vendorPatch: String?,
+        val gmsVersion: String?,
+        val webViewVersion: String?,
+        val buildDate: String,
+        val kernelFromProcVersion: Boolean
+    )
+
+    private data class StaticProcessorDetails(
+        val socMfg: String?,
+        val clusterDesc: String,
+        val minAll: Int?,
+        val maxAll: Int?,
+        val isaFeatures: String?,
+        val cpuPartIds: String?
+    )
+
+    private data class StaticAudioHapticsDetails(
+        val lowLatency: Boolean,
+        val proAudio: Boolean,
+        val hasVibrator: Boolean,
+        val hasAmplitude: Boolean,
+        val supportedPrimitives: String
+    )
+
+    private data class StaticSystemProps(
+        val treble: String?,
+        val abUpdate: String?,
+        val dynPart: String?,
+        val featureChecks: List<Pair<String, Boolean>>
+    )
+
+    private data class StaticSecurityProps(
+        val verifiedBoot: String?,
+        val flashLocked: String?,
+        val strongBox: String,
+        val bioHw: String
+    )
+
     fun collectAll(
         snapshot: DeviceDashboardSnapshot,
         tracking: BatteryTrackingSummary
@@ -177,7 +229,112 @@ class DetailedDeviceInfoCollector @Inject constructor(
             buildSensors(),
             buildAudioHaptics(),
             buildSecurity(snapshot),
-            buildSystemFeatures()
+            buildSystemFeatures(snapshot)
+        )
+    }
+
+    fun collectCategory(
+        category: DeviceInfoCategory,
+        snapshot: DeviceDashboardSnapshot,
+        tracking: BatteryTrackingSummary
+    ): DeviceInfoCategoryReport = when (category) {
+        DeviceInfoCategory.OVERVIEW -> buildOverview(snapshot)
+        DeviceInfoCategory.BATTERY -> buildBattery(snapshot, tracking)
+        DeviceInfoCategory.PROCESSOR -> buildProcessor(snapshot)
+        DeviceInfoCategory.GPU_GRAPHICS -> buildGpu()
+        DeviceInfoCategory.DISPLAY -> buildDisplay(snapshot)
+        DeviceInfoCategory.MEMORY_STORAGE -> buildMemoryStorage(snapshot)
+        DeviceInfoCategory.CAMERA -> buildCamera()
+        DeviceInfoCategory.NETWORK -> buildNetwork(snapshot)
+        DeviceInfoCategory.SENSORS -> buildSensors()
+        DeviceInfoCategory.AUDIO_HAPTICS -> buildAudioHaptics()
+        DeviceInfoCategory.SECURITY -> buildSecurity(snapshot)
+        DeviceInfoCategory.SYSTEM_FEATURES -> buildSystemFeatures(snapshot)
+    }
+
+    /**
+     * Produces lightweight category summaries for the 2-column Device grid without rebuilding
+     * heavy full row lists for closed sections (reusing any already-built rows if present).
+     */
+    fun collectGridSummariesOnly(
+        snapshot: DeviceDashboardSnapshot,
+        tracking: BatteryTrackingSummary,
+        existingReports: List<DeviceInfoCategoryReport> = emptyList()
+    ): List<DeviceInfoCategoryReport> {
+        val existingRows = existingReports.associate { it.category to it.rows }
+        val dev = snapshot.device
+        val bat = snapshot.battery
+        val cpu = snapshot.cpu
+        val ram = snapshot.ram
+        val st = snapshot.storage
+        val net = snapshot.network
+        val marketingName = dev.marketingName.ifBlank { "${dev.brand} ${dev.model}".trim() }
+        val advertisedRam = advertisedRamGb(ram.totalBytes)
+        val dm = context.resources.displayMetrics
+        val rf = dev.refreshInfo
+        val gpuReport = cachedGpuReport
+        val cameraReport = cachedCameraReport
+        val sensorsReport = cachedSensorsReport
+
+        val rootEnv = com.example.feature.root.RootManager.envState.value
+        val rootDisplay = if (rootEnv.lastCheckedMs > 0L) rootEnv.summaryLabel else dev.rootStatus
+        val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        val lockSummary = if (km?.isDeviceSecure == true) "Secured" else "Open"
+
+        val processorSummary = buildList {
+            add(cpu.socName)
+            add("${cpu.cores} cores")
+            cpu.cpuLoadPercent?.let { add("$it% load") }
+            if (cpu.thermalStatusText != "Nominal") add(cpu.thermalStatusText)
+        }.joinToString(" · ")
+
+        val (userApps, _) = cachedAppCounts
+
+        return listOf(
+            DeviceInfoCategoryReport(
+                category = DeviceInfoCategory.OVERVIEW,
+                summary = "$marketingName · ${dev.androidVersion} · Up ${snapshot.uptimeFormatted}",
+                rows = existingRows[DeviceInfoCategory.OVERVIEW].orEmpty()
+            ),
+            DeviceInfoCategoryReport(
+                category = DeviceInfoCategory.BATTERY,
+                summary = "${bat.percentage}% · ${bat.statusText} · ${DiagnosticTemperatureHelper.formatTempDual(bat.temperatureC)}",
+                rows = existingRows[DeviceInfoCategory.BATTERY].orEmpty()
+            ),
+            DeviceInfoCategoryReport(
+                category = DeviceInfoCategory.PROCESSOR,
+                summary = processorSummary,
+                rows = existingRows[DeviceInfoCategory.PROCESSOR].orEmpty()
+            ),
+            gpuReport,
+            DeviceInfoCategoryReport(
+                category = DeviceInfoCategory.DISPLAY,
+                summary = "${dev.resolution} · ${dm.densityDpi} dpi · ${rf.currentHz}/${rf.maxHz} Hz",
+                rows = existingRows[DeviceInfoCategory.DISPLAY].orEmpty()
+            ),
+            DeviceInfoCategoryReport(
+                category = DeviceInfoCategory.MEMORY_STORAGE,
+                summary = "$advertisedRam GB RAM · ${formatUnifiedStorage(st.internalFreeBytes)} free / ${formatUnifiedStorage(st.internalTotalBytes)}",
+                rows = existingRows[DeviceInfoCategory.MEMORY_STORAGE].orEmpty()
+            ),
+            cameraReport,
+            DeviceInfoCategoryReport(
+                category = DeviceInfoCategory.NETWORK,
+                summary = "${net.transportType} · ${net.localIpAddress}",
+                rows = existingRows[DeviceInfoCategory.NETWORK].orEmpty()
+            ),
+            sensorsReport,
+            buildAudioHapticsSummaryOnly(existingRows[DeviceInfoCategory.AUDIO_HAPTICS].orEmpty()),
+            DeviceInfoCategoryReport(
+                category = DeviceInfoCategory.SECURITY,
+                summary = "Lock: $lockSummary · $rootDisplay",
+                rows = existingRows[DeviceInfoCategory.SECURITY].orEmpty()
+            ),
+            DeviceInfoCategoryReport(
+                category = DeviceInfoCategory.SYSTEM_FEATURES,
+                summary = "$userApps user apps · ${cachedCodecsSummary.totalCount} codecs" + (cachedApexCount?.let { " · $it APEX" } ?: ""),
+                rows = existingRows[DeviceInfoCategory.SYSTEM_FEATURES].orEmpty()
+            )
         )
     }
 
@@ -554,10 +711,7 @@ class DetailedDeviceInfoCollector @Inject constructor(
         if (f.exists() && f.canRead()) f.readText().trim().takeIf { it.isNotEmpty() } else null
     }.getOrNull()
 
-    private fun buildOverview(snap: DeviceDashboardSnapshot): DeviceInfoCategoryReport {
-        val marketingName = snap.device.marketingName.ifBlank {
-            DeviceMarketingNameResolver.resolveDeviceMarketingName(context, ::readSystemProperty)
-        }
+    private fun queryStaticOverviewDetails(): StaticOverviewDetails {
         val oemSkin = DeviceMarketingNameResolver.resolveOemSkin(::readSystemProperty)
         val verifiedBoot = readSystemProperty("ro.boot.verifiedbootstate")?.replaceFirstChar { it.uppercase() }
         val vendorPatch = readSystemProperty("ro.vendor.build.security_patch")
@@ -565,17 +719,33 @@ class DetailedDeviceInfoCollector @Inject constructor(
             val pi = context.packageManager.getPackageInfo("com.google.android.gms", 0)
             pi.versionName?.takeIf { it.isNotBlank() }
         }.getOrNull()
-
         val webViewVersion = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 WebView.getCurrentWebViewPackage()?.let { "${it.packageName} (${it.versionName})" }
             } else null
         }.getOrNull()
+        val buildDate = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(Build.TIME))
+        val kernelFromProc = runCatching { File("/proc/version").canRead() }.getOrDefault(false)
+        return StaticOverviewDetails(
+            oemSkin = oemSkin,
+            verifiedBoot = verifiedBoot,
+            vendorPatch = vendorPatch,
+            gmsVersion = gmsVersion,
+            webViewVersion = webViewVersion,
+            buildDate = buildDate,
+            kernelFromProcVersion = kernelFromProc
+        )
+    }
+
+    private fun buildOverview(snap: DeviceDashboardSnapshot): DeviceInfoCategoryReport {
+        val marketingName = snap.device.marketingName.ifBlank {
+            DeviceMarketingNameResolver.resolveDeviceMarketingName(context, ::readSystemProperty)
+        }
+        val staticInfo = cachedStaticOverview
 
         val elapsed = SystemClock.elapsedRealtime()
         val awake = SystemClock.uptimeMillis()
         val deepSleep = (elapsed - awake).coerceAtLeast(0L)
-        val buildDate = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(Build.TIME))
 
         val rows = buildList {
             add(DeviceInfoRow("Marketing Name", marketingName, InfoSource.ANDROID_API))
@@ -587,29 +757,29 @@ class DetailedDeviceInfoCollector @Inject constructor(
             add(DeviceInfoRow("Hardware", Build.HARDWARE.ifBlank { unavailable("hw") }, InfoSource.ANDROID_API))
             add(DeviceInfoRow("Product", Build.PRODUCT.ifBlank { unavailable("product") }, InfoSource.ANDROID_API))
             add(DeviceInfoRow("Android Version", "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})", InfoSource.ANDROID_API))
-            if (oemSkin != null) {
-                add(DeviceInfoRow("OEM Skin / UI", oemSkin, InfoSource.SYSTEM_FILE))
+            if (staticInfo.oemSkin != null) {
+                add(DeviceInfoRow("OEM Skin / UI", staticInfo.oemSkin, InfoSource.SYSTEM_FILE))
             }
             add(DeviceInfoRow("Security Patch", Build.VERSION.SECURITY_PATCH.ifBlank { unavailable("patch") }, InfoSource.ANDROID_API))
-            if (vendorPatch != null) {
-                add(DeviceInfoRow("Vendor Security Patch", vendorPatch, InfoSource.SYSTEM_FILE))
+            if (staticInfo.vendorPatch != null) {
+                add(DeviceInfoRow("Vendor Security Patch", staticInfo.vendorPatch, InfoSource.SYSTEM_FILE))
             }
             add(
                 DeviceInfoRow(
                     "Verified Boot",
-                    verifiedBoot ?: unavailable("verified boot"),
+                    staticInfo.verifiedBoot ?: unavailable("verified boot"),
                     InfoSource.SYSTEM_FILE,
                     tooltip = "Android Verified Boot checks that your system software hasn't been tampered with. 'Green' means stock & verified."
                 )
             )
             add(DeviceInfoRow("Bootloader", Build.BOOTLOADER.takeIf { it.isNotBlank() && it != Build.UNKNOWN } ?: unavailable("bootloader"), InfoSource.ANDROID_API))
             add(DeviceInfoRow("Build ID", Build.ID, InfoSource.ANDROID_API))
-            add(DeviceInfoRow("Build Date", buildDate, InfoSource.ANDROID_API))
+            add(DeviceInfoRow("Build Date", staticInfo.buildDate, InfoSource.ANDROID_API))
             add(DeviceInfoRow("Build Type / Tags", "${Build.TYPE} · ${Build.TAGS ?: "release-keys"}", InfoSource.ANDROID_API))
             add(DeviceInfoRow("Build Fingerprint", Build.FINGERPRINT, InfoSource.ANDROID_API))
-            add(DeviceInfoRow("Google Play Services", gmsVersion ?: unavailable("gms"), InfoSource.ANDROID_API))
-            add(DeviceInfoRow("System WebView", webViewVersion ?: unavailable("webview"), InfoSource.ANDROID_API))
-            add(DeviceInfoRow("Kernel Version", snap.device.kernelVersion, if (File("/proc/version").canRead()) InfoSource.SYSTEM_FILE else InfoSource.ANDROID_API))
+            add(DeviceInfoRow("Google Play Services", staticInfo.gmsVersion ?: unavailable("gms"), InfoSource.ANDROID_API))
+            add(DeviceInfoRow("System WebView", staticInfo.webViewVersion ?: unavailable("webview"), InfoSource.ANDROID_API))
+            add(DeviceInfoRow("Kernel Version", snap.device.kernelVersion, if (staticInfo.kernelFromProcVersion) InfoSource.SYSTEM_FILE else InfoSource.ANDROID_API))
             add(DeviceInfoRow("Uptime", formatUptime(elapsed), InfoSource.ANDROID_API))
             add(DeviceInfoRow("Deep Sleep", formatUptime(deepSleep), InfoSource.ANDROID_API))
         }
@@ -716,13 +886,50 @@ class DetailedDeviceInfoCollector @Inject constructor(
         )
     }
 
-    private fun buildProcessor(snap: DeviceDashboardSnapshot): DeviceInfoCategoryReport {
-        val cores = snap.cpu.cores
-        val rows = mutableListOf<DeviceInfoRow>()
-
+    private fun queryStaticProcessorDetails(): StaticProcessorDetails {
+        val cores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
         val socMfg = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             Build.SOC_MANUFACTURER.takeIf { !it.isNullOrBlank() && it != Build.UNKNOWN }
         } else null
+        val maxFreqByCore = mutableMapOf<Int, Int>()
+        val minFreqByCore = mutableMapOf<Int, Int>()
+        for (i in 0 until cores) {
+            val base = "/sys/devices/system/cpu/cpu$i/cpufreq"
+            val minKhz = readFileLine("$base/cpuinfo_min_freq")?.toIntOrNull()
+            val maxKhz = readFileLine("$base/cpuinfo_max_freq")?.toIntOrNull()
+            if (minKhz != null && minKhz > 0) minFreqByCore[i] = minKhz / 1000
+            if (maxKhz != null && maxKhz > 0) maxFreqByCore[i] = maxKhz / 1000
+        }
+        val clusterDesc = if (maxFreqByCore.isNotEmpty()) {
+            maxFreqByCore.entries.groupBy { it.value }
+                .entries.sortedByDescending { it.key }
+                .joinToString(" + ") { (mhz, list) -> "${list.size}× @ $mhz MHz" }
+        } else unavailable("clusters")
+        val minAll = minFreqByCore.values.minOrNull()
+        val maxAll = maxFreqByCore.values.maxOrNull()
+
+        val cpuInfoLines = runCatching { File("/proc/cpuinfo").takeIf { it.canRead() }?.readLines() }.getOrNull()
+        val features = cpuInfoLines?.firstOrNull { it.startsWith("Features", true) }?.substringAfter(":")?.trim()
+        val part = cpuInfoLines?.filter { it.startsWith("CPU part", true) }
+            ?.map { it.substringAfter(":").trim() }
+            ?.distinct()
+            ?.joinToString(", ")
+
+        return StaticProcessorDetails(
+            socMfg = socMfg,
+            clusterDesc = clusterDesc,
+            minAll = minAll,
+            maxAll = maxAll,
+            isaFeatures = features?.takeIf { it.isNotBlank() },
+            cpuPartIds = part?.takeIf { it.isNotBlank() }
+        )
+    }
+
+    private fun buildProcessor(snap: DeviceDashboardSnapshot): DeviceInfoCategoryReport {
+        val cores = snap.cpu.cores
+        val staticProc = cachedStaticProcessor
+        val rows = mutableListOf<DeviceInfoRow>()
+
         val socModel = snap.cpu.socRawModel.ifBlank {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 Build.SOC_MODEL.takeIf { !it.isNullOrBlank() && it != Build.UNKNOWN }
@@ -733,8 +940,8 @@ class DetailedDeviceInfoCollector @Inject constructor(
         if (!socModel.isNullOrBlank() && !socModel.equals(snap.cpu.socName, ignoreCase = true)) {
             rows += DeviceInfoRow("Raw SoC Model", socModel, InfoSource.ANDROID_API)
         }
-        if (socMfg != null) {
-            rows += DeviceInfoRow("SoC Manufacturer", socMfg, InfoSource.ANDROID_API)
+        staticProc.socMfg?.let { mfg ->
+            rows += DeviceInfoRow("SoC Manufacturer", mfg, InfoSource.ANDROID_API)
         }
         snap.cpu.socProcessNode?.let { node ->
             rows += DeviceInfoRow("Process Node", node, InfoSource.ANDROID_API)
@@ -751,42 +958,14 @@ class DetailedDeviceInfoCollector @Inject constructor(
             tooltip = "Android PowerManager thermal throttling level. 'Nominal' means your phone is cool with zero throttling."
         )
 
-        val maxFreqByCore = mutableMapOf<Int, Int>()
-        val minFreqByCore = mutableMapOf<Int, Int>()
-        val governors = mutableSetOf<String>()
-        var loadSum = 0f
-        var loadSamples = 0
-
-        for (i in 0 until cores) {
-            val base = "/sys/devices/system/cpu/cpu$i/cpufreq"
-            val minKhz = readFileLine("$base/cpuinfo_min_freq")?.toIntOrNull()
-            val maxKhz = readFileLine("$base/cpuinfo_max_freq")?.toIntOrNull()
-            val curKhz = readFileLine("$base/scaling_cur_freq")?.toIntOrNull()
-                ?: readFileLine("$base/cpuinfo_cur_freq")?.toIntOrNull()
-            readFileLine("$base/scaling_governor")?.let { governors += it }
-
-            if (minKhz != null && minKhz > 0) minFreqByCore[i] = minKhz / 1000
-            if (maxKhz != null && maxKhz > 0) {
-                maxFreqByCore[i] = maxKhz / 1000
-                if (curKhz != null && curKhz > 0) {
-                    loadSum += (curKhz.toFloat() / maxKhz.toFloat()).coerceIn(0f, 1f)
-                    loadSamples++
-                }
-            }
+        val governors = (0 until cores).mapNotNullTo(mutableSetOf()) { i ->
+            readFileLine("/sys/devices/system/cpu/cpu$i/cpufreq/scaling_governor")
         }
 
-        val clusterDesc = if (maxFreqByCore.isNotEmpty()) {
-            maxFreqByCore.entries.groupBy { it.value }
-                .entries.sortedByDescending { it.key }
-                .joinToString(" + ") { (mhz, list) -> "${list.size}× @ $mhz MHz" }
-        } else unavailable("clusters")
-        rows += DeviceInfoRow("Cluster Layout", clusterDesc, InfoSource.SYSTEM_FILE, provenance = MetricProvenance.CALCULATED)
-
-        val minAll = minFreqByCore.values.minOrNull()
-        val maxAll = maxFreqByCore.values.maxOrNull()
+        rows += DeviceInfoRow("Cluster Layout", staticProc.clusterDesc, InfoSource.SYSTEM_FILE, provenance = MetricProvenance.CALCULATED)
         rows += DeviceInfoRow(
             "Clock Range (Min / Max)",
-            if (minAll != null && maxAll != null) "$minAll MHz — $maxAll MHz" else unavailable("cpufreq"),
+            if (staticProc.minAll != null && staticProc.maxAll != null) "${staticProc.minAll} MHz — ${staticProc.maxAll} MHz" else unavailable("cpufreq"),
             InfoSource.SYSTEM_FILE
         )
         rows += DeviceInfoRow(
@@ -795,21 +974,18 @@ class DetailedDeviceInfoCollector @Inject constructor(
             InfoSource.SYSTEM_FILE,
             tooltip = "Controls how quickly CPU cores ramp up under load or drop down to save battery (e.g., schedutil)."
         )
+        val liveLoadPct = snap.cpu.cpuLoadPercent
         rows += DeviceInfoRow(
             "Live CPU Load",
-            if (loadSamples > 0) "${((loadSum / loadSamples) * 100f).roundToInt()}% (clock-weighted)"
-            else unavailable("cpufreq"),
-            InfoSource.ESTIMATED,
-            provenance = MetricProvenance.ESTIMATED
+            if (liveLoadPct != null) "$liveLoadPct% (${snap.cpu.cpuLoadSourceLabel})" else unavailable("cpufreq"),
+            if (snap.cpu.cpuLoadSourceLabel.contains("/proc/stat")) InfoSource.SYSTEM_FILE else InfoSource.ESTIMATED,
+            provenance = if (snap.cpu.cpuLoadSourceLabel.contains("/proc/stat")) MetricProvenance.CALCULATED else MetricProvenance.ESTIMATED
         )
 
-        val cpuInfoLines = runCatching { File("/proc/cpuinfo").takeIf { it.canRead() }?.readLines() }.getOrNull()
-        val features = cpuInfoLines?.firstOrNull { it.startsWith("Features", true) }?.substringAfter(":")?.trim()
-        val part = cpuInfoLines?.filter { it.startsWith("CPU part", true) }?.map { it.substringAfter(":").trim() }?.distinct()?.joinToString(", ")
-        if (!features.isNullOrBlank()) {
+        staticProc.isaFeatures?.let { features ->
             rows += DeviceInfoRow("ISA Features", features, InfoSource.SYSTEM_FILE)
         }
-        if (!part.isNullOrBlank()) {
+        staticProc.cpuPartIds?.let { part ->
             rows += DeviceInfoRow("CPU Part IDs", part, InfoSource.SYSTEM_FILE)
         }
 
@@ -826,7 +1002,7 @@ class DetailedDeviceInfoCollector @Inject constructor(
         val summaryBits = buildList {
             add(snap.cpu.socName)
             add("$cores cores")
-            snap.cpu.cpuLoadPercent?.let { add("$it% load") }
+            liveLoadPct?.let { add("$it% load") }
             if (snap.cpu.thermalStatusText != "Nominal") add(snap.cpu.thermalStatusText)
         }
         return DeviceInfoCategoryReport(
@@ -849,7 +1025,9 @@ class DetailedDeviceInfoCollector @Inject constructor(
         return out
     }
 
-    private fun buildGpu(): DeviceInfoCategoryReport {
+    private fun buildGpu(): DeviceInfoCategoryReport = cachedGpuReport
+
+    private fun buildGpuInternal(): DeviceInfoCategoryReport {
         val gl = cachedGlDetails
         val pm = context.packageManager
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
@@ -1197,7 +1375,9 @@ class DetailedDeviceInfoCollector @Inject constructor(
         )
     }
 
-    private fun buildCamera(): DeviceInfoCategoryReport {
+    private fun buildCamera(): DeviceInfoCategoryReport = cachedCameraReport
+
+    private fun buildCameraInternal(): DeviceInfoCategoryReport {
         val rows = cachedCameraRows
         return DeviceInfoCategoryReport(
             category = DeviceInfoCategory.CAMERA,
@@ -1455,7 +1635,9 @@ class DetailedDeviceInfoCollector @Inject constructor(
         return list.joinToString(", ")
     }
 
-    private fun buildSensors(): DeviceInfoCategoryReport {
+    private fun buildSensors(): DeviceInfoCategoryReport = cachedSensorsReport
+
+    private fun buildSensorsInternal(): DeviceInfoCategoryReport {
         val sm = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
         val list = sm?.getSensorList(Sensor.TYPE_ALL).orEmpty()
         val rows = list.map { s ->
@@ -1481,33 +1663,18 @@ class DetailedDeviceInfoCollector @Inject constructor(
         )
     }
 
-    private fun buildAudioHaptics(): DeviceInfoCategoryReport {
-        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    private fun queryHasDolby(): Boolean = runCatching {
+        val dolbyProp = readSystemProperty("ro.vendor.dolby.dax.version")
+            ?: readSystemProperty("ro.dolby.dax.version")
+        dolbyProp != null || context.packageManager.getInstalledPackages(0).any {
+            it.packageName.contains("dolby", ignoreCase = true)
+        }
+    }.getOrDefault(false)
+
+    private fun queryStaticAudioHaptics(): StaticAudioHapticsDetails {
         val pm = context.packageManager
-        val sampleRate = am?.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)
-        val framesPerBuf = am?.getProperty(AudioManager.PROPERTY_OUTPUT_FRAMES_PER_BUFFER)
-        val devices = am?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)?.map { d ->
-            when (d.type) {
-                AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "Speaker"
-                AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> "Earpiece"
-                AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "Wired"
-                AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> "Bluetooth (${d.productName})"
-                AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_HEADSET -> "USB Audio"
-                else -> d.productName.toString().ifBlank { "Output #${d.type}" }
-            }
-        }?.distinct()?.joinToString(", ")
-
-        val spatializer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S_V2 && am != null) {
-            val sp = am.spatializer
-            if (sp.isAvailable) "Available (${if (sp.isEnabled) "Enabled" else "Off"})" else "Not supported"
-        } else unavailable("spatializer")
-
-        val hasDolby = runCatching {
-            val dolbyProp = readSystemProperty("ro.vendor.dolby.dax.version")
-                ?: readSystemProperty("ro.dolby.dax.version")
-            dolbyProp != null || pm.getInstalledPackages(0).any { it.packageName.contains("dolby", ignoreCase = true) }
-        }.getOrDefault(false)
-
+        val lowLatency = pm.hasSystemFeature(PackageManager.FEATURE_AUDIO_LOW_LATENCY)
+        val proAudio = pm.hasSystemFeature(PackageManager.FEATURE_AUDIO_PRO)
         val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             (context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
         } else {
@@ -1534,52 +1701,102 @@ class DetailedDeviceInfoCollector @Inject constructor(
                 .joinToString(", ")
                 .ifBlank { "Basic waveform only" }
         } else unavailable("primitives")
+        return StaticAudioHapticsDetails(
+            lowLatency = lowLatency,
+            proAudio = proAudio,
+            hasVibrator = hasVibrator,
+            hasAmplitude = hasAmplitude,
+            supportedPrimitives = supportedPrimitives
+        )
+    }
+
+    private fun buildAudioHapticsSummaryOnly(existingRows: List<DeviceInfoRow>): DeviceInfoCategoryReport {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        val sampleRate = am?.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)
+        val staticHaptics = cachedStaticAudioHaptics
+        return DeviceInfoCategoryReport(
+            category = DeviceInfoCategory.AUDIO_HAPTICS,
+            summary = "${sampleRate ?: "?"} Hz · Haptics: ${if (staticHaptics.hasAmplitude) "HD" else "Standard"}",
+            rows = existingRows
+        )
+    }
+
+    private fun buildAudioHaptics(): DeviceInfoCategoryReport {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        val sampleRate = am?.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)
+        val framesPerBuf = am?.getProperty(AudioManager.PROPERTY_OUTPUT_FRAMES_PER_BUFFER)
+        val devices = am?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)?.map { d ->
+            when (d.type) {
+                AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "Speaker"
+                AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> "Earpiece"
+                AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "Wired"
+                AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> "Bluetooth (${d.productName})"
+                AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_HEADSET -> "USB Audio"
+                else -> d.productName.toString().ifBlank { "Output #${d.type}" }
+            }
+        }?.distinct()?.joinToString(", ")
+
+        val spatializer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S_V2 && am != null) {
+            val sp = am.spatializer
+            if (sp.isAvailable) "Available (${if (sp.isEnabled) "Enabled" else "Off"})" else "Not supported"
+        } else unavailable("spatializer")
+
+        val hasDolby = cachedHasDolby
+        val staticHaptics = cachedStaticAudioHaptics
 
         val rows = listOf(
             DeviceInfoRow("Output Sample Rate", sampleRate?.let { "$it Hz" } ?: unavailable("sampleRate"), InfoSource.ANDROID_API),
             DeviceInfoRow("Buffer Frame Size", framesPerBuf?.let { "$it frames" } ?: unavailable("buffer"), InfoSource.ANDROID_API),
-            DeviceInfoRow("Low-Latency Audio", if (pm.hasSystemFeature(PackageManager.FEATURE_AUDIO_LOW_LATENCY)) "Supported" else "Not reported", InfoSource.ANDROID_API),
-            DeviceInfoRow("Pro Audio Flag", if (pm.hasSystemFeature(PackageManager.FEATURE_AUDIO_PRO)) "Supported" else "Not reported", InfoSource.ANDROID_API),
+            DeviceInfoRow("Low-Latency Audio", if (staticHaptics.lowLatency) "Supported" else "Not reported", InfoSource.ANDROID_API),
+            DeviceInfoRow("Pro Audio Flag", if (staticHaptics.proAudio) "Supported" else "Not reported", InfoSource.ANDROID_API),
             DeviceInfoRow("Spatial Audio", spatializer, InfoSource.ANDROID_API),
             DeviceInfoRow("Dolby Atmos", if (hasDolby) "Detected" else "Not present", InfoSource.ANDROID_API),
             DeviceInfoRow("Connected Outputs", devices?.ifBlank { null } ?: unavailable("outputs"), InfoSource.ANDROID_API),
-            DeviceInfoRow("Vibrator Motor", if (hasVibrator) "Present" else "Not present", InfoSource.ANDROID_API),
-            DeviceInfoRow("HD Haptics (Amplitude)", if (hasAmplitude) "Supported" else "Basic on/off motor", InfoSource.ANDROID_API),
-            DeviceInfoRow("Haptic Primitives", supportedPrimitives, InfoSource.ANDROID_API)
+            DeviceInfoRow("Vibrator Motor", if (staticHaptics.hasVibrator) "Present" else "Not present", InfoSource.ANDROID_API),
+            DeviceInfoRow("HD Haptics (Amplitude)", if (staticHaptics.hasAmplitude) "Supported" else "Basic on/off motor", InfoSource.ANDROID_API),
+            DeviceInfoRow("Haptic Primitives", staticHaptics.supportedPrimitives, InfoSource.ANDROID_API)
         )
         return DeviceInfoCategoryReport(
             category = DeviceInfoCategory.AUDIO_HAPTICS,
-            summary = "${sampleRate ?: "?"} Hz · Haptics: ${if (hasAmplitude) "HD" else "Standard"}",
+            summary = "${sampleRate ?: "?"} Hz · Haptics: ${if (staticHaptics.hasAmplitude) "HD" else "Standard"}",
             rows = rows
         )
     }
 
-    private fun buildSecurity(snap: DeviceDashboardSnapshot): DeviceInfoCategoryReport {
+    private fun queryStaticSecurityProps(): StaticSecurityProps {
         val pm = context.packageManager
-        val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
-        val bm = BiometricManager.from(context)
-        val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
-
         val verifiedBoot = readSystemProperty("ro.boot.verifiedbootstate")?.replaceFirstChar { it.uppercase() }
         val flashLocked = readSystemProperty("ro.boot.flash.locked")?.let { if (it == "1") "Locked" else "Unlocked ($it)" }
-        val selinux = readFileLine("/sys/fs/selinux/enforce")?.let { if (it == "1") "Enforcing" else "Permissive" }
-            ?: readSystemProperty("ro.build.selinux")?.let { if (it == "1") "Enforcing" else "Permissive" }
-
         val strongBox = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             if (pm.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)) "Hardware StrongBox" else "TEE Hardware Keystore"
         } else unavailable("strongbox")
-
         val bioHw = buildList {
             if (pm.hasSystemFeature(PackageManager.FEATURE_FINGERPRINT)) add("Fingerprint")
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && pm.hasSystemFeature(PackageManager.FEATURE_FACE)) add("Face")
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && pm.hasSystemFeature(PackageManager.FEATURE_IRIS)) add("Iris")
         }.joinToString(" + ").ifBlank { "None" }
+        return StaticSecurityProps(
+            verifiedBoot = verifiedBoot,
+            flashLocked = flashLocked,
+            strongBox = strongBox,
+            bioHw = bioHw
+        )
+    }
+
+    private fun buildSecurity(snap: DeviceDashboardSnapshot): DeviceInfoCategoryReport {
+        val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        val bm = BiometricManager.from(context)
+        val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
+        val staticSec = cachedStaticSecurityProps
+
+        val selinux = readFileLine("/sys/fs/selinux/enforce")?.let { if (it == "1") "Enforcing" else "Permissive" }
+            ?: readSystemProperty("ro.build.selinux")?.let { if (it == "1") "Enforcing" else "Permissive" }
 
         val bioStatus = when (bm.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)) {
-            BiometricManager.BIOMETRIC_SUCCESS -> "Ready ($bioHw)"
-            BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED -> "Present, none enrolled ($bioHw)"
+            BiometricManager.BIOMETRIC_SUCCESS -> "Ready (${staticSec.bioHw})"
+            BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED -> "Present, none enrolled (${staticSec.bioHw})"
             BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE -> "No strong biometric sensor"
-            else -> bioHw
+            else -> staticSec.bioHw
         }
 
         val rootEnv = com.example.feature.root.RootManager.envState.value
@@ -1642,16 +1859,16 @@ class DetailedDeviceInfoCollector @Inject constructor(
             add(
                 DeviceInfoRow(
                     "Verified Boot State",
-                    verifiedBoot ?: unavailable("verifiedboot"),
+                    staticSec.verifiedBoot ?: unavailable("verifiedboot"),
                     InfoSource.SYSTEM_FILE,
                     tooltip = "Verifies system partitions cryptographically on startup. 'Green' indicates unmodified official firmware."
                 )
             )
-            add(DeviceInfoRow("Bootloader Lock", flashLocked ?: unavailable("bootloader"), InfoSource.SYSTEM_FILE))
+            add(DeviceInfoRow("Bootloader Lock", staticSec.flashLocked ?: unavailable("bootloader"), InfoSource.SYSTEM_FILE))
             add(
                 DeviceInfoRow(
                     "Keystore / StrongBox",
-                    strongBox,
+                    staticSec.strongBox,
                     InfoSource.ANDROID_API,
                     tooltip = "StrongBox is a dedicated tamper-resistant security chip for storing cryptographic keys and passkeys."
                 )
@@ -1676,17 +1893,18 @@ class DetailedDeviceInfoCollector @Inject constructor(
         }.getOrNull()?.takeIf { it > 0 }
     }
 
-    private fun buildSystemFeatures(): DeviceInfoCategoryReport {
-        val pm = context.packageManager
-        val installed = runCatching { pm.getInstalledApplications(0) }.getOrDefault(emptyList())
+    private fun queryInstalledAppCounts(): Pair<Int, Int> {
+        val installed = runCatching { context.packageManager.getInstalledApplications(0) }.getOrDefault(emptyList())
         val userApps = installed.count { (it.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) == 0 }
         val sysApps = installed.size - userApps
+        return userApps to sysApps
+    }
 
+    private fun queryStaticSystemProps(): StaticSystemProps {
+        val pm = context.packageManager
         val treble = readSystemProperty("ro.treble.enabled")?.let { if (it == "true") "Enabled" else "Disabled" }
         val abUpdate = readSystemProperty("ro.build.ab_update")?.let { if (it == "true") "Supported (A/B)" else "Single-slot" }
         val dynPart = readSystemProperty("ro.boot.dynamic_partitions")?.let { if (it == "true") "Enabled" else "Legacy" }
-        val codecs = cachedCodecsSummary
-
         val featureChecks = listOf(
             "IR Blaster" to pm.hasSystemFeature(PackageManager.FEATURE_CONSUMER_IR),
             "Barometer" to pm.hasSystemFeature(PackageManager.FEATURE_SENSOR_BAROMETER),
@@ -1694,17 +1912,24 @@ class DetailedDeviceInfoCollector @Inject constructor(
             "Picture-in-Picture" to pm.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE),
             "GPS / GNSS" to pm.hasSystemFeature(PackageManager.FEATURE_LOCATION_GPS)
         )
+        return StaticSystemProps(treble = treble, abUpdate = abUpdate, dynPart = dynPart, featureChecks = featureChecks)
+    }
+
+    private fun buildSystemFeatures(snap: DeviceDashboardSnapshot): DeviceInfoCategoryReport {
+        val (userApps, sysApps) = cachedAppCounts
+        val staticSys = cachedStaticSystemProps
+        val codecs = cachedCodecsSummary
 
         val rows = buildList {
             add(DeviceInfoRow("Locale & Language", Locale.getDefault().toLanguageTag(), InfoSource.ANDROID_API))
             add(DeviceInfoRow("Time Zone", "${TimeZone.getDefault().id} (${TimeZone.getDefault().displayName})", InfoSource.ANDROID_API))
             add(DeviceInfoRow("Installed Apps", "$userApps user · $sysApps system", InfoSource.ANDROID_API))
-            add(DeviceInfoRow("Kernel", baseCollector.collectSnapshot().device.kernelVersion, InfoSource.SYSTEM_FILE))
+            add(DeviceInfoRow("Kernel", snap.device.kernelVersion, InfoSource.SYSTEM_FILE))
             add(DeviceInfoRow("Java VM / ART", "${System.getProperty("java.vm.name").orEmpty()} ${System.getProperty("java.vm.version").orEmpty()}".trim(), InfoSource.ANDROID_API))
             add(
                 DeviceInfoRow(
                     "Project Treble",
-                    treble ?: unavailable("treble"),
+                    staticSys.treble ?: unavailable("treble"),
                     InfoSource.SYSTEM_FILE,
                     tooltip = "Separates Android's OS framework from vendor hardware drivers so devices get faster OS updates."
                 )
@@ -1712,7 +1937,7 @@ class DetailedDeviceInfoCollector @Inject constructor(
             add(
                 DeviceInfoRow(
                     "Seamless Updates (A/B)",
-                    abUpdate ?: unavailable("ab"),
+                    staticSys.abUpdate ?: unavailable("ab"),
                     InfoSource.SYSTEM_FILE,
                     tooltip = "Installs system updates silently to a background partition slot so you only reboot once."
                 )
@@ -1720,7 +1945,7 @@ class DetailedDeviceInfoCollector @Inject constructor(
             add(
                 DeviceInfoRow(
                     "Dynamic Partitions",
-                    dynPart ?: unavailable("dynamic"),
+                    staticSys.dynPart ?: unavailable("dynamic"),
                     InfoSource.SYSTEM_FILE,
                     tooltip = "Allows Android to resize system and vendor partitions automatically during OTA updates."
                 )
@@ -1737,7 +1962,7 @@ class DetailedDeviceInfoCollector @Inject constructor(
             codecs.formatSupport.forEach { (codecName, support) ->
                 add(DeviceInfoRow("Codec: $codecName", support, InfoSource.ANDROID_API))
             }
-            featureChecks.forEach { (label, supported) ->
+            staticSys.featureChecks.forEach { (label, supported) ->
                 add(DeviceInfoRow(label, if (supported) "Supported" else "Not present", InfoSource.ANDROID_API))
             }
         }

@@ -34,6 +34,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -83,6 +85,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -789,6 +792,9 @@ fun DeviceCategoryDetailContent(
     modifier: Modifier = Modifier
 ) {
     val accent = deviceCategoryAccent(report.category)
+    val detailListState = rememberSaveable(report.category.id, saver = LazyListState.Saver) {
+        LazyListState()
+    }
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -863,52 +869,91 @@ fun DeviceCategoryDetailContent(
         }
 
         LazyColumn(
+            state = detailListState,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
                 .testTag("device_detail_list_${report.category.id}"),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.Top
         ) {
             if (report.category == DeviceInfoCategory.PROCESSOR) {
                 item(key = "detail_cpu_bars") {
-                    LiveCpuCoreBarsCard(cpu = snapshot.cpu, accent = accent)
+                    Box(modifier = Modifier.padding(bottom = 12.dp)) {
+                        LiveCpuCoreBarsCard(cpu = snapshot.cpu, accent = accent)
+                    }
                 }
             }
             if (report.category == DeviceInfoCategory.MEMORY_STORAGE) {
                 item(key = "detail_mem_bars") {
-                    LiveMemoryAndStorageBars(snapshot = snapshot, ramHistory = ramHistory, accent = accent)
+                    Box(modifier = Modifier.padding(bottom = 12.dp)) {
+                        LiveMemoryAndStorageBars(snapshot = snapshot, ramHistory = ramHistory, accent = accent)
+                    }
                 }
             }
             if (report.category == DeviceInfoCategory.SECURITY && onRequestRecheckRoot != null) {
                 item(key = "detail_sec_root") {
-                    SecurityRootCheckCard(
-                        rootEnv = rootEnv,
-                        isChecking = isCheckingRoot,
-                        onRequestRecheck = onRequestRecheckRoot
-                    )
+                    Box(modifier = Modifier.padding(bottom = 12.dp)) {
+                        SecurityRootCheckCard(
+                            rootEnv = rootEnv,
+                            isChecking = isCheckingRoot,
+                            onRequestRecheck = onRequestRecheckRoot
+                        )
+                    }
                 }
             }
 
-            item(key = "detail_spec_rows_card") {
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = ObsidianPalette.Surface,
-                    border = null,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 6.dp)
+            if (report.rows.isEmpty()) {
+                item(key = "detail_loading_rows") {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = ObsidianPalette.Surface,
+                        border = null,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        report.rows.forEachIndexed { idx, row ->
-                            val isSensorRow = report.category == DeviceInfoCategory.SENSORS && row.sensorType != null
-                            val isActiveSensor = isSensorRow &&
-                                liveSensor != null &&
-                                liveSensor.sensorType == row.sensorType &&
-                                liveSensor.sensorName == (row.sensorName ?: row.label)
+                        Text(
+                            text = "Loading specifications…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ObsidianPalette.TextSecondary,
+                            modifier = Modifier.padding(16.dp)
+                        )
+                    }
+                }
+            } else {
+                itemsIndexed(
+                    items = report.rows,
+                    key = { idx, row -> "${report.category.id}_${row.label}_$idx" }
+                ) { idx, row ->
+                    val isFirst = idx == 0
+                    val isLast = idx == report.rows.lastIndex
+                    val rowShape = RoundedCornerShape(
+                        topStart = if (isFirst) 18.dp else 0.dp,
+                        topEnd = if (isFirst) 18.dp else 0.dp,
+                        bottomStart = if (isLast) 18.dp else 0.dp,
+                        bottomEnd = if (isLast) 18.dp else 0.dp
+                    )
+                    val isSensorRow = report.category == DeviceInfoCategory.SENSORS && row.sensorType != null
+                    val isActiveSensor = isSensorRow &&
+                        liveSensor != null &&
+                        liveSensor.sensorType == row.sensorType &&
+                        liveSensor.sensorName == (row.sensorName ?: row.label)
 
+                    Surface(
+                        shape = rowShape,
+                        color = ObsidianPalette.Surface,
+                        border = null,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(
+                                    start = 16.dp,
+                                    end = 16.dp,
+                                    top = if (isFirst) 6.dp else 0.dp,
+                                    bottom = if (isLast) 6.dp else 0.dp
+                                )
+                        ) {
                             SpecKeyValueRow(
                                 row = row,
                                 highlightQuery = "",
@@ -936,7 +981,7 @@ fun DeviceCategoryDetailContent(
                                 )
                             }
 
-                            if (idx < report.rows.lastIndex) {
+                            if (!isLast) {
                                 HorizontalDivider(
                                     thickness = 0.6.dp,
                                     color = ObsidianPalette.InsetDivider
@@ -949,15 +994,17 @@ fun DeviceCategoryDetailContent(
 
             if (report.category == DeviceInfoCategory.BATTERY) {
                 item(key = "detail_battery_footer") {
-                    BatteryQuickFooterCard(
-                        userSettings = userSettings,
-                        tracking = tracking,
-                        accent = accent,
-                        onSetLevelAlert = onSetLevelAlert,
-                        onSetFullAlert = onSetFullAlert,
-                        onSetTempAlert = onSetTempAlert,
-                        onOpenHistory = onOpenBatteryHistory
-                    )
+                    Box(modifier = Modifier.padding(top = 12.dp)) {
+                        BatteryQuickFooterCard(
+                            userSettings = userSettings,
+                            tracking = tracking,
+                            accent = accent,
+                            onSetLevelAlert = onSetLevelAlert,
+                            onSetFullAlert = onSetFullAlert,
+                            onSetTempAlert = onSetTempAlert,
+                            onOpenHistory = onOpenBatteryHistory
+                        )
+                    }
                 }
             }
         }
@@ -990,7 +1037,7 @@ fun ExpandableSpecCategoryCard(
     val accent = deviceCategoryAccent(report.category)
     val chevronAngle by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
-        animationSpec = tween(220),
+        animationSpec = tween(160),
         label = "chevron_rot"
     )
     val shape = RoundedCornerShape(18.dp)
@@ -1069,8 +1116,8 @@ fun ExpandableSpecCategoryCard(
 
             AnimatedVisibility(
                 visible = expanded,
-                enter = fadeIn(tween(160)) + expandVertically(tween(220)),
-                exit = fadeOut(tween(140)) + shrinkVertically(tween(200))
+                enter = fadeIn(tween(150)) + expandVertically(tween(180)),
+                exit = fadeOut(tween(140)) + shrinkVertically(tween(160))
             ) {
                 Column(
                     modifier = Modifier

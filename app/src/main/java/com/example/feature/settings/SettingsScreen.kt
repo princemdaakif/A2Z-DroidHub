@@ -493,7 +493,7 @@ fun SettingsScreen(
                                         cats.forEachIndexed { idx, cat ->
                                             SettingsActionRow(
                                                 title = cat.title,
-                                                subtitle = categorySummary(cat, settings, cacheSize),
+                                                subtitle = categorySummary(cat, settings, cacheSize, refreshInfo.currentHz),
                                                 subtitleColor = ObsidianPalette.TextSecondary,
                                                 icon = settingsCategoryDisplayIcon(cat),
                                                 accent = settingsCategoryAccent(cat),
@@ -675,13 +675,13 @@ private fun settingsCategoryDisplayIcon(cat: SettingsCategory): ImageVector = wh
     SettingsCategory.ABOUT_COMMUNITY -> Icons.Rounded.FavoriteBorder
 }
 
-private fun categorySummary(cat: SettingsCategory, s: UserSettings, cacheSize: String): String = when (cat) {
+private fun categorySummary(cat: SettingsCategory, s: UserSettings, cacheSize: String, currentHz: Int): String = when (cat) {
     SettingsCategory.APPEARANCE -> buildString {
         append(s.themeMode.label)
         append(if (s.dynamicColorEnabled) ", Material You" else ", ${s.accent.label}")
     }
     SettingsCategory.DISPLAY_PERFORMANCE -> buildString {
-        append(if (s.preferredRefreshRateHz <= 0) "Auto Hz" else "${s.preferredRefreshRateHz} Hz")
+        append(if (s.preferredRefreshRateHz <= 0) "Auto ($currentHz Hz)" else "${s.preferredRefreshRateHz} Hz ($currentHz Hz live)")
         if (s.simpleModeEnabled) append(", Simple mode")
         if (s.reduceAnimations) append(", Reduced motion")
         if (s.dataSaverLists) append(", Data saver")

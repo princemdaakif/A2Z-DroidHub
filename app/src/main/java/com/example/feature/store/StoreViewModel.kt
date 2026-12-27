@@ -9,6 +9,7 @@ import com.example.data.local.MicroGPreferenceEntity
 import com.example.data.local.PreferencesRepository
 import com.example.data.local.UpdateCheckLogEntity
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -19,9 +20,11 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 enum class StoreSortOption(val label: String) {
@@ -221,6 +224,7 @@ class StoreViewModel @Inject constructor(
     private val dynamicDetailFlow = MutableStateFlow<Pair<DynamicAppDetailBundle?, Boolean>>(null to false)
     private val autoTrackedAppsFlow = MutableStateFlow<List<StoreAppItem>>(emptyList())
     private val catalogScreenshotsFlow = MutableStateFlow<Map<String, List<String>>>(emptyMap())
+    private val packageFlagsFlow = MutableStateFlow(false to false)
 
     val updateCheckLogs: StateFlow<List<UpdateCheckLogEntity>> = storeRepository.observeUpdateCheckLogs()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -321,9 +325,31 @@ class StoreViewModel @Inject constructor(
             loadingFlow,
             releaseNotesFlow,
             combine(permissionDialogFlow, pendingOnlinePermFlow, managerPermissionNeededFlow) { a, b, m -> Triple(a, b, m) },
-            combine(snackbarFlow, refreshTick, syncErrorFlow) { s, t, e -> Triple(s, t, e) }
-        ) { sync, load, notes, permTriple, ste ->
-            MetaUi(sync, load, notes, permTriple.first, permTriple.second, permTriple.third, ste.first, ste.second, ste.third)
+            combine(snackbarFlow, refreshTick, syncErrorFlow) { s, t, e -> Triple(s, t, e) },
+            packageFlagsFlow
+        ) { flows ->
+            val sync = flows[0] as Boolean
+            val load = flows[1] as Boolean
+            val notes = flows[2] as StoreAppItem?
+            @Suppress("UNCHECKED_CAST")
+            val permTriple = flows[3] as Triple<StoreAppItem?, OnlineSearchAppResult?, Boolean>
+            @Suppress("UNCHECKED_CAST")
+            val ste = flows[4] as Triple<String?, Int, String?>
+            @Suppress("UNCHECKED_CAST")
+            val pkgFlags = flows[5] as Pair<Boolean, Boolean>
+            MetaUi(
+                syncing = sync,
+                loading = load,
+                notes = notes,
+                permApp = permTriple.first,
+                pendingOnline = permTriple.second,
+                managerPermNeeded = permTriple.third,
+                snackbar = ste.first,
+                tick = ste.second,
+                syncError = ste.third,
+                gmsPresent = pkgFlags.first,
+                microGInstalled = pkgFlags.second
+            )
         }
     ) { catalogBundle, queryBundle, downloadsBundle, twoStepRollbackConf, meta ->
         val catalog = catalogBundle.catalog
@@ -350,7 +376,7 @@ class StoreViewModel @Inject constructor(
 
         val (twoStep, rollback, confirmTriple) = twoStepRollbackConf
 
-        val gmsPresent = storeRepository.isGooglePlayServicesPresent()
+        val gmsPresent = meta.gmsPresent
         val rawVisible = catalog.filterNot { it.entity.hiddenFromMainList }
         val effectiveCatalog = rawVisible
 
@@ -360,7 +386,7 @@ class StoreViewModel @Inject constructor(
             gmsPresent = gmsPresent
         )
 
-        val microGInstalled = storeRepository.isMicroGInstalled()
+        val microGInstalled = meta.microGInstalled
         val updates = effectiveCatalog.filter { item ->
             item.hasActiveUpdate
         }.distinctBy { it.entity.packageName }
@@ -474,7 +500,7 @@ class StoreViewModel @Inject constructor(
             autoTrackedUpdates = autoTrackedUpdates,
             catalogScreenshotsByAppId = catalogScreenshots
         )
-    }.stateIn(
+    }.flowOn(Dispatchers.Default).stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = StoreUiState()
@@ -497,20 +523,35 @@ class StoreViewModel @Inject constructor(
         val managerPermNeeded: Boolean,
         val snackbar: String?,
         val tick: Int,
-        val syncError: String?
+        val syncError: String?,
+        val gmsPresent: Boolean,
+        val microGInstalled: Boolean
     )
 
     init {
+        viewModelScope.launch(Dispatchers.IO) {
+            packageFlagsFlow.value =
+                storeRepository.isGooglePlayServicesPresent() to storeRepository.isMicroGInstalled()
+        }
+
         viewModelScope.launch {
             storeRepository.ensureCatalogSeeded()
             loadingFlow.value = false
             syncReleases(force = false, notifyIfUpdates = false)
         }
 
-        // Load first page of F-Droid & IzzyOnDroid FOSS apps (pageSize = 30) and auto-track installed FOSS apps
-        viewModelScope.launch {
-            val topFoss = runCatching { onlineSearchRepository.browseTopFossAppsPaged(limit = FOSS_PAGE_SIZE, offset = 0) }
-                .getOrDefault(emptyList())
+        // Show cached Room FOSS discovery apps immediately, then refresh remote F-Droid / IzzyOnDroid indexes in background
+        viewModelScope.launch(Dispatchers.IO) {
+            val cachedFoss = runCatching {
+                onlineSearchRepository.getCachedTopFossAppsPaged(limit = FOSS_PAGE_SIZE, offset = 0)
+            }.getOrDefault(emptyList())
+            if (cachedFoss.isNotEmpty()) {
+                storeRepository.registerOnlineApps(cachedFoss)
+                fossDiscoveryFlow.value = Triple(cachedFoss, cachedFoss.size >= FOSS_PAGE_SIZE, false)
+            }
+            val topFoss = runCatching {
+                onlineSearchRepository.browseTopFossAppsPaged(limit = FOSS_PAGE_SIZE, offset = 0)
+            }.getOrDefault(cachedFoss)
             if (topFoss.isNotEmpty()) {
                 storeRepository.registerOnlineApps(topFoss)
             }
@@ -838,15 +879,21 @@ class StoreViewModel @Inject constructor(
     }
 
     fun refreshInstalledStates() {
-        refreshTick.value += 1
-        val currentStep = twoStepFlowState.value
-        if (currentStep != null && currentStep.step == 1 && storeRepository.isMicroGInstalled()) {
-            advanceToYouTubeInstallStep(currentStep)
-        }
         viewModelScope.launch {
-            storeRepository.recordUpdateCheckLogs()
-            rescanInstalledOpenSourceApps()
-            updateNotificationManager.reconcilePendingUpdates(onlyIfAlreadyActive = true)
+            val (gmsPresent, microGInstalled) = withContext(Dispatchers.IO) {
+                storeRepository.isGooglePlayServicesPresent() to storeRepository.isMicroGInstalled()
+            }
+            packageFlagsFlow.value = gmsPresent to microGInstalled
+            refreshTick.value += 1
+            val currentStep = twoStepFlowState.value
+            if (currentStep != null && currentStep.step == 1 && microGInstalled) {
+                advanceToYouTubeInstallStep(currentStep)
+            }
+            withContext(Dispatchers.IO) {
+                storeRepository.recordUpdateCheckLogs()
+                rescanInstalledOpenSourceApps()
+                updateNotificationManager.reconcilePendingUpdates(onlyIfAlreadyActive = true)
+            }
         }
     }
 

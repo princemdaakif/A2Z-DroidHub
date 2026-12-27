@@ -2083,7 +2083,7 @@ private fun PlayStoreTopChrome(
             val isSearchHighlighted = isSearchFocused || query.isNotEmpty()
             val searchBorderColor by animateColorAsState(
                 targetValue = if (isSearchHighlighted) PlayStoreColors.AccentBlue else PlayStoreColors.Border,
-                animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
                 label = "searchBorderColor"
             )
             val searchBorderWidth by animateDpAsState(
@@ -2093,7 +2093,7 @@ private fun PlayStoreTopChrome(
             )
             val searchGlowAlpha by animateFloatAsState(
                 targetValue = if (isSearchHighlighted) 0.24f else 0f,
-                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
                 label = "searchGlowAlpha"
             )
             val searchGlowAccent = PlayStoreColors.AccentBlue
@@ -2315,7 +2315,7 @@ private fun PlayStoreTopChrome(
                     val selected = selectedTab == tab
                     val indicatorWidth by animateDpAsState(
                         targetValue = if (selected) 36.dp else 0.dp,
-                        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
                         label = "tabIndicator_${tab.id}"
                     )
                     Column(
@@ -2535,7 +2535,7 @@ internal fun PlayStoreIconRingContainer(
     val rawProgress = (download?.progress ?: 0f).coerceIn(0f, 1f)
     val animatedProgress by animateFloatAsState(
         targetValue = rawProgress,
-        animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
         label = "playStoreDeterminateRing"
     )
 

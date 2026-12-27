@@ -149,6 +149,7 @@ fun DashboardScreen(
     onOpenRoute: (String) -> Unit,
     onOpenAllToolsTab: () -> Unit = {},
     inBottomNavShell: Boolean = false,
+    isTabActive: Boolean = true,
     showFirstRunRestore: Boolean = false,
     onRestoreBackupClick: () -> Unit = {},
     onDismissRestorePrompt: () -> Unit = {},
@@ -167,6 +168,9 @@ fun DashboardScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
+    val listState = rememberSaveable(saver = androidx.compose.foundation.lazy.LazyListState.Saver) {
+        androidx.compose.foundation.lazy.LazyListState()
+    }
     val snap = state.snapshot
     val cached = state.cachedSummary
     val simpleMode = settings.simpleModeEnabled
@@ -178,11 +182,13 @@ fun DashboardScreen(
     var showCompareModesSheet by remember { mutableStateOf(false) }
     var isRecheckingRoot by remember { mutableStateOf(false) }
 
-    DisposableEffect(lifecycleOwner) {
-        viewModel.setDashboardActive(true)
+    DisposableEffect(lifecycleOwner, isTabActive) {
+        viewModel.setDashboardActive(
+            isTabActive && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        )
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> viewModel.setDashboardActive(true)
+                Lifecycle.Event.ON_RESUME -> viewModel.setDashboardActive(isTabActive)
                 Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> viewModel.setDashboardActive(false)
                 else -> Unit
             }
@@ -215,16 +221,10 @@ fun DashboardScreen(
     val ramPct = if (state.isLoaded) (snap.ram.usedFraction * 100).toInt().coerceIn(0, 100) else (cached?.ramUsedPct ?: 0)
     val storagePct = if (state.isLoaded) (snap.storage.internalUsedFraction * 100).toInt().coerceIn(0, 100) else (cached?.storageUsedPct ?: 0)
     val tempC = if (state.isLoaded) snap.battery.temperatureC else (cached?.batteryTempC ?: 0f)
-    val cpuPct = remember(state.isLoaded, snap.cpu.coreFrequenciesMhz) {
-        if (!state.isLoaded) 0
-        else {
-            val active = snap.cpu.coreFrequenciesMhz.filter { it > 0 }
-            if (active.isEmpty()) 0
-            else {
-                val maxMhz = maxOf(active.max(), 2_400)
-                ((active.average() / maxMhz.toDouble()) * 100.0).toInt().coerceIn(5, 100)
-            }
-        }
+    val cpuPct = if (state.isLoaded) {
+        (snap.cpu.cpuLoadPercent ?: cached?.cpuUsedPct ?: 0).coerceIn(0, 100)
+    } else {
+        cached?.cpuUsedPct ?: 0
     }
     val liveHz = if (state.liveRefreshInfo.currentHz > 0) state.liveRefreshInfo.currentHz else (cached?.refreshHz ?: 60)
     val maxHz = if (state.liveRefreshInfo.maxHz > 0) state.liveRefreshInfo.maxHz else (cached?.maxRefreshHz ?: liveHz)
@@ -397,6 +397,7 @@ fun DashboardScreen(
             .testTag("dashboard_list")
 
         LazyColumn(
+            state = listState,
             modifier = listModifier,
             contentPadding = PaddingValues(
                 start = 16.dp,
@@ -548,8 +549,8 @@ fun DashboardScreen(
                 item(key = "home_self_update_banner") {
                     AnimatedVisibility(
                         visible = selfUpdateCandidate != null,
-                        enter = if (reduceAnimations) fadeIn(tween(0)) else fadeIn(tween(220)) + expandVertically(),
-                        exit = if (reduceAnimations) fadeOut(tween(0)) else fadeOut(tween(180)) + shrinkVertically()
+                        enter = if (reduceAnimations) fadeIn(tween(0)) else fadeIn(tween(160)) + expandVertically(tween(180)),
+                        exit = if (reduceAnimations) fadeOut(tween(0)) else fadeOut(tween(140)) + shrinkVertically(tween(160))
                     ) {
                         val available = selfUpdateCandidate
                         if (available != null) {

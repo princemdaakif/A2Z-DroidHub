@@ -115,6 +115,7 @@ data class CpuGpuStats(
     val coreFrequenciesMhz: List<Int> = emptyList(),
     val coreMaxFrequenciesMhz: List<Int> = emptyList(),
     val cpuLoadPercent: Int? = null,
+    val cpuLoadSourceLabel: String = "DVFS headroom",
     val thermalStatusText: String = "Nominal",
     val cpuTempC: Float? = null,
     val gpuRenderer: String = "Unavailable",
@@ -187,9 +188,21 @@ class DeviceStatsCollector @Inject constructor(
         val cores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
         (0 until cores).map { idx -> readCoreMaxFreqMhz(idx) }
     }
+    private val cachedCoreMinMhz: List<Int> by lazy {
+        val cores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
+        (0 until cores).map { idx -> readCoreMinFreqMhz(idx) }
+    }
     private val cachedSensors: List<SensorItem> by lazy { readSensors() }
     private val cachedGpuInfo: Pair<String, String> by lazy { queryGpuInfo() }
     private val cachedKernel: String by lazy { readKernelVersion() }
+
+    private val procStatLock = Any()
+    private var prevProcTotalJiffies: Long = -1L
+    private var prevProcIdleJiffies: Long = -1L
+    @Volatile
+    private var procStatBlocked: Boolean = false
+    @Volatile
+    private var smoothedCpuLoad: Float = -1f
 
     fun collectSnapshot(): DeviceDashboardSnapshot {
         val uptimeMs = SystemClock.elapsedRealtime()
@@ -201,6 +214,30 @@ class DeviceStatsCollector @Inject constructor(
             device = readDeviceSpecs(),
             network = readNetwork(),
             sensors = cachedSensors,
+            uptimeFormatted = formatUptime(uptimeMs),
+            uptimeMs = uptimeMs
+        )
+    }
+
+    /**
+     * Collects only live changing telemetry while reusing static cached fields
+     * from an existing snapshot (SoC, GPU, sensors, static device strings).
+     */
+    fun collectLiveSnapshot(previous: DeviceDashboardSnapshot?): DeviceDashboardSnapshot {
+        if (previous == null || previous.device.model.isBlank()) {
+            return collectSnapshot()
+        }
+        val uptimeMs = SystemClock.elapsedRealtime()
+        return previous.copy(
+            battery = readBattery(),
+            ram = readRam(),
+            storage = readStorage(),
+            cpu = readCpuGpu(),
+            device = previous.device.copy(
+                refreshInfo = RefreshRateManager.readRefreshInfo(context),
+                rootStatus = detectRootInformational()
+            ),
+            network = readNetwork(),
             uptimeFormatted = formatUptime(uptimeMs),
             uptimeMs = uptimeMs
         )
@@ -375,17 +412,8 @@ class DeviceStatsCollector @Inject constructor(
         val arch = Build.SUPPORTED_ABIS.firstOrNull() ?: System.getProperty("os.arch").orEmpty()
         val freqs = (0 until cores).map { idx -> readCoreFreqMhz(idx) }
         val maxFreqs = cachedCoreMaxMhz
-        var loadSum = 0f
-        var samples = 0
-        for (i in 0 until cores) {
-            val cur = freqs.getOrNull(i) ?: 0
-            val max = maxFreqs.getOrNull(i) ?: 0
-            if (cur > 0 && max > 0) {
-                loadSum += (cur.toFloat() / max.toFloat()).coerceIn(0f, 1f)
-                samples++
-            }
-        }
-        val loadPct = if (samples > 0) ((loadSum / samples) * 100f).toInt().coerceIn(0, 100) else null
+        val minFreqs = cachedCoreMinMhz
+        val (loadPct, loadSource) = computeAccurateCpuLoad(cores, freqs, minFreqs, maxFreqs)
         return CpuGpuStats(
             cores = cores,
             architecture = arch,
@@ -396,11 +424,97 @@ class DeviceStatsCollector @Inject constructor(
             coreFrequenciesMhz = freqs,
             coreMaxFrequenciesMhz = maxFreqs,
             cpuLoadPercent = loadPct,
+            cpuLoadSourceLabel = loadSource,
             thermalStatusText = readThermalStatusText(),
             cpuTempC = readPrimaryCpuTempC(),
             gpuRenderer = cachedGpuInfo.first,
             gpuVendor = cachedGpuInfo.second
         )
+    }
+
+    private fun computeAccurateCpuLoad(
+        cores: Int,
+        freqs: List<Int>,
+        minFreqs: List<Int>,
+        maxFreqs: List<Int>
+    ): Pair<Int?, String> {
+        val procStatPct = readProcStatDeltaPercent()
+        if (procStatPct != null) {
+            val smoothed = smoothLoad(procStatPct)
+            return smoothed to "Measured (/proc/stat)"
+        }
+
+        // Fallback when SELinux restricts /proc/stat: capacity-weighted frequency headroom
+        // using (cur - min) / (max - min) across ALL cores (offline cores count as 0%).
+        var totalCapacityWeight = 0f
+        var weightedUsed = 0f
+        var readableMaxCount = 0
+        var activeSamples = 0
+        for (i in 0 until cores) {
+            val max = maxFreqs.getOrNull(i) ?: 0
+            if (max <= 0) continue
+            readableMaxCount++
+            val weight = max.toFloat()
+            totalCapacityWeight += weight
+
+            val cur = freqs.getOrNull(i) ?: 0
+            if (cur > 0) {
+                activeSamples++
+                val min = (minFreqs.getOrNull(i) ?: 0).coerceIn(0, max)
+                val headroom = if (max > min) {
+                    ((cur - min).toFloat() / (max - min).toFloat()).coerceIn(0f, 1f)
+                } else {
+                    (cur.toFloat() / max.toFloat()).coerceIn(0f, 1f)
+                }
+                weightedUsed += headroom * weight
+            }
+        }
+        if (readableMaxCount == 0 || activeSamples == 0 || totalCapacityWeight <= 0f) {
+            return null to "Restricted by firmware"
+        }
+        val rawPct = ((weightedUsed / totalCapacityWeight) * 100f).coerceIn(0f, 100f)
+        return smoothLoad(rawPct) to "DVFS clock headroom"
+    }
+
+    private fun smoothLoad(samplePct: Float): Int {
+        val prev = smoothedCpuLoad
+        val next = if (prev < 0f) samplePct else (0.45f * samplePct + 0.55f * prev)
+        smoothedCpuLoad = next
+        return kotlin.math.round(next).toInt().coerceIn(0, 100)
+    }
+
+    private fun readProcStatDeltaPercent(): Float? {
+        if (procStatBlocked) return null
+        val file = File("/proc/stat")
+        if (!file.canRead()) {
+            procStatBlocked = true
+            return null
+        }
+        val firstLine = runCatching {
+            file.bufferedReader().use { it.readLine() }
+        }.getOrElse {
+            procStatBlocked = true
+            return null
+        } ?: return null
+
+        if (!firstLine.startsWith("cpu ")) return null
+        val parts = firstLine.trim().split(Regex("\\s+")).drop(1).mapNotNull { it.toLongOrNull() }
+        if (parts.size < 4) return null
+
+        val idle = parts[3] + (parts.getOrNull(4) ?: 0L)
+        val total = parts.sum()
+        synchronized(procStatLock) {
+            val prevTotal = prevProcTotalJiffies
+            val prevIdle = prevProcIdleJiffies
+            prevProcTotalJiffies = total
+            prevProcIdleJiffies = idle
+            if (prevTotal < 0L || total <= prevTotal) {
+                return null
+            }
+            val totalDelta = (total - prevTotal).coerceAtLeast(1L)
+            val idleDelta = (idle - prevIdle).coerceIn(0L, totalDelta)
+            return (((totalDelta - idleDelta).toDouble() / totalDelta.toDouble()) * 100.0).toFloat()
+        }
     }
 
     private fun readCoreFreqMhz(coreIndex: Int): Int {
@@ -422,6 +536,21 @@ class DeviceStatsCollector @Inject constructor(
         val paths = listOf(
             "/sys/devices/system/cpu/cpu$coreIndex/cpufreq/cpuinfo_max_freq",
             "/sys/devices/system/cpu/cpu$coreIndex/cpufreq/scaling_max_freq"
+        )
+        for (p in paths) {
+            val f = File(p)
+            if (f.canRead()) {
+                val khz = runCatching { f.readText().trim().toIntOrNull() }.getOrNull()
+                if (khz != null && khz > 0) return khz / 1000
+            }
+        }
+        return 0
+    }
+
+    private fun readCoreMinFreqMhz(coreIndex: Int): Int {
+        val paths = listOf(
+            "/sys/devices/system/cpu/cpu$coreIndex/cpufreq/cpuinfo_min_freq",
+            "/sys/devices/system/cpu/cpu$coreIndex/cpufreq/scaling_min_freq"
         )
         for (p in paths) {
             val f = File(p)

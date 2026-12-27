@@ -54,6 +54,7 @@ data class CachedSummaryBanner(
     val batteryStatus: String = "",
     val ramUsedPct: Int = 0,
     val storageUsedPct: Int = 0,
+    val cpuUsedPct: Int = 0,
     val storageFreeLabel: String = "",
     val refreshHz: Int = 60,
     val maxRefreshHz: Int = 60
@@ -304,7 +305,7 @@ class DashboardViewModel @Inject constructor(
             runCatching { storeRepository.ensureCatalogSeeded() }
         }
         viewModelScope.launch(Dispatchers.IO + bgExceptionHandler) {
-            delay(250L)
+            delay(60L)
             var cachedOnce = false
             while (isActive) {
                 dashboardActiveFlow.first { it }
@@ -419,6 +420,7 @@ class DashboardViewModel @Inject constructor(
                 put("batStatus", snap.battery.statusText)
                 put("ramPct", (snap.ram.usedFraction * 100).toInt())
                 put("stgPct", (snap.storage.internalUsedFraction * 100).toInt())
+                put("cpuPct", snap.cpu.cpuLoadPercent ?: 0)
                 put("hz", refresh.currentHz)
                 put("maxHz", refresh.maxHz)
             }.toString()
@@ -437,6 +439,7 @@ class DashboardViewModel @Inject constructor(
                 batteryStatus = o.optString("batStatus", ""),
                 ramUsedPct = o.optInt("ramPct", 0),
                 storageUsedPct = o.optInt("stgPct", 0),
+                cpuUsedPct = o.optInt("cpuPct", 0),
                 refreshHz = hz,
                 maxRefreshHz = o.optInt("maxHz", hz)
             )

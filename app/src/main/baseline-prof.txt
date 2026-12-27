@@ -1,42 +1,58 @@
-# A2Z DroidHub Baseline Profile rules for fast cold start and smooth 60/90/120/144 Hz scrolling
+# A2Z DroidHub Baseline Profile rules for fast cold start, instant tab switching, and smooth 120Hz scrolling
+
+# Process & Activity Startup
 HSPLcom/example/DroidHubApplication;->onCreate()V
-HSPLcom/example/DroidHubApplication;->purgeLegacyHistoryOnce()V
+HSPLcom/example/DroidHubApplication;->newImageLoader()Lcoil/ImageLoader;
 HSPLcom/example/core/startup/AppBootstrapInitializer;->create(Landroid/content/Context;)Lkotlin/Unit;
 HSPLcom/example/MainActivity;->onCreate(Landroid/os/Bundle;)V
-HSPLcom/example/core/display/RefreshRateManager;->applyToActivity(Landroid/app/Activity;I)V
-HSPLcom/example/core/perf/JankStatsMonitor;-><init>()V
-HSPLcom/example/core/perf/JankStatsMonitor;->attach(Landroid/app/Activity;)V
-HSPLcom/example/core/perf/JankStatsMonitor;->setRoute(Ljava/lang/String;)V
-HSPLcom/example/core/ui/DesignTokens;->categoryTonalScheme(Lcom/example/feature/tools/ToolCategory;Landroidx/compose/runtime/Composer;I)Lcom/example/core/ui/CategoryTonalScheme;
-HSPLcom/example/core/ui/MaterialSymbolsRoundedKt;->TonalIconTile(Landroidx/compose/ui/graphics/vector/ImageVector;Ljava/lang/String;Landroidx/compose/ui/graphics/Color;Landroidx/compose/ui/graphics/Color;Landroidx/compose/ui/Modifier;Landroidx/compose/ui/unit/Dp;Landroidx/compose/ui/unit/Dp;Landroidx/compose/runtime/Composer;II)V
-HSPLcom/example/data/local/PreferencesRepository;-><init>(Landroid/content/Context;Lcom/example/core/security/TokenCipher;)V
-HSPLcom/example/feature/dashboard/DashboardViewModel;-><init>(Landroid/content/Context;Lcom/example/feature/home/DeviceStatsCollector;Lcom/example/feature/store/StoreRepository;Lcom/example/data/local/PreferencesRepository;Lcom/example/data/local/PriceTrackerDao;Lcom/example/data/local/WallpaperDao;)V
-HSPLcom/example/feature/dashboard/DashboardScreenKt;->DashboardScreen(**)V
-HSPLcom/example/feature/dashboard/ToolsDirectoryScreenKt;->ToolsDirectoryScreen(**)V
-HSPLcom/example/feature/dashboard/CategoryToolsScreenKt;->CategoryToolsScreen(**)V
-HSPLcom/example/feature/dashboard/ToolRegistry;-><clinit>()V
-HSPLcom/example/feature/home/DeviceStatsCollector;->collectSnapshot()Lcom/example/feature/home/DeviceDashboardSnapshot;
-HSPLcom/example/feature/home/widget/WidgetRegistry;-><clinit>()V
-HSPLcom/example/feature/settings/FirstRunPermissionScreenKt;->FirstRunPermissionScreen(**)V
-HSPLcom/example/feature/settings/SettingsScreenKt;->SettingsScreen(**)V
-HSPLcom/example/feature/settings/SettingsSubScreensKt;->**(**)V
-HSPLcom/example/feature/settings/SecurityVerificationScreenKt;->**(**)V
-HSPLcom/example/feature/store/StoreScreenKt;->StoreScreen(**)V
-HSPLcom/example/feature/tools/wallpapers/WallpaperScreenKt;->WallpaperScreen(**)V
-HSPLcom/example/ui/theme/ThemeKt;->DroidHubTheme(Lcom/example/ui/theme/AppThemeMode;ZLcom/example/ui/theme/AppAccent;Lkotlin/jvm/functions/Function2;Landroidx/compose/runtime/Composer;II)V
+HSPLcom/example/MainActivity;->onResume()V
 
-# Broad ART pre-compilation patterns for app UI, Compose runtime, Navigation, Room & Hilt
+# Display Refresh Rate & Theme
+HSPLcom/example/core/display/RefreshRateManager;->applyToActivity(Landroid/app/Activity;I)V
+HSPLcom/example/core/display/RefreshRateManager;->readRefreshInfo(Landroid/content/Context;)Lcom/example/core/display/DisplayRefreshInfo;
+HSPLcom/example/ui/theme/ThemeKt;->DroidHubTheme(**)V
+HSPLcom/example/data/local/PreferencesRepository;->**(**)**
+
+# Main 4-Tab Shell, Home, Tools, Store, Device & Settings
+HSPLcom/example/feature/dashboard/MainShellScreenKt;->**(**)**
+HSPLcom/example/feature/dashboard/DashboardScreenKt;->**(**)**
+HSPLcom/example/feature/dashboard/DashboardViewModel;->**(**)**
+HSPLcom/example/feature/dashboard/ToolsDirectoryScreenKt;->**(**)**
+HSPLcom/example/feature/dashboard/CategoryToolsScreenKt;->**(**)**
+HSPLcom/example/feature/dashboard/ToolRegistry;-><clinit>()V
+HSPLcom/example/feature/store/StoreScreenKt;->**(**)**
+HSPLcom/example/feature/store/StoreViewModel;->**(**)**
+HSPLcom/example/feature/store/StoreAppIconKt;->**(**)**
+HSPLcom/example/feature/store/InstalledAppIconCache;->**(**)**
+HSPLcom/example/feature/home/HomeScreenKt;->**(**)**
+HSPLcom/example/feature/home/HomeViewModel;->**(**)**
+HSPLcom/example/feature/home/DeviceInspectorComponentsKt;->**(**)**
+HSPLcom/example/feature/home/DeviceStatsCollector;->**(**)**
+HSPLcom/example/feature/home/DetailedDeviceInfoCollector;->**(**)**
+HSPLcom/example/feature/settings/SettingsScreenKt;->**(**)**
+HSPLcom/example/feature/settings/SettingsViewModel;->**(**)**
+HSPLcom/example/feature/settings/SettingsSubScreensKt;->**(**)**
+
+# Core UI Components & Performance
+HSPLcom/example/core/ui/**->**(**)**
+HSPLcom/example/core/perf/**->**(**)**
+HSPLcom/example/feature/home/widget/WidgetRegistry;-><clinit>()V
+
+# Targeted ART pre-compilation patterns for app hot paths & runtime libraries
 HSPLcom/example/**->**(**)**
-Lcom/example/**
+Lcom/example/MainActivity;
+Lcom/example/DroidHubApplication;
+Lcom/example/feature/dashboard/**
+Lcom/example/feature/store/**
+Lcom/example/feature/home/**
+Lcom/example/feature/settings/**
 HSPLandroidx/compose/**->**(**)**
 Landroidx/compose/**
 HSPLandroidx/navigation/**->**(**)**
 Landroidx/navigation/**
+HSPLandroidx/datastore/**->**(**)**
 HSPLandroidx/lifecycle/**->**(**)**
-Landroidx/lifecycle/**
 HSPLandroidx/room/**->**(**)**
-HSPLandroidx/work/**->**(**)**
 HSPLdagger/hilt/**->**(**)**
-HSPLandroidx/hilt/**->**(**)**
 HSPLcoil/**->**(**)**
 HSPLkotlinx/coroutines/**->**(**)**

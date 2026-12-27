@@ -18,7 +18,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
@@ -55,6 +57,7 @@ fun HomeScreen(
     onOpenAccuracyCheck: () -> Unit = {},
     onOpenSettings: (() -> Unit)? = null,
     showCompactHeader: Boolean = true,
+    isTabActive: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -74,13 +77,22 @@ fun HomeScreen(
     var showExportSheet by remember { mutableStateOf(false) }
     var activeTooltip by remember { mutableStateOf<Pair<String, String>?>(null) }
     var selectedDetailCategoryId by rememberSaveable { mutableStateOf<String?>(null) }
+    val listState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
+
+    LaunchedEffect(selectedDetailCategoryId) {
+        val cat = selectedDetailCategoryId?.let { id ->
+            DeviceInfoCategory.entries.firstOrNull { it.id == id }
+        }
+        viewModel.selectCategory(cat)
+    }
 
     // Pause live telemetry & unregister active sensors when tab is hidden or app is backgrounded
-    DisposableEffect(lifecycleOwner) {
-        viewModel.setScreenActive(true)
+    DisposableEffect(lifecycleOwner, isTabActive) {
+        val isResumed = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        viewModel.setScreenActive(isTabActive && isResumed)
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> viewModel.setScreenActive(true)
+                Lifecycle.Event.ON_RESUME -> viewModel.setScreenActive(isTabActive)
                 Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> viewModel.setScreenActive(false)
                 else -> Unit
             }
@@ -221,23 +233,28 @@ fun HomeScreen(
             }
         } else {
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
                     .testTag("home_device_info_list"),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(0.dp)
             ) {
                 // 1. Flagship Hero Device Card
                 item(key = "phone_summary_card") {
-                    FlagshipDeviceHeroCard(snapshot = state.snapshot)
+                    FlagshipDeviceHeroCard(
+                        snapshot = state.snapshot,
+                        modifier = Modifier.padding(bottom = 10.dp)
+                    )
                 }
 
                 // 2. Pill Search Bar
                 item(key = "home_search_bar") {
                     ObsidianPillSearchBar(
                         query = state.searchQuery,
-                        onQueryChange = viewModel::setSearchQuery
+                        onQueryChange = viewModel::setSearchQuery,
+                        modifier = Modifier.padding(bottom = 10.dp)
                     )
                 }
 
@@ -260,7 +277,8 @@ fun HomeScreen(
                             } else {
                                 viewModel.setLiveMonitorEnabled(enable)
                             }
-                        }
+                        },
+                        modifier = Modifier.padding(bottom = 10.dp)
                     )
                 }
 
@@ -271,7 +289,7 @@ fun HomeScreen(
                             text = "${searchResults.size} matches across all categories",
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                             color = ObsidianPalette.CatTransfer,
-                            modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
+                            modifier = Modifier.padding(top = 4.dp, bottom = 10.dp)
                         )
                     }
                     if (searchResults.isEmpty()) {
@@ -291,9 +309,21 @@ fun HomeScreen(
                             }
                         }
                     } else {
-                        item(key = "search_results_card") {
+                        itemsIndexed(
+                            items = searchResults,
+                            key = { idx, (category, _, row) -> "search_${category.id}_${row.label}_$idx" }
+                        ) { idx, (category, catTitle, row) ->
+                            val isFirst = idx == 0
+                            val isLast = idx == searchResults.lastIndex
+                            val rowShape = RoundedCornerShape(
+                                topStart = if (isFirst) 18.dp else 0.dp,
+                                topEnd = if (isFirst) 18.dp else 0.dp,
+                                bottomStart = if (isLast) 18.dp else 0.dp,
+                                bottomEnd = if (isLast) 18.dp else 0.dp
+                            )
+                            val accent = deviceCategoryAccent(category)
                             Surface(
-                                shape = RoundedCornerShape(18.dp),
+                                shape = rowShape,
                                 color = ObsidianPalette.Surface,
                                 border = null,
                                 modifier = Modifier.fillMaxWidth()
@@ -301,29 +331,31 @@ fun HomeScreen(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 4.dp)
-                                ) {
-                                    searchResults.forEachIndexed { idx, (category, catTitle, row) ->
-                                        val accent = deviceCategoryAccent(category)
-                                        SpecKeyValueRow(
-                                            row = row,
-                                            highlightQuery = query,
-                                            accent = accent,
-                                            categoryTag = catTitle,
-                                            onRowTap = {
-                                                viewModel.copySingleValue(row.label, row.value)
-                                                Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
-                                            },
-                                            onTooltipTap = row.tooltip?.let { tip ->
-                                                { activeTooltip = row.label to tip }
-                                            }
+                                        .padding(
+                                            start = 14.dp,
+                                            end = 14.dp,
+                                            top = if (isFirst) 4.dp else 0.dp,
+                                            bottom = if (isLast) 4.dp else 0.dp
                                         )
-                                        if (idx < searchResults.lastIndex) {
-                                            HorizontalDivider(
-                                                thickness = 0.6.dp,
-                                                color = ObsidianPalette.InsetDivider
-                                            )
+                                ) {
+                                    SpecKeyValueRow(
+                                        row = row,
+                                        highlightQuery = query,
+                                        accent = accent,
+                                        categoryTag = catTitle,
+                                        onRowTap = {
+                                            viewModel.copySingleValue(row.label, row.value)
+                                            Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
+                                        },
+                                        onTooltipTap = row.tooltip?.let { tip ->
+                                            { activeTooltip = row.label to tip }
                                         }
+                                    )
+                                    if (!isLast) {
+                                        HorizontalDivider(
+                                            thickness = 0.6.dp,
+                                            color = ObsidianPalette.InsetDivider
+                                        )
                                     }
                                 }
                             }
@@ -333,7 +365,8 @@ fun HomeScreen(
                     item(key = "device_category_grid") {
                         DeviceCategoryGridTwoColumn(
                             reports = state.reports,
-                            onSelectCategory = { cat -> selectedDetailCategoryId = cat.id }
+                            onSelectCategory = { cat -> selectedDetailCategoryId = cat.id },
+                            modifier = Modifier.padding(bottom = 10.dp)
                         )
                     }
                     item(key = "bottom_spacer") {
@@ -358,8 +391,8 @@ fun HomeScreen(
                 }
             },
             onCopyText = {
-                if (viewModel.copyAllReport()) {
-                    Toast.makeText(context, "Copied full device report", Toast.LENGTH_SHORT).show()
+                viewModel.copyAllReportAsync { ok ->
+                    if (ok) Toast.makeText(context, "Copied full device report", Toast.LENGTH_SHORT).show()
                 }
             },
             onShareMarkdown = viewModel::shareMarkdownReport,

@@ -374,70 +374,75 @@ private fun ShellTabContent(
     animatedVisibilityScope: AnimatedVisibilityScope?,
     modifier: Modifier = Modifier
 ) {
-    when (activeTab) {
-        MainShellTab.HOME -> {
-            DashboardScreen(
-                viewModel = dashboardViewModel,
-                onOpenDeviceInfo = { onSwitchTab(MainShellTab.DEVICE) },
-                onOpenApps = { updateAll ->
-                    if (updateAll) onOpenApps(true) else onSwitchTab(MainShellTab.STORE)
-                },
-                onOpenTransfer = onOpenTransfer,
-                onOpenClone = onOpenClone,
-                onOpenAutomation = onOpenAutomation,
-                onOpenWidgets = onOpenWidgets,
-                onOpenSettings = onOpenSettings,
-                onOpenCategory = onOpenCategory,
-                onOpenTool = onOpenTool,
-                onOpenRoute = onOpenRoute,
-                onOpenAllToolsTab = { onSwitchTab(MainShellTab.TOOLS) },
-                inBottomNavShell = true,
-                showFirstRunRestore = showFirstRunRestore,
-                onRestoreBackupClick = onRestoreBackupClick,
-                onDismissRestorePrompt = onDismissRestorePrompt,
-                selfUpdateCandidate = selfUpdateCandidate,
-                selfUpdateStage = selfUpdateStage,
-                selfUpdateSnoozed = selfUpdateSnoozed,
-                onOpenSelfUpdate = onOpenSelfUpdate,
-                sharedTransitionScope = sharedTransitionScope,
-                animatedVisibilityScope = animatedVisibilityScope,
-                modifier = modifier
-            )
-        }
+    val saveableStateHolder = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    saveableStateHolder.SaveableStateProvider(key = activeTab.name) {
+        when (activeTab) {
+            MainShellTab.HOME -> {
+                DashboardScreen(
+                    viewModel = dashboardViewModel,
+                    onOpenDeviceInfo = { onSwitchTab(MainShellTab.DEVICE) },
+                    onOpenApps = { updateAll ->
+                        if (updateAll) onOpenApps(true) else onSwitchTab(MainShellTab.STORE)
+                    },
+                    onOpenTransfer = onOpenTransfer,
+                    onOpenClone = onOpenClone,
+                    onOpenAutomation = onOpenAutomation,
+                    onOpenWidgets = onOpenWidgets,
+                    onOpenSettings = onOpenSettings,
+                    onOpenCategory = onOpenCategory,
+                    onOpenTool = onOpenTool,
+                    onOpenRoute = onOpenRoute,
+                    onOpenAllToolsTab = { onSwitchTab(MainShellTab.TOOLS) },
+                    inBottomNavShell = true,
+                    isTabActive = activeTab == MainShellTab.HOME,
+                    showFirstRunRestore = showFirstRunRestore,
+                    onRestoreBackupClick = onRestoreBackupClick,
+                    onDismissRestorePrompt = onDismissRestorePrompt,
+                    selfUpdateCandidate = selfUpdateCandidate,
+                    selfUpdateStage = selfUpdateStage,
+                    selfUpdateSnoozed = selfUpdateSnoozed,
+                    onOpenSelfUpdate = onOpenSelfUpdate,
+                    sharedTransitionScope = sharedTransitionScope,
+                    animatedVisibilityScope = animatedVisibilityScope,
+                    modifier = modifier
+                )
+            }
 
-        MainShellTab.TOOLS -> {
-            ToolsDirectoryScreen(
-                viewModel = dashboardViewModel,
-                onOpenTool = onOpenTool,
-                modifier = modifier
-            )
-        }
+            MainShellTab.TOOLS -> {
+                ToolsDirectoryScreen(
+                    viewModel = dashboardViewModel,
+                    onOpenTool = onOpenTool,
+                    modifier = modifier
+                )
+            }
 
-        MainShellTab.STORE -> {
-            val storeViewModel: StoreViewModel = hiltViewModel()
-            StoreScreen(
-                viewModel = storeViewModel,
-                showBackButton = false,
-                onBack = { onSwitchTab(MainShellTab.HOME) },
-                onOpenAppDetail = onOpenAppDetail,
-                onOpenUpdateLog = onOpenUpdateLog,
-                modifier = modifier
-            )
-        }
+            MainShellTab.STORE -> {
+                val storeViewModel: StoreViewModel = hiltViewModel()
+                StoreScreen(
+                    viewModel = storeViewModel,
+                    showBackButton = false,
+                    onBack = { onSwitchTab(MainShellTab.HOME) },
+                    onOpenAppDetail = onOpenAppDetail,
+                    onOpenUpdateLog = onOpenUpdateLog,
+                    modifier = modifier
+                )
+            }
 
-        MainShellTab.DEVICE -> {
-            val homeViewModel: HomeViewModel = hiltViewModel()
-            HomeScreen(
-                viewModel = homeViewModel,
-                onOpenChargeGuard = onOpenChargeGuard,
-                onOpenAccuracyCheck = onOpenAccuracyCheck,
-                onOpenSettings = onOpenSettings,
-                showCompactHeader = true,
-                modifier = modifier
-                    .fillMaxSize()
-                    .background(ObsidianPalette.Background)
-                    .statusBarsPadding()
-            )
+            MainShellTab.DEVICE -> {
+                val homeViewModel: HomeViewModel = hiltViewModel()
+                HomeScreen(
+                    viewModel = homeViewModel,
+                    onOpenChargeGuard = onOpenChargeGuard,
+                    onOpenAccuracyCheck = onOpenAccuracyCheck,
+                    onOpenSettings = onOpenSettings,
+                    showCompactHeader = true,
+                    isTabActive = activeTab == MainShellTab.DEVICE,
+                    modifier = modifier
+                        .fillMaxSize()
+                        .background(ObsidianPalette.Background)
+                        .statusBarsPadding()
+                )
+            }
         }
     }
 }

@@ -38,6 +38,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -68,7 +69,12 @@ fun DeviceAccuracyCheckScreen(
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val auditItems = remember(state.snapshot) { viewModel.getAccuracyAudit() }
+    val auditItems by produceState<List<AccuracyAuditItem>>(
+        initialValue = emptyList(),
+        key1 = state.isLoaded
+    ) {
+        value = viewModel.getAccuracyAuditAsync()
+    }
 
     val matchedCount = auditItems.count { it.matches }
     val differsCount = auditItems.count { it.differsMoreThan5Pct }
@@ -88,8 +94,9 @@ fun DeviceAccuracyCheckScreen(
                 actions = {
                     IconButton(
                         onClick = {
-                            viewModel.copyAccuracyReport()
-                            scope.launch { snackbarHostState.showSnackbar("Accuracy report copied to clipboard.") }
+                            viewModel.copyAccuracyReportAsync {
+                                scope.launch { snackbarHostState.showSnackbar("Accuracy report copied to clipboard.") }
+                            }
                         },
                         modifier = Modifier.testTag("accuracy_check_copy_top_btn")
                     ) {
@@ -164,8 +171,9 @@ fun DeviceAccuracyCheckScreen(
                         ) {
                             Button(
                                 onClick = {
-                                    viewModel.copyAccuracyReport()
-                                    scope.launch { snackbarHostState.showSnackbar("Accuracy report copied to clipboard.") }
+                                    viewModel.copyAccuracyReportAsync {
+                                        scope.launch { snackbarHostState.showSnackbar("Accuracy report copied to clipboard.") }
+                                    }
                                 },
                                 modifier = Modifier.weight(1f).testTag("accuracy_check_copy_report_btn")
                             ) {

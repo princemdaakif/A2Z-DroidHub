@@ -87,11 +87,17 @@ class DroidHubApplication : Application(), Configuration.Provider, coil.ImageLoa
         coil.ImageLoader.Builder(this)
             .okHttpClient { okHttpClient.get() }
             .allowHardware(true)
-            .crossfade(true)
+            .crossfade(150)
             .respectCacheHeaders(true)
             .memoryCache {
                 coil.memory.MemoryCache.Builder(this)
                     .maxSizePercent(0.20)
+                    .build()
+            }
+            .diskCache {
+                coil.disk.DiskCache.Builder()
+                    .directory(cacheDir.resolve("coil_image_cache"))
+                    .maxSizeBytes(64L * 1024L * 1024L)
                     .build()
             }
             .build()

@@ -120,6 +120,11 @@ class SettingsViewModel @Inject constructor(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), NotificationDiagnostics())
 
     init {
+        viewModelScope.launch {
+            RefreshRateManager.observeRefreshInfo(context).collect { info ->
+                _refreshInfo.value = info
+            }
+        }
         refreshCacheSize()
         refreshNotificationDiagnostics()
     }
@@ -188,7 +193,9 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun refreshDisplayModes(ctx: Context) {
-        _refreshInfo.value = RefreshRateManager.readRefreshInfo(ctx)
+        viewModelScope.launch(Dispatchers.IO) {
+            _refreshInfo.value = RefreshRateManager.readRefreshInfo(ctx)
+        }
     }
 
     fun refreshCacheSize() {

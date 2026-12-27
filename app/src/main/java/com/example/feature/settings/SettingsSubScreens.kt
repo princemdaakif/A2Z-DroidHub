@@ -252,17 +252,20 @@ internal fun SettingsCategorySubScreen(
 
             SettingsCategory.DISPLAY_PERFORMANCE -> {
                 item(key = "disp_hz") {
-                    DsSectionHeader("Refresh rate")
+                    DsSectionHeader(
+                        title = "Refresh rate",
+                        subtitle = "Current: ${refreshInfo.currentHz} Hz · Max at this resolution: ${refreshInfo.maxHz} Hz"
+                    )
                     Spacer(Modifier.height(DsSpace.sm))
                     val supportedRates = remember(refreshInfo) {
-                        val valid = listOf(60, 90, 120, 144).filter { r ->
+                        val valid = listOf(60, 90, 120, 144, 165).filter { r ->
                             refreshInfo.supportedRatesHz.any { kotlin.math.abs(it - r) <= 3 }
                         }
-                        listOf(0) + valid.ifEmpty { listOf(60) }
+                        listOf(0) + valid.ifEmpty { listOf(refreshInfo.maxHz.coerceAtLeast(60)) }
                     }
                     DsSurfaceCard(contentPadding = PaddingValues(vertical = DsSpace.xs)) {
                         supportedRates.forEachIndexed { idx, hz ->
-                            val label = if (hz == 0) "Auto (System)" else "$hz Hz"
+                            val label = if (hz == 0) "Auto (Up to ${refreshInfo.maxHz} Hz)" else "$hz Hz"
                             SettingsRadioRow(
                                 title = label,
                                 selected = settings.preferredRefreshRateHz == hz,

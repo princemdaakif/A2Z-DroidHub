@@ -152,9 +152,29 @@ class HomeViewModel @Inject constructor(
     )
 
     private var lastSampleSavedMs: Long = 0L
+    private var lastSummarySavedMs: Long = 0L
+    private var hasLiveSnapshot: Boolean = false
 
     init {
-        startLivePolling()
+        hydrateCachedSummaryThenPoll()
+    }
+
+    private fun hydrateCachedSummaryThenPoll() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val cachedJson = runCatching { preferencesRepository.settingsFlow.first().cachedDeviceSummaryJson }.getOrNull()
+            if (!cachedJson.isNullOrBlank()) {
+                val cachedSnap = parseCachedDeviceSummary(cachedJson)
+                if (cachedSnap != null && !hasLiveSnapshot && !_uiState.value.isLoaded) {
+                    val summaryReports = detailedCollector.collectGridSummariesOnly(cachedSnap, batteryTracking.value)
+                    _uiState.value = _uiState.value.copy(
+                        snapshot = cachedSnap,
+                        reports = summaryReports,
+                        isLoaded = true
+                    )
+                }
+            }
+            startLivePollingLoop()
+        }
     }
 
     fun requestOrRecheckRootAccess() {
@@ -163,9 +183,17 @@ class HomeViewModel @Inject constructor(
             _isCheckingRoot.value = true
             try {
                 com.example.feature.root.RootManager.refreshRootStatus(context, forceNewShell = true)
-                val snap = collector.collectSnapshot()
-                val reports = detailedCollector.collectAll(snap, batteryTracking.value)
-                _uiState.value = _uiState.value.copy(
+                val snap = collector.collectLiveSnapshot(_uiState.value.snapshot)
+                val cur = _uiState.value
+                val reports = if (cur.selectedCategory == DeviceInfoCategory.SECURITY) {
+                    replaceCategoryReport(
+                        cur.reports,
+                        detailedCollector.collectCategory(DeviceInfoCategory.SECURITY, snap, batteryTracking.value)
+                    )
+                } else {
+                    detailedCollector.collectGridSummariesOnly(snap, batteryTracking.value, cur.reports)
+                }
+                _uiState.value = cur.copy(
                     snapshot = snap,
                     reports = reports,
                     isLoaded = true
@@ -176,36 +204,39 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    private fun startLivePolling() {
-        viewModelScope.launch(Dispatchers.Default) {
+    private suspend fun startLivePollingLoop() {
+        withContext(Dispatchers.Default) {
             runCatching { com.example.feature.root.RootManager.refreshRootStatus(context, forceNewShell = false) }
             val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
-            var tick = 0
             while (isActive) {
-                if (!screenActiveFlow.value && tick > 0) {
+                if (!screenActiveFlow.value && hasLiveSnapshot) {
                     screenActiveFlow.first { it }
                 }
-                val snap = collector.collectSnapshot()
+                val prevSnap = if (hasLiveSnapshot) _uiState.value.snapshot else null
+                val snap = if (prevSnap == null) collector.collectSnapshot() else collector.collectLiveSnapshot(prevSnap)
+                hasLiveSnapshot = true
+
                 val curState = _uiState.value
-                val hasDynamicExpanded = curState.selectedCategory != null ||
-                    curState.expandedCategoryIds.contains(DeviceInfoCategory.BATTERY.id) ||
-                    curState.expandedCategoryIds.contains(DeviceInfoCategory.PROCESSOR.id) ||
-                    curState.expandedCategoryIds.contains(DeviceInfoCategory.MEMORY_STORAGE.id) ||
-                    curState.expandedCategoryIds.contains(DeviceInfoCategory.SECURITY.id)
-                val shouldRebuildFull = tick == 0 || tick % 3 == 0 || hasDynamicExpanded
-                val reports = if (shouldRebuildFull) {
-                    detailedCollector.collectAll(snap, batteryTracking.value)
-                } else {
-                    curState.reports
-                }
-                _uiState.value = curState.copy(
+                val trackingVal = batteryTracking.value
+                val reports = computeActiveReports(curState, snap, trackingVal)
+
+                _uiState.value = _uiState.value.copy(
                     snapshot = snap,
                     reports = reports,
                     isLoaded = true
                 )
                 val nextRamPct = (snap.ram.usedFraction * 100f).coerceIn(0f, 100f)
                 _ramHistory.value = (_ramHistory.value + nextRamPct).takeLast(30)
+
                 val now = System.currentTimeMillis()
+                if (now - lastSummarySavedMs >= 15_000L || lastSummarySavedMs == 0L) {
+                    lastSummarySavedMs = now
+                    val encoded = encodeCachedDeviceSummary(snap)
+                    launch(Dispatchers.IO) {
+                        runCatching { preferencesRepository.setCachedDeviceSummary(encoded) }
+                    }
+                }
+
                 if (now - lastSampleSavedMs >= 60_000L) {
                     lastSampleSavedMs = now
                     runCatching {
@@ -227,17 +258,145 @@ class HomeViewModel @Inject constructor(
                         updateActiveChargeSession(snap.battery, now)
                     }
                 }
-                tick++
-                delay(1_000L)
+                delay(1_500L)
             }
         }
     }
 
+    private fun computeActiveReports(
+        curState: HomeUiState,
+        snap: DeviceDashboardSnapshot,
+        trackingVal: BatteryTrackingSummary
+    ): List<DeviceInfoCategoryReport> {
+        return when {
+            curState.searchQuery.isNotBlank() -> {
+                detailedCollector.collectAll(snap, trackingVal)
+            }
+            curState.selectedCategory != null -> {
+                val baseList = if (curState.reports.size == DeviceInfoCategory.entries.size) {
+                    curState.reports
+                } else {
+                    detailedCollector.collectGridSummariesOnly(snap, trackingVal, curState.reports)
+                }
+                val updatedDetail = detailedCollector.collectCategory(curState.selectedCategory, snap, trackingVal)
+                replaceCategoryReport(baseList, updatedDetail)
+            }
+            curState.expandedCategoryIds.isNotEmpty() -> {
+                var list = detailedCollector.collectGridSummariesOnly(snap, trackingVal, curState.reports)
+                DeviceInfoCategory.entries.filter { curState.expandedCategoryIds.contains(it.id) }.forEach { cat ->
+                    list = replaceCategoryReport(list, detailedCollector.collectCategory(cat, snap, trackingVal))
+                }
+                list
+            }
+            else -> {
+                detailedCollector.collectGridSummariesOnly(snap, trackingVal, curState.reports)
+            }
+        }
+    }
+
+    private fun replaceCategoryReport(
+        reports: List<DeviceInfoCategoryReport>,
+        updated: DeviceInfoCategoryReport
+    ): List<DeviceInfoCategoryReport> {
+        if (reports.isEmpty()) return listOf(updated)
+        var replaced = false
+        val mapped = reports.map { existing ->
+            if (existing.category == updated.category) {
+                replaced = true
+                updated
+            } else {
+                existing
+            }
+        }
+        return if (replaced) mapped else mapped + updated
+    }
+
+    private fun encodeCachedDeviceSummary(snap: DeviceDashboardSnapshot): String = runCatching {
+        org.json.JSONObject().apply {
+            put("brand", snap.device.brand)
+            put("model", snap.device.model)
+            put("mkt", snap.device.marketingName)
+            put("ver", snap.device.androidVersion)
+            put("api", snap.device.apiLevel)
+            put("res", snap.device.resolution)
+            put("dpi", snap.device.densityDpi)
+            put("hz", snap.device.refreshInfo.currentHz)
+            put("maxHz", snap.device.refreshInfo.maxHz)
+            put("soc", snap.cpu.socName)
+            put("cores", snap.cpu.cores)
+            put("cpuPct", snap.cpu.cpuLoadPercent ?: -1)
+            put("batPct", snap.battery.percentage)
+            put("batTemp", snap.battery.temperatureC.toDouble())
+            put("ramUsed", snap.ram.usedBytes)
+            put("ramTotal", snap.ram.totalBytes)
+            put("stgFree", snap.storage.internalFreeBytes)
+            put("stgTotal", snap.storage.internalTotalBytes)
+            put("gpu", snap.cpu.gpuRenderer)
+        }.toString()
+    }.getOrDefault("")
+
+    private fun parseCachedDeviceSummary(raw: String): DeviceDashboardSnapshot? = runCatching {
+        val obj = org.json.JSONObject(raw)
+        val model = obj.optString("model", "")
+        if (model.isBlank()) return@runCatching null
+        val ramTotal = obj.optLong("ramTotal", 1L).coerceAtLeast(1L)
+        val ramUsed = obj.optLong("ramUsed", 0L).coerceIn(0L, ramTotal)
+        val stgTotal = obj.optLong("stgTotal", 1L).coerceAtLeast(1L)
+        val stgFree = obj.optLong("stgFree", 0L).coerceIn(0L, stgTotal)
+        val cpuPct = obj.optInt("cpuPct", -1).takeIf { it in 0..100 }
+        val hz = obj.optInt("hz", 60)
+        val maxHz = obj.optInt("maxHz", hz).coerceAtLeast(hz)
+        DeviceDashboardSnapshot(
+            battery = BatteryStats(
+                percentage = obj.optInt("batPct", 0),
+                temperatureC = obj.optDouble("batTemp", 0.0).toFloat()
+            ),
+            ram = RamStats(
+                usedBytes = ramUsed,
+                totalBytes = ramTotal,
+                availableBytes = (ramTotal - ramUsed).coerceAtLeast(0L)
+            ),
+            storage = StorageStats(
+                internalUsedBytes = (stgTotal - stgFree).coerceAtLeast(0L),
+                internalTotalBytes = stgTotal,
+                internalFreeBytes = stgFree
+            ),
+            cpu = CpuGpuStats(
+                cores = obj.optInt("cores", 8).coerceAtLeast(1),
+                socName = obj.optString("soc", ""),
+                cpuLoadPercent = cpuPct,
+                gpuRenderer = obj.optString("gpu", "Unavailable")
+            ),
+            device = DeviceSpecStats(
+                model = model,
+                marketingName = obj.optString("mkt", model),
+                brand = obj.optString("brand", ""),
+                androidVersion = obj.optString("ver", ""),
+                apiLevel = obj.optInt("api", 0),
+                resolution = obj.optString("res", ""),
+                densityDpi = obj.optInt("dpi", 0),
+                refreshInfo = com.example.core.display.DisplayRefreshInfo(
+                    currentHz = hz,
+                    maxHz = maxHz,
+                    supportedRatesHz = listOf(hz, maxHz).distinct().sorted()
+                )
+            )
+        )
+    }.getOrNull()
+
     fun setScreenActive(active: Boolean) {
+        val wasActive = screenActiveFlow.value
         screenActiveFlow.value = active
         _uiState.value = _uiState.value.copy(isLiveActive = active)
         if (!active) {
             stopLiveSensor()
+        } else if (!wasActive && hasLiveSnapshot) {
+            viewModelScope.launch(Dispatchers.Default) {
+                val cur = _uiState.value
+                val snap = collector.collectLiveSnapshot(cur.snapshot)
+                val reports = computeActiveReports(cur, snap, batteryTracking.value)
+                _uiState.value = _uiState.value.copy(snapshot = snap, reports = reports, isLoaded = true)
+            }
         }
     }
 
@@ -276,22 +435,61 @@ class HomeViewModel @Inject constructor(
 
     fun selectCategory(category: DeviceInfoCategory?) {
         if (category == null) stopLiveSensor()
-        _uiState.value = _uiState.value.copy(selectedCategory = category)
+        val cur = _uiState.value
+        _uiState.value = cur.copy(selectedCategory = category)
+        if (category != null) {
+            val existing = cur.reports.firstOrNull { it.category == category }
+            if (existing == null || existing.rows.isEmpty()) {
+                viewModelScope.launch(Dispatchers.Default) {
+                    val latest = _uiState.value
+                    val snap = if (latest.snapshot.device.model.isNotBlank()) latest.snapshot else collector.collectSnapshot()
+                    val detail = detailedCollector.collectCategory(category, snap, batteryTracking.value)
+                    _uiState.value = _uiState.value.copy(
+                        reports = replaceCategoryReport(_uiState.value.reports, detail)
+                    )
+                }
+            }
+        }
     }
 
     fun toggleCategoryExpanded(category: DeviceInfoCategory) {
         val cur = _uiState.value.expandedCategoryIds
-        val next = if (cur.contains(category.id)) {
+        val expanding = !cur.contains(category.id)
+        val next = if (!expanding) {
             if (category == DeviceInfoCategory.SENSORS) stopLiveSensor()
             cur - category.id
         } else {
             cur + category.id
         }
         _uiState.value = _uiState.value.copy(expandedCategoryIds = next)
+        if (expanding) {
+            val existing = _uiState.value.reports.firstOrNull { it.category == category }
+            if (existing == null || existing.rows.isEmpty()) {
+                viewModelScope.launch(Dispatchers.Default) {
+                    val latest = _uiState.value
+                    val snap = if (latest.snapshot.device.model.isNotBlank()) latest.snapshot else collector.collectSnapshot()
+                    val detail = detailedCollector.collectCategory(category, snap, batteryTracking.value)
+                    _uiState.value = _uiState.value.copy(
+                        reports = replaceCategoryReport(_uiState.value.reports, detail)
+                    )
+                }
+            }
+        }
     }
 
     fun setSearchQuery(query: String) {
         _uiState.value = _uiState.value.copy(searchQuery = query)
+        if (query.isNotBlank()) {
+            val missingRows = _uiState.value.reports.size < DeviceInfoCategory.entries.size ||
+                _uiState.value.reports.any { it.rows.isEmpty() }
+            if (missingRows) {
+                viewModelScope.launch(Dispatchers.Default) {
+                    val snap = _uiState.value.snapshot.takeIf { it.device.model.isNotBlank() } ?: collector.collectSnapshot()
+                    val allReports = detailedCollector.collectAll(snap, batteryTracking.value)
+                    _uiState.value = _uiState.value.copy(reports = allReports)
+                }
+            }
+        }
     }
 
     fun toggleChargeGuard(enabled: Boolean) {
@@ -400,14 +598,38 @@ class HomeViewModel @Inject constructor(
         viewModelScope.launch { preferencesRepository.setBatteryAlerts(highTempEnabled = enabled) }
     }
 
-    fun copyAllReport(): Boolean {
-        val reports = _uiState.value.reports.ifEmpty {
-            detailedCollector.collectAll(_uiState.value.snapshot, batteryTracking.value)
+    private fun fullReports(snap: DeviceDashboardSnapshot): List<DeviceInfoCategoryReport> {
+        val current = _uiState.value.reports
+        return if (current.size == DeviceInfoCategory.entries.size && current.all { it.rows.isNotEmpty() }) {
+            current
+        } else {
+            detailedCollector.collectAll(snap, batteryTracking.value)
         }
+    }
+
+    fun copyAllReport(): Boolean {
+        val snap = _uiState.value.snapshot.takeIf { it.device.model.isNotBlank() } ?: collector.collectSnapshot()
+        val reports = fullReports(snap)
         val text = detailedCollector.formatFullTextReport(reports)
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
         cm.setPrimaryClip(ClipData.newPlainText("Device Info Report", text))
         return true
+    }
+
+    fun copyAllReportAsync(onComplete: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val text = withContext(Dispatchers.Default) {
+                val snap = _uiState.value.snapshot.takeIf { it.device.model.isNotBlank() } ?: collector.collectSnapshot()
+                detailedCollector.formatFullTextReport(fullReports(snap))
+            }
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            if (cm != null) {
+                cm.setPrimaryClip(ClipData.newPlainText("Device Info Report", text))
+                onComplete(true)
+            } else {
+                onComplete(false)
+            }
+        }
     }
 
     fun copySingleValue(label: String, value: String) {
@@ -418,10 +640,8 @@ class HomeViewModel @Inject constructor(
     fun shareFullTextReport() {
         viewModelScope.launch {
             val text = withContext(Dispatchers.Default) {
-                val reports = _uiState.value.reports.ifEmpty {
-                    detailedCollector.collectAll(_uiState.value.snapshot, batteryTracking.value)
-                }
-                detailedCollector.formatFullTextReport(reports)
+                val snap = _uiState.value.snapshot.takeIf { it.device.model.isNotBlank() } ?: collector.collectSnapshot()
+                detailedCollector.formatFullTextReport(fullReports(snap))
             }
             val send = Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
@@ -435,11 +655,10 @@ class HomeViewModel @Inject constructor(
 
     fun shareMarkdownReport() {
         viewModelScope.launch {
-            val snap = _uiState.value.snapshot
-            val reports = _uiState.value.reports.ifEmpty {
-                detailedCollector.collectAll(snap, batteryTracking.value)
+            val (snap, md) = withContext(Dispatchers.Default) {
+                val s = _uiState.value.snapshot.takeIf { it.device.model.isNotBlank() } ?: collector.collectSnapshot()
+                s to detailedCollector.formatMarkdownReport(s, fullReports(s))
             }
-            val md = detailedCollector.formatMarkdownReport(snap, reports)
             val send = Intent(Intent.ACTION_SEND).apply {
                 type = "text/markdown"
                 putExtra(Intent.EXTRA_SUBJECT, "A2Z DroidHub — ${snap.device.marketingName} Specs")
@@ -456,7 +675,9 @@ class HomeViewModel @Inject constructor(
 
     fun exportAsText() {
         viewModelScope.launch {
-            val file = exportHelper.exportTextFile(collector.collectSnapshot())
+            val file = withContext(Dispatchers.IO) {
+                exportHelper.exportTextFile(collector.collectSnapshot())
+            }
             exportHelper.shareFile(file, "text/plain", "Share Device Info Report")
         }
     }
@@ -464,13 +685,11 @@ class HomeViewModel @Inject constructor(
     fun exportAsPdf(onStatus: (String) -> Unit = {}) {
         viewModelScope.launch {
             val result = runCatching {
-                val snap = _uiState.value.snapshot.takeIf { it.device.model.isNotBlank() } ?: collector.collectSnapshot()
-                val reports = _uiState.value.reports.ifEmpty {
-                    withContext(Dispatchers.Default) {
-                        detailedCollector.collectAll(snap, batteryTracking.value)
-                    }
+                withContext(Dispatchers.IO) {
+                    val snap = _uiState.value.snapshot.takeIf { it.device.model.isNotBlank() } ?: collector.collectSnapshot()
+                    val reports = fullReports(snap)
+                    exportHelper.exportPdfFile(snap, reports)
                 }
-                exportHelper.exportPdfFile(snap, reports)
             }
             result.onSuccess { file ->
                 onStatus("Saved PDF report (${file.name})")
@@ -484,13 +703,11 @@ class HomeViewModel @Inject constructor(
     fun exportAsJson(onStatus: (String) -> Unit = {}) {
         viewModelScope.launch {
             val result = runCatching {
-                val snap = _uiState.value.snapshot.takeIf { it.device.model.isNotBlank() } ?: collector.collectSnapshot()
-                val reports = _uiState.value.reports.ifEmpty {
-                    withContext(Dispatchers.Default) {
-                        detailedCollector.collectAll(snap, batteryTracking.value)
-                    }
+                withContext(Dispatchers.IO) {
+                    val snap = _uiState.value.snapshot.takeIf { it.device.model.isNotBlank() } ?: collector.collectSnapshot()
+                    val reports = fullReports(snap)
+                    exportHelper.exportJsonFile(snap, reports)
                 }
-                exportHelper.exportJsonFile(snap, reports)
             }
             result.onSuccess { file ->
                 onStatus("Saved JSON report (${file.name})")
@@ -503,9 +720,11 @@ class HomeViewModel @Inject constructor(
 
     fun exportAsImage() {
         viewModelScope.launch {
-            val snap = _uiState.value.snapshot.takeIf { it.device.model.isNotBlank() } ?: collector.collectSnapshot()
-            val camSummary = detailedCollector.getPrimaryCameraSummary()
-            val file = exportHelper.exportShareImage(snap, cameraSummary = camSummary)
+            val file = withContext(Dispatchers.IO) {
+                val snap = _uiState.value.snapshot.takeIf { it.device.model.isNotBlank() } ?: collector.collectSnapshot()
+                val camSummary = detailedCollector.getPrimaryCameraSummary()
+                exportHelper.exportShareImage(snap, cameraSummary = camSummary)
+            }
             exportHelper.shareFile(file, "image/png", "Share A2Z DroidHub Spec Card")
         }
     }
@@ -516,11 +735,29 @@ class HomeViewModel @Inject constructor(
         return detailedCollector.evaluateAccuracyAudit(snap, tracking)
     }
 
+    suspend fun getAccuracyAuditAsync(): List<AccuracyAuditItem> = withContext(Dispatchers.IO) {
+        val snap = _uiState.value.snapshot.takeIf { it.device.model.isNotBlank() } ?: collector.collectSnapshot()
+        val tracking = batteryTracking.value
+        detailedCollector.evaluateAccuracyAudit(snap, tracking)
+    }
+
     fun copyAccuracyReport(): String {
         val audit = getAccuracyAudit()
         val text = detailedCollector.formatAccuracyReport(audit)
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         cm?.setPrimaryClip(ClipData.newPlainText("Device Details Accuracy Report", text))
         return text
+    }
+
+    fun copyAccuracyReportAsync(onComplete: () -> Unit = {}) {
+        viewModelScope.launch {
+            val text = withContext(Dispatchers.IO) {
+                val audit = getAccuracyAuditAsync()
+                detailedCollector.formatAccuracyReport(audit)
+            }
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            cm?.setPrimaryClip(ClipData.newPlainText("Device Details Accuracy Report", text))
+            onComplete()
+        }
     }
 }

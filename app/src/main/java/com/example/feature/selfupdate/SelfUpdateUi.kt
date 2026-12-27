@@ -219,7 +219,7 @@ fun DashboardUpdateBanner(
         if (effectiveReduced) {
             badgeScale.snapTo(1f)
         } else {
-            badgeScale.animateTo(1f, animationSpec = tween(260, easing = FastOutSlowInEasing))
+            badgeScale.animateTo(1f, animationSpec = tween(180, easing = FastOutSlowInEasing))
         }
     }
 
@@ -487,7 +487,7 @@ private fun AnimatedUpdateBottomSheet(
         if (effectiveReduced) {
             badgeScale.snapTo(1f)
         } else {
-            badgeScale.animateTo(1f, animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing))
+            badgeScale.animateTo(1f, animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing))
         }
     }
 

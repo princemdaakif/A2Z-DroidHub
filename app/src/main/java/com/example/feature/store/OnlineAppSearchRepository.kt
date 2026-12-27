@@ -170,6 +170,13 @@ class OnlineAppSearchRepository @Inject constructor(
             .map { it.toOnlineSearchResult() }
     }
 
+    suspend fun getCachedTopFossAppsPaged(limit: Int = 30, offset: Int = 0): List<OnlineSearchAppResult> =
+        withContext(Dispatchers.IO) {
+            runCatching { fdroidAppDao.getPaged(limit = limit, offset = offset) }
+                .getOrDefault(emptyList())
+                .map { it.toOnlineSearchResult() }
+        }
+
     suspend fun browseTopFossAppsPaged(limit: Int = 30, offset: Int = 0): List<OnlineSearchAppResult> =
         withContext(Dispatchers.IO) {
             if (offset == 0) {

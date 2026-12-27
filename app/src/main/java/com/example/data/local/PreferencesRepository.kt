@@ -61,6 +61,8 @@ data class UserSettings(
     val toolUsageCounts: Map<String, Int> = emptyMap(),
     // Cached dashboard summary for instant first-frame render
     val cachedDashboardSummaryJson: String = "",
+    // Cached device snapshot summary for instant Device tab render
+    val cachedDeviceSummaryJson: String = "",
     // GitHub optional token (encrypted in DataStore) + F-Droid index sync timestamp
     val hasGitHubToken: Boolean = false,
     val fdroidIndexLastSyncMs: Long = 0L,
@@ -199,6 +201,7 @@ class PreferencesRepository @Inject constructor(
         val QUICK_ACCESS_CSV = stringPreferencesKey("quick_access_ids_csv")
         val TOOL_USAGE_JSON = stringPreferencesKey("tool_usage_counts_json")
         val CACHED_DASHBOARD_SUMMARY = stringPreferencesKey("cached_dashboard_summary_json")
+        val CACHED_DEVICE_SUMMARY = stringPreferencesKey("cached_device_summary_json")
         val ENCRYPTED_GH_TOKEN = stringPreferencesKey("encrypted_github_token")
         val FDROID_LAST_SYNC_MS = longPreferencesKey("fdroid_index_last_sync_ms")
         val IZZY_LAST_SYNC_MS = longPreferencesKey("izzy_index_last_sync_ms")
@@ -329,6 +332,7 @@ class PreferencesRepository @Inject constructor(
                 parseUsageMap(prefs[Keys.TOOL_USAGE_JSON])
             } else emptyMap(),
             cachedDashboardSummaryJson = prefs[Keys.CACHED_DASHBOARD_SUMMARY] ?: "",
+            cachedDeviceSummaryJson = prefs[Keys.CACHED_DEVICE_SUMMARY] ?: "",
             hasGitHubToken = !prefs[Keys.ENCRYPTED_GH_TOKEN].isNullOrBlank(),
             fdroidIndexLastSyncMs = prefs[Keys.FDROID_LAST_SYNC_MS] ?: 0L,
             izzyIndexLastSyncMs = prefs[Keys.IZZY_LAST_SYNC_MS] ?: 0L,
@@ -671,6 +675,10 @@ class PreferencesRepository @Inject constructor(
 
     suspend fun setCachedDashboardSummary(json: String) {
         context.settingsDataStore.edit { it[Keys.CACHED_DASHBOARD_SUMMARY] = json }
+    }
+
+    suspend fun setCachedDeviceSummary(json: String) {
+        context.settingsDataStore.edit { it[Keys.CACHED_DEVICE_SUMMARY] = json }
     }
 
     suspend fun setFdroidIndexLastSyncMs(epochMs: Long) {

@@ -142,15 +142,18 @@ class MainActivity : FragmentActivity() {
             window?.decorView?.post {
                 runCatching {
                     if (isFinishing || isDestroyed) return@runCatching
-                    RefreshRateManager.requestMaxRefreshRate(this@MainActivity)
+                    RefreshRateManager.applyToActivity(this@MainActivity, lastPreferredRefreshHz)
                     jankStatsMonitor.attach(this@MainActivity)
                     PerformanceMonitor.markFirstFrameRendered()
                     unregisterDisplayListener?.invoke()
-                    unregisterDisplayListener = RefreshRateManager.registerSafeDisplayListener(this@MainActivity) {
+                    unregisterDisplayListener = RefreshRateManager.registerSafeDisplayListener(this@MainActivity) { info ->
                         val hz = lastPreferredRefreshHz
-                        if (hz <= 0) {
-                            RefreshRateManager.requestMaxRefreshRate(this@MainActivity)
+                        val needsUpdate = if (hz <= 0) {
+                            info.currentHz < info.maxHz - 2
                         } else {
+                            kotlin.math.abs(info.currentHz - hz) > 3
+                        }
+                        if (needsUpdate) {
                             RefreshRateManager.applyToActivity(this@MainActivity, hz)
                         }
                     }
@@ -220,6 +223,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
+        runCatching { RefreshRateManager.applyToActivity(this, lastPreferredRefreshHz) }
         runCatching { jankStatsMonitor.setTrackingEnabled(true) }
     }
 

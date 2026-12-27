@@ -40,22 +40,29 @@ object RefreshRateManager {
 
     fun readRefreshInfo(context: Context): DisplayRefreshInfo = runCatching {
         val display = resolveDisplay(context) ?: return DisplayRefreshInfo()
-        val currentHz = display.refreshRate.roundToInt().coerceAtLeast(30)
+        val activeMode = runCatching { display.mode }.getOrNull()
+        val rawCurrent = display.refreshRate.takeIf { it > 0f } ?: activeMode?.refreshRate ?: 60f
+        val currentHz = rawCurrent.roundToInt().coerceAtLeast(30)
         val modes = runCatching { display.supportedModes.toList() }.getOrDefault(emptyList())
         if (modes.isEmpty()) {
             return DisplayRefreshInfo(currentHz, currentHz, listOf(currentHz))
         }
 
-        val maxHz = modes.maxOfOrNull { it.refreshRate.roundToInt() }
+        val sameResModes = if (activeMode != null) {
+            modes.filter {
+                it.physicalWidth == activeMode.physicalWidth &&
+                    it.physicalHeight == activeMode.physicalHeight
+            }.ifEmpty { modes }
+        } else {
+            modes
+        }
+
+        val maxHz = sameResModes.maxOfOrNull { it.refreshRate.roundToInt() }
             ?.coerceAtLeast(currentHz)
             ?: currentHz
 
-        val activeMode = display.mode
-        val sameResModes = modes.filter {
-            it.physicalWidth == activeMode.physicalWidth && it.physicalHeight == activeMode.physicalHeight
-        }.ifEmpty { modes }
-
         val rawRates = sameResModes.map { it.refreshRate.roundToInt() }
+            .plus(currentHz)
             .plus(maxHz)
             .distinct()
             .sorted()
@@ -163,7 +170,8 @@ object RefreshRateManager {
                 val activeMode = display.mode
                 val modes = display.supportedModes.toList()
                 val sameResModes = modes.filter {
-                    it.physicalWidth == activeMode.physicalWidth && it.physicalHeight == activeMode.physicalHeight
+                    it.physicalWidth == activeMode.physicalWidth &&
+                        it.physicalHeight == activeMode.physicalHeight
                 }.ifEmpty { modes }
 
                 val maxMode = sameResModes.maxByOrNull { it.refreshRate } ?: return@runCatching
@@ -173,7 +181,7 @@ object RefreshRateManager {
     }
 
     /**
-     * Applies requested refresh rate (<= 0 unlocks maximum supported Hz automatically),
+     * Applies requested refresh rate (<= 0 unlocks maximum supported Hz at current resolution),
      * always posted safely after the decor view is attached.
      */
     fun applyToActivity(activity: Activity, preferredHz: Int) {
@@ -190,7 +198,8 @@ object RefreshRateManager {
                 val activeMode = display.mode
                 val modes = display.supportedModes.toList()
                 val sameResModes = modes.filter {
-                    it.physicalWidth == activeMode.physicalWidth && it.physicalHeight == activeMode.physicalHeight
+                    it.physicalWidth == activeMode.physicalWidth &&
+                        it.physicalHeight == activeMode.physicalHeight
                 }.ifEmpty { modes }
 
                 val bestMode = sameResModes.minByOrNull { abs(it.refreshRate - preferredHz) } ?: return@runCatching
@@ -202,7 +211,9 @@ object RefreshRateManager {
     private fun applyModeToWindow(window: Window, mode: Display.Mode) {
         runCatching {
             val params = window.attributes
-            if (params.preferredDisplayModeId != mode.modeId || params.preferredRefreshRate != mode.refreshRate) {
+            if (params.preferredDisplayModeId != mode.modeId ||
+                abs(params.preferredRefreshRate - mode.refreshRate) > 0.5f
+            ) {
                 params.preferredDisplayModeId = mode.modeId
                 params.preferredRefreshRate = mode.refreshRate
                 window.attributes = params
@@ -213,14 +224,9 @@ object RefreshRateManager {
 
     private fun applyFrameRateHint(window: Window, refreshRate: Float) {
         if (refreshRate <= 0f) return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
             runCatching {
-                val method = Window::class.java.getMethod(
-                    "setFrameRate",
-                    Float::class.javaPrimitiveType,
-                    Int::class.javaPrimitiveType
-                )
-                method.invoke(window, refreshRate, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+                window.decorView.requestedFrameRate = refreshRate
             }
         }
     }

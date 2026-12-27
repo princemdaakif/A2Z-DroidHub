@@ -569,7 +569,7 @@ private fun DownloadingNowCard(
     }
     val animatedProgress by animateFloatAsState(
         targetValue = rawFraction,
-        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
         label = "dl_card_progress"
     )
     val pctInt = (rawFraction * 100f).toInt().coerceIn(0, 99)

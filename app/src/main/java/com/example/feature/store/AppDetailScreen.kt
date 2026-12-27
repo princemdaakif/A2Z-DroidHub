@@ -1351,7 +1351,7 @@ internal fun StoreDownloadProgressFooter(
 
     val animatedProgress by animateFloatAsState(
         targetValue = download.progress.coerceIn(0f, 1f),
-        animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
         label = "detailProgressBar"
     )
 
