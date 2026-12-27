@@ -143,6 +143,7 @@
             android:exported="true"
             android:label="@string/app_name"
             android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.A2ZDroidHub.Splash">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -240,6 +241,7 @@
             android:name=".feature.home.widget.WidgetConfigActivity"
             android:exported="true"
             android:label="@string/widget_config_title"
+            android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.A2ZDroidHub">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />

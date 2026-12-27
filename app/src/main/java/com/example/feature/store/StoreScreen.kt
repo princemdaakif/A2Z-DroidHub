@@ -38,12 +38,12 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -158,6 +158,7 @@ import com.example.core.ui.SubtleStatusChip
 import com.example.feature.home.formatBytes
 import com.example.feature.shizuku.ShizukuManager
 import com.example.feature.shizuku.ShizukuStatus
+import com.example.ui.theme.SyncModalSystemBars
 import kotlinx.coroutines.flow.Flow
 
 private enum class PlayStoreMainTab(val id: String, val label: String) {
@@ -414,6 +415,7 @@ fun StoreScreen(
                 .fillMaxSize()
                 .background(PlayStoreColors.Background)
                 .padding(innerPadding)
+                .then(if (showBackButton) Modifier.imePadding() else Modifier)
                 .testTag("apps_list"),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -1693,7 +1695,7 @@ fun StoreScreen(
             item(key = "apps_nav_spacer") {
                 Spacer(
                     Modifier
-                        .windowInsetsPadding(WindowInsets.navigationBars)
+                        .then(if (showBackButton) Modifier.navigationBarsPadding() else Modifier)
                         .height(16.dp)
                 )
             }
@@ -3683,14 +3685,15 @@ private fun DownloadsQueueBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        modifier = Modifier.statusBarsPadding(),
         containerColor = PlayStoreColors.Surface,
         contentColor = PlayStoreColors.TextPrimary
     ) {
+        SyncModalSystemBars()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 18.dp, vertical = 8.dp)
-                .windowInsetsPadding(WindowInsets.navigationBars)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),

@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -93,6 +94,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.feature.home.NOT_SUPPORTED
 import androidx.core.content.ContextCompat
 import com.example.core.ui.CleanCard
+import com.example.ui.theme.SyncModalSystemBars
 import com.example.core.ui.InfoKeyValueRow
 import com.example.core.ui.MlKitQrScannerView
 import com.example.core.ui.PermissionRationaleDialog
@@ -506,8 +508,9 @@ fun HardwareTestsSection(modifier: Modifier = Modifier) {
         val stepIdx = deadPixelIndex % stepLabels.size
         Dialog(
             onDismissRequest = { showDeadPixelDialog = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
         ) {
+            SyncModalSystemBars(isDark = !(stepIdx == 1 || stepIdx == 3))
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -552,7 +555,7 @@ fun HardwareTestsSection(modifier: Modifier = Modifier) {
                     text = "${stepLabels[stepIdx]} · Tap to continue (${stepIdx + 1}/${stepLabels.size})",
                     color = if (stepIdx == 3) Color.Black else Color.White,
                     style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.padding(24.dp)
+                    modifier = Modifier.navigationBarsPadding().padding(24.dp)
                 )
             }
         }

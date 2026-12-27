@@ -13,9 +13,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -70,6 +70,7 @@ import com.example.ui.theme.SemanticGood
 import com.example.ui.theme.SemanticGoodDark
 import com.example.ui.theme.SemanticWarn
 import com.example.ui.theme.SemanticWarnDark
+import com.example.ui.theme.SyncModalSystemBars
 
 /**
  * Unified design tokens matching the A2Z DroidHub Light & Dark specification:
@@ -153,6 +154,7 @@ fun DroidHubTopBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .statusBarsPadding()
                 .heightIn(min = 60.dp)
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -656,6 +658,7 @@ fun DroidHubDialog(
         titleContentColor = t.textPrimary,
         textContentColor = t.textSecondary,
         title = {
+            SyncModalSystemBars(isDark = t.isDark)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -711,17 +714,18 @@ fun DroidHubBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
         sheetState = sheetState,
+        modifier = Modifier.statusBarsPadding(),
         shape = DroidHubShapes.Sheet,
         containerColor = t.card,
         contentColor = t.textPrimary
     ) {
+        SyncModalSystemBars(isDark = t.isDark)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 20.dp)
-                .navigationBarsPadding(),
+                .padding(bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (!title.isNullOrBlank()) {

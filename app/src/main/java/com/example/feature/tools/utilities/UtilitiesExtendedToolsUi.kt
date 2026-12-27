@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -93,6 +94,7 @@ import com.example.core.ui.MlKitQrScannerView
 import com.example.core.ui.PermissionRationaleDialog
 import com.example.core.ui.SectionHeader
 import com.example.core.ui.SubtleStatusChip
+import com.example.ui.theme.SyncModalSystemBars
 import com.example.data.local.QuickNoteEntity
 import com.example.feature.tools.network.buildQrBitmap
 import kotlinx.coroutines.delay
@@ -220,7 +222,11 @@ fun FlashlightScreen(modifier: Modifier = Modifier) {
 
     if (showScreenLight) {
         var warm by remember { mutableStateOf(false) }
-        Dialog(onDismissRequest = { showScreenLight = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Dialog(
+            onDismissRequest = { showScreenLight = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+        ) {
+            SyncModalSystemBars(isDark = false)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -228,7 +234,10 @@ fun FlashlightScreen(modifier: Modifier = Modifier) {
                     .clickable { warm = !warm },
                 contentAlignment = Alignment.BottomCenter
             ) {
-                FilledTonalButton(onClick = { showScreenLight = false }, modifier = Modifier.padding(28.dp)) {
+                FilledTonalButton(
+                    onClick = { showScreenLight = false },
+                    modifier = Modifier.navigationBarsPadding().padding(28.dp)
+                ) {
                     Text("Close (tap screen for warm/white)")
                 }
             }

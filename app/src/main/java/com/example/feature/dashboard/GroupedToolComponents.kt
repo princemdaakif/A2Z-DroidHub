@@ -14,9 +14,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.feature.tools.ToolCategory
+import com.example.ui.theme.SyncModalSystemBars
 
 /**
  * Quick filter toggle modes shared across All Tools and Category Detail screens.
@@ -541,14 +542,15 @@ fun ToolQuickInfoSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        modifier = Modifier.statusBarsPadding(),
         containerColor = ObsidianPalette.Surface,
         contentColor = ObsidianPalette.TextPrimary,
         scrimColor = Color.Black.copy(alpha = 0.65f)
     ) {
+        SyncModalSystemBars()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
                 .padding(start = 20.dp, end = 20.dp, bottom = 22.dp)
                 .testTag("tool_quick_info_sheet"),
             verticalArrangement = Arrangement.spacedBy(14.dp)

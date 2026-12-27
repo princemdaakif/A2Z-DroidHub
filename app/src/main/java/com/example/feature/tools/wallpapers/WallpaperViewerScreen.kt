@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -734,13 +735,14 @@ fun WallpaperViewerScreen(
     if (showApplySheet) {
         ModalBottomSheet(
             onDismissRequest = { showApplySheet = false },
+            modifier = Modifier.statusBarsPadding(),
             containerColor = WpPalette.Surface
         ) {
+            com.example.ui.theme.SyncModalSystemBars()
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 6.dp)
-                    .windowInsetsPadding(WindowInsets.navigationBars),
+                    .padding(horizontal = 20.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text("Set Wallpaper", style = DsType.titleMedium, color = WpPalette.TextPrimary)
@@ -812,13 +814,14 @@ fun WallpaperViewerScreen(
         }
         ModalBottomSheet(
             onDismissRequest = { showInfoSheet = false },
+            modifier = Modifier.statusBarsPadding(),
             containerColor = WpPalette.Surface
         ) {
+            com.example.ui.theme.SyncModalSystemBars()
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 6.dp)
-                    .windowInsetsPadding(WindowInsets.navigationBars),
+                    .padding(horizontal = 20.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
@@ -973,14 +976,15 @@ fun WallpaperViewerScreen(
         val simRows = remember(similarWallpapers) { similarWallpapers.chunked(3) }
         ModalBottomSheet(
             onDismissRequest = { showSimilarSheet = false },
+            modifier = Modifier.statusBarsPadding(),
             containerColor = WpPalette.Surface
         ) {
+            com.example.ui.theme.SyncModalSystemBars()
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 460.dp)
-                    .padding(horizontal = 16.dp)
-                    .windowInsetsPadding(WindowInsets.navigationBars),
+                    .padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(

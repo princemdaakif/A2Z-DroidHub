@@ -1,7 +1,11 @@
 package com.example.ui.theme
 
 import android.app.Activity
+import android.graphics.Color as AndroidColor
 import android.os.Build
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -10,11 +14,13 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 
 val DroidHubShapes = Shapes(
@@ -93,6 +99,27 @@ fun DroidHubTheme(
 
     val view = LocalView.current
     if (!view.isInEditMode) {
+        LaunchedEffect(useDark) {
+            val componentActivity = view.context as? ComponentActivity
+            if (componentActivity != null) {
+                runCatching {
+                    val statusStyle = if (useDark) {
+                        SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                    }
+                    val navStyle = if (useDark) {
+                        SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                    }
+                    componentActivity.enableEdgeToEdge(
+                        statusBarStyle = statusStyle,
+                        navigationBarStyle = navStyle
+                    )
+                }
+            }
+        }
         SideEffect {
             val window = (view.context as? Activity)?.window
             if (window != null) {
@@ -110,5 +137,22 @@ fun DroidHubTheme(
             shapes = DroidHubShapes,
             content = content
         )
+    }
+}
+
+/**
+ * Keeps status bar and navigation bar icon colors synced inside ModalBottomSheet / Dialog windows
+ * even when the in-app theme overrides the system dark-mode setting.
+ */
+@Composable
+fun SyncModalSystemBars(isDark: Boolean = LocalDroidHubColors.current.isDark) {
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.parent as? DialogWindowProvider)?.window ?: return@SideEffect
+            val controller = WindowCompat.getInsetsController(window, view)
+            controller.isAppearanceLightStatusBars = !isDark
+            controller.isAppearanceLightNavigationBars = !isDark
+        }
     }
 }

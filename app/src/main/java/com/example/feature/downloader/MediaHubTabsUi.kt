@@ -20,9 +20,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -974,7 +976,10 @@ internal fun EditMediaFileDialog(
             Text("Edit file", style = DroidHubType.cardTitle, color = t.textPrimary)
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 OutlinedTextField(
                     value = titleText,
                     onValueChange = { titleText = it },
@@ -1057,6 +1062,7 @@ internal fun MediaStudioToolScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .statusBarsPadding()
                     .heightIn(min = 58.dp)
                     .padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -1086,6 +1092,8 @@ internal fun MediaStudioToolScreen(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
         ) {
             when (tool) {
                 StudioSubTool.TRIM_GIF -> GifAndVideoTrimmerScreen()
@@ -1138,17 +1146,18 @@ internal fun MediaHubSettingsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        modifier = Modifier.statusBarsPadding(),
         shape = DroidHubShapes.Sheet,
         containerColor = t.background,
         contentColor = t.textPrimary
     ) {
+        com.example.ui.theme.SyncModalSystemBars(isDark = t.isDark)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp)
-                .navigationBarsPadding(),
+                .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Text("Media Hub Settings", style = DroidHubType.pageTitle, color = t.textPrimary)

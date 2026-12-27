@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -77,6 +78,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.example.ui.theme.LocalDroidHubColors
+import com.example.ui.theme.SyncModalSystemBars
 
 /**
  * Theme-aware Store palette mapped to [LocalDroidHubColors] (Light, Dark, System default).
@@ -290,6 +292,7 @@ fun FullscreenScreenshotViewer(
             decorFitsSystemWindows = false
         )
     ) {
+        SyncModalSystemBars(isDark = true)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -396,6 +399,7 @@ fun FullscreenScreenshotViewer(
                 Row(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
                         .padding(bottom = 28.dp)
                         .clip(CircleShape)
                         .background(Color.Black.copy(alpha = 0.55f))

@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -97,6 +98,7 @@ import com.example.core.ui.DsSectionHeader
 import com.example.core.ui.DsType
 import com.example.data.local.ChargerBenchmarkDao
 import com.example.data.local.ChargerBenchmarkEntity
+import com.example.ui.theme.SyncModalSystemBars
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -783,6 +785,7 @@ private fun BurnInColorUniformityTab() {
             onDismissRequest = { fullscreenIndex = -1 },
             properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
         ) {
+            SyncModalSystemBars(isDark = !(color == Color.White || color == Color.Green))
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -799,6 +802,7 @@ private fun BurnInColorUniformityTab() {
                     style = DsType.labelMedium,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
                         .padding(24.dp)
                 )
             }

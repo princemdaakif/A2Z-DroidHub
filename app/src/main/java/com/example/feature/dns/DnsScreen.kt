@@ -6,11 +6,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -53,6 +56,7 @@ import com.example.core.ui.DesignTokens
 import com.example.core.ui.SectionHeader
 import com.example.core.ui.SubtleStatusChip
 import com.example.core.ui.TonalIconTile
+import com.example.ui.theme.SyncModalSystemBars
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -90,6 +94,8 @@ fun DnsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
+                .imePadding()
                 .testTag("dns_provider_list"),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -330,8 +336,10 @@ fun DnsScreen(
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
             onDismissRequest = viewModel::dismissGuideSheet,
-            sheetState = sheetState
+            sheetState = sheetState,
+            modifier = Modifier.statusBarsPadding()
         ) {
+            SyncModalSystemBars()
             Column(
                 modifier = Modifier
                     .fillMaxWidth()

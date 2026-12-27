@@ -20,9 +20,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -73,6 +73,7 @@ import androidx.compose.ui.unit.sp
 import com.example.feature.root.RootAccessState
 import com.example.feature.root.RootEnvironmentInfo
 import com.example.feature.shizuku.ShizukuStatus
+import com.example.ui.theme.SyncModalSystemBars
 
 enum class AccessModeTab(
     val title: String,
@@ -829,15 +830,16 @@ fun CompareModesBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        modifier = Modifier.statusBarsPadding(),
         containerColor = ObsidianPalette.Surface,
         contentColor = ObsidianPalette.TextPrimary,
         scrimColor = Color.Black.copy(alpha = 0.68f)
     ) {
+        SyncModalSystemBars()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
                 .padding(start = 20.dp, end = 20.dp, bottom = 22.dp)
                 .testTag("compare_modes_bottom_sheet"),
             verticalArrangement = Arrangement.spacedBy(12.dp)

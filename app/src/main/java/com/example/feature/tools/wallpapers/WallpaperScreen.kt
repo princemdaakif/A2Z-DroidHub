@@ -18,10 +18,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -423,7 +425,7 @@ fun WallpaperScreen(
                         NavigationBar(
                             containerColor = WpPalette.SurfaceLow,
                             tonalElevation = 0.dp,
-                            modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)
+                            windowInsets = WindowInsets.navigationBars
                         ) {
                             val navItems = listOf(
                                 Triple(WallpaperSubTab.DISCOVER, "Discover", Icons.Rounded.Explore),
@@ -456,6 +458,8 @@ fun WallpaperScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(innerPadding)
+                        .consumeWindowInsets(innerPadding)
+                        .imePadding()
                 ) {
                     when (ui.activeTab) {
                         WallpaperSubTab.DISCOVER -> DiscoverGalleryTab(
@@ -1178,7 +1182,9 @@ private fun WallpaperSearchScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
+                .imePadding(),
             contentPadding = PaddingValues(top = 14.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -1449,7 +1455,9 @@ private fun WallpaperCategoryDetailScreen(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
+                .imePadding(),
             contentPadding = PaddingValues(top = 12.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {

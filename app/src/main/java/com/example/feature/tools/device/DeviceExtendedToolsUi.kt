@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -92,6 +93,7 @@ import com.example.core.ui.PermissionRationaleDialog
 import com.example.core.ui.SectionHeader
 import com.example.core.ui.SubtleStatusChip
 import com.example.feature.home.MetricProvenance
+import com.example.ui.theme.SyncModalSystemBars
 import com.example.feature.home.NOT_SUPPORTED
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -281,18 +283,24 @@ fun DisplayInfoAndTestsScreen(
 
     if (showColorTest) {
         val colors = listOf(Color.Red, Color.Green, Color.Blue, Color.Cyan, Color.Magenta, Color.Yellow, Color.White, Color.Gray, Color.Black)
-        Dialog(onDismissRequest = { showColorTest = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        val activeColor = colors[colorIndex % colors.size]
+        val isBrightSurface = activeColor == Color.White || activeColor == Color.Yellow || activeColor == Color.Green || activeColor == Color.Cyan
+        Dialog(
+            onDismissRequest = { showColorTest = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+        ) {
+            SyncModalSystemBars(isDark = !isBrightSurface)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(colors[colorIndex % colors.size])
+                    .background(activeColor)
                     .clickable { if (colorIndex + 1 >= colors.size) showColorTest = false else colorIndex++ },
                 contentAlignment = Alignment.BottomCenter
             ) {
                 Text(
                     "Tap for next (${colorIndex + 1}/${colors.size})",
-                    color = if (colors[colorIndex % colors.size] == Color.White || colors[colorIndex % colors.size] == Color.Yellow) Color.Black else Color.White,
-                    modifier = Modifier.padding(24.dp)
+                    color = if (isBrightSurface) Color.Black else Color.White,
+                    modifier = Modifier.navigationBarsPadding().padding(24.dp)
                 )
             }
         }

@@ -26,9 +26,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -99,6 +99,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.ui.CleanCard
 import com.example.core.version.ReleaseVersioning
 import com.example.ui.theme.LocalDroidHubColors
+import com.example.ui.theme.SyncModalSystemBars
 import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.text.SimpleDateFormat
@@ -551,13 +552,15 @@ private fun AnimatedUpdateBottomSheet(
                     .background(p.secondary.copy(alpha = 0.25f))
             )
         },
-        modifier = Modifier.testTag("glassmorphic_update_dialog")
+        modifier = Modifier
+            .statusBarsPadding()
+            .testTag("glassmorphic_update_dialog")
     ) {
+        SyncModalSystemBars(isDark = p.isDark)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
                 .padding(top = 12.dp, bottom = 14.dp)
                 .animateContentSize(
@@ -1342,13 +1345,15 @@ fun WhatsNewPostUpdateModalSheet(
                     .background(p.secondary.copy(alpha = 0.25f))
             )
         },
-        modifier = Modifier.testTag("whats_new_post_update_sheet")
+        modifier = Modifier
+            .statusBarsPadding()
+            .testTag("whats_new_post_update_sheet")
     ) {
+        SyncModalSystemBars(isDark = p.isDark)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
                 .padding(top = 12.dp, bottom = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
