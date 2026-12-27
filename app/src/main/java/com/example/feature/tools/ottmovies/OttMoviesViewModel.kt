@@ -60,6 +60,8 @@ data class OttUiState(
     val playerPreference: OttPlayerPreference = OttPlayerPreference.BUILT_IN,
     val qualityPreference: OttQualityPreference = OttQualityPreference.AUTO,
     val isMutatingSource: Boolean = false,
+    val hostConfig: OttHostConfig = OttHostConfig(),
+    val isSyncingHostConfig: Boolean = false,
     val statusMessage: String? = null,
     val showSettingsSheet: Boolean = false
 )
@@ -81,6 +83,7 @@ class OttMoviesViewModel @Inject constructor(
             ),
             isDiscoverLoading = repository.getCachedDiscover() == null,
             liveChannels = repository.getCachedChannels().orEmpty(),
+            hostConfig = repository.getCurrentHostConfig(),
             playerPreference = runCatching {
                 OttPlayerPreference.valueOf(prefs.getString("player_pref", OttPlayerPreference.BUILT_IN.name).orEmpty())
             }.getOrDefault(OttPlayerPreference.BUILT_IN),
@@ -591,6 +594,55 @@ class OttMoviesViewModel @Inject constructor(
     fun clearCatalogCache() {
         repository.clearMemoryCaches()
         _uiState.update { it.copy(statusMessage = "Cache cleared — refreshing…") }
+        loadDiscover(forceRefresh = true)
+    }
+
+    fun setHostConfigAutoSync(enabled: Boolean) {
+        val updated = repository.setHostConfigAutoSync(enabled)
+        _uiState.update { it.copy(hostConfig = updated) }
+    }
+
+    fun syncHostConfig(urlInput: String) {
+        val clean = urlInput.trim()
+        if (clean.isNotEmpty()) {
+            val saved = repository.setHostConfigSourceUrl(clean)
+            if (saved.isFailure) {
+                _uiState.update { it.copy(statusMessage = saved.exceptionOrNull()?.message ?: "Invalid config URL") }
+                return
+            }
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSyncingHostConfig = true) }
+            repository.syncHostConfigNow(clean.ifBlank { null })
+                .onSuccess { cfg ->
+                    _uiState.update {
+                        it.copy(
+                            hostConfig = cfg,
+                            isSyncingHostConfig = false,
+                            statusMessage = "Hosts updated (${cfg.label})"
+                        )
+                    }
+                    loadDiscover(forceRefresh = true)
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isSyncingHostConfig = false,
+                            statusMessage = err.message ?: "Host config sync failed."
+                        )
+                    }
+                }
+        }
+    }
+
+    fun resetHostConfig() {
+        val defaults = repository.resetHostConfigToDefaults()
+        _uiState.update {
+            it.copy(
+                hostConfig = defaults,
+                statusMessage = "Reset hosts to built-in defaults"
+            )
+        }
         loadDiscover(forceRefresh = true)
     }
 

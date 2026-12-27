@@ -23,7 +23,8 @@ import javax.inject.Singleton
 @Singleton
 class OttMoviesRepository @Inject constructor(
     okHttpClient: OkHttpClient,
-    private val dao: OttMoviesDao
+    private val dao: OttMoviesDao,
+    private val hostConfigManager: OttHostConfigManager
 ) {
     private val client: OkHttpClient = okHttpClient.newBuilder()
         .connectTimeout(10, TimeUnit.SECONDS)
@@ -52,8 +53,41 @@ class OttMoviesRepository @Inject constructor(
     fun observeAddons(): Flow<List<OttAddonEntity>> = dao.observeAddons()
     fun observePlaylists(): Flow<List<OttPlaylistEntity>> = dao.observePlaylists()
 
+    fun getCurrentHostConfig(): OttHostConfig = hostConfigManager.current()
+
+    fun setHostConfigAutoSync(enabled: Boolean): OttHostConfig =
+        hostConfigManager.setAutoSyncEnabled(enabled)
+
+    fun setHostConfigSourceUrl(rawUrl: String): Result<OttHostConfig> =
+        hostConfigManager.setConfigSourceUrl(rawUrl)
+
+    fun resetHostConfigToDefaults(): OttHostConfig {
+        clearMemoryCaches()
+        return hostConfigManager.resetToDefaults()
+    }
+
+    suspend fun syncHostConfigNow(urlOverride: String? = null): Result<OttHostConfig> =
+        withContext(Dispatchers.IO) {
+            hostConfigManager.syncNow(urlOverride).onSuccess { cfg ->
+                clearMemoryCaches()
+                // Optionally register newly declared addon manifests and playlists from config JSON
+                cfg.addonManifestUrls.forEach { url ->
+                    runCatching { installAddon(url) }
+                }
+                cfg.playlistUrls.forEach { pl ->
+                    runCatching { addPlaylistFromUrl(pl.name, pl.url) }
+                }
+            }
+        }
+
     suspend fun loadDiscoverFeed(forceRefresh: Boolean = false): OttDiscoverBundle =
         withContext(Dispatchers.IO) {
+            // Auto-check remote host config if due (no-op unless user set a config URL)
+            val synced = hostConfigManager.syncIfDue(isFailover = false)
+            if (synced?.isSuccess == true) {
+                clearMemoryCaches()
+            }
+
             val existing = cachedDiscover
             if (!forceRefresh && existing != null &&
                 System.currentTimeMillis() - existing.fetchedAtMs < cacheTtlMs &&
@@ -115,7 +149,7 @@ class OttMoviesRepository @Inject constructor(
         cachedGenre[key]?.let { return@withContext Result.success(it) }
         val encoded = URLEncoder.encode(genre, "UTF-8")
         val catType = if (type == OttMediaType.SERIES) "series" else "movie"
-        val url = "${OttGenres.CINEMETA_BASE}/catalog/$catType/top/genre=$encoded.json"
+        val url = "${hostConfigManager.current().cinemetaBaseUrl}/catalog/$catType/top/genre=$encoded.json"
         fetchText(url).map { json ->
             OttParsers.parseCinemetaCatalogJson(json, if (catType == "series") OttMediaType.SERIES else OttMediaType.MOVIE)
                 .also { if (it.isNotEmpty()) cachedGenre[key] = it }
@@ -132,10 +166,11 @@ class OttMoviesRepository @Inject constructor(
         cachedSearch[cacheKey]?.let { return@withContext it }
 
         val encoded = URLEncoder.encode(q, "UTF-8")
+        val cfg = hostConfigManager.current()
         coroutineScope {
             val moviesTask = if (filterType == null || filterType == OttMediaType.MOVIE) {
                 async {
-                    fetchText("${OttGenres.CINEMETA_BASE}/catalog/movie/top/search=$encoded.json")
+                    fetchText("${cfg.cinemetaBaseUrl}/catalog/movie/top/search=$encoded.json")
                         .map { OttParsers.parseCinemetaCatalogJson(it, OttMediaType.MOVIE) }
                         .getOrDefault(emptyList())
                 }
@@ -143,7 +178,7 @@ class OttMoviesRepository @Inject constructor(
 
             val seriesTask = if (filterType == null || filterType == OttMediaType.SERIES) {
                 async {
-                    fetchText("${OttGenres.CINEMETA_BASE}/catalog/series/top/search=$encoded.json")
+                    fetchText("${cfg.cinemetaBaseUrl}/catalog/series/top/search=$encoded.json")
                         .map { OttParsers.parseCinemetaCatalogJson(it, OttMediaType.SERIES) }
                         .getOrDefault(emptyList())
                 }
@@ -151,7 +186,7 @@ class OttMoviesRepository @Inject constructor(
 
             val animeTask = if (filterType == null || filterType == OttMediaType.ANIME) {
                 async {
-                    fetchText("${OttGenres.JIKAN_BASE}/anime?q=$encoded&limit=12&sfw=true")
+                    fetchText("${cfg.jikanBaseUrl}/anime?q=$encoded&limit=12&sfw=true")
                         .map { OttParsers.parseJikanAnimeListJson(it) }
                         .getOrDefault(emptyList())
                 }
@@ -161,7 +196,7 @@ class OttMoviesRepository @Inject constructor(
                 async {
                     val archiveQuery = URLEncoder.encode("($q) AND mediatype:movies AND collection:feature_films", "UTF-8")
                     fetchText(
-                        "${OttGenres.ARCHIVE_BASE}/advancedsearch.php?q=$archiveQuery&fl[]=identifier&fl[]=title&fl[]=description&fl[]=year&sort[]=downloads+desc&rows=10&page=1&output=json"
+                        "${cfg.archiveBaseUrl}/advancedsearch.php?q=$archiveQuery&fl[]=identifier&fl[]=title&fl[]=description&fl[]=year&sort[]=downloads+desc&rows=10&page=1&output=json"
                     )
                         .map { OttParsers.parseArchiveSearchJson(it) }
                         .getOrDefault(emptyList())
@@ -195,7 +230,7 @@ class OttMoviesRepository @Inject constructor(
         when (item.provider) {
             "cinemeta" -> {
                 val catType = if (item.type == OttMediaType.SERIES) "series" else "movie"
-                val url = "${OttGenres.CINEMETA_BASE}/meta/$catType/${item.id}.json"
+                val url = "${hostConfigManager.current().cinemetaBaseUrl}/meta/$catType/${item.id}.json"
                 fetchText(url).mapCatching { json ->
                     OttParsers.parseCinemetaMetaJson(json, item.id, item.type)
                         ?: OttMediaDetail(item = item)
@@ -238,7 +273,7 @@ class OttMoviesRepository @Inject constructor(
         // 2) Internet Archive playable MP4 / WebM files
         val archiveId = OpenClassicsCatalog.archiveIdFor(item)
         if (!archiveId.isNullOrBlank()) {
-            val metaUrl = "${OttGenres.ARCHIVE_BASE}/metadata/$archiveId"
+            val metaUrl = "${hostConfigManager.current().archiveBaseUrl}/metadata/$archiveId"
             fetchText(metaUrl).onSuccess { json ->
                 streams.addAll(OttParsers.parseArchiveMetadataStreams(json, archiveId))
             }
@@ -480,7 +515,7 @@ class OttMoviesRepository @Inject constructor(
     }
 
     private fun fetchCinemetaCatalog(type: String, catalogId: String): Result<List<OttMediaItem>> {
-        val url = "${OttGenres.CINEMETA_BASE}/catalog/$type/$catalogId.json"
+        val url = "${hostConfigManager.current().cinemetaBaseUrl}/catalog/$type/$catalogId.json"
         return fetchText(url).map { json ->
             OttParsers.parseCinemetaCatalogJson(
                 json,
@@ -490,13 +525,13 @@ class OttMoviesRepository @Inject constructor(
     }
 
     private fun fetchJikanTopAnime(): Result<List<OttMediaItem>> {
-        val url = "${OttGenres.JIKAN_BASE}/top/anime?filter=bypopularity&limit=18&sfw=true"
+        val url = "${hostConfigManager.current().jikanBaseUrl}/top/anime?filter=bypopularity&limit=18&sfw=true"
         return fetchText(url).map { OttParsers.parseJikanAnimeListJson(it) }
     }
 
     private fun fetchArchivePublicDomainMovies(): Result<List<OttMediaItem>> {
         val q = URLEncoder.encode("mediatype:movies AND collection:feature_films", "UTF-8")
-        val url = "${OttGenres.ARCHIVE_BASE}/advancedsearch.php?q=$q&fl[]=identifier&fl[]=title&fl[]=description&fl[]=year&sort[]=downloads+desc&rows=16&page=1&output=json"
+        val url = "${hostConfigManager.current().archiveBaseUrl}/advancedsearch.php?q=$q&fl[]=identifier&fl[]=title&fl[]=description&fl[]=year&sort[]=downloads+desc&rows=16&page=1&output=json"
         return fetchText(url).map { OttParsers.parseArchiveSearchJson(it) }
     }
 

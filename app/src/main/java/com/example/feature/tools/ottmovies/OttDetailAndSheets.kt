@@ -608,6 +608,11 @@ internal fun OttSourcesAndSettingsSheet(
     playerPref: OttPlayerPreference,
     qualityPref: OttQualityPreference,
     isBusy: Boolean,
+    hostConfig: OttHostConfig,
+    isSyncingHostConfig: Boolean,
+    onToggleAutoSyncConfig: (Boolean) -> Unit,
+    onSyncHostConfig: (String) -> Unit,
+    onResetHostConfig: () -> Unit,
     onInstallAddon: (String) -> Unit,
     onToggleAddon: (String, Boolean) -> Unit,
     onDeleteAddon: (String) -> Unit,
@@ -627,6 +632,7 @@ internal fun OttSourcesAndSettingsSheet(
     var addonUrlInput by remember { mutableStateOf("") }
     var playlistNameInput by remember { mutableStateOf("") }
     var playlistInput by remember { mutableStateOf("") }
+    var configUrlInput by remember(hostConfig.configSourceUrl) { mutableStateOf(hostConfig.configSourceUrl) }
 
     DroidHubBottomSheet(
         onDismissRequest = onDismiss,
@@ -810,6 +816,53 @@ internal fun OttSourcesAndSettingsSheet(
                 }
             }
         }
+
+        HorizontalDivider(color = t.divider)
+
+        // Remote Host Auto-Update (declarative JSON only — zero dynamic code loading)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            DroidHubIconBox(Icons.Rounded.Refresh, tint = t.accent, size = 34.dp, iconSize = 18.dp)
+            Column(Modifier.weight(1f)) {
+                Text("Remote host auto-update", style = DroidHubType.cardTitle, color = t.textPrimary)
+                Text(
+                    "Active: ${hostConfig.label} (v${hostConfig.version})",
+                    style = DroidHubType.caption,
+                    color = t.textSecondary
+                )
+            }
+            Switch(
+                checked = hostConfig.autoSyncEnabled,
+                onCheckedChange = onToggleAutoSyncConfig,
+                colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = t.heroCard)
+            )
+        }
+        OutlinedTextField(
+            value = configUrlInput,
+            onValueChange = { configUrlInput = it },
+            placeholder = { Text("https://raw.githubusercontent.com/.../ott-config.json") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+            DroidHubPrimaryButton(
+                label = "Sync hosts",
+                icon = Icons.Rounded.Refresh,
+                loading = isSyncingHostConfig,
+                enabled = configUrlInput.isNotBlank() || hostConfig.configSourceUrl.isNotBlank(),
+                onClick = { onSyncHostConfig(configUrlInput.trim()) },
+                modifier = Modifier.weight(1f)
+            )
+            DroidHubSecondaryButton(
+                label = "Defaults",
+                enabled = !isSyncingHostConfig,
+                onClick = onResetHostConfig
+            )
+        }
+        Text(
+            text = "JSON schema: { version, label, hosts: { cinemeta, jikan, archive, iptv }, addons: [...], playlists: [{ name, url }] }. Checks every 6h automatically when enabled.",
+            style = DroidHubType.caption.copy(fontSize = 11.sp),
+            color = t.textMuted
+        )
 
         HorizontalDivider(color = t.divider)
 

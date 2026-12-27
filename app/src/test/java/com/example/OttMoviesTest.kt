@@ -181,4 +181,37 @@ class OttMoviesTest {
         assertEquals("1:05", OttParsers.formatDurationMs(65_000L))
         assertEquals("1:02:03", OttParsers.formatDurationMs(3_723_000L))
     }
+
+    @Test
+    fun hostConfigParser_updatesHostsAndIgnoresInsecureUrls() {
+        val json = """
+            {
+              "version": 3,
+              "label": "Custom Mirrors",
+              "hosts": {
+                "cinemeta": "https://mirror.cinemeta.example.com/",
+                "jikan": "http://insecure.example.com",
+                "archive": "https://archive-mirror.example.com"
+              },
+              "addons": ["stremio://addon.example.com"],
+              "playlists": [
+                { "name": "Free TV", "url": "https://tv.example.com/list.m3u8" },
+                { "name": "Bad", "url": "http://bad.example.com/list.m3u8" }
+              ]
+            }
+        """.trimIndent()
+        val parsed = com.example.feature.tools.ottmovies.OttHostConfigParser.parse(
+            json = json,
+            sourceUrl = "https://raw.githubusercontent.com/user/repo/main/ott-config.json"
+        ).getOrThrow()
+        assertEquals(3, parsed.version)
+        assertEquals("Custom Mirrors", parsed.label)
+        assertEquals("https://mirror.cinemeta.example.com", parsed.cinemetaBaseUrl)
+        // Non-HTTPS host override falls back safely to default
+        assertEquals("https://api.jikan.moe/v4", parsed.jikanBaseUrl)
+        assertEquals("https://archive-mirror.example.com", parsed.archiveBaseUrl)
+        assertEquals(listOf("https://addon.example.com/manifest.json"), parsed.addonManifestUrls)
+        assertEquals(1, parsed.playlistUrls.size)
+        assertEquals("Free TV", parsed.playlistUrls[0].name)
+    }
 }
