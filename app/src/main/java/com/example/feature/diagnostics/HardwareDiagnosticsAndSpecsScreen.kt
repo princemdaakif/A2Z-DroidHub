@@ -440,7 +440,7 @@ private fun TouchHeatmapTab() {
                 .fillMaxWidth()
                 .weight(1f)
                 .clip(RoundedCornerShape(16.dp))
-                .background(Color(0xFF0E131A))
+                .background(com.example.core.ui.droidHubTokens().cardSub)
                 .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
                 .pointerInput(Unit) {
                     detectTapGestures { offset ->

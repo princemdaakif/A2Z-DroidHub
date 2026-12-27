@@ -528,7 +528,7 @@ fun RootAppBackupScreen(
                                         if (!rootEnv.isGranted) onNotify("Grant root access first") else pendingRestoreArchive = arc
                                     },
                                     enabled = !isBusy,
-                                    colors = ButtonDefaults.buttonColors(containerColor = ObsidianPalette.CatRoot, contentColor = Color(0xFF0B0C10)),
+                                    colors = ButtonDefaults.buttonColors(containerColor = ObsidianPalette.CatRoot, contentColor = if (com.example.core.ui.droidHubTokens().isDark) Color(0xFF0E1220) else Color.White),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                                 ) {
                                     Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(16.dp))

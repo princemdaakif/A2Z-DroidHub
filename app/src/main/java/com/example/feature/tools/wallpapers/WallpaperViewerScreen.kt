@@ -850,9 +850,10 @@ fun WallpaperViewerScreen(
                         Text("Color Palette", style = DsType.label, color = WpPalette.TextSecondary)
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             paletteColors.forEach { hex ->
-                                val parsed = remember(hex) {
+                                val surfaceFallback = WpPalette.SurfaceHigh
+                                val parsed = remember(hex, surfaceFallback) {
                                     runCatching { Color(android.graphics.Color.parseColor(hex)) }
-                                        .getOrDefault(WpPalette.SurfaceHigh)
+                                        .getOrDefault(surfaceFallback)
                                 }
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,

@@ -635,7 +635,7 @@ fun BackgroundRemoverScreen(modifier: Modifier = Modifier) {
                             .fillMaxWidth()
                             .height(320.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xFFDCE3EC)),
+                            .background(com.example.core.ui.droidHubTokens().cardSub),
                         contentAlignment = Alignment.Center
                     ) {
                         Image(

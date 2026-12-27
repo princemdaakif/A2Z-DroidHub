@@ -26,72 +26,72 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.core.ui.DsType
+import com.example.core.ui.droidHubTokens
 import java.util.Locale
 import kotlin.math.abs
 
 /**
- * Flagship Obsidian Material 3 palette for A2Z DroidHub's Price Tracker module.
- * Unified with the main app's deep obsidian surfaces (#0B0C10 / #14161D / #222634)
- * and crisp semantic accents (Emerald, Cyan, Amber, Rose, Indigo).
+ * Theme-aware palette for A2Z DroidHub's Price Tracker module.
+ * Resolves dynamically from [droidHubTokens] for Light, Dark, and System Default themes.
  */
 object PtPalette {
-    // Core Obsidian Surfaces
-    val Background = Color(0xFF0B0C10)
-    val BackgroundTop = Color(0xFF0B0C10)
-    val BackgroundBottom = Color(0xFF0B0C10)
-    val Surface = Color(0xFF14161D)
-    val SurfaceAlt = Color(0xFF191C26)
-    val SurfaceHigh = Color(0xFF1F2330)
-    val NavBarBg = Color(0xFF101218)
-    val CardBg = Surface
-    val Border = Color(0xFF222634)
-    val SurfaceBorder = Border
-    val Divider = Color(0xFF1F2330)
+    val Background: Color @Composable get() = droidHubTokens().background
+    val BackgroundTop: Color @Composable get() = droidHubTokens().background
+    val BackgroundBottom: Color @Composable get() = droidHubTokens().background
+    val Surface: Color @Composable get() = droidHubTokens().card
+    val SurfaceAlt: Color @Composable get() = droidHubTokens().cardSub
+    val SurfaceHigh: Color @Composable get() = if (droidHubTokens().isDark) Color(0xFF242B45) else Color(0xFFE5EAF6)
+    val NavBarBg: Color @Composable get() = droidHubTokens().card
+    val CardBg: Color @Composable get() = droidHubTokens().card
+    val Border: Color @Composable get() = droidHubTokens().divider
+    val SurfaceBorder: Color @Composable get() = Color.Transparent
+    val Divider: Color @Composable get() = droidHubTokens().divider
 
     // Typography
-    val TextPrimary = Color(0xFFF3F4F6)
-    val TextSecondary = Color(0xFF9CA3AF)
-    val TextMuted = Color(0xFF6B7280)
+    val TextPrimary: Color @Composable get() = droidHubTokens().textPrimary
+    val TextSecondary: Color @Composable get() = droidHubTokens().textSecondary
+    val TextMuted: Color @Composable get() = droidHubTokens().textMuted
 
-    // Semantic Accents
-    val Emerald = Color(0xFF34D399)
-    val EmeraldDeep = Color(0xFF10B981)
-    val EmeraldContainer = Color(0xFF0C2A21)
+    // Semantic Accents tuned for both Light and Dark contrast
+    val Emerald: Color @Composable get() = if (droidHubTokens().isDark) Color(0xFF34D399) else Color(0xFF15803D)
+    val EmeraldDeep: Color @Composable get() = if (droidHubTokens().isDark) Color(0xFF10B981) else Color(0xFF16A34A)
+    val EmeraldContainer: Color @Composable get() = Emerald.copy(alpha = droidHubTokens().iconBoxAlpha)
 
-    val Cyan = Color(0xFF38BDF8)
-    val CyanContainer = Color(0xFF0E2638)
+    val Cyan: Color @Composable get() = if (droidHubTokens().isDark) Color(0xFF7C9BFF) else Color(0xFF2447D5)
+    val CyanContainer: Color @Composable get() = Cyan.copy(alpha = droidHubTokens().iconBoxAlpha)
 
-    val Amber = Color(0xFFFBBF24)
-    val AmberContainer = Color(0xFF2D2109)
+    val Amber: Color @Composable get() = if (droidHubTokens().isDark) Color(0xFFFBBF24) else Color(0xFFB45309)
+    val AmberContainer: Color @Composable get() = Amber.copy(alpha = droidHubTokens().iconBoxAlpha)
 
-    val Rose = Color(0xFFFB7185)
-    val RoseContainer = Color(0xFF31141C)
+    val Rose: Color @Composable get() = if (droidHubTokens().isDark) Color(0xFFF87171) else Color(0xFFDC2626)
+    val RoseContainer: Color @Composable get() = Rose.copy(alpha = droidHubTokens().iconBoxAlpha)
 
-    val Indigo = Color(0xFF818CF8)
-    val IndigoContainer = Color(0xFF1D1F3B)
+    val Indigo: Color @Composable get() = if (droidHubTokens().isDark) Color(0xFF9198FF) else Color(0xFF5B4BDB)
+    val IndigoContainer: Color @Composable get() = Indigo.copy(alpha = droidHubTokens().iconBoxAlpha)
 
     // Backward-compatible semantic aliases
-    val TealBright = Emerald
-    val BlueBright = Cyan
-    val DropGreen = Emerald
-    val WarnAmber = Amber
-    val ErrorCoral = Rose
-    val TealContainer = EmeraldContainer
-    val OnTealContainer = Emerald
-    val BlueContainer = CyanContainer
-    val OnBlueContainer = Cyan
-    val PurpleBadge = Indigo
+    val TealBright: Color @Composable get() = Emerald
+    val BlueBright: Color @Composable get() = Cyan
+    val DropGreen: Color @Composable get() = Emerald
+    val WarnAmber: Color @Composable get() = Amber
+    val ErrorCoral: Color @Composable get() = Rose
+    val TealContainer: Color @Composable get() = EmeraldContainer
+    val OnTealContainer: Color @Composable get() = Emerald
+    val BlueContainer: Color @Composable get() = CyanContainer
+    val OnBlueContainer: Color @Composable get() = Cyan
+    val PurpleBadge: Color @Composable get() = Indigo
 
+    @Composable
     fun storeAccent(platform: ShoppingPlatform): Color = when (platform) {
-        ShoppingPlatform.AMAZON -> Color(0xFFF59E0B)
-        ShoppingPlatform.FLIPKART -> Color(0xFF38BDF8)
-        ShoppingPlatform.MYNTRA -> Color(0xFFF472B6)
-        ShoppingPlatform.CROMA -> Color(0xFF34D399)
-        ShoppingPlatform.RELIANCE_DIGITAL -> Color(0xFF60A5FA)
-        ShoppingPlatform.TATA_CLIQ -> Color(0xFFA78BFA)
-        ShoppingPlatform.AJIO -> Color(0xFF2DD4BF)
-        ShoppingPlatform.MEESHO -> Color(0xFFFB7185)
-        ShoppingPlatform.JIOMART -> Color(0xFF22D3EE)
+        ShoppingPlatform.AMAZON -> if (droidHubTokens().isDark) Color(0xFFFBBF24) else Color(0xFFB45309)
+        ShoppingPlatform.FLIPKART -> if (droidHubTokens().isDark) Color(0xFF38BDF8) else Color(0xFF0284C7)
+        ShoppingPlatform.MYNTRA -> if (droidHubTokens().isDark) Color(0xFFF472B6) else Color(0xFFBE185D)
+        ShoppingPlatform.CROMA -> if (droidHubTokens().isDark) Color(0xFF34D399) else Color(0xFF15803D)
+        ShoppingPlatform.RELIANCE_DIGITAL -> if (droidHubTokens().isDark) Color(0xFF7C9BFF) else Color(0xFF2447D5)
+        ShoppingPlatform.TATA_CLIQ -> if (droidHubTokens().isDark) Color(0xFFA78BFA) else Color(0xFF6D28D9)
+        ShoppingPlatform.AJIO -> if (droidHubTokens().isDark) Color(0xFF2DD4BF) else Color(0xFF0D9488)
+        ShoppingPlatform.MEESHO -> if (droidHubTokens().isDark) Color(0xFFFB7185) else Color(0xFFBE123C)
+        ShoppingPlatform.JIOMART -> if (droidHubTokens().isDark) Color(0xFF22D3EE) else Color(0xFF0E7490)
         ShoppingPlatform.OTHER -> TextSecondary
     }
 }
@@ -99,7 +99,7 @@ object PtPalette {
 @Composable
 fun PtGlassCard(
     modifier: Modifier = Modifier,
-    borderColor: Color = PtPalette.Border,
+    borderColor: Color = Color.Transparent,
     containerColor: Color = PtPalette.Surface,
     cornerRadius: Dp = 18.dp,
     contentPadding: PaddingValues = PaddingValues(14.dp),
@@ -109,7 +109,7 @@ fun PtGlassCard(
         modifier = modifier,
         shape = RoundedCornerShape(cornerRadius),
         color = containerColor,
-        border = BorderStroke(1.dp, borderColor)
+        border = null
     ) {
         Column(
             modifier = Modifier.padding(contentPadding),

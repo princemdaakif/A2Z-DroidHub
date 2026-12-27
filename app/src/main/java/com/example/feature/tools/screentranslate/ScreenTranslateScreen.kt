@@ -90,21 +90,22 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.ui.droidHubTokens
 import com.example.feature.tools.system.DroidHubAccessibilityService
 import kotlinx.coroutines.launch
 
-private val StBg = Color(0xFF0B0C10)
-private val StCard = Color(0xFF14161D)
-private val StCardElevated = Color(0xFF1A1D27)
-private val StBorder = Color(0xFF222634)
-private val StEmerald = Color(0xFF34D399)
-private val StCyan = Color(0xFF38BDF8)
-private val StIndigo = Color(0xFF818CF8)
-private val StAmber = Color(0xFFFBBF24)
-private val StRose = Color(0xFFFB7185)
-private val StTextPrimary = Color(0xFFF8FAFC)
-private val StTextSecondary = Color(0xFF94A3B8)
-private val StTextMuted = Color(0xFF64748B)
+private val StBg: Color @Composable get() = droidHubTokens().background
+private val StCard: Color @Composable get() = droidHubTokens().card
+private val StCardElevated: Color @Composable get() = droidHubTokens().cardSub
+private val StBorder: Color @Composable get() = droidHubTokens().divider
+private val StEmerald: Color @Composable get() = if (droidHubTokens().isDark) Color(0xFF34D399) else Color(0xFF15803D)
+private val StCyan: Color @Composable get() = if (droidHubTokens().isDark) Color(0xFF38BDF8) else Color(0xFF0284C7)
+private val StIndigo: Color @Composable get() = if (droidHubTokens().isDark) Color(0xFF7C9BFF) else Color(0xFF2447D5)
+private val StAmber: Color @Composable get() = if (droidHubTokens().isDark) Color(0xFFFBBF24) else Color(0xFFB45309)
+private val StRose: Color @Composable get() = if (droidHubTokens().isDark) Color(0xFFF87171) else Color(0xFFDC2626)
+private val StTextPrimary: Color @Composable get() = droidHubTokens().textPrimary
+private val StTextSecondary: Color @Composable get() = droidHubTokens().textSecondary
+private val StTextMuted: Color @Composable get() = droidHubTokens().textMuted
 
 private enum class PackFilterTab(val label: String) {
     ALL("All (70+)"),
@@ -367,7 +368,7 @@ fun ScreenTranslateScreen(
                             },
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = StEmerald,
-                                contentColor = Color(0xFF062117)
+                                contentColor = if (droidHubTokens().isDark) Color(0xFF062117) else Color.White
                             ),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
@@ -652,7 +653,7 @@ fun ScreenTranslateScreen(
                                 }
                             },
                             colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color(0xFF062117),
+                                checkedThumbColor = Color.White,
                                 checkedTrackColor = StEmerald
                             ),
                             modifier = Modifier.testTag("floating_translate_bubble_switch")
@@ -891,7 +892,7 @@ fun ScreenTranslateScreen(
                             },
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = StEmerald,
-                                contentColor = Color(0xFF062117)
+                                contentColor = if (droidHubTokens().isDark) Color(0xFF062117) else Color.White
                             ),
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier
@@ -1668,7 +1669,7 @@ fun ScreenTranslateScreen(
                                 }
                             },
                             colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color(0xFF062117),
+                                checkedThumbColor = Color.White,
                                 checkedTrackColor = StCyan
                             )
                         )

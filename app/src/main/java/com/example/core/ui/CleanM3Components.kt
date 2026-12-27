@@ -91,12 +91,13 @@ enum class DroidHubTab(
 }
 
 /**
- * Standard clean Material 3 tonal card: 16dp radius, tonal surface color, no outline, 16dp padding.
+ * Standard clean Material 3 tonal card aligned with A2Z DroidHub's Light/Dark design system:
+ * 18dp radius, borderless theme surface (#FFFFFF light / #1A2035 dark), zero elevation, 16dp padding.
  */
 @Composable
 fun CleanCard(
     modifier: Modifier = Modifier,
-    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
+    containerColor: Color = droidHubTokens().card,
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
@@ -104,7 +105,7 @@ fun CleanCard(
         Card(
             onClick = onClick,
             modifier = modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(DesignTokens.BoxRadius),
+            shape = DroidHubShapes.Card,
             colors = CardDefaults.cardColors(containerColor = containerColor),
             elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
         ) {
@@ -116,7 +117,7 @@ fun CleanCard(
     } else {
         Card(
             modifier = modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(DesignTokens.BoxRadius),
+            shape = DroidHubShapes.Card,
             colors = CardDefaults.cardColors(containerColor = containerColor),
             elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
         ) {
@@ -129,7 +130,7 @@ fun CleanCard(
 }
 
 /**
- * Clean expandable section card with smooth high-refresh-rate spring animation.
+ * Clean expandable section card with smooth high-refresh-rate spring animation and 48dp touch target.
  */
 @Composable
 fun ExpandableSectionCard(
@@ -142,32 +143,33 @@ fun ExpandableSectionCard(
     trailingChip: String? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val t = droidHubTokens()
     CleanCard(modifier = modifier) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
+                .clip(DroidHubShapes.InnerCard)
                 .clickable(onClick = onToggle)
-                .padding(vertical = 2.dp),
+                .padding(vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            TonalIconTile(
-                idleIcon = icon,
-                selected = expanded,
-                tileSize = DesignTokens.ListIconTileSize,
-                iconSize = DesignTokens.StandardIconSize
+            DroidHubIconBox(
+                icon = icon,
+                tint = t.accent,
+                size = 42.dp,
+                iconSize = 20.dp
             )
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface
+                    style = DroidHubType.itemTitle,
+                    color = t.textPrimary
                 )
                 Text(
                     text = summary,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = DroidHubType.caption,
+                    color = t.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -180,7 +182,7 @@ fun ExpandableSectionCard(
                 pair = AppSymbols.ExpandChevron,
                 selected = expanded,
                 contentDescription = if (expanded) "Collapse $title" else "Expand $title",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                tint = t.textSecondary
             )
         }
         AnimatedVisibility(
@@ -198,27 +200,27 @@ fun ExpandableSectionCard(
 }
 
 /**
- * Subtle tonal status chip (never loud or rotated).
+ * Subtle tonal pill status chip aligned with the DroidHub design system.
  */
 @Composable
 fun SubtleStatusChip(
     text: String,
     modifier: Modifier = Modifier,
-    containerColor: Color = MaterialTheme.colorScheme.secondaryContainer,
-    contentColor: Color = MaterialTheme.colorScheme.onSecondaryContainer
+    containerColor: Color = droidHubTokens().cardSub,
+    contentColor: Color = droidHubTokens().textPrimary
 ) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(8.dp),
+        shape = DroidHubShapes.Pill,
         color = containerColor
     ) {
         Text(
             text = text,
-            style = MaterialTheme.typography.labelSmall,
+            style = DroidHubType.caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium),
             color = contentColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
         )
     }
 }
@@ -232,6 +234,7 @@ fun InfoKeyValueRow(
     value: String,
     modifier: Modifier = Modifier
 ) {
+    val t = droidHubTokens()
     Row(
         modifier = modifier.fillMaxWidth().padding(vertical = 2.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -239,15 +242,15 @@ fun InfoKeyValueRow(
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = DroidHubType.caption,
+            color = t.textSecondary,
             modifier = Modifier.weight(0.46f)
         )
         Spacer(Modifier.width(12.dp))
         Text(
             text = value,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
+            style = DroidHubType.body.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium),
+            color = t.textPrimary,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(0.54f),
@@ -264,10 +267,11 @@ fun SectionHeader(
     title: String,
     modifier: Modifier = Modifier
 ) {
+    val t = droidHubTokens()
     Text(
         text = title,
-        style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.primary,
+        style = DroidHubType.sectionLabel,
+        color = t.accent,
         modifier = modifier.padding(horizontal = 4.dp, vertical = 4.dp)
     )
 }
@@ -356,7 +360,7 @@ fun SubtleShimmerBox(
 }
 
 /**
- * Clean minimal empty state card.
+ * Clean minimal empty state card aligned with DroidHubDesignSystem.
  */
 @Composable
 fun CleanEmptyState(
@@ -365,35 +369,16 @@ fun CleanEmptyState(
     subtitle: String,
     modifier: Modifier = Modifier
 ) {
-    CleanCard(modifier = modifier) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(40.dp)
-            )
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
-        }
-    }
+    DroidHubEmptyState(
+        icon = icon,
+        title = title,
+        description = subtitle,
+        modifier = modifier
+    )
 }
 
 /**
- * Clean error state card with a Retry button.
+ * Clean error state card with a "Try again" pill button aligned with DroidHubDesignSystem.
  */
 @Composable
 fun CleanErrorState(
@@ -402,35 +387,13 @@ fun CleanErrorState(
     onRetry: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    CleanCard(modifier = modifier) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Icon(
-                imageVector = AppSymbols.ErrorOutline,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.error,
-                modifier = Modifier.size(36.dp)
-            )
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = message,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
-            Spacer(Modifier.height(4.dp))
-            FilledTonalButton(onClick = onRetry) {
-                Text("Retry")
-            }
-        }
-    }
+    DroidHubErrorState(
+        title = title,
+        message = message,
+        retryLabel = "Try again",
+        onRetry = onRetry,
+        modifier = modifier
+    )
 }
 
 /**
@@ -444,17 +407,20 @@ fun PermissionRationaleDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    AlertDialog(
+    DroidHubDialog(
+        title = title,
         onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = { Text(message) },
-        confirmButton = {
-            TextButton(onClick = onConfirm) { Text(confirmLabel) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Not now") }
-        }
-    )
+        confirmLabel = confirmLabel,
+        onConfirm = onConfirm,
+        dismissLabel = "Not now",
+        onDismissButton = onDismiss
+    ) {
+        Text(
+            text = message,
+            style = DroidHubType.body,
+            color = droidHubTokens().textSecondary
+        )
+    }
 }
 
 /**

@@ -76,6 +76,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.core.ui.droidHubTokens
 import com.example.feature.root.RootAccessState
 import com.example.feature.root.RootEnvironmentInfo
 import java.text.SimpleDateFormat
@@ -83,22 +84,22 @@ import java.util.Date
 import java.util.Locale
 
 internal object ObsidianSysPalette {
-    val Bg = Color(0xFF0B0C10)
-    val BgAlt = Color(0xFF0E1016)
-    val Card = Color(0xFF14161D)
-    val CardElevated = Color(0xFF1B1E28)
-    val PillTrack = Color(0xFF101218)
-    val Border = Color(0xFF222634)
-    val BorderIndigo = Color(0xFF818CF8).copy(alpha = 0.36f)
-    val Indigo = Color(0xFF818CF8)
-    val IndigoSolid = Color(0xFF6366F1)
-    val Violet = Color(0xFFA78BFA)
-    val Cyan = Color(0xFF38BDF8)
-    val Emerald = Color(0xFF34D399)
-    val Amber = Color(0xFFFBBF24)
-    val Rose = Color(0xFFFB7185)
-    val TextPrimary = Color(0xFFF3F4F6)
-    val TextSecondary = Color(0xFF9CA3AF)
+    val Bg: Color @Composable get() = droidHubTokens().background
+    val BgAlt: Color @Composable get() = droidHubTokens().background
+    val Card: Color @Composable get() = droidHubTokens().card
+    val CardElevated: Color @Composable get() = droidHubTokens().cardSub
+    val PillTrack: Color @Composable get() = droidHubTokens().cardSub
+    val Border: Color @Composable get() = Color.Transparent
+    val BorderIndigo: Color @Composable get() = Indigo.copy(alpha = 0.25f)
+    val Indigo: Color @Composable get() = if (droidHubTokens().isDark) Color(0xFF7C9BFF) else Color(0xFF2447D5)
+    val IndigoSolid: Color @Composable get() = droidHubTokens().heroCard
+    val Violet: Color @Composable get() = if (droidHubTokens().isDark) Color(0xFFB093FF) else Color(0xFF6D28D9)
+    val Cyan: Color @Composable get() = if (droidHubTokens().isDark) Color(0xFF38BDF8) else Color(0xFF0284C7)
+    val Emerald: Color @Composable get() = if (droidHubTokens().isDark) Color(0xFF34D399) else Color(0xFF15803D)
+    val Amber: Color @Composable get() = if (droidHubTokens().isDark) Color(0xFFFBBF24) else Color(0xFFB45309)
+    val Rose: Color @Composable get() = if (droidHubTokens().isDark) Color(0xFFF87171) else Color(0xFFDC2626)
+    val TextPrimary: Color @Composable get() = droidHubTokens().textPrimary
+    val TextSecondary: Color @Composable get() = droidHubTokens().textSecondary
 }
 
 internal enum class SystemHubMode(val label: String, val icon: ImageVector, val testTag: String) {
@@ -114,20 +115,23 @@ internal data class RootQuickToolItem(
     val subtitle: String,
     val badge: String,
     val icon: ImageVector,
-    val accent: Color
-)
+    private val accentLight: Color,
+    private val accentDark: Color
+) {
+    val accent: Color @Composable get() = if (droidHubTokens().isDark) accentDark else accentLight
+}
 
 internal val ROOT_SUITE_TOOLS = listOf(
-    RootQuickToolItem("tool/root_shell", "Root Shell Console", "Interactive su terminal & quick recovery scripts", "libsu", Icons.Rounded.Terminal, ObsidianSysPalette.Emerald),
-    RootQuickToolItem("tool/root_module_hub", "Module Hub", "Browse, verify & flash LSPosed / Zygisk modules", "GitHub", Icons.Rounded.Extension, ObsidianSysPalette.Indigo),
-    RootQuickToolItem("tool/root_build_props", "Build Props Editor", "Inspect & override system properties with backup", "resetprop", Icons.Rounded.Tune, ObsidianSysPalette.Cyan),
-    RootQuickToolItem("tool/root_module_manager", "Module Manager", "Enable, disable & manage Magisk/KSU/APatch modules", "Modules", Icons.Rounded.Build, ObsidianSysPalette.Violet),
-    RootQuickToolItem("tool/root_hosts_blocker", "Hosts Ad-Blocker", "Systemless /etc/hosts ad & tracker sinkhole", "Hosts", Icons.Rounded.Shield, ObsidianSysPalette.Cyan),
-    RootQuickToolItem("tool/root_cpu_thermal", "CPU & Thermal", "Monitor governors, frequencies & thermal zones", "Kernel", Icons.Rounded.Memory, ObsidianSysPalette.Amber),
-    RootQuickToolItem("tool/root_app_backup", "App Data Backup", "Archive APK + private data tarball locally", "Backup", Icons.Rounded.Save, ObsidianSysPalette.Emerald),
-    RootQuickToolItem("tool/root_debloater", "Root Debloater", "System-level bloat cleanup with restore safety", "System", Icons.Rounded.DeleteOutline, ObsidianSysPalette.Rose),
-    RootQuickToolItem("tool/root_wifi_passwords", "Wi-Fi Passwords", "View saved Wi-Fi SSID credentials securely", "Config", Icons.Rounded.WifiPassword, ObsidianSysPalette.Indigo),
-    RootQuickToolItem("tool/root_power_menu", "Advanced Power Menu", "Reboot, recovery, bootloader & soft restart", "Power", Icons.Rounded.PowerSettingsNew, ObsidianSysPalette.Rose)
+    RootQuickToolItem("tool/root_shell", "Root Shell Console", "Interactive su terminal & quick recovery scripts", "libsu", Icons.Rounded.Terminal, Color(0xFF15803D), Color(0xFF34D399)),
+    RootQuickToolItem("tool/root_module_hub", "Module Hub", "Browse, verify & flash LSPosed / Zygisk modules", "GitHub", Icons.Rounded.Extension, Color(0xFF2447D5), Color(0xFF7C9BFF)),
+    RootQuickToolItem("tool/root_build_props", "Build Props Editor", "Inspect & override system properties with backup", "resetprop", Icons.Rounded.Tune, Color(0xFF0284C7), Color(0xFF38BDF8)),
+    RootQuickToolItem("tool/root_module_manager", "Module Manager", "Enable, disable & manage Magisk/KSU/APatch modules", "Modules", Icons.Rounded.Build, Color(0xFF6D28D9), Color(0xFFB093FF)),
+    RootQuickToolItem("tool/root_hosts_blocker", "Hosts Ad-Blocker", "Systemless /etc/hosts ad & tracker sinkhole", "Hosts", Icons.Rounded.Shield, Color(0xFF0284C7), Color(0xFF38BDF8)),
+    RootQuickToolItem("tool/root_cpu_thermal", "CPU & Thermal", "Monitor governors, frequencies & thermal zones", "Kernel", Icons.Rounded.Memory, Color(0xFFB45309), Color(0xFFFBBF24)),
+    RootQuickToolItem("tool/root_app_backup", "App Data Backup", "Archive APK + private data tarball locally", "Backup", Icons.Rounded.Save, Color(0xFF15803D), Color(0xFF34D399)),
+    RootQuickToolItem("tool/root_debloater", "Root Debloater", "System-level bloat cleanup with restore safety", "System", Icons.Rounded.DeleteOutline, Color(0xFFDC2626), Color(0xFFF87171)),
+    RootQuickToolItem("tool/root_wifi_passwords", "Wi-Fi Passwords", "View saved Wi-Fi SSID credentials securely", "Config", Icons.Rounded.WifiPassword, Color(0xFF2447D5), Color(0xFF7C9BFF)),
+    RootQuickToolItem("tool/root_power_menu", "Advanced Power Menu", "Reboot, recovery, bootloader & soft restart", "Power", Icons.Rounded.PowerSettingsNew, Color(0xFFDC2626), Color(0xFFF87171))
 )
 
 @Composable

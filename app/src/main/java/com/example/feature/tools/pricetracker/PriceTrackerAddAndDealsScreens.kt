@@ -211,11 +211,11 @@ fun AddProductScreen(
                         modifier = Modifier.weight(1f).testTag("pt_add_fetch_btn"),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = PtPalette.Cyan,
-                            contentColor = Color(0xFF041421)
+                            contentColor = if (com.example.core.ui.droidHubTokens().isDark) Color(0xFF041421) else Color.White
                         )
                     ) {
                         if (ui.isPreviewLoading) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color(0xFF041421))
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = if (com.example.core.ui.droidHubTokens().isDark) Color(0xFF041421) else Color.White)
                             Spacer(Modifier.width(6.dp))
                             Text("Fetching…", maxLines = 1, softWrap = false, fontWeight = FontWeight.SemiBold)
                         } else {
@@ -473,7 +473,7 @@ fun AddProductScreen(
                         .testTag("pt_add_save_btn"),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = PtPalette.EmeraldDeep,
-                        contentColor = Color(0xFF04140E)
+                        contentColor = if (com.example.core.ui.droidHubTokens().isDark) Color(0xFF04140E) else Color.White
                     )
                 ) {
                     Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -627,11 +627,11 @@ fun DealsAndOffersTabContent(
                         modifier = Modifier.weight(1f),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = PtPalette.Cyan,
-                            contentColor = Color(0xFF041421)
+                            contentColor = if (com.example.core.ui.droidHubTokens().isDark) Color(0xFF041421) else Color.White
                         )
                     ) {
                         if (ui.isComparing) {
-                            CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp, color = Color(0xFF041421))
+                            CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp, color = if (com.example.core.ui.droidHubTokens().isDark) Color(0xFF041421) else Color.White)
                             Spacer(Modifier.width(6.dp))
                             Text("Comparing…", maxLines = 1, softWrap = false, fontWeight = FontWeight.SemiBold)
                         } else {

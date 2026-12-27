@@ -351,7 +351,7 @@ fun RootModuleManagerScreen(
                                             }
                                         },
                                         colors = SwitchDefaults.colors(
-                                            checkedThumbColor = Color(0xFF0B0C10),
+                                            checkedThumbColor = Color.White,
                                             checkedTrackColor = ObsidianPalette.CatBattery
                                         ),
                                         modifier = Modifier.testTag("root_mod_switch_${mod.id}")
@@ -750,7 +750,7 @@ fun RootHostsBlockerScreen(
                             onNotify("Enter a valid domain")
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = ObsidianPalette.CatRoot, contentColor = Color(0xFF0B0C10)),
+                    colors = ButtonDefaults.buttonColors(containerColor = ObsidianPalette.CatRoot, contentColor = if (com.example.core.ui.droidHubTokens().isDark) Color(0xFF0E1220) else Color.White),
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))

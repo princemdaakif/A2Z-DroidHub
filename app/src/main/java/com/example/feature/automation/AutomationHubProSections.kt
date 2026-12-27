@@ -81,7 +81,8 @@ private data class HubToolItem(
     val isEnabled: (SmartAutomationState, GamingToolsState) -> Boolean
 )
 
-private val oneTapPresets = listOf(
+@Composable
+private fun oneTapPresets(): List<OneTapPreset> = listOf(
     OneTapPreset(
         id = "preset_bat_85",
         title = "Battery 85% Guard",
@@ -151,7 +152,8 @@ private val oneTapPresets = listOf(
     )
 )
 
-private val smartAutomationItems = listOf(
+@Composable
+private fun smartAutomationItems(): List<HubToolItem> = listOf(
     HubToolItem("auto_battery_guard", "Battery & Charge Guard", "85%/95% charge limit & low battery alert", Icons.Rounded.BatteryChargingFull, AutoGlassPalette.Emerald, false) { a, _ -> a.batteryGuardEnabled },
     HubToolItem("auto_sleep_routine", "Sleep & Night Routine", "Scheduled DND, low brightness & grayscale", Icons.Rounded.Bedtime, AutoGlassPalette.Violet, false) { a, _ -> a.sleepEnabled },
     HubToolItem("auto_bluetooth_play", "Bluetooth & Earbuds Auto-Play", "Auto volume + launch music on connect", Icons.Rounded.BluetoothAudio, AutoGlassPalette.Cyan, false) { a, _ -> a.btAutoPlayEnabled },
@@ -166,7 +168,8 @@ private val smartAutomationItems = listOf(
     HubToolItem("auto_qs_tiles", "Quick Settings Automation Tiles", "Pin any DroidHub rule to Quick Settings", Icons.Rounded.DashboardCustomize, AutoGlassPalette.Cyan, false) { _, _ -> true }
 )
 
-private val gamingToolItems = listOf(
+@Composable
+private fun gamingToolItems(): List<HubToolItem> = listOf(
     HubToolItem("gaming_mode_booster", "Auto Game Mode Booster", "DND, brightness lock & RAM trim on game launch", Icons.Rounded.SportsEsports, AutoGlassPalette.Indigo, false) { _, g -> g.gameModeEnabled },
     HubToolItem("gaming_refresh_locker", "Per-Game Refresh Rate Locker", "Force 90/120/144Hz per game & revert on exit", Icons.Rounded.Speed, AutoGlassPalette.Cyan, true) { _, g -> g.refreshLockerEnabled },
     HubToolItem("gaming_ping_monitor", "Live Ping & Network Monitor", "Real-time RTT ms, jitter & floating ping badge", Icons.Rounded.NetworkPing, AutoGlassPalette.Emerald, false) { _, g -> g.pingFloatingBadge || g.pingMonitorEnabled },
@@ -192,8 +195,9 @@ fun ReadyMadeOneTapTemplatesStrip(
             Icon(Icons.Rounded.Bolt, contentDescription = null, tint = AutoGlassPalette.Cyan, modifier = Modifier.size(18.dp))
             Text("Ready-Made 1-Tap Templates", color = AutoGlassPalette.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
         }
+        val presets = oneTapPresets()
         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(oneTapPresets, key = { it.id }) { preset ->
+            items(presets, key = { it.id }) { preset ->
                 val active = preset.isActive(autoState, gameState)
                 Surface(
                     shape = RoundedCornerShape(18.dp),
@@ -251,7 +255,7 @@ fun AutomationAndGamingSuiteSection(
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Smart Automation Suite (12 Tools)", color = AutoGlassPalette.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-        smartAutomationItems.forEach { item ->
+        smartAutomationItems().forEach { item ->
             HubToolRowCard(
                 item = item,
                 enabled = item.isEnabled(autoState, gameState),
@@ -261,7 +265,7 @@ fun AutomationAndGamingSuiteSection(
 
         Spacer(Modifier.height(6.dp))
         Text("Gaming Power Tools (6 Tools)", color = AutoGlassPalette.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-        gamingToolItems.forEach { item ->
+        gamingToolItems().forEach { item ->
             HubToolRowCard(
                 item = item,
                 enabled = item.isEnabled(autoState, gameState),

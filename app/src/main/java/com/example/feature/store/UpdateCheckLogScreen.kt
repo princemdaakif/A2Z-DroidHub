@@ -155,7 +155,7 @@ fun UpdateCheckLogScreen(
                                 Text(
                                     text = "What's New",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = androidx.compose.ui.graphics.Color(0xFF34D399)
+                                    color = com.example.core.ui.droidHubTokens().success
                                 )
                                 whatsNew.forEach { item ->
                                     Text(
@@ -170,7 +170,7 @@ fun UpdateCheckLogScreen(
                                 Text(
                                     text = "What's Fixed",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = androidx.compose.ui.graphics.Color(0xFF38BDF8)
+                                    color = com.example.core.ui.droidHubTokens().accent
                                 )
                                 whatsFixed.forEach { item ->
                                     Text(

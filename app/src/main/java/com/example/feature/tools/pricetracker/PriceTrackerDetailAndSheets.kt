@@ -346,7 +346,7 @@ fun ProductDetailScreen(
                         modifier = Modifier.weight(1f).testTag("pt_detail_open_store_btn"),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = PtPalette.EmeraldDeep,
-                            contentColor = Color(0xFF04140E)
+                            contentColor = if (com.example.core.ui.droidHubTokens().isDark) Color(0xFF04140E) else Color.White
                         )
                     ) {
                         Icon(Icons.Rounded.OpenInBrowser, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -795,6 +795,10 @@ fun InteractivePriceHistoryChart(
                 }
                 .padding(horizontal = 12.dp, vertical = 14.dp)
         ) {
+            val borderColor = PtPalette.Border
+            val amberColor = PtPalette.Amber
+            val emeraldColor = PtPalette.Emerald
+            val cyanColor = PtPalette.Cyan
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val w = size.width
                 val h = size.height
@@ -804,7 +808,7 @@ fun InteractivePriceHistoryChart(
                 for (i in 0..3) {
                     val gy = h * (i / 3f)
                     drawLine(
-                        color = PtPalette.Border.copy(alpha = 0.7f),
+                        color = borderColor.copy(alpha = 0.7f),
                         start = Offset(0f, gy),
                         end = Offset(w, gy),
                         strokeWidth = 1.dp.toPx()
@@ -815,7 +819,7 @@ fun InteractivePriceHistoryChart(
                 if (targetPrice != null && targetPrice in yMin..yMax) {
                     val ty = h - (((targetPrice - yMin) / ySpan).toFloat() * h)
                     drawLine(
-                        color = PtPalette.Amber.copy(alpha = 0.85f),
+                        color = amberColor.copy(alpha = 0.85f),
                         start = Offset(0f, ty),
                         end = Offset(w, ty),
                         strokeWidth = 1.5.dp.toPx(),
@@ -848,12 +852,12 @@ fun InteractivePriceHistoryChart(
                 drawPath(
                     path = fillPath,
                     brush = Brush.verticalGradient(
-                        colors = listOf(PtPalette.Emerald.copy(alpha = 0.28f), Color.Transparent)
+                        colors = listOf(emeraldColor.copy(alpha = 0.28f), Color.Transparent)
                     )
                 )
                 drawPath(
                     path = linePath,
-                    color = PtPalette.Emerald,
+                    color = emeraldColor,
                     style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
                 )
 
@@ -862,19 +866,19 @@ fun InteractivePriceHistoryChart(
                 val activeCoord = coords.getOrNull(highlightIndex)
                 if (activeCoord != null) {
                     drawLine(
-                        color = PtPalette.Cyan.copy(alpha = 0.55f),
+                        color = cyanColor.copy(alpha = 0.55f),
                         start = Offset(activeCoord.x, 0f),
                         end = Offset(activeCoord.x, h),
                         strokeWidth = 1.dp.toPx(),
                         pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
                     )
                     drawCircle(
-                        color = PtPalette.Emerald.copy(alpha = 0.28f),
+                        color = emeraldColor.copy(alpha = 0.28f),
                         radius = 10.dp.toPx(),
                         center = activeCoord
                     )
                     drawCircle(
-                        color = PtPalette.Emerald,
+                        color = emeraldColor,
                         radius = 4.5.dp.toPx(),
                         center = activeCoord
                     )
@@ -1136,7 +1140,7 @@ fun InAppBrowserVerifyDialog(
                             modifier = Modifier.fillMaxWidth(),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = PtPalette.EmeraldDeep,
-                                contentColor = Color(0xFF04140E)
+                                contentColor = if (com.example.core.ui.droidHubTokens().isDark) Color(0xFF04140E) else Color.White
                             )
                         ) {
                             Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1274,7 +1278,7 @@ fun EditProductSheet(
                     modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = PtPalette.EmeraldDeep,
-                        contentColor = Color(0xFF04140E)
+                        contentColor = if (com.example.core.ui.droidHubTokens().isDark) Color(0xFF04140E) else Color.White
                     )
                 ) {
                     Text("Save Changes", fontWeight = FontWeight.SemiBold)

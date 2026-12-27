@@ -521,8 +521,9 @@ private fun CrosshairAndAfkLockUi(state: GamingToolsState, context: Context) {
                         .background(AutoGlassPalette.Bg),
                     contentAlignment = Alignment.Center
                 ) {
-                    val col = remember(state.crosshairColorHex, state.crosshairOpacity) {
-                        val base = runCatching { Color(android.graphics.Color.parseColor(state.crosshairColorHex)) }.getOrDefault(AutoGlassPalette.Cyan)
+                    val cyanFallback = AutoGlassPalette.Cyan
+                    val col = remember(state.crosshairColorHex, state.crosshairOpacity, cyanFallback) {
+                        val base = runCatching { Color(android.graphics.Color.parseColor(state.crosshairColorHex)) }.getOrDefault(cyanFallback)
                         base.copy(alpha = state.crosshairOpacity)
                     }
                     Canvas(modifier = Modifier.size(72.dp)) {
@@ -701,6 +702,7 @@ private fun PingSparkline(history: List<Int>, modifier: Modifier = Modifier) {
             .background(AutoGlassPalette.Bg)
             .padding(10.dp)
     ) {
+        val sparkColor = AutoGlassPalette.Cyan
         Canvas(modifier = Modifier.fillMaxSize()) {
             if (history.size < 2) return@Canvas
             val maxVal = (history.maxOrNull() ?: 100).coerceAtLeast(60).toFloat()
@@ -713,7 +715,7 @@ private fun PingSparkline(history: List<Int>, modifier: Modifier = Modifier) {
             }
             drawPath(
                 path = path,
-                color = AutoGlassPalette.Cyan,
+                color = sparkColor,
                 style = Stroke(width = 4f, cap = StrokeCap.Round)
             )
         }

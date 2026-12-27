@@ -83,24 +83,25 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.feature.shizuku.ShizukuManager
 import com.example.feature.shizuku.ShizukuStatus
 import com.example.feature.tools.system.DroidHubNotificationListenerService
+import com.example.core.ui.droidHubTokens
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 object AutoGlassPalette {
-    val Bg = Color(0xFF0D0E11)
-    val BgAlt = Color(0xFF13141B)
-    val Card = Color(0xFF171923)
-    val CardElevated = Color(0xFF1E1F22)
-    val Border = Color(0x2E818CF8)
-    val Indigo = Color(0xFF6366F1)
-    val Violet = Color(0xFF8B5CF6)
-    val Cyan = Color(0xFF22D3EE)
-    val Emerald = Color(0xFF34D399)
-    val Amber = Color(0xFFFBBF24)
-    val Rose = Color(0xFFF87171)
-    val TextPrimary = Color(0xFFF1F5F9)
-    val TextSecondary = Color(0xFF94A3B8)
+    val Bg: Color @Composable get() = droidHubTokens().background
+    val BgAlt: Color @Composable get() = droidHubTokens().background
+    val Card: Color @Composable get() = droidHubTokens().card
+    val CardElevated: Color @Composable get() = droidHubTokens().cardSub
+    val Border: Color @Composable get() = Color.Transparent
+    val Indigo: Color @Composable get() = if (droidHubTokens().isDark) Color(0xFF7C9BFF) else Color(0xFF2447D5)
+    val Violet: Color @Composable get() = if (droidHubTokens().isDark) Color(0xFFB093FF) else Color(0xFF6D28D9)
+    val Cyan: Color @Composable get() = if (droidHubTokens().isDark) Color(0xFF38BDF8) else Color(0xFF0284C7)
+    val Emerald: Color @Composable get() = if (droidHubTokens().isDark) Color(0xFF34D399) else Color(0xFF15803D)
+    val Amber: Color @Composable get() = if (droidHubTokens().isDark) Color(0xFFFBBF24) else Color(0xFFB45309)
+    val Rose: Color @Composable get() = if (droidHubTokens().isDark) Color(0xFFF87171) else Color(0xFFDC2626)
+    val TextPrimary: Color @Composable get() = droidHubTokens().textPrimary
+    val TextSecondary: Color @Composable get() = droidHubTokens().textSecondary
 }
 
 data class InstalledAppLite(val packageName: String, val label: String)

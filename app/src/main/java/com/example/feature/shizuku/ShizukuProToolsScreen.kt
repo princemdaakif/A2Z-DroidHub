@@ -592,16 +592,22 @@ fun ShizukuProToolsScreen(
         )
     }
 
-    val proToolsCards = remember {
+    val cCyan = ObsidianSysPalette.Cyan
+    val cIndigo = ObsidianSysPalette.Indigo
+    val cAmber = ObsidianSysPalette.Amber
+    val cViolet = ObsidianSysPalette.Violet
+    val cEmerald = ObsidianSysPalette.Emerald
+    val cRose = ObsidianSysPalette.Rose
+    val proToolsCards = remember(cCyan, cIndigo, cAmber, cViolet, cEmerald, cRose) {
         listOf(
-            ProSubToolDescriptor("advanced_installer", "Advanced Installer", "Batch .apk/.apks/.xapk/.apkm installs & scan bypass", Icons.Rounded.InstallMobile, ObsidianSysPalette.Cyan),
-            ProSubToolDescriptor("doze_standby", "Doze & Standby Manager", "Standby buckets, whitelist, presets & deep sleep", Icons.Rounded.Bedtime, ObsidianSysPalette.Indigo),
-            ProSubToolDescriptor("wakeup_inspector", "Wakeup Inspector", "Alarm, wakelock & battery wakeup report", Icons.Rounded.Alarm, ObsidianSysPalette.Amber),
-            ProSubToolDescriptor("job_manager", "Background Job Manager", "Inspect, cancel, run now or restrict jobs", Icons.Rounded.WorkHistory, ObsidianSysPalette.Violet),
-            ProSubToolDescriptor("firewall", "App Firewall", "Block per-app background Wi-Fi & mobile data", Icons.Rounded.Security, ObsidianSysPalette.Emerald),
-            ProSubToolDescriptor("debloater", "Debloater", "Disable or uninstall preloaded bloatware safely", Icons.Rounded.DeleteOutline, ObsidianSysPalette.Rose),
-            ProSubToolDescriptor("freezer", "App Freezer", "Freeze background apps & batch wake cleanly", Icons.Rounded.Apps, ObsidianSysPalette.Cyan),
-            ProSubToolDescriptor("component_blocker", "Component Blocker", "Block auto-start receivers, services & trackers", Icons.Rounded.ExtensionOff, ObsidianSysPalette.Violet)
+            ProSubToolDescriptor("advanced_installer", "Advanced Installer", "Batch .apk/.apks/.xapk/.apkm installs & scan bypass", Icons.Rounded.InstallMobile, cCyan),
+            ProSubToolDescriptor("doze_standby", "Doze & Standby Manager", "Standby buckets, whitelist, presets & deep sleep", Icons.Rounded.Bedtime, cIndigo),
+            ProSubToolDescriptor("wakeup_inspector", "Wakeup Inspector", "Alarm, wakelock & battery wakeup report", Icons.Rounded.Alarm, cAmber),
+            ProSubToolDescriptor("job_manager", "Background Job Manager", "Inspect, cancel, run now or restrict jobs", Icons.Rounded.WorkHistory, cViolet),
+            ProSubToolDescriptor("firewall", "App Firewall", "Block per-app background Wi-Fi & mobile data", Icons.Rounded.Security, cEmerald),
+            ProSubToolDescriptor("debloater", "Debloater", "Disable or uninstall preloaded bloatware safely", Icons.Rounded.DeleteOutline, cRose),
+            ProSubToolDescriptor("freezer", "App Freezer", "Freeze background apps & batch wake cleanly", Icons.Rounded.Apps, cCyan),
+            ProSubToolDescriptor("component_blocker", "Component Blocker", "Block auto-start receivers, services & trackers", Icons.Rounded.ExtensionOff, cViolet)
         )
     }
 

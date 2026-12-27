@@ -451,7 +451,7 @@ private fun HubReleaseCard(
                     Button(
                         onClick = onDownloadOrInstallApk,
                         enabled = item.selectedAsset != null && dlState?.phase != DownloadPhase.DOWNLOADING,
-                        colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color(0xFF0B0C10)),
+                        colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = if (com.example.core.ui.droidHubTokens().isDark) Color(0xFF0E1220) else Color.White),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         modifier = Modifier.testTag("root_hub_install_${spec.id}")
                     ) {
@@ -483,7 +483,7 @@ private fun HubReleaseCard(
                     Button(
                         onClick = onDownloadZip,
                         enabled = item.selectedAsset != null && item.zipDownloadProgress == null,
-                        colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color(0xFF0B0C10)),
+                        colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = if (com.example.core.ui.droidHubTokens().isDark) Color(0xFF0E1220) else Color.White),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         modifier = Modifier.testTag("root_hub_download_zip_${spec.id}")
                     ) {

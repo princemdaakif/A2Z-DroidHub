@@ -218,15 +218,15 @@ fun PdfToolWorkflowView(
                                 modifier = Modifier.weight(1f)
                             )
                             if (tool.allowMultipleFiles && ui.pickedNames.size > 1) {
-                                IconButton(onClick = { viewModel.movePickedFile(idx, -1) }, modifier = Modifier.size(32.dp)) {
-                                    Icon(Icons.Rounded.ArrowUpward, contentDescription = "Move up", modifier = Modifier.size(16.dp))
+                                IconButton(onClick = { viewModel.movePickedFile(idx, -1) }, modifier = Modifier.size(48.dp)) {
+                                    Icon(Icons.Rounded.ArrowUpward, contentDescription = "Move up", modifier = Modifier.size(18.dp))
                                 }
-                                IconButton(onClick = { viewModel.movePickedFile(idx, 1) }, modifier = Modifier.size(32.dp)) {
-                                    Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move down", modifier = Modifier.size(16.dp))
+                                IconButton(onClick = { viewModel.movePickedFile(idx, 1) }, modifier = Modifier.size(48.dp)) {
+                                    Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move down", modifier = Modifier.size(18.dp))
                                 }
                             }
-                            IconButton(onClick = { viewModel.removePickedFile(idx) }, modifier = Modifier.size(32.dp)) {
-                                Icon(Icons.Rounded.Close, contentDescription = "Remove", modifier = Modifier.size(16.dp))
+                            IconButton(onClick = { viewModel.removePickedFile(idx) }, modifier = Modifier.size(48.dp)) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Remove", modifier = Modifier.size(18.dp))
                             }
                         }
                     }
@@ -286,11 +286,11 @@ fun PdfToolWorkflowView(
                                     )
                                     if (reorderable) {
                                         Row {
-                                            IconButton(onClick = { viewModel.movePreviewPage(pos, -1) }, modifier = Modifier.size(28.dp)) {
-                                                Icon(Icons.Rounded.ArrowUpward, contentDescription = "Move left", modifier = Modifier.size(14.dp))
+                                            IconButton(onClick = { viewModel.movePreviewPage(pos, -1) }, modifier = Modifier.size(48.dp)) {
+                                                Icon(Icons.Rounded.ArrowUpward, contentDescription = "Move left", modifier = Modifier.size(16.dp))
                                             }
-                                            IconButton(onClick = { viewModel.movePreviewPage(pos, 1) }, modifier = Modifier.size(28.dp)) {
-                                                Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move right", modifier = Modifier.size(14.dp))
+                                            IconButton(onClick = { viewModel.movePreviewPage(pos, 1) }, modifier = Modifier.size(48.dp)) {
+                                                Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move right", modifier = Modifier.size(16.dp))
                                             }
                                         }
                                     }

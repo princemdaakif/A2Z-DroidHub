@@ -104,10 +104,19 @@ internal enum class MediaHubTab(val label: String, val icon: ImageVector, val te
     DOCTOR("Doctor", Icons.Rounded.HealthAndSafety, "media_tab_doctor")
 }
 
-internal enum class StudioSubTool(val title: String, val subtitle: String, val badge: String, val icon: ImageVector, val accent: Color) {
-    TRIM_GIF("Video Trimmer & GIF", "Cut clips cleanly and export looping GIFs on-device.", "FFmpeg / Media", Icons.Rounded.ContentCut, DlProPalette.Cyan),
-    BG_REMOVER("Background Remover", "Isolate subjects from photos with quick cutout presets.", "On-Device", Icons.Rounded.LayersClear, DlProPalette.Violet),
-    DOC_SCANNER("Document Scanner", "Capture crisp pages, enhance contrast, and save PDFs.", "Camera / PDF", Icons.Rounded.DocumentScanner, DlProPalette.Emerald)
+internal enum class StudioSubTool(
+    val title: String,
+    val subtitle: String,
+    val badge: String,
+    val icon: ImageVector,
+    private val accentLight: Color,
+    private val accentDark: Color
+) {
+    TRIM_GIF("Video Trimmer & GIF", "Cut clips cleanly and export looping GIFs on-device.", "FFmpeg / Media", Icons.Rounded.ContentCut, Color(0xFF0284C7), Color(0xFF38BDF8)),
+    BG_REMOVER("Background Remover", "Isolate subjects from photos with quick cutout presets.", "On-Device", Icons.Rounded.LayersClear, Color(0xFF6D28D9), Color(0xFFB093FF)),
+    DOC_SCANNER("Document Scanner", "Capture crisp pages, enhance contrast, and save PDFs.", "Camera / PDF", Icons.Rounded.DocumentScanner, Color(0xFF15803D), Color(0xFF34D399));
+
+    val accent: Color @Composable get() = if (com.example.core.ui.droidHubTokens().isDark) accentDark else accentLight
 }
 
 @Composable

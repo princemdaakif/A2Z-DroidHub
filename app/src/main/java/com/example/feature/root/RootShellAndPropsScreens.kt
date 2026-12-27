@@ -198,7 +198,7 @@ fun RootShellScreen(
                     enabled = !isRunning,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = ObsidianPalette.CatRoot,
-                        contentColor = Color(0xFF0B0C10)
+                        contentColor = if (com.example.core.ui.droidHubTokens().isDark) Color(0xFF0E1220) else Color.White
                     ),
                     modifier = Modifier
                         .weight(1f)
@@ -206,7 +206,7 @@ fun RootShellScreen(
                         .testTag("root_shell_run_btn")
                 ) {
                     if (isRunning) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color(0xFF0B0C10))
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = if (com.example.core.ui.droidHubTokens().isDark) Color(0xFF0E1220) else Color.White)
                     } else {
                         Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                     }
@@ -418,7 +418,7 @@ fun RootBuildPropsScreen(
                         pendingConfirmApply = prop.key to editValueText
                         editingProp = null
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = ObsidianPalette.CatRoot, contentColor = Color(0xFF0B0C10))
+                    colors = ButtonDefaults.buttonColors(containerColor = ObsidianPalette.CatRoot, contentColor = if (com.example.core.ui.droidHubTokens().isDark) Color(0xFF0E1220) else Color.White)
                 ) {
                     Text("Apply", fontWeight = FontWeight.SemiBold)
                 }

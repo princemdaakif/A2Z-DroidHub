@@ -395,7 +395,7 @@ fun PriceTrackerScreen(
                                     Icon(
                                         Icons.Rounded.Add,
                                         contentDescription = "Track New Product",
-                                        tint = Color(0xFF04140E),
+                                        tint = if (com.example.core.ui.droidHubTokens().isDark) Color(0xFF04140E) else Color.White,
                                         modifier = Modifier.size(22.dp)
                                     )
                                 }
@@ -745,13 +745,13 @@ private fun DashboardTabContent(
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = PtPalette.EmeraldDeep,
-                                    contentColor = Color(0xFF04140E)
+                                    contentColor = if (com.example.core.ui.droidHubTokens().isDark) Color(0xFF04140E) else Color.White
                                 )
                             ) {
                                 Text("Track Now", maxLines = 1, softWrap = false, fontWeight = FontWeight.SemiBold)
                             }
-                            IconButton(onClick = onDismissClipboard, modifier = Modifier.size(28.dp)) {
-                                Icon(Icons.Rounded.Clear, contentDescription = "Dismiss", tint = PtPalette.TextSecondary, modifier = Modifier.size(16.dp))
+                            IconButton(onClick = onDismissClipboard, modifier = Modifier.size(48.dp)) {
+                                Icon(Icons.Rounded.Clear, contentDescription = "Dismiss", tint = PtPalette.TextSecondary, modifier = Modifier.size(18.dp))
                             }
                         }
                     }
@@ -805,7 +805,7 @@ private fun DashboardTabContent(
                             modifier = Modifier.weight(1f).testTag("price_tracker_quick_add_btn"),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = PtPalette.EmeraldDeep,
-                                contentColor = Color(0xFF04140E)
+                                contentColor = if (com.example.core.ui.droidHubTokens().isDark) Color(0xFF04140E) else Color.White
                             )
                         ) {
                             Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1188,7 +1188,7 @@ private fun RichTrackedProductCard(
                 IconButton(
                     onClick = onRefresh,
                     enabled = !isRefreshing,
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     if (isRefreshing) {
                         CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = PtPalette.Cyan)
@@ -1196,13 +1196,13 @@ private fun RichTrackedProductCard(
                         Icon(Icons.Rounded.Refresh, contentDescription = "Refresh Price", tint = PtPalette.Cyan, modifier = Modifier.size(18.dp))
                     }
                 }
-                IconButton(onClick = onOpenStore, modifier = Modifier.size(36.dp)) {
+                IconButton(onClick = onOpenStore, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.Rounded.OpenInBrowser, contentDescription = "Open Store", tint = PtPalette.Emerald, modifier = Modifier.size(18.dp))
                 }
-                IconButton(onClick = onCompare, modifier = Modifier.size(36.dp)) {
+                IconButton(onClick = onCompare, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.Rounded.CompareArrows, contentDescription = "Compare Stores", tint = PtPalette.Indigo, modifier = Modifier.size(18.dp))
                 }
-                IconButton(onClick = onToggleWatchlist, modifier = Modifier.size(36.dp)) {
+                IconButton(onClick = onToggleWatchlist, modifier = Modifier.size(48.dp)) {
                     Icon(
                         if (product.isWatchlisted) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
                         contentDescription = "Toggle Watchlist",
@@ -1210,10 +1210,10 @@ private fun RichTrackedProductCard(
                         modifier = Modifier.size(18.dp)
                     )
                 }
-                IconButton(onClick = onEdit, modifier = Modifier.size(36.dp)) {
+                IconButton(onClick = onEdit, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.Rounded.Edit, contentDescription = "Edit", tint = PtPalette.TextSecondary, modifier = Modifier.size(17.dp))
                 }
-                IconButton(onClick = onDelete, modifier = Modifier.size(36.dp)) {
+                IconButton(onClick = onDelete, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.Rounded.Delete, contentDescription = "Remove", tint = PtPalette.Rose, modifier = Modifier.size(17.dp))
                 }
             }
@@ -1347,7 +1347,7 @@ private fun WatchlistTabContent(
                             modifier = Modifier.fillMaxWidth(),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = PtPalette.EmeraldDeep,
-                                contentColor = Color(0xFF04140E)
+                                contentColor = if (com.example.core.ui.droidHubTokens().isDark) Color(0xFF04140E) else Color.White
                             )
                         ) {
                             Text("Track a Product", fontWeight = FontWeight.SemiBold)

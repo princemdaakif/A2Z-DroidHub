@@ -406,7 +406,7 @@ fun RootDangerConfirmDialog(
                 onClick = onConfirm,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = accentColor,
-                    contentColor = Color(0xFF0B0C10)
+                    contentColor = if (com.example.core.ui.droidHubTokens().isDark) Color(0xFF0E1220) else Color.White
                 ),
                 modifier = Modifier.testTag("root_confirm_dialog_ok")
             ) {

@@ -188,8 +188,8 @@ fun DsHeroCard(
                     Modifier
                 }
             ),
-        shape = DesignTokens.BoxShape,
-        color = DesignTokens.heroCardSurface(),
+        shape = DroidHubShapes.Hero,
+        color = droidHubTokens().heroCard,
         border = null,
         tonalElevation = DsElevation.none,
         shadowElevation = DsElevation.none
@@ -206,13 +206,13 @@ fun DsHeroCard(
 @Composable
 fun DsSurfaceCard(
     modifier: Modifier = Modifier,
-    containerColor: Color = DesignTokens.tonalSurfaceLow(),
+    containerColor: Color = droidHubTokens().card,
     contentPadding: PaddingValues = PaddingValues(DesignTokens.Spacing),
     content: @Composable ColumnScope.() -> Unit
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = DesignTokens.BoxShape,
+        shape = DroidHubShapes.Card,
         color = containerColor,
         border = null,
         tonalElevation = DsElevation.none,
@@ -235,7 +235,7 @@ object DsColors {
 @Composable
 fun DsCard(
     modifier: Modifier = Modifier,
-    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
+    containerColor: Color = droidHubTokens().card,
     contentPadding: PaddingValues = PaddingValues(DsSpace.lg),
     content: @Composable ColumnScope.() -> Unit
 ) = DsSurfaceCard(
@@ -643,28 +643,13 @@ fun DsErrorState(
     onRetry: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    DsSurfaceCard(
-        modifier = modifier.padding(DsSpace.lg),
-        containerColor = MaterialTheme.colorScheme.errorContainer
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                imageVector = AppSymbols.ErrorOutline,
-                contentDescription = null,
-                modifier = Modifier.size(DsIcon.size),
-                tint = MaterialTheme.colorScheme.onErrorContainer
-            )
-            Spacer(Modifier.width(DsSpace.md))
-            Text(
-                text = message,
-                style = DsType.bodySecondary,
-                color = MaterialTheme.colorScheme.onErrorContainer,
-                modifier = Modifier.weight(1f)
-            )
-        }
-        Spacer(Modifier.height(DsSpace.md))
-        Button(onClick = onRetry) { Text("Retry") }
-    }
+    DroidHubErrorState(
+        title = "Something went wrong",
+        message = message,
+        retryLabel = "Try again",
+        onRetry = onRetry,
+        modifier = modifier.padding(DsSpace.lg)
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -678,21 +663,14 @@ fun DsToolScreenTemplate(
     heroContent: (@Composable ColumnScope.() -> Unit)? = null,
     detailsContent: @Composable ColumnScope.() -> Unit
 ) {
+    val t = droidHubTokens()
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = t.background,
         topBar = {
-            TopAppBar(
-                title = { Text(title, style = DsType.screenTitle) },
-                navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("ds_tool_back_btn")) {
-                        Icon(
-                            imageVector = AppSymbols.ArrowBack,
-                            contentDescription = "Back",
-                            modifier = Modifier.size(DsIcon.size)
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
+            DroidHubTopBar(
+                title = title,
+                onBack = onBack,
+                backTestTag = "ds_tool_back_btn"
             )
         }
     ) { innerPadding ->

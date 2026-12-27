@@ -54,82 +54,51 @@ import com.example.core.ui.DesignTokens
 import com.example.core.ui.DsType
 import com.example.ui.theme.DroidHubShapes
 import com.example.ui.theme.DroidHubTypography
+import com.example.core.ui.droidHubTokens
 import kotlinx.coroutines.delay
 
 object WpPalette {
-    val Background = Color(0xFF0B0C10)
-    val SurfaceLow = Color(0xFF101218)
-    val Surface = Color(0xFF14161D)
-    val SurfaceHigh = Color(0xFF1A1D27)
-    val SurfaceHighest = Color(0xFF222634)
-    val Border = Color(0xFF222634)
-    val BorderSubtle = Color(0xFF1F2330)
+    val Background: Color @Composable get() = droidHubTokens().background
+    val SurfaceLow: Color @Composable get() = droidHubTokens().card
+    val Surface: Color @Composable get() = droidHubTokens().card
+    val SurfaceHigh: Color @Composable get() = droidHubTokens().cardSub
+    val SurfaceHighest: Color @Composable get() = if (droidHubTokens().isDark) Color(0xFF28314D) else Color(0xFFDFE5F3)
+    val Border: Color @Composable get() = Color.Transparent
+    val BorderSubtle: Color @Composable get() = droidHubTokens().divider
 
-    val Iris = Color(0xFF6366F1)
-    val IrisBright = Color(0xFF818CF8)
-    val IrisContainer = Color(0xFF1E2040)
-    val OnIrisContainer = Color(0xFFE0E7FF)
+    val Iris: Color @Composable get() = if (droidHubTokens().isDark) Color(0xFF7C9BFF) else Color(0xFF2447D5)
+    val IrisBright: Color @Composable get() = if (droidHubTokens().isDark) Color(0xFF7C9BFF) else Color(0xFF2447D5)
+    val IrisContainer: Color @Composable get() = Iris.copy(alpha = droidHubTokens().iconBoxAlpha)
+    val OnIrisContainer: Color @Composable get() = Iris
 
-    val Cyan = Color(0xFF38BDF8)
-    val CyanContainer = Color(0xFF0F293A)
-    val OnCyanContainer = Color(0xFFBAE6FD)
+    val Cyan: Color @Composable get() = if (droidHubTokens().isDark) Color(0xFF38BDF8) else Color(0xFF0284C7)
+    val CyanContainer: Color @Composable get() = Cyan.copy(alpha = droidHubTokens().iconBoxAlpha)
+    val OnCyanContainer: Color @Composable get() = Cyan
 
-    val Gold4K = Color(0xFFFBBF24)
-    val EmeraldOk = Color(0xFF34D399)
-    val SfwEmeraldFill = Color(0xFF059669)
-    val SfwEmeraldAccent = Color(0xFF34D399)
-    val CoralErr = Color(0xFFFB7185)
+    val Gold4K: Color @Composable get() = if (droidHubTokens().isDark) Color(0xFFFBBF24) else Color(0xFFB45309)
+    val EmeraldOk: Color @Composable get() = if (droidHubTokens().isDark) Color(0xFF34D399) else Color(0xFF15803D)
+    val SfwEmeraldFill: Color @Composable get() = if (droidHubTokens().isDark) Color(0xFF059669) else Color(0xFF15803D)
+    val SfwEmeraldAccent: Color @Composable get() = EmeraldOk
+    val CoralErr: Color @Composable get() = if (droidHubTokens().isDark) Color(0xFFF87171) else Color(0xFFDC2626)
 
-    val TextPrimary = Color(0xFFF3F4F6)
-    val TextSecondary = Color(0xFF9CA3AF)
+    val TextPrimary: Color @Composable get() = droidHubTokens().textPrimary
+    val TextSecondary: Color @Composable get() = droidHubTokens().textSecondary
 
     val GlassDark = Color(0xB80B0C10)
     val GlassPill = Color(0xCC14161D)
 
-    val HeroGradient = Brush.linearGradient(
-        colors = listOf(Color(0xFF161828), Color(0xFF111827), Color(0xFF0B0C10))
+    val HeroGradient: Brush @Composable get() = Brush.verticalGradient(
+        colors = listOf(droidHubTokens().heroCard, droidHubTokens().heroCard)
     )
     val BottomScrim = Brush.verticalGradient(
         colors = listOf(Color.Transparent, Color(0x880B0C10), Color(0xE80B0C10))
     )
 }
 
-private val WpDarkColorScheme = darkColorScheme(
-    primary = WpPalette.IrisBright,
-    onPrimary = Color(0xFF0E1025),
-    primaryContainer = WpPalette.IrisContainer,
-    onPrimaryContainer = WpPalette.OnIrisContainer,
-    secondary = WpPalette.Cyan,
-    onSecondary = Color(0xFF04222B),
-    secondaryContainer = WpPalette.CyanContainer,
-    onSecondaryContainer = WpPalette.OnCyanContainer,
-    tertiary = WpPalette.EmeraldOk,
-    onTertiary = Color(0xFF05291E),
-    background = WpPalette.Background,
-    onBackground = WpPalette.TextPrimary,
-    surface = WpPalette.SurfaceLow,
-    onSurface = WpPalette.TextPrimary,
-    surfaceVariant = WpPalette.SurfaceHigh,
-    onSurfaceVariant = WpPalette.TextSecondary,
-    surfaceContainerLowest = WpPalette.Background,
-    surfaceContainerLow = WpPalette.SurfaceLow,
-    surfaceContainer = WpPalette.Surface,
-    surfaceContainerHigh = WpPalette.SurfaceHigh,
-    surfaceContainerHighest = WpPalette.SurfaceHighest,
-    outline = WpPalette.Border,
-    outlineVariant = WpPalette.BorderSubtle,
-    error = WpPalette.CoralErr,
-    onError = Color(0xFF3E0815)
-)
-
 @Composable
 fun WallpaperDarkTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = WpDarkColorScheme,
-        typography = DroidHubTypography,
-        shapes = DroidHubShapes,
-        content = content
-    )
+    // Inherit the active DroidHub Light/Dark/System theme so Wallpaper Studio matches the rest of the app.
+    content()
 }
 
 @Composable
@@ -143,7 +112,7 @@ internal fun WpGlassCard(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
         color = containerColor,
-        border = BorderStroke(1.dp, WpPalette.Border)
+        border = null
     ) {
         Column(
             modifier = Modifier
@@ -270,10 +239,11 @@ internal fun WpGridThumbImage(
     val context = LocalContext.current
     val density = LocalDensity.current
     val imageLoader = remember(context) { WallpaperNetworkAndImageCache.getImageLoader(context) }
-    val fallbackColor = remember(fallbackHex) {
+    val surfaceFallback = WpPalette.Surface
+    val fallbackColor = remember(fallbackHex, surfaceFallback) {
         runCatching {
             Color(android.graphics.Color.parseColor(fallbackHex))
-        }.getOrDefault(WpPalette.Surface)
+        }.getOrDefault(surfaceFallback)
     }
 
     var retryAttempt by remember(url) { mutableIntStateOf(0) }

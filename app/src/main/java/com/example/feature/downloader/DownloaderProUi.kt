@@ -101,40 +101,44 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.core.ui.droidHubTokens
 import com.example.data.local.DownloadItemEntity
 import com.example.feature.home.formatBytes
 import java.io.File
 
 internal object DlProPalette {
-    val Bg = Color(0xFF0B0C10)
-    val BgAlt = Color(0xFF0E1016)
-    val Card = Color(0xFF14161D)
-    val CardElevated = Color(0xFF1B1E28)
-    val PillTrack = Color(0xFF101218)
-    val Border = Color(0xFF222634)
-    val BorderIndigo = Color(0xFF818CF8).copy(alpha = 0.36f)
-    val Indigo = Color(0xFF818CF8)
-    val IndigoSolid = Color(0xFF6366F1)
-    val Violet = Color(0xFFA78BFA)
-    val Cyan = Color(0xFF38BDF8)
-    val Emerald = Color(0xFF34D399)
-    val Amber = Color(0xFFFBBF24)
-    val Rose = Color(0xFFFB7185)
-    val TextPrimary = Color(0xFFF3F4F6)
-    val TextSecondary = Color(0xFF9CA3AF)
+    val Bg: Color @Composable get() = droidHubTokens().background
+    val BgAlt: Color @Composable get() = droidHubTokens().background
+    val Card: Color @Composable get() = droidHubTokens().card
+    val CardElevated: Color @Composable get() = droidHubTokens().cardSub
+    val PillTrack: Color @Composable get() = droidHubTokens().cardSub
+    val Border: Color @Composable get() = droidHubTokens().divider
+    val BorderIndigo: Color @Composable get() = Indigo.copy(alpha = 0.28f)
+    val Indigo: Color @Composable get() = if (droidHubTokens().isDark) Color(0xFF7C9BFF) else Color(0xFF2447D5)
+    val IndigoSolid: Color @Composable get() = droidHubTokens().heroCard
+    val Violet: Color @Composable get() = if (droidHubTokens().isDark) Color(0xFFB093FF) else Color(0xFF6D28D9)
+    val Cyan: Color @Composable get() = if (droidHubTokens().isDark) Color(0xFF38BDF8) else Color(0xFF0284C7)
+    val Emerald: Color @Composable get() = if (droidHubTokens().isDark) Color(0xFF34D399) else Color(0xFF15803D)
+    val Amber: Color @Composable get() = if (droidHubTokens().isDark) Color(0xFFFBBF24) else Color(0xFFB45309)
+    val Rose: Color @Composable get() = if (droidHubTokens().isDark) Color(0xFFF87171) else Color(0xFFDC2626)
+    val TextPrimary: Color @Composable get() = droidHubTokens().textPrimary
+    val TextSecondary: Color @Composable get() = droidHubTokens().textSecondary
 }
 
 internal enum class QuickFormatPreset(
     val id: String,
     val label: String,
     val icon: ImageVector,
-    val accent: Color
+    val accentLight: Color,
+    val accentDark: Color
 ) {
-    BEST_VIDEO("best", "Best Video", Icons.Rounded.HighQuality, DlProPalette.Indigo),
-    FULL_HD("1080p", "1080p", Icons.Rounded.Movie, DlProPalette.Cyan),
-    HD_720("720p", "720p", Icons.Rounded.Hd, DlProPalette.Violet),
-    AUDIO_MP3("mp3", "Audio MP3", Icons.Rounded.MusicNote, DlProPalette.Amber),
-    NO_WATERMARK("no_watermark", "No Watermark", Icons.Rounded.AutoAwesome, DlProPalette.Emerald)
+    BEST_VIDEO("best", "Best Video", Icons.Rounded.HighQuality, Color(0xFF2447D5), Color(0xFF7C9BFF)),
+    FULL_HD("1080p", "1080p", Icons.Rounded.Movie, Color(0xFF0284C7), Color(0xFF38BDF8)),
+    HD_720("720p", "720p", Icons.Rounded.Hd, Color(0xFF6D28D9), Color(0xFFB093FF)),
+    AUDIO_MP3("mp3", "Audio MP3", Icons.Rounded.MusicNote, Color(0xFFB45309), Color(0xFFFBBF24)),
+    NO_WATERMARK("no_watermark", "No Watermark", Icons.Rounded.AutoAwesome, Color(0xFF15803D), Color(0xFF34D399));
+
+    val accent: Color @Composable get() = if (droidHubTokens().isDark) accentDark else accentLight
 }
 
 @Immutable
@@ -142,17 +146,24 @@ internal data class ProPlatformChipData(
     val name: String,
     val badge: String,
     val domain: String,
-    val accent: Color,
+    private val accentColor: Color,
     val isMore: Boolean = false
-)
+) {
+    val accent: Color
+        @Composable get() = when {
+            isMore -> DlProPalette.Violet
+            name == "X" -> droidHubTokens().textPrimary
+            else -> accentColor
+        }
+}
 
 internal val PRO_PLATFORM_CHIPS = listOf(
-    ProPlatformChipData("YouTube", "YT", "youtube.com", Color(0xFFFF4B4B)),
+    ProPlatformChipData("YouTube", "YT", "youtube.com", Color(0xFFEF4444)),
     ProPlatformChipData("Instagram", "IG", "instagram.com", Color(0xFFE1306C)),
-    ProPlatformChipData("Facebook", "FB", "facebook.com", Color(0xFF3B82F6)),
-    ProPlatformChipData("TikTok", "TT", "tiktok.com", Color(0xFF22D3EE)),
-    ProPlatformChipData("X", "X", "x.com", Color(0xFFE5E7EB)),
-    ProPlatformChipData("More 1000+", "+", "", DlProPalette.Violet, isMore = true)
+    ProPlatformChipData("Facebook", "FB", "facebook.com", Color(0xFF2563EB)),
+    ProPlatformChipData("TikTok", "TT", "tiktok.com", Color(0xFF0891B2)),
+    ProPlatformChipData("X", "X", "x.com", Color(0xFF64748B)),
+    ProPlatformChipData("More 1000+", "+", "", Color(0xFF6D28D9), isMore = true)
 )
 
 @Composable
