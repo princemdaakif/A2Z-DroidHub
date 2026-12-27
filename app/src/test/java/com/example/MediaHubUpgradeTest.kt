@@ -1,12 +1,16 @@
 package com.example
 
 import com.example.data.local.DownloadItemEntity
+import com.example.feature.downloader.DirectHtmlMediaExtractor
 import com.example.feature.downloader.DownloadPresetSpec
 import com.example.feature.downloader.DownloadServiceSignal
 import com.example.feature.downloader.DownloaderErrorKind
+import com.example.feature.downloader.DownloaderMediaTab
 import com.example.feature.downloader.DownloaderRetryPolicy
 import com.example.feature.downloader.DownloaderSpeedParser
 import com.example.feature.downloader.LargePlaylistBatchPlanner
+import com.example.feature.downloader.MediaHubTab
+import com.example.feature.downloader.MediaPlatformDetector
 import com.example.feature.downloader.PlaylistEntryItem
 import com.example.feature.downloader.PlaylistUrlNormalizer
 import com.example.feature.downloader.RetryRoute
@@ -407,5 +411,57 @@ class MediaHubUpgradeTest {
             listOf("active_dl", "wait_1", "q_first", "q_last", "fail_1", "paused_1", "done_old"),
             sortedIds
         )
+    }
+
+    @Test
+    fun simplifiedMediaHub_usesTwoTabsAndThreeConcurrentDownloadsDefault() {
+        assertEquals(2, MediaHubTab.entries.size)
+        assertEquals(listOf("Download", "My files"), MediaHubTab.entries.map { it.label })
+        assertEquals(listOf("Video", "Audio", "Image"), DownloaderMediaTab.entries.map { it.label })
+        assertEquals(3, DownloaderRetryPolicy.DEFAULT_CONCURRENT_DOWNLOADS)
+    }
+
+    @Test
+    fun drmAndUnsupportedLinks_classifyCleanlyAndDoNotAutoRetry() {
+        assertTrue(MediaPlatformDetector.isDrmUrl("https://open.spotify.com/track/123"))
+        assertTrue(MediaPlatformDetector.isDrmUrl("https://www.netflix.com/watch/999"))
+        assertFalse(MediaPlatformDetector.isDrmUrl("https://www.youtube.com/watch?v=dQw4w9WgXcQ"))
+
+        val drmErr = MediaPlatformDetector.classifyError("DRM protected Widevine stream", "https://example.com")
+        assertEquals(DownloaderErrorKind.DRM_PROTECTED, drmErr.kind)
+        assertFalse(DownloaderRetryPolicy.shouldAutoRetry(drmErr.kind, 0))
+        assertEquals("DRM protected", MediaPlatformDetector.toShortCardStatus(drmErr.headline))
+
+        val unsupportedErr = MediaPlatformDetector.classifyError("ERROR: Unsupported URL: https://site.test/page", "https://site.test/page")
+        assertEquals(DownloaderErrorKind.UNSUPPORTED_LINK, unsupportedErr.kind)
+        assertFalse(DownloaderRetryPolicy.shouldAutoRetry(unsupportedErr.kind, 0))
+        assertEquals("Unsupported link", MediaPlatformDetector.toShortCardStatus(unsupportedErr.headline))
+
+        assertEquals("No internet", MediaPlatformDetector.toShortCardStatus("SocketTimeoutException: failed to connect"))
+        assertEquals("Not enough space", MediaPlatformDetector.toShortCardStatus("ENOSPC no space left"))
+    }
+
+    @Test
+    fun directHtmlMediaExtractor_extractsImagesEvenWithoutVideoOrAudio() {
+        val html = """
+            <html>
+              <head>
+                <meta property="og:title" content="Sample Gallery" />
+                <meta property="og:image" content="https://cdn.example.com/hero.jpg" />
+              </head>
+              <body>
+                <img src="/assets/photo2.png" />
+                <img src="/favicon.ico" />
+              </body>
+            </html>
+        """.trimIndent()
+
+        val parsed = DirectHtmlMediaExtractor.parseFromHtml("https://example.com/gallery", html)
+        assertNotNull(parsed)
+        parsed!!
+        assertEquals("Sample Gallery", parsed.title)
+        assertTrue(parsed.photoUrls.contains("https://cdn.example.com/hero.jpg"))
+        assertTrue(parsed.photoUrls.contains("https://example.com/assets/photo2.png"))
+        assertFalse(parsed.photoUrls.any { it.contains("favicon") })
     }
 }

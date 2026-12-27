@@ -7,7 +7,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -21,55 +20,74 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.AutoFixHigh
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Downloading
-import androidx.compose.material.icons.rounded.HealthAndSafety
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LayersClear
-import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Login
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.StopCircle
+import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.SystemUpdateAlt
 import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -79,876 +97,723 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.core.ui.DsEmptyState
+import androidx.compose.ui.unit.sp
+import com.example.core.ui.DroidHubCard
+import com.example.core.ui.DroidHubChip
+import com.example.core.ui.DroidHubEmptyState
+import com.example.core.ui.DroidHubIconBox
+import com.example.core.ui.DroidHubListRow
+import com.example.core.ui.DroidHubPrimaryButton
+import com.example.core.ui.DroidHubSearchBar
+import com.example.core.ui.DroidHubSecondaryButton
+import com.example.core.ui.DroidHubShapes
+import com.example.core.ui.DroidHubSwitchRow
+import com.example.core.ui.DroidHubType
+import com.example.core.ui.droidHubTokens
 import com.example.data.local.DownloadItemEntity
 import com.example.feature.home.formatBytes
 import com.example.feature.media.BackgroundRemoverScreen
 import com.example.feature.media.DocumentScannerScreen
 import com.example.feature.media.GifAndVideoTrimmerScreen
+import kotlinx.coroutines.delay
 
-internal enum class MediaHubTab(val label: String, val icon: ImageVector, val testTag: String) {
-    DOWNLOAD("Download", Icons.Rounded.Download, "media_tab_download"),
-    QUEUE("Queue", Icons.Rounded.Downloading, "media_tab_queue"),
-    LIBRARY("Library", Icons.Rounded.VideoLibrary, "media_tab_library"),
-    STUDIO("Studio", Icons.Rounded.AutoFixHigh, "media_tab_studio"),
-    DOCTOR("Doctor", Icons.Rounded.HealthAndSafety, "media_tab_doctor")
+internal enum class MediaHubTab(val label: String, val testTag: String) {
+    DOWNLOAD("Download", "media_tab_download"),
+    MY_FILES("My files", "media_tab_my_files")
 }
 
 internal enum class StudioSubTool(
     val title: String,
     val subtitle: String,
-    val badge: String,
     val icon: ImageVector,
     private val accentLight: Color,
     private val accentDark: Color
 ) {
-    TRIM_GIF("Video Trimmer & GIF", "Cut clips cleanly and export looping GIFs on-device.", "FFmpeg / Media", Icons.Rounded.ContentCut, Color(0xFF0284C7), Color(0xFF38BDF8)),
-    BG_REMOVER("Background Remover", "Isolate subjects from photos with quick cutout presets.", "On-Device", Icons.Rounded.LayersClear, Color(0xFF6D28D9), Color(0xFFB093FF)),
-    DOC_SCANNER("Document Scanner", "Capture crisp pages, enhance contrast, and save PDFs.", "Camera / PDF", Icons.Rounded.DocumentScanner, Color(0xFF15803D), Color(0xFF34D399));
+    TRIM_GIF(
+        "Video Trimmer & GIF",
+        "Cut clips cleanly and export looping GIFs on-device",
+        Icons.Rounded.ContentCut,
+        Color(0xFF0284C7),
+        Color(0xFF38BDF8)
+    ),
+    BG_REMOVER(
+        "Background Remover",
+        "Isolate subjects from photos with quick cutout presets",
+        Icons.Rounded.LayersClear,
+        Color(0xFF6D28D9),
+        Color(0xFFB093FF)
+    ),
+    DOC_SCANNER(
+        "Document Scanner",
+        "Capture crisp pages and save clean PDFs",
+        Icons.Rounded.DocumentScanner,
+        Color(0xFF15803D),
+        Color(0xFF34D399)
+    );
 
-    val accent: Color @Composable get() = if (com.example.core.ui.droidHubTokens().isDark) accentDark else accentLight
+    val accent: Color @Composable get() = if (droidHubTokens().isDark) accentDark else accentLight
 }
 
 @Composable
 internal fun MediaHubTabBar(
     selectedTab: MediaHubTab,
-    queueBadgeCount: Int,
-    libraryCount: Int,
     onSelect: (MediaHubTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .clip(RoundedCornerShape(16.dp))
-            .background(DlProPalette.PillTrack)
-            .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        MediaHubTab.entries.forEach { tab ->
-            val selected = tab == selectedTab
-            val badge = when (tab) {
-                MediaHubTab.QUEUE -> queueBadgeCount
-                MediaHubTab.LIBRARY -> libraryCount
-                else -> 0
-            }
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = if (selected) DlProPalette.CardElevated else Color.Transparent,
-                border = if (selected) BorderStroke(1.dp, DlProPalette.BorderIndigo) else null,
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable { onSelect(tab) }
-                    .testTag(tab.testTag)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = tab.icon,
-                        contentDescription = tab.label,
-                        tint = if (selected) DlProPalette.Cyan else DlProPalette.TextSecondary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = tab.label,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        color = if (selected) DlProPalette.TextPrimary else DlProPalette.TextSecondary,
-                        maxLines = 1
-                    )
-                    if (badge > 0) {
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(if (tab == MediaHubTab.QUEUE) DlProPalette.IndigoSolid else DlProPalette.Card)
-                                .padding(horizontal = 6.dp, vertical = 1.dp)
-                        ) {
-                            Text(
-                                text = if (badge > 99) "99+" else badge.toString(),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-internal fun MediaPresetStrip(
-    selectedPreset: DownloadPresetSpec,
-    onSelectPreset: (DownloadPresetSpec) -> Unit,
-    onOpenBatchPaste: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val quickPresets = remember {
-        listOf(
-            DownloadPresetSpec.VIDEO_1080P,
-            DownloadPresetSpec.VIDEO_720P,
-            DownloadPresetSpec.AUDIO_MP3_320
-        )
-    }
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        quickPresets.forEach { preset ->
-            val selected = preset == selectedPreset
-            val accent = if (preset.mediaType == "AUDIO") DlProPalette.Amber else DlProPalette.Cyan
-            Surface(
-                shape = CircleShape,
-                color = if (selected) accent.copy(alpha = 0.18f) else DlProPalette.PillTrack,
-                border = BorderStroke(1.dp, if (selected) accent.copy(alpha = 0.7f) else DlProPalette.Border),
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .clip(CircleShape)
-                    .clickable { onSelectPreset(preset) }
-                    .testTag("preset_${preset.id}")
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Icon(
-                        imageVector = if (preset.mediaType == "AUDIO") Icons.Rounded.LibraryMusic else Icons.Rounded.Download,
-                        contentDescription = null,
-                        tint = if (selected) accent else DlProPalette.TextSecondary,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = preset.shortLabel,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        color = if (selected) DlProPalette.TextPrimary else DlProPalette.TextSecondary,
-                        maxLines = 1
-                    )
-                }
-            }
-        }
-        Surface(
-            shape = CircleShape,
-            color = DlProPalette.Indigo.copy(alpha = 0.16f),
-            border = BorderStroke(1.dp, DlProPalette.BorderIndigo),
-            modifier = Modifier
-                .minimumInteractiveComponentSize()
-                .clip(CircleShape)
-                .clickable(onClick = onOpenBatchPaste)
-                .testTag("downloader_batch_paste_btn")
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.PlaylistAdd,
-                    contentDescription = "Batch Links",
-                    tint = DlProPalette.Indigo,
-                    modifier = Modifier.size(15.dp)
-                )
-                Text(
-                    text = "Batch",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = DlProPalette.Indigo,
-                    maxLines = 1
-                )
-            }
-        }
-    }
-}
-
-@Composable
-internal fun BatchPasteLinksDialog(
-    initialPreset: DownloadPresetSpec,
-    onEnqueueBatch: (rawText: String, preset: DownloadPresetSpec) -> Int,
-    onDismiss: () -> Unit
-) {
-    val context = LocalContext.current
-    var rawText by remember { mutableStateOf("") }
-    var preset by remember { mutableStateOf(initialPreset) }
-    val detected = remember(rawText) { DownloaderRetryPolicy.extractBatchUrls(rawText) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = DlProPalette.Card,
-        title = {
-            Text(
-                "Batch Paste Links",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = DlProPalette.TextPrimary
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    "Paste multiple links separated by new lines, spaces, or commas. Duplicates are skipped automatically.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = DlProPalette.TextSecondary
-                )
-                OutlinedTextField(
-                    value = rawText,
-                    onValueChange = { rawText = it },
-                    placeholder = { Text("https://...\nhttps://...", color = DlProPalette.TextSecondary) },
-                    minLines = 4,
-                    maxLines = 7,
-                    shape = RoundedCornerShape(14.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = DlProPalette.PillTrack,
-                        unfocusedContainerColor = DlProPalette.PillTrack,
-                        focusedTextColor = DlProPalette.TextPrimary,
-                        unfocusedTextColor = DlProPalette.TextPrimary,
-                        focusedBorderColor = DlProPalette.Cyan,
-                        unfocusedBorderColor = DlProPalette.Border
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("batch_paste_input")
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = if (detected.isEmpty()) "No valid links detected" else "${detected.size} link${if (detected.size == 1) "" else "s"} ready",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (detected.isEmpty()) DlProPalette.TextSecondary else DlProPalette.Emerald,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    TextButton(
-                        onClick = {
-                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                            val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
-                            if (clip.isNotBlank()) {
-                                rawText = if (rawText.isBlank()) clip else "$rawText\n$clip"
-                            }
-                        }
-                    ) {
-                        Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp), tint = DlProPalette.Cyan)
-                        Spacer(Modifier.width(4.dp))
-                        Text("Paste", color = DlProPalette.Cyan)
-                    }
-                }
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    DownloadPresetSpec.entries.forEach { spec ->
-                        FilterChip(
-                            selected = preset == spec,
-                            onClick = { preset = spec },
-                            label = { Text(spec.shortLabel, maxLines = 1) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = DlProPalette.Indigo.copy(alpha = 0.22f),
-                                selectedLabelColor = DlProPalette.TextPrimary
-                            )
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                enabled = detected.isNotEmpty(),
-                onClick = { onEnqueueBatch(rawText, preset) },
-                colors = ButtonDefaults.buttonColors(containerColor = DlProPalette.IndigoSolid, contentColor = Color.White),
-                modifier = Modifier.testTag("batch_queue_confirm_btn")
-            ) {
-                Text("Queue ${detected.size}")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel", color = DlProPalette.TextSecondary) }
-        }
-    )
-}
-
-@Composable
-internal fun PlaylistRangeExpressionBar(
-    totalItems: Int,
-    onApplyExpression: (String) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    var expr by remember { mutableStateOf("") }
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        OutlinedTextField(
-            value = expr,
-            onValueChange = { expr = it },
-            placeholder = { Text("Pick e.g. 1-5, 8 (of $totalItems)", color = DlProPalette.TextSecondary, style = MaterialTheme.typography.bodySmall) },
-            singleLine = true,
-            shape = RoundedCornerShape(12.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = DlProPalette.PillTrack,
-                unfocusedContainerColor = DlProPalette.PillTrack,
-                focusedTextColor = DlProPalette.TextPrimary,
-                unfocusedTextColor = DlProPalette.TextPrimary,
-                focusedBorderColor = DlProPalette.Cyan,
-                unfocusedBorderColor = DlProPalette.Border
-            ),
-            modifier = Modifier
-                .weight(1f)
-                .testTag("playlist_expr_input")
-        )
-        Button(
-            onClick = { onApplyExpression(expr) },
-            enabled = expr.isNotBlank(),
-            colors = ButtonDefaults.buttonColors(containerColor = DlProPalette.IndigoSolid, contentColor = Color.White),
-            modifier = Modifier
-                .heightIn(min = 48.dp)
-                .testTag("playlist_expr_apply_btn")
-        ) {
-            Text("Pick")
-        }
-    }
-}
-
-@Composable
-internal fun QueueControlBannerCard(
-    items: List<DownloadItemEntity>,
-    retryMessages: Map<String, String>,
-    progressPctOverrides: Map<String, Float> = emptyMap(),
-    totalSpeedLabel: String = "",
-    ultraSpeedEnabled: Boolean = true,
-    hasNotificationPermission: Boolean = true,
-    onToggleUltraSpeed: (Boolean) -> Unit = {},
-    onRequestNotificationPermission: () -> Unit = {},
-    onPauseAll: () -> Unit = {},
-    onRetryAll: () -> Unit,
-    onStopAll: () -> Unit,
-    onClearOld: () -> Unit = {},
-    modifier: Modifier = Modifier
-) {
-    val summary = remember(items, progressPctOverrides) {
-        LargePlaylistBatchPlanner.computeBatchSummary(items, progressPctOverrides)
-    }
-    val active = summary.downloadingCount + summary.queuedCount
-    val waiting = summary.waitingCount
-    val failedOrPaused = summary.failedCount + summary.pausedCount
-    val activeRetryNote = retryMessages.values.firstOrNull()
-
-    val animatedOverall by animateFloatAsState(
-        targetValue = summary.overallProgress,
-        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-        label = "queue_overall_progress"
-    )
+    val t = droidHubTokens()
+    val onAccentText = if (t.isDark) Color(0xFF0E1220) else Color.White
 
     Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = DlProPalette.Card,
-        border = BorderStroke(1.dp, DlProPalette.BorderIndigo),
+        shape = DroidHubShapes.Pill,
+        color = t.card,
         modifier = modifier
             .fillMaxWidth()
-            .testTag("queue_control_banner_card")
+            .testTag("media_hub_tab_bar")
     ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            if (!hasNotificationPermission) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = DlProPalette.Amber.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, DlProPalette.Amber.copy(alpha = 0.45f)),
+            MediaHubTab.entries.forEach { tab ->
+                val selected = tab == selectedTab
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .weight(1f)
                         .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable(onClick = onRequestNotificationPermission)
-                        .testTag("queue_enable_notif_banner")
+                        .clip(DroidHubShapes.Pill)
+                        .background(if (selected) t.accent else Color.Transparent)
+                        .clickable(role = Role.Tab) { onSelect(tab) }
+                        .testTag(tab.testTag),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "Notifications blocked — tap to show progress bar",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = DlProPalette.Amber,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Text(
-                            text = "Allow",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-            }
-
-            if (summary.totalCount > 0) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(
-                            imageVector = if (summary.isAllDone) Icons.Rounded.CheckCircle else Icons.Rounded.Downloading,
-                            contentDescription = null,
-                            tint = if (summary.isAllDone) DlProPalette.Emerald else DlProPalette.Cyan,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                            Text(
-                                text = when {
-                                    summary.hasActiveWork -> "Downloading ${summary.completedCount}/${summary.totalCount}"
-                                    summary.isAllDone -> "All ${summary.completedCount} Completed"
-                                    else -> "Queue (${summary.totalCount})"
-                                },
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = DlProPalette.TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            val subLine = listOfNotNull(
-                                summary.activeTitle.takeIf { it.isNotBlank() },
-                                totalSpeedLabel.takeIf { it.isNotBlank() }
-                            ).joinToString(" · ")
-                            if (subLine.isNotBlank()) {
-                                Text(
-                                    text = subLine,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = DlProPalette.Cyan,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = if (ultraSpeedEnabled) DlProPalette.Emerald.copy(alpha = 0.16f) else DlProPalette.PillTrack,
-                            border = BorderStroke(
-                                1.dp,
-                                if (ultraSpeedEnabled) DlProPalette.Emerald.copy(alpha = 0.55f) else DlProPalette.Border
-                            ),
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .clip(CircleShape)
-                                .clickable { onToggleUltraSpeed(!ultraSpeedEnabled) }
-                                .testTag("queue_ultra_speed_toggle")
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = if (ultraSpeedEnabled) "⚡ Fast" else "Standard",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (ultraSpeedEnabled) DlProPalette.Emerald else DlProPalette.TextSecondary,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                )
-                            }
-                        }
-                        Surface(
-                            shape = CircleShape,
-                            color = (if (summary.isAllDone) DlProPalette.Emerald else DlProPalette.Cyan).copy(alpha = 0.16f)
-                        ) {
-                            Text(
-                                text = "${(animatedOverall * 100f).toInt()}%",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = if (summary.isAllDone) DlProPalette.Emerald else DlProPalette.Cyan,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-                }
-
-                LinearProgressIndicator(
-                    progress = { animatedOverall },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(6.dp)
-                        .clip(CircleShape),
-                    color = if (summary.isAllDone) DlProPalette.Emerald else DlProPalette.Cyan,
-                    trackColor = DlProPalette.Border,
-                    strokeCap = StrokeCap.Round
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    val statusParts = buildList {
-                        if (active > 0) add("$active active")
-                        if (summary.completedCount > 0) add("${summary.completedCount} done")
-                        if (waiting > 0) add("$waiting waiting")
-                        if (failedOrPaused > 0) add("$failedOrPaused stopped")
-                    }
                     Text(
-                        text = statusParts.joinToString(" · ").ifBlank { "Ready" },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = DlProPalette.TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (summary.completedCount + failedOrPaused > 0) {
-                        Surface(
-                            shape = CircleShape,
-                            color = DlProPalette.PillTrack,
-                            border = BorderStroke(1.dp, DlProPalette.Border),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clip(CircleShape)
-                                .clickable(onClick = onClearOld)
-                                .testTag("queue_clear_old_btn")
-                        ) {
-                            Text(
-                                text = "Clear Done",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = DlProPalette.TextSecondary,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (!activeRetryNote.isNullOrBlank()) {
-                Text(
-                    text = activeRetryNote,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = DlProPalette.Amber,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedButton(
-                    onClick = onPauseAll,
-                    enabled = active > 0,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                    border = BorderStroke(1.dp, DlProPalette.Border),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("queue_pause_all_btn")
-                ) {
-                    Icon(Icons.Rounded.Pause, contentDescription = null, tint = DlProPalette.TextPrimary, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Pause", color = DlProPalette.TextPrimary, maxLines = 1)
-                }
-                Button(
-                    onClick = onRetryAll,
-                    enabled = waiting + failedOrPaused > 0,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = DlProPalette.IndigoSolid, contentColor = Color.White),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("queue_retry_all_btn")
-                ) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        if (summary.failedCount > 0) "Retry" else "Resume",
-                        maxLines = 1
-                    )
-                }
-                OutlinedButton(
-                    onClick = onStopAll,
-                    enabled = active > 0 || retryMessages.isNotEmpty(),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                    border = BorderStroke(1.dp, DlProPalette.Rose.copy(alpha = 0.6f)),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("queue_stop_all_btn")
-                ) {
-                    Icon(Icons.Rounded.StopCircle, contentDescription = null, tint = DlProPalette.Rose, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Stop", color = DlProPalette.Rose, maxLines = 1)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-internal fun MediaLibraryTab(
-    items: List<DownloadItemEntity>,
-    onOpenItem: (DownloadItemEntity) -> Unit,
-    onShareItem: (DownloadItemEntity) -> Unit,
-    onSendToTransfer: () -> Unit,
-    onDeleteItem: (DownloadItemEntity) -> Unit,
-    onOpenDownloadTab: () -> Unit,
-    onOpenStudioTab: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    var filter by remember { mutableStateOf("ALL") }
-    var visibleLimit by rememberSaveable(filter) { mutableIntStateOf(30) }
-    val completed = remember(items, filter) {
-        items.filter { it.status == "COMPLETED" }.filter {
-            filter == "ALL" || it.mediaType.equals(filter, ignoreCase = true)
-        }
-    }
-    val pagedCompleted = remember(completed, visibleLimit) { completed.take(visibleLimit) }
-
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        item(key = "library_filter_row") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                listOf("ALL" to "All", "VIDEO" to "Video", "AUDIO" to "Audio", "PHOTOS" to "Photos").forEach { (id, label) ->
-                    FilterChip(
-                        selected = filter == id,
-                        onClick = { filter = id },
-                        label = { Text(label) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = DlProPalette.Cyan.copy(alpha = 0.2f),
-                            selectedLabelColor = DlProPalette.TextPrimary
+                        text = tab.label,
+                        style = DroidHubType.button.copy(
+                            fontSize = 14.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
                         ),
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    )
-                }
-            }
-        }
-
-        item(key = "library_studio_cta") {
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = DlProPalette.Card,
-                border = BorderStroke(1.dp, DlProPalette.BorderIndigo),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .clickable(onClick = onOpenStudioTab)
-                    .testTag("library_open_studio_card")
-            ) {
-                Row(
-                    modifier = Modifier
-                        .background(Brush.horizontalGradient(listOf(DlProPalette.Indigo.copy(alpha = 0.14f), Color.Transparent)))
-                        .padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Icon(Icons.Rounded.AutoFixHigh, contentDescription = null, tint = DlProPalette.Violet, modifier = Modifier.size(22.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Edit in Media Studio", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = DlProPalette.TextPrimary)
-                        Text("Trim clips, make GIFs, remove backgrounds, or scan docs.", style = MaterialTheme.typography.bodySmall, color = DlProPalette.TextSecondary)
-                    }
-                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = "Open Media Studio", tint = DlProPalette.Cyan, modifier = Modifier.size(18.dp))
-                }
-            }
-        }
-
-        if (completed.isEmpty()) {
-            item(key = "library_empty") {
-                DsEmptyState(
-                    icon = Icons.Rounded.VideoLibrary,
-                    message = "Finished downloads appear here for playback, sharing, and quick transfer.",
-                    actionLabel = "Go to Download",
-                    onAction = onOpenDownloadTab
-                )
-            }
-        } else {
-            items(items = pagedCompleted, key = { "lib_${it.id}" }) { item ->
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = DlProPalette.Card,
-                    border = BorderStroke(1.dp, DlProPalette.Border),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(item.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = DlProPalette.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(
-                                    "${item.mediaType} · ${item.qualityLabel} · ${formatBytes(item.totalBytes)}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = DlProPalette.TextSecondary,
-                                    maxLines = 1
-                                )
-                            }
-                            Text(item.platform, style = MaterialTheme.typography.labelSmall, color = DlProPalette.Cyan)
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            OutlinedButton(
-                                onClick = { onOpenItem(item) },
-                                border = BorderStroke(1.dp, DlProPalette.Border),
-                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                            ) {
-                                Text("Open", color = DlProPalette.TextPrimary, maxLines = 1)
-                            }
-                            IconButton(onClick = { onShareItem(item) }) {
-                                Icon(Icons.Rounded.Share, contentDescription = "Share media", tint = DlProPalette.Cyan)
-                            }
-                            IconButton(onClick = onSendToTransfer) {
-                                Icon(Icons.Rounded.Send, contentDescription = "Send to Transfer", tint = DlProPalette.Indigo)
-                            }
-                            IconButton(onClick = { onDeleteItem(item) }) {
-                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete media", tint = DlProPalette.Rose)
-                            }
-                        }
-                    }
-                }
-            }
-            if (completed.size > pagedCompleted.size) {
-                item(key = "library_show_more") {
-                    TextButton(
-                        onClick = { visibleLimit += 30 },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("library_show_more_btn")
-                    ) {
-                        Text("Show more (${completed.size - pagedCompleted.size} remaining)", color = DlProPalette.Cyan)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-internal fun MediaStudioTab(
-    modifier: Modifier = Modifier
-) {
-    var activeTool by remember { mutableStateOf<StudioSubTool?>(null) }
-
-    if (activeTool != null) {
-        BackHandler { activeTool = null }
-        Column(modifier = modifier.fillMaxSize()) {
-            Surface(
-                color = DlProPalette.Card,
-                border = BorderStroke(1.dp, DlProPalette.Border),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(onClick = { activeTool = null }, modifier = Modifier.testTag("studio_back_btn")) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back to Studio", tint = DlProPalette.TextPrimary)
-                    }
-                    Text(
-                        text = activeTool?.title.orEmpty(),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = DlProPalette.TextPrimary,
+                        color = if (selected) onAccentText else t.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
             }
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                when (activeTool) {
-                    StudioSubTool.TRIM_GIF -> GifAndVideoTrimmerScreen()
-                    StudioSubTool.BG_REMOVER -> BackgroundRemoverScreen()
-                    StudioSubTool.DOC_SCANNER -> DocumentScannerScreen()
-                    null -> Unit
-                }
-            }
         }
-        return
     }
+}
+
+@Composable
+internal fun MediaHubDownloadTab(
+    state: DownloaderUiState,
+    activeItems: List<DownloadItemEntity>,
+    progressPcts: Map<String, Float>,
+    speedLabels: Map<String, String>,
+    clipboardUrl: String?,
+    onUrlChange: (String) -> Unit,
+    onClearUrl: () -> Unit,
+    onSelectMediaTab: (DownloaderMediaTab) -> Unit,
+    onSubmitDownload: (singleVideoOverride: Boolean) -> Unit,
+    onWaitItem: (String) -> Unit,
+    onStartItem: (DownloadItemEntity) -> Unit,
+    onRetryItem: (DownloadItemEntity) -> Unit,
+    onDeleteItem: (DownloadItemEntity) -> Unit,
+    onOpenSettings: () -> Unit,
+    onUpdateEngineRetry: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val t = droidHubTokens()
+    val context = LocalContext.current
+    val onAccentText = if (t.isDark) Color(0xFF0E1220) else Color.White
+
+    val batchUrls = remember(state.urlInput) { DownloaderRetryPolicy.extractBatchUrls(state.urlInput) }
+    val trimmedUrl = remember(state.urlInput) {
+        MediaPlatformDetector.extractFirstUrl(state.urlInput) ?: state.urlInput.trim()
+    }
+    val hasWatchWithPlaylist = remember(trimmedUrl, batchUrls.size) {
+        batchUrls.size <= 1 && PlaylistUrlNormalizer.hasSingleVideoAndPlaylist(trimmedUrl)
+    }
+    var singleVideoOnly by remember(trimmedUrl) { mutableStateOf(false) }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        item(key = "studio_header") {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Media Studio", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = DlProPalette.TextPrimary)
-                Text("On-device creative utilities unified inside one hub.", style = MaterialTheme.typography.bodySmall, color = DlProPalette.TextSecondary)
-            }
-        }
-        items(items = StudioSubTool.entries, key = { it.name }) { tool ->
+        item(key = "download_compose_card") {
             Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = DlProPalette.Card,
-                border = BorderStroke(1.dp, tool.accent.copy(alpha = 0.35f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
-                    .clickable { activeTool = tool }
-                    .testTag("studio_tool_${tool.name.lowercase()}")
+                shape = DroidHubShapes.Hero,
+                color = t.card,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
+                Column(
                     modifier = Modifier
-                        .background(Brush.horizontalGradient(listOf(tool.accent.copy(alpha = 0.12f), Color.Transparent)))
+                        .fillMaxWidth()
                         .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Box(
+                    // Rounded paste input box matching reference screenshot
+                    Surface(
+                        shape = RoundedCornerShape(26.dp),
+                        color = t.cardSub,
                         modifier = Modifier
-                            .size(48.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(tool.accent.copy(alpha = 0.18f)),
-                        contentAlignment = Alignment.Center
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp)
                     ) {
-                        Icon(tool.icon, contentDescription = tool.title, tint = tool.accent, modifier = Modifier.size(24.dp))
-                    }
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(tool.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = DlProPalette.TextPrimary)
-                            Surface(shape = CircleShape, color = tool.accent.copy(alpha = 0.15f)) {
-                                Text(tool.badge, style = MaterialTheme.typography.labelSmall, color = tool.accent, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 18.dp, end = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(vertical = 13.dp)
+                            ) {
+                                if (state.urlInput.isEmpty()) {
+                                    Text(
+                                        text = "Paste your link here",
+                                        style = DroidHubType.body.copy(fontSize = 14.sp),
+                                        color = t.textSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                BasicTextField(
+                                    value = state.urlInput,
+                                    onValueChange = onUrlChange,
+                                    maxLines = 4,
+                                    textStyle = DroidHubType.body.copy(
+                                        fontSize = 14.sp,
+                                        color = t.textPrimary
+                                    ),
+                                    cursorBrush = SolidColor(t.accent),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("downloader_url_input")
+                                )
+                            }
+                            if (state.urlInput.isNotEmpty()) {
+                                IconButton(
+                                    onClick = onClearUrl,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("downloader_clear_url_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Clear link",
+                                        tint = t.textSecondary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            } else if (!clipboardUrl.isNullOrBlank()) {
+                                IconButton(
+                                    onClick = {
+                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                        val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                                        val text = clip.ifBlank { clipboardUrl }
+                                        if (text.isNotBlank()) onUrlChange(text)
+                                    },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("downloader_paste_url_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ContentPaste,
+                                        contentDescription = "Paste link",
+                                        tint = t.accent,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                         }
-                        Text(tool.subtitle, style = MaterialTheme.typography.bodySmall, color = DlProPalette.TextSecondary)
+                    }
+
+                    // Compact auto-detection hints (only shown when multi-links or playlist detected)
+                    if (batchUrls.size > 1) {
+                        Text(
+                            text = "${batchUrls.size} links detected — ready for batch download",
+                            style = DroidHubType.caption.copy(fontWeight = FontWeight.Medium),
+                            color = t.accent,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
+                    } else if (PlaylistUrlNormalizer.isPlaylistOrChannelUrl(trimmedUrl) && batchUrls.size <= 1) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (singleVideoOnly) "Single video selected" else "Playlist detected",
+                                style = DroidHubType.caption.copy(fontWeight = FontWeight.Medium),
+                                color = t.accent
+                            )
+                            if (hasWatchWithPlaylist) {
+                                Text(
+                                    text = if (singleVideoOnly) "Switch to playlist" else "Only this video",
+                                    style = DroidHubType.caption.copy(fontWeight = FontWeight.SemiBold),
+                                    color = t.textSecondary,
+                                    modifier = Modifier
+                                        .clip(DroidHubShapes.Pill)
+                                        .clickable { singleVideoOnly = !singleVideoOnly }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // 3 Format pills: Video / Audio / Image
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        DownloaderMediaTab.entries.forEach { tab ->
+                            val selected = state.activeTab == tab
+                            Box(
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(DroidHubShapes.Pill)
+                                    .background(if (selected) t.accent else Color.Transparent)
+                                    .clickable(role = Role.Tab) { onSelectMediaTab(tab) }
+                                    .padding(horizontal = 18.dp, vertical = 9.dp)
+                                    .testTag("downloader_media_tab_${tab.name.lowercase()}"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = tab.label,
+                                    style = DroidHubType.caption.copy(
+                                        fontSize = 13.5.sp,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                    ),
+                                    color = if (selected) onAccentText else t.textPrimary,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+
+                    // Error notice if link check failed (DRM, unsupported, no internet, out of space)
+                    val classified = state.classifiedError
+                    if (state.engineError && classified != null && !state.isFetchingPreview) {
+                        Surface(
+                            shape = DroidHubShapes.InnerCard,
+                            color = t.error.copy(alpha = if (t.isDark) 0.14f else 0.09f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("downloader_error_card")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.Top,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ErrorOutline,
+                                        contentDescription = null,
+                                        tint = t.error,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = classified.headline,
+                                            style = DroidHubType.itemTitle,
+                                            color = t.textPrimary
+                                        )
+                                        Text(
+                                            text = classified.explanation,
+                                            style = DroidHubType.caption,
+                                            color = t.textSecondary
+                                        )
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (classified.kind == DownloaderErrorKind.ENGINE_UPDATE_NEEDED) {
+                                        DroidHubSecondaryButton(
+                                            label = "Update engine",
+                                            onClick = onUpdateEngineRetry,
+                                            contentColor = t.accent
+                                        )
+                                    } else if (classified.kind == DownloaderErrorKind.SIGN_IN_REQUIRED) {
+                                        DroidHubSecondaryButton(
+                                            label = "Site cookies",
+                                            onClick = onOpenSettings,
+                                            contentColor = t.accent
+                                        )
+                                    }
+                                    if (classified.kind != DownloaderErrorKind.DRM_PROTECTED &&
+                                        classified.kind != DownloaderErrorKind.UNSUPPORTED_LINK
+                                    ) {
+                                        DroidHubSecondaryButton(
+                                            label = "Try again",
+                                            onClick = { onSubmitDownload(singleVideoOnly) },
+                                            contentColor = t.accent
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Primary full-width pill CTA
+                    val canSubmit = !state.isFetchingPreview && state.urlInput.isNotBlank()
+                    Button(
+                        onClick = { onSubmitDownload(singleVideoOnly) },
+                        enabled = canSubmit,
+                        shape = DroidHubShapes.Pill,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = t.accent,
+                            contentColor = onAccentText,
+                            disabledContainerColor = t.accent.copy(alpha = if (t.isDark) 0.35f else 0.45f),
+                            disabledContentColor = onAccentText.copy(alpha = 0.78f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .testTag("downloader_analyze_btn")
+                    ) {
+                        if (state.isFetchingPreview) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = onAccentText
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                text = state.engineStatus.ifBlank { "Preparing..." },
+                                style = DroidHubType.button.copy(fontSize = 15.sp),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        } else {
+                            Text(
+                                text = "Download",
+                                style = DroidHubType.button.copy(fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (activeItems.isNotEmpty()) {
+            item(key = "downloading_now_header") {
+                Text(
+                    text = "Downloading now",
+                    style = DroidHubType.cardTitle.copy(fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold),
+                    color = t.accent,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+            }
+
+            items(items = activeItems, key = { it.id }) { item ->
+                DownloadingNowCard(
+                    item = item,
+                    livePct = progressPcts[item.id],
+                    liveSpeed = speedLabels[item.id].orEmpty(),
+                    onWait = { onWaitItem(item.id) },
+                    onStart = { onStartItem(item) },
+                    onRetry = { onRetryItem(item) },
+                    onDelete = { onDeleteItem(item) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DownloadingNowCard(
+    item: DownloadItemEntity,
+    livePct: Float?,
+    liveSpeed: String,
+    onWait: () -> Unit,
+    onStart: () -> Unit,
+    onRetry: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val t = droidHubTokens()
+    val savedFraction = remember(item.downloadedBytes, item.totalBytes) {
+        if (item.totalBytes > 0L && item.downloadedBytes > 0L) {
+            (item.downloadedBytes.toFloat() / item.totalBytes.toFloat()).coerceIn(0f, 0.995f)
+        } else 0f
+    }
+    val rawFraction = when (item.status) {
+        "DOWNLOADING" -> ((livePct ?: (savedFraction * 100f)) / 100f).coerceIn(0.02f, 0.995f)
+        "PAUSED", "WAITING_WIFI", "WAITING_NETWORK" -> maxOf((livePct ?: 0f) / 100f, savedFraction).coerceIn(0f, 0.995f)
+        "FAILED" -> maxOf((livePct ?: 0f) / 100f, savedFraction).coerceIn(0.04f, 0.995f)
+        else -> savedFraction
+    }
+    val animatedProgress by animateFloatAsState(
+        targetValue = rawFraction,
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        label = "dl_card_progress"
+    )
+    val pctInt = (rawFraction * 100f).toInt().coerceIn(0, 99)
+
+    val subtitle = when (item.status) {
+        "DOWNLOADING" -> {
+            val base = if (pctInt > 0) "$pctInt%" else "Starting..."
+            if (liveSpeed.isNotBlank() && pctInt > 0) "$base · $liveSpeed" else base
+        }
+        "QUEUED" -> "Waiting..."
+        "PAUSED" -> if (pctInt > 0) "On hold at $pctInt%" else "On hold"
+        "WAITING_WIFI" -> if (pctInt > 0) "Waiting for Wi-Fi · $pctInt%" else "Waiting for Wi-Fi"
+        "WAITING_NETWORK" -> if (pctInt > 0) "Waiting for network · $pctInt%" else "Waiting for network"
+        "FAILED" -> MediaPlatformDetector.toShortCardStatus(item.errorMessage)
+        else -> item.status
+    }
+    val subtitleColor = if (item.status == "FAILED") t.error else t.textSecondary
+
+    val actionLabel: String
+    val actionClick: () -> Unit
+    when (item.status) {
+        "DOWNLOADING", "QUEUED" -> {
+            actionLabel = "Wait"
+            actionClick = onWait
+        }
+        "FAILED" -> {
+            actionLabel = "Retry"
+            actionClick = onRetry
+        }
+        else -> {
+            actionLabel = "Start"
+            actionClick = onStart
+        }
+    }
+
+    val mediaIcon = when {
+        item.mediaType.equals("AUDIO", ignoreCase = true) -> Icons.Rounded.MusicNote
+        item.mediaType.equals("PHOTOS", ignoreCase = true) -> Icons.Rounded.Image
+        else -> Icons.Rounded.Movie
+    }
+
+    Surface(
+        shape = DroidHubShapes.Card,
+        color = t.card,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("download_item_card_${item.id}")
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(DroidHubShapes.IconBox)
+                        .background(t.cardSub),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = mediaIcon,
+                        contentDescription = null,
+                        tint = t.accent,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = item.title,
+                        style = DroidHubType.itemTitle,
+                        color = t.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = subtitle,
+                        style = DroidHubType.caption,
+                        color = subtitleColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(
+                        onClick = actionClick,
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("download_action_${item.id}")
+                    ) {
+                        Text(
+                            text = actionLabel,
+                            style = DroidHubType.button.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
+                            color = t.accent
+                        )
+                    }
+                    IconButton(
+                        onClick = onDelete,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("download_delete_${item.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Delete download",
+                            tint = t.accent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
+            LinearProgressIndicator(
+                progress = { animatedProgress },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(5.dp)
+                    .clip(DroidHubShapes.Pill),
+                color = if (item.status == "FAILED") t.error else t.accent,
+                trackColor = t.progressTrack,
+                strokeCap = StrokeCap.Round
+            )
+        }
+    }
+}
+
+@Composable
+internal fun MediaMyFilesTab(
+    completedItems: List<DownloadItemEntity>,
+    onOpenItem: (DownloadItemEntity) -> Unit,
+    onShareItem: (DownloadItemEntity) -> Unit,
+    onEditItem: (DownloadItemEntity) -> Unit,
+    onDeleteItem: (DownloadItemEntity) -> Unit,
+    onOpenDownloadTab: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val t = droidHubTokens()
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var debouncedQuery by remember { mutableStateOf("") }
+    var visibleLimit by rememberSaveable(debouncedQuery) { mutableIntStateOf(40) }
+
+    LaunchedEffect(searchQuery) {
+        if (searchQuery.isBlank()) {
+            debouncedQuery = ""
+        } else {
+            delay(400L)
+            debouncedQuery = searchQuery.trim()
+        }
+    }
+
+    val filtered = remember(completedItems, debouncedQuery) {
+        if (debouncedQuery.isBlank()) {
+            completedItems
+        } else {
+            val q = debouncedQuery.lowercase()
+            completedItems.filter { item ->
+                item.title.lowercase().contains(q) ||
+                    item.platform.lowercase().contains(q) ||
+                    item.mediaType.lowercase().contains(q)
+            }
+        }
+    }
+    val paged = remember(filtered, visibleLimit) { filtered.take(visibleLimit) }
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(0.dp)
+    ) {
+        item(key = "my_files_search_bar") {
+            DroidHubSearchBar(
+                query = searchQuery,
+                onQueryChange = { searchQuery = it },
+                placeholder = "Search my files",
+                testTag = "my_files_search_input"
+            )
+            Spacer(Modifier.height(14.dp))
+        }
+
+        if (filtered.isEmpty()) {
+            item(key = "my_files_empty") {
+                DroidHubEmptyState(
+                    icon = Icons.Rounded.VideoLibrary,
+                    title = if (debouncedQuery.isNotBlank()) "No files found" else "No files yet",
+                    description = if (debouncedQuery.isNotBlank()) {
+                        "Try a different name or clear the search box."
+                    } else {
+                        "Finished videos, audio, and images will appear here."
+                    },
+                    actionLabel = if (debouncedQuery.isNotBlank()) "Clear search" else "Download a file",
+                    onAction = {
+                        if (debouncedQuery.isNotBlank()) searchQuery = "" else onOpenDownloadTab()
+                    }
+                )
+            }
+        } else {
+            itemsIndexed(items = paged, key = { _, item -> "file_${item.id}" }) { index, item ->
+                val isFirst = index == 0
+                val isLast = index == paged.lastIndex && filtered.size <= paged.size
+                val rowShape = RoundedCornerShape(
+                    topStart = if (isFirst) 18.dp else 0.dp,
+                    topEnd = if (isFirst) 18.dp else 0.dp,
+                    bottomStart = if (isLast) 18.dp else 0.dp,
+                    bottomEnd = if (isLast) 18.dp else 0.dp
+                )
+                MyFileRowCard(
+                    item = item,
+                    shape = rowShape,
+                    showDivider = !isLast,
+                    onClick = { onOpenItem(item) },
+                    onShare = { onShareItem(item) },
+                    onEdit = { onEditItem(item) },
+                    onDelete = { onDeleteItem(item) }
+                )
+            }
+
+            if (filtered.size > paged.size) {
+                item(key = "my_files_show_more") {
+                    Surface(
+                        shape = RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp),
+                        color = t.card,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        TextButton(
+                            onClick = { visibleLimit += 40 },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("my_files_show_more_btn")
+                        ) {
+                            Text(
+                                text = "Show more (${filtered.size - paged.size} left)",
+                                style = DroidHubType.button.copy(fontSize = 13.5.sp),
+                                color = t.accent
+                            )
+                        }
                     }
                 }
             }
@@ -957,174 +822,653 @@ internal fun MediaStudioTab(
 }
 
 @Composable
-internal fun MediaDoctorTab(
-    diag: DownloaderDiagnosticsSnapshot,
-    tempCacheBytes: Long,
-    lastCacheCleanedLabel: String?,
-    isBusyUpdating: Boolean,
-    activeCount: Int,
-    onUpdateEngine: () -> Unit,
-    onReinstallEngine: () -> Unit,
-    onCleanCache: () -> Unit,
-    onStopBackgroundWorker: () -> Unit,
-    onBuildReport: () -> String,
-    onOpenFullDiagnostics: () -> Unit,
-    onShowMessage: (String) -> Unit,
+private fun MyFileRowCard(
+    item: DownloadItemEntity,
+    shape: RoundedCornerShape,
+    showDivider: Boolean,
+    onClick: () -> Unit,
+    onShare: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val t = droidHubTokens()
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    val rowIcon = when {
+        item.mediaType.equals("AUDIO", ignoreCase = true) -> Icons.Rounded.MusicNote
+        item.mediaType.equals("PHOTOS", ignoreCase = true) -> Icons.Rounded.Image
+        else -> Icons.Rounded.PlayArrow
+    }
+    val typeLabel = when {
+        item.mediaType.equals("AUDIO", ignoreCase = true) -> "Audio"
+        item.mediaType.equals("PHOTOS", ignoreCase = true) -> "Image"
+        else -> "Video"
+    }
+    val sizeText = if (item.totalBytes > 0L) formatBytes(item.totalBytes) else "Saved"
+
+    Surface(
+        shape = shape,
+        color = t.card,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .testTag("my_file_row_${item.id}")
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 74.dp)
+                    .padding(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(DroidHubShapes.IconBox)
+                        .background(t.cardSub),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = rowIcon,
+                        contentDescription = null,
+                        tint = t.accent,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = item.title,
+                        style = DroidHubType.itemTitle,
+                        color = t.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "$typeLabel, $sizeText",
+                        style = DroidHubType.caption,
+                        color = t.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Box {
+                    IconButton(
+                        onClick = { menuExpanded = true },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("my_file_menu_${item.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = "File options",
+                            tint = t.accent,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false },
+                        containerColor = t.card
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Share", style = DroidHubType.body, color = t.textPrimary) },
+                            leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null, tint = t.accent) },
+                            onClick = {
+                                menuExpanded = false
+                                onShare()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Edit", style = DroidHubType.body, color = t.textPrimary) },
+                            leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null, tint = t.accent) },
+                            onClick = {
+                                menuExpanded = false
+                                onEdit()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Delete", style = DroidHubType.body, color = t.error) },
+                            leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = t.error) },
+                            onClick = {
+                                menuExpanded = false
+                                onDelete()
+                            }
+                        )
+                    }
+                }
+            }
+            if (showDivider) {
+                HorizontalDivider(
+                    color = t.divider,
+                    modifier = Modifier.padding(start = 74.dp, end = 16.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun EditMediaFileDialog(
+    item: DownloadItemEntity,
+    onRename: (String) -> Unit,
+    onOpenStudioTool: (StudioSubTool) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val t = droidHubTokens()
+    var titleText by remember(item.id) { mutableStateOf(item.title) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = DroidHubShapes.Hero,
+        containerColor = t.card,
+        title = {
+            Text("Edit file", style = DroidHubType.cardTitle, color = t.textPrimary)
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = titleText,
+                    onValueChange = { titleText = it },
+                    label = { Text("File title") },
+                    singleLine = true,
+                    shape = DroidHubShapes.InnerCard,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = t.cardSub,
+                        unfocusedContainerColor = t.cardSub,
+                        focusedTextColor = t.textPrimary,
+                        unfocusedTextColor = t.textPrimary,
+                        focusedBorderColor = t.accent,
+                        unfocusedBorderColor = Color.Transparent
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    text = "Open in Media Studio",
+                    style = DroidHubType.sectionLabel,
+                    color = t.textSecondary
+                )
+                val recommendedTools = remember(item.mediaType) {
+                    when {
+                        item.mediaType.equals("PHOTOS", ignoreCase = true) ->
+                            listOf(StudioSubTool.BG_REMOVER, StudioSubTool.DOC_SCANNER)
+                        else ->
+                            listOf(StudioSubTool.TRIM_GIF, StudioSubTool.BG_REMOVER)
+                    }
+                }
+                recommendedTools.forEach { tool ->
+                    DroidHubListRow(
+                        title = tool.title,
+                        subtitle = tool.subtitle,
+                        icon = tool.icon,
+                        iconTint = tool.accent,
+                        onClick = { onOpenStudioTool(tool) }
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val clean = titleText.trim()
+                    if (clean.isNotEmpty()) onRename(clean) else onDismiss()
+                },
+                shape = DroidHubShapes.Pill,
+                colors = ButtonDefaults.buttonColors(containerColor = t.heroCard, contentColor = Color.White),
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text("Cancel", color = t.textSecondary)
+            }
+        }
+    )
+}
+
+@Composable
+internal fun MediaStudioToolScreen(
+    tool: StudioSubTool,
+    onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+    val t = droidHubTokens()
+    BackHandler(onBack = onBack)
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(t.background)
     ) {
-        item(key = "doctor_engine_card") {
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = DlProPalette.Card,
-                border = BorderStroke(1.dp, DlProPalette.BorderIndigo),
-                modifier = Modifier.fillMaxWidth()
+        Surface(color = t.background, modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 58.dp)
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Engine Health", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = DlProPalette.TextPrimary)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        StatusChip("yt-dlp", diag.ytdlReady, Modifier.weight(1f))
-                        StatusChip("FFmpeg", diag.ffmpegReady, Modifier.weight(1f))
-                        StatusChip("aria2c", diag.aria2cReady, Modifier.weight(1f))
-                    }
-                    Text(
-                        text = "Version: ${diag.ytdlVersionName.ifBlank { diag.ytdlVersion.ifBlank { "Standby" } }}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = DlProPalette.TextSecondary
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("studio_back_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Back",
+                        tint = t.textPrimary
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        Button(
-                            onClick = onUpdateEngine,
-                            enabled = !isBusyUpdating,
-                            colors = ButtonDefaults.buttonColors(containerColor = DlProPalette.IndigoSolid, contentColor = Color.White),
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("doctor_update_engine_btn")
-                        ) {
-                            Icon(Icons.Rounded.SystemUpdateAlt, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Update", maxLines = 1)
+                }
+                Text(
+                    text = tool.title,
+                    style = DroidHubType.pageTitle,
+                    color = t.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        ) {
+            when (tool) {
+                StudioSubTool.TRIM_GIF -> GifAndVideoTrimmerScreen()
+                StudioSubTool.BG_REMOVER -> BackgroundRemoverScreen()
+                StudioSubTool.DOC_SCANNER -> DocumentScannerScreen()
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun MediaHubSettingsSheet(
+    state: DownloaderUiState,
+    diag: DownloaderDiagnosticsSnapshot,
+    hasNotificationPermission: Boolean,
+    activeCount: Int,
+    waitingOrPausedCount: Int,
+    onUpdateSettings: (quality: String, audioFmt: String, folder: String, parallel: Int, wifiOnly: Boolean, includeSubs: Boolean, ultraSpeed: Boolean) -> Unit,
+    onRequestNotificationPermission: () -> Unit,
+    onOpenStudioTool: (StudioSubTool) -> Unit,
+    onUpdateEngine: () -> Unit,
+    onRepairEngine: () -> Unit,
+    onCleanCache: () -> Unit,
+    onStopWorker: () -> Unit,
+    onPauseAll: () -> Unit,
+    onResumeAll: () -> Unit,
+    onClearCompleted: () -> Unit,
+    onOpenDownloadsFolder: () -> Unit,
+    onSendToTransfer: () -> Unit,
+    onImportCookies: () -> Unit,
+    onWebSignIn: () -> Unit,
+    onClearCookies: () -> Unit,
+    onCopyDiagnostics: () -> Unit,
+    onOpenFullDiagnostics: () -> Unit,
+    onShowAllPlatforms: () -> Unit,
+    onShowNotice: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val t = droidHubTokens()
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var quality by remember(state.defaultQuality) { mutableStateOf(state.defaultQuality) }
+    var audioFmt by remember(state.audioFormat) { mutableStateOf(state.audioFormat) }
+    var parallel by remember(state.parallelDownloads) { mutableIntStateOf(state.parallelDownloads) }
+    var wifiOnly by remember(state.wifiOnly) { mutableStateOf(state.wifiOnly) }
+    var includeSubs by remember(state.includeSubtitles) { mutableStateOf(state.includeSubtitles) }
+    var ultraSpeed by remember(state.ultraSpeedMode) { mutableStateOf(state.ultraSpeedMode) }
+    var showLogs by remember { mutableStateOf(false) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = DroidHubShapes.Sheet,
+        containerColor = t.background,
+        contentColor = t.textPrimary
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp)
+                .navigationBarsPadding(),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Text("Media Hub Settings", style = DroidHubType.pageTitle, color = t.textPrimary)
+
+            // 1. Quality & Format
+            DroidHubCard {
+                Text("Quality & Format", style = DroidHubType.cardTitle, color = t.textPrimary)
+                Spacer(Modifier.height(10.dp))
+                Text("Video quality", style = DroidHubType.caption, color = t.textSecondary)
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf("best" to "Best", "1080p" to "1080p", "720p" to "720p", "480p" to "480p").forEach { (id, label) ->
+                        DroidHubChip(
+                            label = label,
+                            selected = quality == id,
+                            onClick = {
+                                quality = id
+                                onUpdateSettings(id, audioFmt, state.saveFolder, parallel, wifiOnly, includeSubs, ultraSpeed)
+                            }
+                        )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Text("Audio format", style = DroidHubType.caption, color = t.textSecondary)
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("mp3", "m4a", "opus").forEach { fmt ->
+                        DroidHubChip(
+                            label = fmt.uppercase(),
+                            selected = audioFmt == fmt,
+                            onClick = {
+                                audioFmt = fmt
+                                onUpdateSettings(quality, fmt, state.saveFolder, parallel, wifiOnly, includeSubs, ultraSpeed)
+                            }
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                DroidHubSwitchRow(
+                    title = "Include subtitles",
+                    subtitle = "Save English or auto subtitles when available",
+                    checked = includeSubs,
+                    onCheckedChange = {
+                        includeSubs = it
+                        onUpdateSettings(quality, audioFmt, state.saveFolder, parallel, wifiOnly, it, ultraSpeed)
+                    },
+                    icon = Icons.Rounded.Subtitles,
+                    iconTint = t.accent
+                )
+            }
+
+            // 2. Queue & Speed
+            DroidHubCard {
+                Text("Downloads & Storage", style = DroidHubType.cardTitle, color = t.textPrimary)
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "Concurrent downloads ($parallel at once)",
+                    style = DroidHubType.caption,
+                    color = t.textSecondary
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(1, 2, 3, 4, 5, 6).forEach { count ->
+                        DroidHubChip(
+                            label = "$count",
+                            selected = parallel == count,
+                            onClick = {
+                                parallel = count
+                                onUpdateSettings(quality, audioFmt, state.saveFolder, count, wifiOnly, includeSubs, ultraSpeed)
+                            }
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                DroidHubSwitchRow(
+                    title = "Wi-Fi only",
+                    subtitle = "Wait for Wi-Fi before downloading",
+                    checked = wifiOnly,
+                    onCheckedChange = {
+                        wifiOnly = it
+                        onUpdateSettings(quality, audioFmt, state.saveFolder, parallel, it, includeSubs, ultraSpeed)
+                    },
+                    icon = Icons.Rounded.Wifi,
+                    iconTint = t.accent
+                )
+                DroidHubSwitchRow(
+                    title = "Multi-stream acceleration",
+                    subtitle = "Use parallel segments for faster large downloads",
+                    checked = ultraSpeed,
+                    onCheckedChange = {
+                        ultraSpeed = it
+                        onUpdateSettings(quality, audioFmt, state.saveFolder, parallel, wifiOnly, includeSubs, it)
+                    },
+                    icon = Icons.Rounded.Speed,
+                    iconTint = t.accent
+                )
+                if (!hasNotificationPermission) {
+                    DroidHubListRow(
+                        title = "Allow progress notifications",
+                        subtitle = "Required on Android 13–15 for live background status",
+                        icon = Icons.Rounded.NotificationsActive,
+                        iconTint = t.warning,
+                        onClick = onRequestNotificationPermission
+                    )
+                }
+                DroidHubListRow(
+                    title = "Open Downloads folder",
+                    subtitle = state.saveFolder,
+                    icon = Icons.Rounded.FolderOpen,
+                    iconTint = t.accent,
+                    onClick = onOpenDownloadsFolder
+                )
+                DroidHubListRow(
+                    title = "Send via Transfer",
+                    subtitle = "Share saved files over local Wi-Fi",
+                    icon = Icons.Rounded.Send,
+                    iconTint = t.accent,
+                    onClick = {
+                        onDismiss()
+                        onSendToTransfer()
+                    }
+                )
+                if (activeCount > 0 || waitingOrPausedCount > 0) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (activeCount > 0) {
+                            DroidHubSecondaryButton(
+                                label = "Wait all",
+                                icon = Icons.Rounded.Pause,
+                                onClick = onPauseAll,
+                                modifier = Modifier.weight(1f)
+                            )
                         }
-                        OutlinedButton(
-                            onClick = onReinstallEngine,
-                            enabled = !isBusyUpdating,
-                            border = BorderStroke(1.dp, DlProPalette.Border),
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("doctor_reinstall_engine_btn")
-                        ) {
-                            Text("Repair", color = DlProPalette.TextPrimary, maxLines = 1)
+                        if (waitingOrPausedCount > 0) {
+                            DroidHubSecondaryButton(
+                                label = "Start all",
+                                icon = Icons.Rounded.Refresh,
+                                onClick = onResumeAll,
+                                contentColor = t.accent,
+                                modifier = Modifier.weight(1f)
+                            )
                         }
                     }
                 }
+                Spacer(Modifier.height(6.dp))
+                DroidHubSecondaryButton(
+                    label = "Clear finished list entries",
+                    onClick = onClearCompleted,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
-        }
 
-        item(key = "doctor_battery_cache_card") {
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = DlProPalette.Card,
-                border = BorderStroke(1.dp, DlProPalette.Border),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Battery & Temp Cache", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = DlProPalette.TextPrimary)
-                    Text(
-                        text = "Temporary download cache: ${formatBytes(tempCacheBytes)}" +
-                            if (!lastCacheCleanedLabel.isNullOrBlank()) " · $lastCacheCleanedLabel" else "",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = DlProPalette.TextSecondary
+            // 3. Media Studio
+            DroidHubCard {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Rounded.AutoFixHigh, contentDescription = null, tint = t.accent, modifier = Modifier.size(20.dp))
+                    Text("Media Studio", style = DroidHubType.cardTitle, color = t.textPrimary)
+                }
+                Spacer(Modifier.height(8.dp))
+                StudioSubTool.entries.forEach { tool ->
+                    DroidHubListRow(
+                        title = tool.title,
+                        subtitle = tool.subtitle,
+                        icon = tool.icon,
+                        iconTint = tool.accent,
+                        onClick = { onOpenStudioTool(tool) },
+                        modifier = Modifier.testTag("settings_studio_${tool.name.lowercase()}")
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        OutlinedButton(
-                            onClick = onCleanCache,
-                            border = BorderStroke(1.dp, DlProPalette.Cyan.copy(alpha = 0.5f)),
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("doctor_clean_cache_btn")
-                        ) {
-                            Icon(Icons.Rounded.CleaningServices, contentDescription = null, tint = DlProPalette.Cyan, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Clean Cache", color = DlProPalette.Cyan, maxLines = 1)
-                        }
-                        OutlinedButton(
-                            onClick = onStopBackgroundWorker,
-                            border = BorderStroke(1.dp, DlProPalette.Rose.copy(alpha = 0.5f)),
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("doctor_stop_worker_btn")
-                        ) {
-                            Icon(Icons.Rounded.StopCircle, contentDescription = null, tint = DlProPalette.Rose, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (activeCount > 0) "Stop ($activeCount)" else "Stop Worker", color = DlProPalette.Rose, maxLines = 1)
-                        }
-                    }
                 }
             }
-        }
 
-        item(key = "doctor_logs_card") {
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = DlProPalette.Card,
-                border = BorderStroke(1.dp, DlProPalette.Border),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Recent Diagnostics", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = DlProPalette.TextPrimary)
-                        Row {
-                            TextButton(onClick = {
-                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                cm?.setPrimaryClip(ClipData.newPlainText("A2Z Diagnostics", onBuildReport()))
-                                onShowMessage("Diagnostics report copied")
-                            }) {
-                                Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy diagnostics", tint = DlProPalette.Cyan, modifier = Modifier.size(15.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Copy", color = DlProPalette.Cyan)
-                            }
-                            TextButton(onClick = onOpenFullDiagnostics) {
-                                Text("Full Log", color = DlProPalette.Indigo)
-                            }
-                        }
+            // 4. Media Doctor
+            val isBusyUpdating = state.isUpdatingEngine || diag.isUpdating
+            DroidHubCard {
+                Text("Media Doctor", style = DroidHubType.cardTitle, color = t.textPrimary)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "yt-dlp: ${diag.ytdlVersionName.ifBlank { diag.ytdlVersion.ifBlank { "Standby" } }} · " +
+                        "FFmpeg: ${if (diag.ffmpegReady) "Ready" else "Standby"} · " +
+                        "aria2c: ${if (diag.aria2cReady) "Ready" else "Standby"}",
+                    style = DroidHubType.caption,
+                    color = t.textSecondary
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DroidHubPrimaryButton(
+                        label = "Update Engine",
+                        icon = Icons.Rounded.SystemUpdateAlt,
+                        loading = isBusyUpdating,
+                        onClick = onUpdateEngine,
+                        modifier = Modifier.weight(1f)
+                    )
+                    DroidHubSecondaryButton(
+                        label = "Repair",
+                        enabled = !isBusyUpdating,
+                        onClick = onRepairEngine,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "Temp cache: ${formatBytes(state.tempCacheBytes)}" +
+                        (state.lastCacheCleanedLabel?.let { " · $it" } ?: ""),
+                    style = DroidHubType.caption,
+                    color = t.textSecondary
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DroidHubSecondaryButton(
+                        label = "Clean Cache",
+                        icon = Icons.Rounded.CleaningServices,
+                        onClick = onCleanCache,
+                        modifier = Modifier.weight(1f)
+                    )
+                    DroidHubSecondaryButton(
+                        label = "Stop Worker",
+                        icon = Icons.Rounded.StopCircle,
+                        contentColor = t.error,
+                        onClick = onStopWorker,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DroidHubSecondaryButton(
+                        label = "Copy Report",
+                        icon = Icons.Rounded.ContentCopy,
+                        onClick = onCopyDiagnostics,
+                        modifier = Modifier.weight(1f)
+                    )
+                    DroidHubSecondaryButton(
+                        label = "Full Log",
+                        onClick = {
+                            onDismiss()
+                            onOpenFullDiagnostics()
+                        },
+                        contentColor = t.accent,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                if (diag.logs.isNotEmpty()) {
+                    TextButton(onClick = { showLogs = !showLogs }) {
+                        Text(if (showLogs) "Hide recent logs" else "View recent logs", color = t.accent)
                     }
-                    val tailLogs = remember(diag.logs) { diag.logs.takeLast(10) }
-                    if (tailLogs.isEmpty()) {
-                        Text("No diagnostic warnings logged yet.", style = MaterialTheme.typography.bodySmall, color = DlProPalette.TextSecondary)
-                    } else {
-                        Surface(shape = RoundedCornerShape(12.dp), color = DlProPalette.PillTrack, modifier = Modifier.fillMaxWidth()) {
+                    if (showLogs) {
+                        Surface(
+                            shape = DroidHubShapes.InnerCard,
+                            color = t.cardSub,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
                             Text(
-                                text = tailLogs.joinToString("\n"),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontFamily = FontFamily.Monospace,
-                                color = DlProPalette.TextSecondary,
+                                text = diag.logs.takeLast(8).joinToString("\n"),
+                                style = DroidHubType.caption.copy(fontFamily = FontFamily.Monospace, fontSize = 11.sp),
+                                color = t.textSecondary,
                                 modifier = Modifier.padding(10.dp)
                             )
                         }
                     }
                 }
             }
-        }
-    }
-}
 
-@Composable
-private fun StatusChip(label: String, ready: Boolean, modifier: Modifier = Modifier) {
-    val color = if (ready) DlProPalette.Emerald else DlProPalette.Amber
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = color.copy(alpha = 0.14f),
-        border = BorderStroke(1.dp, color.copy(alpha = 0.35f)),
-        modifier = modifier
-    ) {
-        Text(
-            text = if (ready) "$label ✓" else "$label …",
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = color,
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
-        )
+            // 5. Site Cookies & Supported Sites
+            DroidHubCard {
+                Text("Site Cookies & Info", style = DroidHubType.cardTitle, color = t.textPrimary)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = if (state.signedInDomain.isNotBlank()) {
+                        "Encrypted cookies active for ${state.signedInDomain}"
+                    } else {
+                        "Optional encrypted local cookies for private links or site checks."
+                    },
+                    style = DroidHubType.caption,
+                    color = if (state.signedInDomain.isNotBlank()) t.success else t.textSecondary
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DroidHubSecondaryButton(
+                        label = "cookies.txt",
+                        icon = Icons.Rounded.FileUpload,
+                        onClick = onImportCookies,
+                        modifier = Modifier.weight(1f).testTag("downloader_import_cookies_btn")
+                    )
+                    DroidHubSecondaryButton(
+                        label = "Web Sign-In",
+                        icon = Icons.Rounded.Login,
+                        onClick = onWebSignIn,
+                        contentColor = t.accent,
+                        modifier = Modifier.weight(1f).testTag("downloader_webview_signin_btn")
+                    )
+                }
+                if (state.signedInDomain.isNotBlank()) {
+                    TextButton(onClick = onClearCookies) {
+                        Text("Clear saved cookies", color = t.error)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                DroidHubListRow(
+                    title = "Supported platforms (1000+)",
+                    subtitle = "YouTube, Instagram, TikTok, direct video, audio & images",
+                    icon = Icons.Rounded.Public,
+                    iconTint = t.accent,
+                    onClick = onShowAllPlatforms
+                )
+                DroidHubListRow(
+                    title = "Content ownership notice",
+                    subtitle = "Personal & permitted offline media usage policy",
+                    icon = Icons.Rounded.Info,
+                    iconTint = t.textSecondary,
+                    onClick = onShowNotice
+                )
+            }
+        }
     }
 }

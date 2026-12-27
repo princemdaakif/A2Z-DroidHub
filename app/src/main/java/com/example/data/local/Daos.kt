@@ -578,6 +578,12 @@ interface DownloadItemDao {
         updatedAtMs: Long = System.currentTimeMillis()
     )
 
+    @Query("UPDATE download_items SET title = :title, updatedAtMs = :updatedAtMs WHERE id = :id")
+    suspend fun updateTitle(id: String, title: String, updatedAtMs: Long = System.currentTimeMillis())
+
+    @Query("SELECT * FROM download_items WHERE status IN ('DOWNLOADING', 'QUEUED') ORDER BY createdAtMs ASC")
+    suspend fun getInterruptedDownloads(): List<DownloadItemEntity>
+
     @Query("DELETE FROM download_items WHERE id = :id")
     suspend fun deleteById(id: String)
 

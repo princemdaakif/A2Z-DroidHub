@@ -111,6 +111,8 @@ enum class DownloaderErrorKind {
     ENGINE_UPDATE_NEEDED,
     SIGN_IN_REQUIRED,
     PRIVATE_OR_INVALID,
+    DRM_PROTECTED,
+    UNSUPPORTED_LINK,
     REGION_BLOCKED,
     NO_STORAGE,
     NETWORK,
@@ -358,6 +360,40 @@ object MediaPlatformDetector {
         else -> detectLinkType(url).platformKey
     }
 
+    private val knownDrmHosts = listOf(
+        "open.spotify.com", "spotify.com", "music.apple.com", "tv.apple.com",
+        "netflix.com", "primevideo.com", "disneyplus.com", "hotstar.com",
+        "hbomax.com", "max.com", "hulu.com", "peacocktv.com",
+        "paramountplus.com", "jiocinema.com", "sonyliv.com", "zee5.com"
+    )
+
+    fun isDrmUrl(url: String): Boolean {
+        val host = runCatching { java.net.URI(url.trim()).host.orEmpty().lowercase(Locale.US) }.getOrDefault("")
+        if (host.isBlank()) return false
+        return knownDrmHosts.any { host == it || host.endsWith(".$it") }
+    }
+
+    fun isDrmError(rawError: String): Boolean {
+        val lower = rawError.lowercase(Locale.US)
+        return lower.contains("drm") ||
+            lower.contains("widevine") ||
+            lower.contains("fairplay") ||
+            lower.contains("playready") ||
+            lower.contains("encrypted stream") ||
+            lower.contains("copyright protection") ||
+            lower.contains("known to use drm")
+    }
+
+    fun isUnsupportedError(rawError: String): Boolean {
+        val lower = rawError.lowercase(Locale.US)
+        return lower.contains("unsupported url") ||
+            lower.contains("no video formats found") ||
+            lower.contains("no media found") ||
+            lower.contains("unable to find video") ||
+            lower.contains("link is not supported") ||
+            lower.contains("not a valid url")
+    }
+
     fun isPreconditionOrApiError(rawError: String): Boolean {
         val lower = rawError.lowercase(Locale.US)
         return lower.contains("precondition check failed") ||
@@ -385,58 +421,86 @@ object MediaPlatformDetector {
         val lower = rawError.lowercase(Locale.US)
         val isYt = isYouTubeUrl(url) || lower.contains("youtube")
         return when {
+            isDrmUrl(url) || isDrmError(rawError) -> ClassifiedDownloadError(
+                kind = DownloaderErrorKind.DRM_PROTECTED,
+                headline = "DRM protected link",
+                explanation = "This link uses copyright protection (DRM), so it cannot be downloaded.",
+                rawLog = rawError
+            )
+            isUnsupportedError(rawError) -> ClassifiedDownloadError(
+                kind = DownloaderErrorKind.UNSUPPORTED_LINK,
+                headline = "Unsupported link",
+                explanation = "No downloadable video, audio, or image was found on this page.",
+                rawLog = rawError
+            )
+            lower.contains("enospc") || lower.contains("no space") || lower.contains("not enough free storage") ||
+                lower.contains("not enough storage") || (lower.contains("storage") && lower.contains("full")) -> ClassifiedDownloadError(
+                kind = DownloaderErrorKind.NO_STORAGE,
+                headline = "Not enough storage",
+                explanation = "Free up space on your phone and tap Retry.",
+                rawLog = rawError
+            )
+            lower.contains("unable to resolve") || lower.contains("timed out") || lower.contains("connection reset") ||
+                lower.contains("network is unreachable") || lower.contains("failed to connect") ||
+                lower.contains("no internet") || lower.contains("unknownhost") || lower.contains("connectexception") -> ClassifiedDownloadError(
+                kind = DownloaderErrorKind.NETWORK,
+                headline = "No internet",
+                explanation = "Check your Wi-Fi or mobile data connection and tap Retry.",
+                rawLog = rawError
+            )
             isPreconditionOrApiError(rawError) -> ClassifiedDownloadError(
                 kind = DownloaderErrorKind.ENGINE_UPDATE_NEEDED,
                 headline = if (isYt) {
-                    "YouTube changed its API — engine update required"
+                    "YouTube changed its format — engine update needed"
                 } else {
-                    "Platform changed its stream format — engine update required"
+                    "Site format changed — engine update needed"
                 },
-                explanation = "Update the built-in yt-dlp engine to the latest nightly release, or try Alternate Mode to fetch this stream.",
+                explanation = "Open Settings → Media Doctor and tap Update engine, then Retry.",
                 rawLog = rawError
             )
             isSignInOrBotError(rawError) -> ClassifiedDownloadError(
                 kind = DownloaderErrorKind.SIGN_IN_REQUIRED,
-                headline = if (isYt) {
-                    "YouTube requested sign-in for this video"
-                } else {
-                    "Sign-in required to access this media"
-                },
-                explanation = "Try Alternate Mode first. If it still asks to verify, optionally add local cookies in Settings (a secondary account is recommended).",
+                headline = "Sign-in required",
+                explanation = "Add optional local cookies in Settings if this media requires an account.",
                 rawLog = rawError
             )
-            lower.contains("private") || lower.contains("unavailable") || lower.contains("video has been removed") ||
-                lower.contains("unsupported url") || lower.contains("not a valid url") -> ClassifiedDownloadError(
+            lower.contains("private") || lower.contains("unavailable") || lower.contains("video has been removed") -> ClassifiedDownloadError(
                 kind = DownloaderErrorKind.PRIVATE_OR_INVALID,
-                headline = "Invalid, private, or unavailable link",
-                explanation = "Verify that the link is public and complete, or add local site cookies if this post requires access.",
+                headline = "Private or unavailable link",
+                explanation = "Make sure the link is public and still exists.",
                 rawLog = rawError
             )
             lower.contains("restricted in your region") || lower.contains("not available in your country") || lower.contains("geo_restricted") -> ClassifiedDownloadError(
                 kind = DownloaderErrorKind.REGION_BLOCKED,
-                headline = "Video is restricted in your region",
-                explanation = "The uploader has limited playback of this video in your current country.",
-                rawLog = rawError
-            )
-            lower.contains("enospc") || lower.contains("no space") || (lower.contains("storage") && lower.contains("full")) -> ClassifiedDownloadError(
-                kind = DownloaderErrorKind.NO_STORAGE,
-                headline = "Not enough device storage",
-                explanation = "Free up some storage space on your phone and retry the download.",
-                rawLog = rawError
-            )
-            lower.contains("unable to resolve") || lower.contains("timed out") || lower.contains("connection reset") ||
-                lower.contains("network is unreachable") || lower.contains("failed to connect") -> ClassifiedDownloadError(
-                kind = DownloaderErrorKind.NETWORK,
-                headline = "Network connection interrupted",
-                explanation = "Check your Wi-Fi or mobile data connection and tap Retry.",
+                headline = "Blocked in your region",
+                explanation = "The uploader restricted playback of this link in your region.",
                 rawLog = rawError
             )
             else -> ClassifiedDownloadError(
                 kind = DownloaderErrorKind.UNKNOWN,
-                headline = "Couldn't analyze this link",
-                explanation = "Try updating the yt-dlp engine or switching to Alternate Mode below.",
+                headline = "Download failed",
+                explanation = "Tap Retry or check Media Doctor in Settings for details.",
                 rawLog = rawError.ifBlank { "Unknown extraction error" }
             )
+        }
+    }
+
+    fun toShortCardStatus(rawOrHeadline: String?): String {
+        val text = rawOrHeadline.orEmpty().trim()
+        if (text.isBlank()) return "Failed"
+        val lower = text.lowercase(Locale.US)
+        return when {
+            lower.contains("drm") -> "DRM protected"
+            lower.contains("unsupported") || lower.contains("not supported") -> "Unsupported link"
+            lower.contains("storage") || lower.contains("space") -> "Not enough space"
+            lower.contains("internet") || lower.contains("network") || lower.contains("offline") ||
+                lower.contains("timed out") || lower.contains("timeout") ||
+                lower.contains("failed to connect") || lower.contains("resolve") -> "No internet"
+            lower.contains("wi-fi") || lower.contains("wifi") -> "Waiting for Wi-Fi"
+            lower.contains("sign-in") || lower.contains("login") -> "Sign-in needed"
+            lower.contains("region") -> "Region blocked"
+            lower.contains("engine") -> "Update engine"
+            else -> text.take(36)
         }
     }
 
@@ -625,7 +689,8 @@ class DownloadForegroundService : Service() {
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
-        DownloadServiceSignal.emitStopAll()
+        // Android 15 dataSync quota limit reached — pause cleanly so partial bytes are preserved for resume.
+        DownloadServiceSignal.emitPauseAll()
         isRunning.set(false)
         startRequested.set(false)
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
@@ -790,10 +855,11 @@ class DownloadForegroundService : Service() {
         }
 
         fun stop(context: Context) {
-            isRunning.set(false)
-            startRequested.set(false)
-            runCatching {
-                context.startService(Intent(context, DownloadForegroundService::class.java).setAction(ACTION_STOP))
+            val wasActive = isRunning.getAndSet(false) or startRequested.getAndSet(false)
+            if (wasActive) {
+                runCatching {
+                    context.startService(Intent(context, DownloadForegroundService::class.java).setAction(ACTION_STOP))
+                }
             }
             runCatching {
                 val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -912,6 +978,8 @@ object DirectHtmlMediaExtractor {
     private val audioSrcRegex = Regex("""<audio[^>]+src=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
     private val contentUrlRegex = Regex(""""contentUrl"\s*:\s*"(https?://[^"]+)"""", RegexOption.IGNORE_CASE)
 
+    private val imgSrcRegex = Regex("""<img[^>]+src=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+
     fun parseFromHtml(pageUrl: String, html: String): MediaPreviewResult? {
         val baseUrl = runCatching { java.net.URL(pageUrl) }.getOrNull()
         fun resolve(raw: String?): String? {
@@ -939,9 +1007,17 @@ object DirectHtmlMediaExtractor {
 
         val photoCandidates = buildList {
             ogImageRegex.findAll(html).forEach { resolve(it.groupValues[1])?.let(::add) }
+            imgSrcRegex.findAll(html)
+                .mapNotNull { resolve(it.groupValues[1]) }
+                .filter { url ->
+                    val l = url.lowercase(Locale.US)
+                    !l.contains("favicon") && !l.contains("sprite") && !l.endsWith(".svg")
+                }
+                .take(12)
+                .forEach(::add)
         }.distinct()
 
-        if (videoCandidates.isEmpty() && audioCandidates.isEmpty()) return null
+        if (videoCandidates.isEmpty() && audioCandidates.isEmpty() && photoCandidates.isEmpty()) return null
 
         val title = ogTitleRegex.find(html)?.groupValues?.getOrNull(1)?.trim()
             ?: titleTagRegex.find(html)?.groupValues?.getOrNull(1)?.trim()
@@ -965,7 +1041,10 @@ object DirectHtmlMediaExtractor {
                 extension = ext
             )
         }
-        val primaryTarget = videoCandidates.firstOrNull() ?: audioCandidates.firstOrNull() ?: pageUrl
+        val primaryTarget = videoCandidates.firstOrNull()
+            ?: audioCandidates.firstOrNull()
+            ?: photoCandidates.firstOrNull()
+            ?: pageUrl
         return MediaPreviewResult(
             sourceUrl = primaryTarget,
             title = title.take(120),
@@ -984,7 +1063,7 @@ object DirectHtmlMediaExtractor {
                     thumbnailUrl = photoCandidates.firstOrNull().orEmpty()
                 )
             ),
-            platformBadge = "Direct Webpage Stream"
+            platformBadge = if (videoOptions.isEmpty() && audioOptions.isEmpty()) "Web Images" else "Direct Webpage Stream"
         )
     }
 
@@ -1052,6 +1131,34 @@ class DownloaderEngine @Inject constructor(
     }
     private val previewCache = com.example.core.network.InMemoryLruCache<String, MediaPreviewResult>(maxEntries = 48)
     private val domainBreaker = com.example.core.network.SourceCircuitBreaker(failureThreshold = 4, openCooldownMs = 30_000L)
+    private val activeHttpCalls = java.util.concurrent.ConcurrentHashMap<String, okhttp3.Call>()
+    private val partialRootDir: File by lazy { File(context.filesDir, "dl_partial").apply { mkdirs() } }
+
+    fun workDirFor(processId: String): File = File(partialRootDir, processId).apply { mkdirs() }
+
+    fun getAvailableStorageBytes(): Long = runCatching {
+        val target = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            ?.takeIf { it.exists() || it.mkdirs() }
+            ?: context.filesDir
+        val stat = android.os.StatFs(target.absolutePath)
+        stat.availableBytes
+    }.getOrDefault(Long.MAX_VALUE)
+
+    fun hasEnoughFreeSpace(expectedBytes: Long, safetyMarginBytes: Long = 32L * 1024L * 1024L): Boolean {
+        val required = expectedBytes.coerceAtLeast(0L) + safetyMarginBytes
+        return getAvailableStorageBytes() >= required
+    }
+
+    fun getSavedPartialBytes(processId: String): Long {
+        val dir = File(partialRootDir, processId)
+        val cacheWork = File(context.cacheDir, "dl_work_$processId")
+        val cacheDirect = File(context.cacheDir, "dl_direct_$processId")
+        return listOf(dir, cacheWork, cacheDirect)
+            .filter { it.exists() && it.isDirectory }
+            .sumOf { folder ->
+                folder.listFiles().orEmpty().filter { it.isFile }.sumOf { it.length() }
+            }
+    }
 
     @Volatile
     private var initialized = false
@@ -1287,7 +1394,17 @@ class DownloaderEngine @Inject constructor(
         singleVideoOnly: Boolean = false,
         onStatusUpdate: (String) -> Unit = {}
     ): Result<MediaPreviewResult> = withContext(Dispatchers.IO) {
+        if (MediaPlatformDetector.isDrmUrl(url)) {
+            return@withContext Result.failure(
+                IllegalStateException("This link uses copyright protection (DRM) and cannot be downloaded.")
+            )
+        }
         val resolvedUrl = MediaPlatformDetector.resolveShortLink(url)
+        if (MediaPlatformDetector.isDrmUrl(resolvedUrl)) {
+            return@withContext Result.failure(
+                IllegalStateException("This link uses copyright protection (DRM) and cannot be downloaded.")
+            )
+        }
         val hostKey = runCatching { java.net.URL(resolvedUrl).host.lowercase(Locale.US) }.getOrDefault("unknown")
         val cacheKey = "$resolvedUrl|$forceAlternateClient|$singleVideoOnly"
         if (!forceAlternateClient) {
@@ -1887,8 +2004,16 @@ class DownloaderEngine @Inject constructor(
         useAlternateClient: Boolean = false,
         preferredTitle: String = "",
         ultraSpeed: Boolean = true,
+        expectedTotalBytes: Long = 0L,
+        onBytesProgress: (downloadedBytes: Long, totalBytes: Long, speedBytesPerSec: Long) -> Unit = { _, _, _ -> },
         onProgress: (Float, String) -> Unit
     ): Result<Pair<File, String>> = withContext(Dispatchers.IO) {
+        if (MediaPlatformDetector.isDrmUrl(url)) {
+            return@withContext Result.failure(IllegalStateException("DRM protected link cannot be downloaded."))
+        }
+        if (!hasEnoughFreeSpace(expectedTotalBytes)) {
+            return@withContext Result.failure(IllegalStateException("Not enough free storage space (ENOSPC)."))
+        }
         if (formatSelector.startsWith("direct_http:")) {
             val directTarget = formatSelector.removePrefix("direct_http:").ifBlank { url }
             val folder = when (mediaType) {
@@ -1903,6 +2028,7 @@ class DownloaderEngine @Inject constructor(
                 relativeFolder = folder,
                 mediaType = mediaType,
                 preferredTitle = preferredTitle,
+                onBytesProgress = onBytesProgress,
                 onProgress = onProgress
             )
         }
@@ -1914,6 +2040,7 @@ class DownloaderEngine @Inject constructor(
                 relativeFolder = "Download/A2Z-DroidHub/Files",
                 mediaType = "FILE",
                 preferredTitle = preferredTitle,
+                onBytesProgress = onBytesProgress,
                 onProgress = onProgress
             )
         }
@@ -1926,6 +2053,7 @@ class DownloaderEngine @Inject constructor(
                     imageUrl = formatSelector,
                     preferredTitle = preferredTitle,
                     cookieFile = cookieFile,
+                    onBytesProgress = onBytesProgress,
                     onProgress = onProgress
                 )
             } finally {
@@ -1937,7 +2065,7 @@ class DownloaderEngine @Inject constructor(
             runCatching { cookieFile?.delete() }
             return@withContext Result.failure(it)
         }
-        val tmpDir = File(context.cacheDir, "dl_work_$processId").apply { mkdirs() }
+        val tmpDir = workDirFor(processId)
         val isYt = MediaPlatformDetector.isYouTubeUrl(url)
 
         fun buildDownloadRequest(
@@ -1948,6 +2076,7 @@ class DownloaderEngine @Inject constructor(
         ): YoutubeDLRequest =
             YoutubeDLRequest(url).apply {
                 addOption("-o", "${tmpDir.absolutePath}/%(title).80B.%(ext)s")
+                addOption("--continue")
                 addOption("--no-mtime")
                 addOption("--no-playlist")
                 addOption("--no-check-formats")
@@ -1962,7 +2091,6 @@ class DownloaderEngine @Inject constructor(
                 addOption("--concurrent-fragments", if (ultraSpeed) "8" else "4")
                 addOption("--buffer-size", "64K")
                 if (!useAria2c) {
-                    // Breaks YouTube single-connection rate throttling on native HTTP streams without aria2c fork overhead
                     addOption("--http-chunk-size", "10M")
                 }
                 if (cookieFile != null && cookieFile.exists()) {
@@ -1976,7 +2104,7 @@ class DownloaderEngine @Inject constructor(
                     addOption("--downloader", "libaria2c.so")
                     addOption(
                         "--external-downloader-args",
-                        "aria2c:-x $conns -s $conns -k 1M --min-split-size=512K --file-allocation=none --max-tries=2 --retry-wait=1"
+                        "aria2c:-c -x $conns -s $conns -k 1M --min-split-size=512K --file-allocation=none --max-tries=2 --retry-wait=1"
                     )
                 }
                 val effSelector = selectorOverride?.takeIf { it.isNotBlank() } ?: formatSelector
@@ -2026,6 +2154,7 @@ class DownloaderEngine @Inject constructor(
                 ?.filter {
                     it.isFile &&
                         !it.name.endsWith(".part") &&
+                        !it.name.endsWith(".aria2") &&
                         !it.name.endsWith(".ytdl") &&
                         !it.name.endsWith(".vtt") &&
                         !it.name.endsWith(".srt") &&
@@ -2036,7 +2165,6 @@ class DownloaderEngine @Inject constructor(
         try {
             appendLog("Starting download [$mediaType, ultra=$ultraSpeed]: $url (alt=$useAlternateClient)")
             val ariaReady = _diagnostics.value.aria2cReady
-            // Audio files (3–12MB) skip external aria2c fork & TLS setup overhead in Ultra mode
             val useAriaPrimary = ariaReady && mediaType != "AUDIO"
             val embedAudioThumbPrimary = mediaType == "AUDIO" && !ultraSpeed
             val primaryArgs = when {
@@ -2100,7 +2228,6 @@ class DownloaderEngine @Inject constructor(
 
             for ((idx, stage) in stages.withIndex()) {
                 if (idx > 0) {
-                    tmpDir.listFiles()?.forEach { runCatching { it.deleteRecursively() } }
                     onProgress(0f, "[auto-fix] Retrying (${stage.label})...")
                     appendLog("Auto-fix stage #${idx + 1} (${stage.label}) for $url")
                 }
@@ -2123,21 +2250,23 @@ class DownloaderEngine @Inject constructor(
                 }
                 val err = attemptRes.exceptionOrNull()
                     ?: IllegalStateException("Download finished with no output file")
+                if (err is kotlinx.coroutines.CancellationException) throw err
                 lastErr = err
                 val errText = formatError(err)
                 appendLog("Stage '${stage.label}' failed: $errText")
 
-                // If user cancelled manually or storage is full, do not retry further
                 val kind = MediaPlatformDetector.classifyError(errText, url).kind
                 if (kind == DownloaderErrorKind.NO_STORAGE ||
+                    kind == DownloaderErrorKind.DRM_PROTECTED ||
+                    kind == DownloaderErrorKind.UNSUPPORTED_LINK ||
                     errText.contains("InterruptedException", true) ||
                     errText.contains("destroyed", true)
                 ) {
+                    // Keep partial files so pause/retry resumes cleanly!
                     break
                 }
             }
 
-            // Last-resort self-heal: auto-update yt-dlp nightly once and retry with alt client
             if (!succeeded && lastErr != null && !autoUpdatedThisSession) {
                 val errText = formatError(lastErr)
                 if (MediaPlatformDetector.isPreconditionOrApiError(errText)) {
@@ -2146,7 +2275,6 @@ class DownloaderEngine @Inject constructor(
                     val upd = runCatching { updateEngine() }.getOrNull()
                     autoUpdatedThisSession = true
                     if (upd?.isSuccess == true) {
-                        tmpDir.listFiles()?.forEach { runCatching { it.deleteRecursively() } }
                         val healRes = runCatching {
                             YoutubeDL.getInstance().execute(
                                 buildDownloadRequest(
@@ -2175,6 +2303,9 @@ class DownloaderEngine @Inject constructor(
 
             val outputFile = isValidDownloadedOutput()
                 ?: error("Download completed but output file was not found.")
+            if (!hasEnoughFreeSpace(outputFile.length(), safetyMarginBytes = 8L * 1024L * 1024L)) {
+                error("Not enough free storage space (ENOSPC).")
+            }
 
             val subFolder = when (mediaType) {
                 "AUDIO" -> "Download/A2Z-DroidHub/Audio"
@@ -2185,11 +2316,13 @@ class DownloaderEngine @Inject constructor(
             runCatching { tmpDir.deleteRecursively() }
             appendLog("Download saved: ${finalPair.first.name}")
             Result.success(finalPair)
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
         } catch (t: Throwable) {
             val errText = formatError(t)
             appendLog("Download FAILED: $errText")
             _diagnostics.value = _diagnostics.value.copy(lastError = errText)
-            runCatching { tmpDir.deleteRecursively() }
+            // Keep partial files in tmpDir so Start / Retry resumes from the saved point!
             Result.failure(t)
         } finally {
             runCatching { cookieFile?.delete() }
@@ -2202,9 +2335,10 @@ class DownloaderEngine @Inject constructor(
         imageUrl: String,
         preferredTitle: String,
         cookieFile: File?,
+        onBytesProgress: (Long, Long, Long) -> Unit,
         onProgress: (Float, String) -> Unit
     ): Result<Pair<File, String>> {
-        val tmpDir = File(context.cacheDir, "dl_work_$processId").apply { mkdirs() }
+        val tmpDir = workDirFor(processId)
         return try {
             val safeTitle = preferredTitle.ifBlank { "photo_${processId.take(6)}" }
                 .replace(Regex("[^a-zA-Z0-9._ -]"), "_")
@@ -2218,57 +2352,29 @@ class DownloaderEngine @Inject constructor(
                 if (!ytVid.isNullOrBlank()) addAll(PlaylistUrlNormalizer.youtubeThumbnailCandidates(ytVid))
             }.distinct()
 
-            val client = mediaStreamHttpClient
-
             var downloadedFile: File? = null
             for (candidateUrl in candidates) {
-                val attempt = runCatching {
-                    val req = okhttp3.Request.Builder()
-                        .url(candidateUrl)
-                        .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
-                        .get()
-                        .build()
-                    client.newCall(req).execute().use { resp ->
-                        if (!resp.isSuccessful) error("HTTP ${resp.code}")
-                        val body = resp.body ?: error("Empty image body")
-                        val contentType = resp.header("Content-Type").orEmpty().lowercase(Locale.US)
-                        val ext = when {
-                            contentType.contains("png") -> "png"
-                            contentType.contains("webp") -> "webp"
-                            else -> "jpg"
-                        }
-                        val target = File(tmpDir, "$safeTitle.$ext")
-                        val total = body.contentLength().coerceAtLeast(1L)
-                        var copied = 0L
-                        val buf = ByteArray(16 * 1024)
-                        body.byteStream().use { ins ->
-                            target.outputStream().use { out ->
-                                while (true) {
-                                    val n = ins.read(buf)
-                                    if (n <= 0) break
-                                    out.write(buf, 0, n)
-                                    copied += n
-                                    val pct = ((copied.toFloat() / total.toFloat()) * 100f).coerceIn(0f, 100f)
-                                    onProgress(pct, "[photo] ${pct.toInt()}%")
-                                }
-                            }
-                        }
-                        if (target.length() <= 0L) error("Zero-byte photo")
-                        target
-                    }
-                }.getOrNull()
-                if (attempt != null) {
-                    downloadedFile = attempt
+                val res = streamUrlWithResume(
+                    processId = processId,
+                    url = candidateUrl,
+                    targetDir = tmpDir,
+                    baseFileName = safeTitle,
+                    fallbackExt = "jpg",
+                    onBytesProgress = onBytesProgress,
+                    onProgress = { pct, line -> onProgress(pct, "[photo] $line") }
+                )
+                if (res.isSuccess) {
+                    downloadedFile = res.getOrNull()
                     break
                 }
             }
 
-            // Fallback via yt-dlp --write-thumbnail if direct URL wasn't reachable
             if (downloadedFile == null) {
                 ensureInitialized().getOrElse { return Result.failure(it) }
                 onProgress(15f, "[photo] Fetching cover art...")
                 val req = YoutubeDLRequest(sourceUrl).apply {
                     addOption("-o", "${tmpDir.absolutePath}/%(title).60B.%(ext)s")
+                    addOption("--continue")
                     addOption("--skip-download")
                     addOption("--write-thumbnail")
                     addOption("--convert-thumbnails", "jpg")
@@ -2291,11 +2397,12 @@ class DownloaderEngine @Inject constructor(
             runCatching { tmpDir.deleteRecursively() }
             appendLog("Photo saved: ${saved.first.name}")
             Result.success(saved)
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
         } catch (t: Throwable) {
             val errText = formatError(t)
             appendLog("Photo download FAILED: $errText")
             _diagnostics.value = _diagnostics.value.copy(lastError = errText)
-            runCatching { tmpDir.deleteRecursively() }
             Result.failure(t)
         }
     }
@@ -2307,9 +2414,10 @@ class DownloaderEngine @Inject constructor(
         relativeFolder: String = "Download/A2Z-DroidHub/Files",
         mediaType: String = "FILE",
         preferredTitle: String = "",
+        onBytesProgress: (Long, Long, Long) -> Unit = { _, _, _ -> },
         onProgress: (Float, String) -> Unit
     ): Result<Pair<File, String>> {
-        val tmpDir = File(context.cacheDir, "dl_direct_$processId").apply { mkdirs() }
+        val tmpDir = workDirFor(processId)
         return try {
             val baseName = preferredTitle
                 .replace(Regex("[^a-zA-Z0-9._ -]"), "_")
@@ -2318,47 +2426,154 @@ class DownloaderEngine @Inject constructor(
             val urlName = url.substringBefore('?').substringBefore('#').substringAfterLast('/')
             val safeExt = extension.ifBlank { "bin" }
             val rawName = when {
-                baseName.isNotBlank() && baseName.endsWith(".$safeExt", ignoreCase = true) -> baseName
-                baseName.isNotBlank() -> "$baseName.$safeExt"
+                baseName.isNotBlank() && baseName.endsWith(".$safeExt", ignoreCase = true) -> baseName.removeSuffix(".$safeExt")
+                baseName.isNotBlank() -> baseName
+                urlName.contains('.') -> urlName.substringBeforeLast('.')
                 urlName.isNotBlank() -> urlName
-                else -> "file.$safeExt"
+                else -> "file"
             }
-            val outFile = File(tmpDir, rawName)
-            val req = okhttp3.Request.Builder()
-                .url(url)
-                .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36")
-                .get()
-                .build()
-            mediaStreamHttpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) error("HTTP ${resp.code}: ${resp.message}")
-                val body = resp.body ?: error("Empty response body")
-                val total = body.contentLength().coerceAtLeast(1L)
-                var copied = 0L
-                val buf = ByteArray(32 * 1024)
-                body.byteStream().use { ins ->
-                    outFile.outputStream().use { out ->
-                        while (true) {
-                            val n = ins.read(buf)
-                            if (n <= 0) break
-                            out.write(buf, 0, n)
-                            copied += n
-                            val pct = ((copied.toFloat() / total.toFloat()) * 100f).coerceIn(0f, 100f)
-                            onProgress(pct, "[direct] ${pct.toInt()}%")
-                        }
-                    }
-                }
-            }
-            val saved = persistToDownloadsMediaStore(outFile, relativeFolder, mediaType)
+            val downloaded = streamUrlWithResume(
+                processId = processId,
+                url = url,
+                targetDir = tmpDir,
+                baseFileName = rawName,
+                fallbackExt = safeExt,
+                onBytesProgress = onBytesProgress,
+                onProgress = onProgress
+            ).getOrThrow()
+
+            val saved = persistToDownloadsMediaStore(downloaded, relativeFolder, mediaType)
             runCatching { tmpDir.deleteRecursively() }
             Result.success(saved)
         } catch (t: Throwable) {
-            runCatching { tmpDir.deleteRecursively() }
+            // Preserve partial file for HTTP Range resume
             Result.failure(t)
         }
     }
 
+    private fun streamUrlWithResume(
+        processId: String,
+        url: String,
+        targetDir: File,
+        baseFileName: String,
+        fallbackExt: String,
+        onBytesProgress: (Long, Long, Long) -> Unit,
+        onProgress: (Float, String) -> Unit
+    ): Result<File> = runCatching {
+        val existingPart = targetDir.listFiles()?.firstOrNull { it.isFile && it.name.endsWith(".part") && it.length() > 0L }
+        val existingBytes = existingPart?.length() ?: 0L
+
+        val reqBuilder = okhttp3.Request.Builder()
+            .url(url)
+            .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36")
+            .get()
+        if (existingBytes > 0L) {
+            reqBuilder.header("Range", "bytes=$existingBytes-")
+        }
+        val call = mediaStreamHttpClient.newCall(reqBuilder.build())
+        activeHttpCalls[processId] = call
+        try {
+            call.execute().use { resp ->
+                if (resp.code == 416 && existingPart != null && existingPart.length() > 0L) {
+                    val ready = File(targetDir, existingPart.name.removeSuffix(".part"))
+                    if (existingPart.renameTo(ready)) return@use ready
+                    return@use existingPart
+                }
+                if (!resp.isSuccessful && resp.code != 206) {
+                    error("HTTP ${resp.code}: ${resp.message}")
+                }
+                val body = resp.body ?: error("Empty response body")
+                val contentType = resp.header("Content-Type").orEmpty().lowercase(Locale.US)
+                val resolvedExt = when {
+                    fallbackExt.isNotBlank() && fallbackExt != "bin" -> fallbackExt
+                    contentType.contains("png") -> "png"
+                    contentType.contains("webp") -> "webp"
+                    contentType.contains("jpeg") || contentType.contains("jpg") -> "jpg"
+                    contentType.contains("mp3") || contentType.contains("mpeg") -> "mp3"
+                    contentType.contains("mp4") -> "mp4"
+                    else -> "bin"
+                }
+
+                val isAppend = (resp.code == 206 && existingPart != null && existingBytes > 0L)
+                val partFile = if (isAppend) existingPart!! else File(targetDir, "${baseFileName}.$resolvedExt.part")
+                val finalFile = File(targetDir, "${baseFileName}.$resolvedExt")
+
+                val contentLen = body.contentLength().coerceAtLeast(0L)
+                val contentRangeTotal = resp.header("Content-Range")
+                    ?.substringAfter('/', "")
+                    ?.trim()
+                    ?.toLongOrNull()
+                val totalBytes = when {
+                    contentRangeTotal != null && contentRangeTotal > 0L -> contentRangeTotal
+                    isAppend && contentLen > 0L -> existingBytes + contentLen
+                    contentLen > 0L -> contentLen
+                    else -> 0L
+                }
+                val remainingNeeded = if (totalBytes > 0L) (totalBytes - if (isAppend) existingBytes else 0L).coerceAtLeast(0L) else 0L
+                if (!hasEnoughFreeSpace(remainingNeeded)) {
+                    error("Not enough free storage space (ENOSPC).")
+                }
+
+                var copiedTotal = if (isAppend) existingBytes else 0L
+                var windowBytes = 0L
+                var windowStartMs = System.currentTimeMillis()
+                var lastSpeedBps = 0L
+                val buf = ByteArray(32 * 1024)
+
+                body.byteStream().use { ins ->
+                    java.io.FileOutputStream(partFile, isAppend).use { out ->
+                        while (true) {
+                            if (Thread.currentThread().isInterrupted || call.isCanceled()) {
+                                error("Paused by user")
+                            }
+                            val n = ins.read(buf)
+                            if (n <= 0) break
+                            out.write(buf, 0, n)
+                            copiedTotal += n
+                            windowBytes += n
+
+                            val now = System.currentTimeMillis()
+                            val elapsed = (now - windowStartMs).coerceAtLeast(1L)
+                            if (elapsed >= 400L) {
+                                lastSpeedBps = (windowBytes * 1000L) / elapsed
+                                windowBytes = 0L
+                                windowStartMs = now
+                            }
+                            val pct = if (totalBytes > 0L) {
+                                ((copiedTotal.toFloat() / totalBytes.toFloat()) * 100f).coerceIn(0f, 100f)
+                            } else 0f
+                            onBytesProgress(copiedTotal, totalBytes, lastSpeedBps)
+                            onProgress(pct, "${pct.toInt()}%")
+                        }
+                        out.flush()
+                    }
+                }
+                if (partFile.length() <= 0L) error("Zero-byte download")
+                if (finalFile.exists()) finalFile.delete()
+                if (partFile.renameTo(finalFile)) finalFile else partFile
+            }
+        } finally {
+            activeHttpCalls.remove(processId, call)
+        }
+    }
+
     fun cancelProcess(processId: String) {
+        activeHttpCalls.remove(processId)?.let { runCatching { it.cancel() } }
         runCatching { YoutubeDL.getInstance().destroyProcessById(processId) }
+    }
+
+    fun cancelAndDeleteWorkFiles(processId: String) {
+        cancelProcess(processId)
+        val targets = listOf(
+            File(partialRootDir, processId),
+            File(context.cacheDir, "dl_work_$processId"),
+            File(context.cacheDir, "dl_direct_$processId")
+        )
+        targets.forEach { dir ->
+            runCatching {
+                if (dir.exists()) dir.deleteRecursively()
+            }
+        }
     }
 
     private fun persistToDownloadsMediaStore(src: File, relativeFolder: String, mediaType: String): Pair<File, String> {

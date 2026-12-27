@@ -61,6 +61,7 @@ enum class RetryRoute {
 }
 
 object DownloaderRetryPolicy {
+    const val DEFAULT_CONCURRENT_DOWNLOADS = 3
     const val DEFAULT_MAX_RETRY_ATTEMPTS = 3
     const val DEFAULT_BASE_BACKOFF_MS = 5_000L
     const val DEFAULT_MAX_BACKOFF_MS = 120_000L
@@ -148,6 +149,8 @@ object DownloaderRetryPolicy {
             DownloaderErrorKind.ENGINE_UPDATE_NEEDED,
             DownloaderErrorKind.SIGN_IN_REQUIRED,
             DownloaderErrorKind.PRIVATE_OR_INVALID,
+            DownloaderErrorKind.DRM_PROTECTED,
+            DownloaderErrorKind.UNSUPPORTED_LINK,
             DownloaderErrorKind.REGION_BLOCKED,
             DownloaderErrorKind.NO_STORAGE -> false
         }
