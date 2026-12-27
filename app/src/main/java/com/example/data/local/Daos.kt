@@ -936,5 +936,69 @@ interface EdgePanelDao {
     suspend fun deleteNote(id: Long)
 }
 
+@Dao
+interface OttMoviesDao {
+    @Query("SELECT * FROM ott_watchlist ORDER BY addedAtMs DESC")
+    fun observeWatchlist(): Flow<List<OttWatchlistEntity>>
+
+    @Query("SELECT COUNT(*) FROM ott_watchlist")
+    fun observeWatchlistCount(): Flow<Int>
+
+    @Query("SELECT * FROM ott_watchlist WHERE id = :id LIMIT 1")
+    suspend fun getWatchlistItem(id: String): OttWatchlistEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertWatchlistItem(item: OttWatchlistEntity)
+
+    @Query("DELETE FROM ott_watchlist WHERE id = :id")
+    suspend fun removeWatchlistItem(id: String)
+
+    @Query("SELECT * FROM ott_watch_history ORDER BY lastWatchedAtMs DESC LIMIT 50")
+    fun observeHistory(): Flow<List<OttWatchHistoryEntity>>
+
+    @Query("SELECT * FROM ott_watch_history WHERE mediaId = :mediaId ORDER BY lastWatchedAtMs DESC LIMIT 1")
+    suspend fun getLatestHistoryForMedia(mediaId: String): OttWatchHistoryEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertHistory(item: OttWatchHistoryEntity)
+
+    @Query("DELETE FROM ott_watch_history WHERE `key` = :key")
+    suspend fun deleteHistoryItem(key: String)
+
+    @Query("DELETE FROM ott_watch_history")
+    suspend fun clearHistory()
+
+    @Query("SELECT * FROM ott_addons ORDER BY addedAtMs ASC")
+    fun observeAddons(): Flow<List<OttAddonEntity>>
+
+    @Query("SELECT * FROM ott_addons WHERE enabled = 1 ORDER BY addedAtMs ASC")
+    suspend fun getEnabledAddons(): List<OttAddonEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAddon(addon: OttAddonEntity)
+
+    @Query("UPDATE ott_addons SET enabled = :enabled WHERE id = :id")
+    suspend fun setAddonEnabled(id: String, enabled: Boolean)
+
+    @Query("DELETE FROM ott_addons WHERE id = :id")
+    suspend fun deleteAddon(id: String)
+
+    @Query("SELECT * FROM ott_playlists ORDER BY addedAtMs ASC")
+    fun observePlaylists(): Flow<List<OttPlaylistEntity>>
+
+    @Query("SELECT * FROM ott_playlists WHERE enabled = 1 ORDER BY addedAtMs ASC")
+    suspend fun getEnabledPlaylists(): List<OttPlaylistEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPlaylist(playlist: OttPlaylistEntity)
+
+    @Query("UPDATE ott_playlists SET enabled = :enabled WHERE id = :id")
+    suspend fun setPlaylistEnabled(id: String, enabled: Boolean)
+
+    @Query("DELETE FROM ott_playlists WHERE id = :id")
+    suspend fun deletePlaylist(id: String)
+}
+
+
 
 

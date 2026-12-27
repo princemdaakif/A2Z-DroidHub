@@ -49,6 +49,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.HealthAndSafety
 import androidx.compose.material.icons.rounded.Lan
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.NearMe
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Search
@@ -854,6 +855,30 @@ fun DashboardScreen(
                                 onOpenRoute("tool/wallpapers_hub")
                             },
                             modifier = Modifier.testTag("dashboard_wallpapers_card")
+                        )
+
+                        FeaturedModuleBanner(
+                            icon = Icons.Rounded.Movie,
+                            accent = if (com.example.core.ui.droidHubTokens().isDark) Color(0xFFFB7185) else Color(0xFFE11D48),
+                            title = "OTT & Movies",
+                            badgeText = if (state.ottSummary.historyCount > 0) "Resume" else null,
+                            subtitle = when {
+                                state.ottSummary.watchlistCount > 0 ->
+                                    "${state.ottSummary.watchlistCount} saved · Movies, series & live TV"
+                                state.ottSummary.playlistsCount > 0 ->
+                                    "${state.ottSummary.playlistsCount} Live TV list${if (state.ottSummary.playlistsCount > 1) "s" else ""} ready"
+                                state.ottSummary.addonsCount > 0 ->
+                                    "${state.ottSummary.addonsCount} addon${if (state.ottSummary.addonsCount > 1) "s" else ""} active"
+                                else ->
+                                    "Movies, series, anime and live TV"
+                            },
+                            buttonLabel = "Open",
+                            reduceAnimations = reduceAnimations,
+                            onClick = {
+                                viewModel.recordToolOpened("ott_movies")
+                                onOpenRoute("tool/ott_movies")
+                            },
+                            modifier = Modifier.testTag("dashboard_ott_movies_card")
                         )
                     }
                 }

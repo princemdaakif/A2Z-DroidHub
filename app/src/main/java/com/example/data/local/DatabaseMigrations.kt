@@ -606,6 +606,85 @@ object AppDatabaseMigrations {
         }
     }
 
+    val MIGRATION_20_21 = object : Migration(20, 21) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `ott_watchlist` (
+                    `id` TEXT NOT NULL,
+                    `mediaType` TEXT NOT NULL,
+                    `title` TEXT NOT NULL,
+                    `posterUrl` TEXT NOT NULL,
+                    `backdropUrl` TEXT NOT NULL,
+                    `year` TEXT NOT NULL,
+                    `rating` TEXT NOT NULL,
+                    `genresCsv` TEXT NOT NULL,
+                    `provider` TEXT NOT NULL,
+                    `directStreamUrl` TEXT NOT NULL,
+                    `addedAtMs` INTEGER NOT NULL,
+                    PRIMARY KEY(`id`)
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `ott_watch_history` (
+                    `key` TEXT NOT NULL,
+                    `mediaId` TEXT NOT NULL,
+                    `mediaType` TEXT NOT NULL,
+                    `title` TEXT NOT NULL,
+                    `episodeTitle` TEXT NOT NULL,
+                    `season` INTEGER NOT NULL,
+                    `episode` INTEGER NOT NULL,
+                    `posterUrl` TEXT NOT NULL,
+                    `backdropUrl` TEXT NOT NULL,
+                    `streamUrl` TEXT NOT NULL,
+                    `streamHeadersJson` TEXT NOT NULL,
+                    `provider` TEXT NOT NULL,
+                    `positionMs` INTEGER NOT NULL,
+                    `durationMs` INTEGER NOT NULL,
+                    `lastWatchedAtMs` INTEGER NOT NULL,
+                    PRIMARY KEY(`key`)
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_ott_watch_history_lastWatchedAtMs` ON `ott_watch_history` (`lastWatchedAtMs`)"
+            )
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `ott_addons` (
+                    `id` TEXT NOT NULL,
+                    `manifestUrl` TEXT NOT NULL,
+                    `name` TEXT NOT NULL,
+                    `version` TEXT NOT NULL,
+                    `description` TEXT NOT NULL,
+                    `resourcesCsv` TEXT NOT NULL,
+                    `typesCsv` TEXT NOT NULL,
+                    `enabled` INTEGER NOT NULL,
+                    `addedAtMs` INTEGER NOT NULL,
+                    PRIMARY KEY(`id`)
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `ott_playlists` (
+                    `id` TEXT NOT NULL,
+                    `name` TEXT NOT NULL,
+                    `url` TEXT NOT NULL,
+                    `cachedM3uContent` TEXT NOT NULL,
+                    `channelCount` INTEGER NOT NULL,
+                    `enabled` INTEGER NOT NULL,
+                    `lastSyncedAtMs` INTEGER NOT NULL,
+                    `addedAtMs` INTEGER NOT NULL,
+                    PRIMARY KEY(`id`)
+                )
+                """.trimIndent()
+            )
+        }
+    }
+
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_11,
         MIGRATION_2_11,
@@ -625,6 +704,7 @@ object AppDatabaseMigrations {
         MIGRATION_16_17,
         MIGRATION_17_18,
         MIGRATION_18_19,
-        MIGRATION_19_20
+        MIGRATION_19_20,
+        MIGRATION_20_21
     )
 }

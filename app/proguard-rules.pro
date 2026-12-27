@@ -46,9 +46,12 @@
 -keep class com.google.mlkit.nl.** { *; }
 -dontwarn com.google.mlkit.**
 
-# Keep Media3 Transformer & Effects
+# Keep Media3 Transformer, Effects & ExoPlayer
 -keep class androidx.media3.transformer.** { *; }
 -keep class androidx.media3.effect.** { *; }
+-keep class androidx.media3.exoplayer.** { *; }
+-keep class androidx.media3.ui.** { *; }
+-keep class androidx.media3.datasource.okhttp.** { *; }
 -dontwarn androidx.media3.**
 
 # Keep BiometricPrompt

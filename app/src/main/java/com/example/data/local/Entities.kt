@@ -642,5 +642,68 @@ data class Note(
     val updatedAtMs: Long = System.currentTimeMillis()
 )
 
+@Entity(tableName = "ott_watchlist")
+data class OttWatchlistEntity(
+    @PrimaryKey val id: String,
+    val mediaType: String, // movie, series, anime, open, channel
+    val title: String,
+    val posterUrl: String = "",
+    val backdropUrl: String = "",
+    val year: String = "",
+    val rating: String = "",
+    val genresCsv: String = "",
+    val provider: String = "cinemeta", // cinemeta, jikan, archive, open, m3u
+    val directStreamUrl: String = "",
+    val addedAtMs: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "ott_watch_history",
+    indices = [Index(value = ["lastWatchedAtMs"])]
+)
+data class OttWatchHistoryEntity(
+    @PrimaryKey val key: String, // e.g. "movie:tt123" or "series:tt456:1:2"
+    val mediaId: String,
+    val mediaType: String,
+    val title: String,
+    val episodeTitle: String = "",
+    val season: Int = 0,
+    val episode: Int = 0,
+    val posterUrl: String = "",
+    val backdropUrl: String = "",
+    val streamUrl: String = "",
+    val streamHeadersJson: String = "",
+    val provider: String = "cinemeta",
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val lastWatchedAtMs: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "ott_addons")
+data class OttAddonEntity(
+    @PrimaryKey val id: String,
+    val manifestUrl: String,
+    val name: String,
+    val version: String = "",
+    val description: String = "",
+    val resourcesCsv: String = "",
+    val typesCsv: String = "",
+    val enabled: Boolean = true,
+    val addedAtMs: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "ott_playlists")
+data class OttPlaylistEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val url: String,
+    val cachedM3uContent: String = "",
+    val channelCount: Int = 0,
+    val enabled: Boolean = true,
+    val lastSyncedAtMs: Long = 0L,
+    val addedAtMs: Long = System.currentTimeMillis()
+)
+
+
 
 

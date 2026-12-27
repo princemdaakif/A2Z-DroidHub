@@ -142,6 +142,7 @@ object AppModule {
     @Provides fun provideWallpaperDao(db: AppDatabase): com.example.data.local.WallpaperDao = db.wallpaperDao()
     @Provides fun provideEdgePanelDao(db: AppDatabase): com.example.data.local.EdgePanelDao = db.edgePanelDao()
     @Provides fun provideDownloadTaskDao(db: AppDatabase): com.example.data.local.DownloadTaskDao = db.downloadTaskDao()
+    @Provides fun provideOttMoviesDao(db: AppDatabase): com.example.data.local.OttMoviesDao = db.ottMoviesDao()
 
     @Provides
     @Singleton
