@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Cleartext HTTP is permitted at OS layer because Android XML domain-config does not support
+         private IP CIDR ranges (192.168.0.0/16, 10.0.0.0/8, 172.16.0.0/12).
+         WiFi Freedom's HTTP stack and WebView strictly block cleartext HTTP for any non-private host. -->
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

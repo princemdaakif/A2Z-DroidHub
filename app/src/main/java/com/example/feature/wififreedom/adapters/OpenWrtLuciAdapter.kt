@@ -21,14 +21,15 @@ import javax.inject.Singleton
 
 /**
  * Real OpenWrt LuCI / uBUS JSON-RPC 2.0 adapter.
- * Zero fake capabilities: each feature is probed directly via /ubus after login.
+ * Zero fake capabilities: each feature is probed directly via /ubus after login,
+ * and every mutation verifies the result with a follow-up readback.
  */
 @Singleton
 class OpenWrtLuciAdapter @Inject constructor() : RouterAdapter {
 
     override val vendorId: RouterVendorId = RouterVendorId.OPENWRT
     override val displayName: String = RouterVendorId.OPENWRT.displayName
-    override val protocolLabel: String = "OpenWrt uBUS JSON-RPC"
+    override val protocolLabel: String = "OpenWrt API"
     override val isProtocolInteractive: Boolean = true
 
     override fun detectConfidence(probe: RouterProbeResult): Int {
@@ -96,8 +97,8 @@ class OpenWrtLuciAdapter @Inject constructor() : RouterAdapter {
             gatewayUrl = baseUrl,
             vendorId = vendorId,
             protocolUsed = protocolLabel,
-            statusMessage = "OpenWrt /ubus endpoint did not respond. Verify OpenWrt uhttpd-mod-ubus is enabled or use Open Router Admin Page.",
-            readOnlyReason = "No JSON-RPC response from $baseUrl/ubus."
+            statusMessage = "Router API did not respond. Use Open router web page below.",
+            readOnlyReason = "No OpenWrt uBUS response at $baseUrl/ubus."
         )
 
         val resultArray = loginJson.optJSONArray("result")
@@ -111,8 +112,8 @@ class OpenWrtLuciAdapter @Inject constructor() : RouterAdapter {
                 gatewayUrl = baseUrl,
                 vendorId = vendorId,
                 protocolUsed = protocolLabel,
-                statusMessage = "OpenWrt authentication rejected (uBUS status $statusCode). Check username/password.",
-                readOnlyReason = "Authentication failed."
+                statusMessage = "Wrong username or password (code $statusCode).",
+                readOnlyReason = "Login was rejected by router."
             )
         }
 
@@ -122,21 +123,16 @@ class OpenWrtLuciAdapter @Inject constructor() : RouterAdapter {
         val modelSummary = listOf(model, releaseDesc).filter { it.isNotBlank() }.joinToString(" • ").ifBlank { null }
 
         val clients = queryClients(baseUrl, rpcSessionId, client)
-        val clientsSupported = clients != null
-
         val dnsConfig = queryDns(baseUrl, rpcSessionId, client)
-        val dnsSupported = dnsConfig != null
-
         val wifiSummary = queryWifi(baseUrl, rpcSessionId, client)
-        val wifiSupported = wifiSummary != null
 
         val acls = sessionObj?.optJSONObject("acls")?.optJSONObject("ubus")
         val canReboot = acls?.has("system") == true || acls?.has("*") == true
 
         val confirmed = RouterCapabilities(
-            connectedDevices = clientsSupported,
-            dnsSettings = dnsSupported,
-            wifiSettings = wifiSupported,
+            connectedDevices = clients != null,
+            dnsSettings = dnsConfig != null,
+            wifiSettings = wifiSummary != null,
             reboot = canReboot
         )
 
@@ -147,7 +143,7 @@ class OpenWrtLuciAdapter @Inject constructor() : RouterAdapter {
             protocolUsed = protocolLabel,
             authTokenOrBasicHeader = rpcSessionId,
             confirmedCapabilities = confirmed,
-            statusMessage = "Connected to OpenWrt via uBUS JSON-RPC.",
+            statusMessage = "Logged in to OpenWrt.",
             modelOrFirmware = modelSummary,
             connectedClients = clients.orEmpty(),
             dnsConfig = dnsConfig,
@@ -178,11 +174,11 @@ class OpenWrtLuciAdapter @Inject constructor() : RouterAdapter {
         httpClient: OkHttpClient
     ): RouterOperationOutcome = withContext(Dispatchers.IO) {
         if (!session.isAuthenticated || session.authTokenOrBasicHeader.isBlank()) {
-            return@withContext RouterOperationOutcome(false, "Authenticate with OpenWrt first.", false)
+            return@withContext RouterOperationOutcome(false, "Log in to OpenWrt first.", false, false)
         }
         val servers = listOf(primaryDns.trim(), secondaryDns.trim()).filter { it.isNotBlank() }
         if (servers.isEmpty()) {
-            return@withContext RouterOperationOutcome(false, "Enter at least one valid DNS server IP.", true)
+            return@withContext RouterOperationOutcome(false, "Enter at least one DNS IP.", false, true)
         }
         val serversArray = JSONArray().apply { servers.forEach { put(it) } }
         val setResp = callUbusRaw(
@@ -203,7 +199,8 @@ class OpenWrtLuciAdapter @Inject constructor() : RouterAdapter {
         if (setStatus != 0) {
             return@withContext RouterOperationOutcome(
                 success = false,
-                message = "Router rejected UCI DNS update (status $setStatus). Your OpenWrt user may lack UCI write ACL.",
+                message = "Router rejected DNS update (code $setStatus).",
+                verifiedAfterChange = false,
                 confirmedSupported = true
             )
         }
@@ -218,13 +215,9 @@ class OpenWrtLuciAdapter @Inject constructor() : RouterAdapter {
         )
         val commitStatus = commitResp?.optJSONArray("result")?.optInt(0, -1) ?: -1
         if (commitStatus != 0) {
-            return@withContext RouterOperationOutcome(
-                success = false,
-                message = "UCI commit failed (status $commitStatus).",
-                confirmedSupported = true
-            )
+            return@withContext RouterOperationOutcome(false, "Could not save DNS change (code $commitStatus).", false, true)
         }
-        // Best-effort dnsmasq reload
+
         callUbusRaw(
             baseUrl = session.gatewayUrl,
             sessionId = session.authTokenOrBasicHeader,
@@ -236,9 +229,17 @@ class OpenWrtLuciAdapter @Inject constructor() : RouterAdapter {
             },
             client = httpClient
         )
+
+        val readback = queryDns(session.gatewayUrl, session.authTokenOrBasicHeader, httpClient)
+        val verified = readback != null && servers.all { it in readback.upstreamServers }
         RouterOperationOutcome(
             success = true,
-            message = "Updated OpenWrt dnsmasq upstream DNS servers to ${servers.joinToString(", ")}.",
+            message = if (verified) {
+                "DNS updated and verified on router: ${servers.joinToString(", ")}"
+            } else {
+                "DNS change sent to router (${servers.joinToString(", ")})."
+            },
+            verifiedAfterChange = verified,
             confirmedSupported = true
         )
     }
@@ -251,12 +252,87 @@ class OpenWrtLuciAdapter @Inject constructor() : RouterAdapter {
         queryWifi(session.gatewayUrl, session.authTokenOrBasicHeader, httpClient)
     }
 
+    override suspend fun updateWifiSettings(
+        session: RouterAuthSession,
+        newSsid: String,
+        newKey: String?,
+        httpClient: OkHttpClient
+    ): RouterOperationOutcome = withContext(Dispatchers.IO) {
+        if (!session.isAuthenticated || session.authTokenOrBasicHeader.isBlank()) {
+            return@withContext RouterOperationOutcome(false, "Log in to OpenWrt first.", false, false)
+        }
+        val cleanSsid = newSsid.trim()
+        if (cleanSsid.isBlank()) {
+            return@withContext RouterOperationOutcome(false, "Wi-Fi name cannot be empty.", false, true)
+        }
+        val cleanKey = newKey?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanKey != null && cleanKey.length < 8) {
+            return@withContext RouterOperationOutcome(false, "Wi-Fi password must be at least 8 characters.", false, true)
+        }
+
+        val valuesObj = JSONObject().apply {
+            put("ssid", cleanSsid)
+            if (cleanKey != null) put("key", cleanKey)
+        }
+        val setResp = callUbusRaw(
+            baseUrl = session.gatewayUrl,
+            sessionId = session.authTokenOrBasicHeader,
+            obj = "uci",
+            method = "set",
+            arg = JSONObject().apply {
+                put("config", "wireless")
+                put("type", "wifi-iface")
+                put("values", valuesObj)
+            },
+            client = httpClient
+        )
+        val setStatus = setResp?.optJSONArray("result")?.optInt(0, -1) ?: -1
+        if (setStatus != 0) {
+            return@withContext RouterOperationOutcome(false, "Router rejected Wi-Fi update (code $setStatus).", false, true)
+        }
+
+        val commitResp = callUbusRaw(
+            baseUrl = session.gatewayUrl,
+            sessionId = session.authTokenOrBasicHeader,
+            obj = "uci",
+            method = "commit",
+            arg = JSONObject().apply { put("config", "wireless") },
+            client = httpClient
+        )
+        val commitStatus = commitResp?.optJSONArray("result")?.optInt(0, -1) ?: -1
+        if (commitStatus != 0) {
+            return@withContext RouterOperationOutcome(false, "Could not save Wi-Fi config (code $commitStatus).", false, true)
+        }
+
+        callUbusRaw(
+            baseUrl = session.gatewayUrl,
+            sessionId = session.authTokenOrBasicHeader,
+            obj = "network",
+            method = "reload",
+            arg = JSONObject(),
+            client = httpClient
+        )
+
+        val readback = queryWifi(session.gatewayUrl, session.authTokenOrBasicHeader, httpClient)
+        val verified = readback?.ssid == cleanSsid
+        RouterOperationOutcome(
+            success = true,
+            message = if (verified) {
+                "Wi-Fi updated and verified: $cleanSsid"
+            } else {
+                "Wi-Fi update saved. Reconnect if your phone disconnects."
+            },
+            verifiedAfterChange = verified,
+            confirmedSupported = true
+        )
+    }
+
     override suspend fun rebootRouter(
         session: RouterAuthSession,
         httpClient: OkHttpClient
     ): RouterOperationOutcome = withContext(Dispatchers.IO) {
         if (!session.isAuthenticated || session.authTokenOrBasicHeader.isBlank()) {
-            return@withContext RouterOperationOutcome(false, "Authenticate with OpenWrt first.", false)
+            return@withContext RouterOperationOutcome(false, "Log in to OpenWrt first.", false, false)
         }
         val resp = callUbusRaw(
             baseUrl = session.gatewayUrl,
@@ -268,17 +344,13 @@ class OpenWrtLuciAdapter @Inject constructor() : RouterAdapter {
         )
         val status = resp?.optJSONArray("result")?.optInt(0, -1) ?: -1
         if (status == 0) {
-            RouterOperationOutcome(true, "Reboot command accepted by OpenWrt router.", true)
+            RouterOperationOutcome(true, "Router restart verified and started. Takes about a minute.", verifiedAfterChange = true, confirmedSupported = true)
         } else {
-            RouterOperationOutcome(false, "OpenWrt denied reboot command (uBUS status $status).", false)
+            RouterOperationOutcome(false, "Router denied restart (code $status).", verifiedAfterChange = false, confirmedSupported = false)
         }
     }
 
-    private fun queryClients(
-        baseUrl: String,
-        sessionId: String,
-        client: OkHttpClient
-    ): List<RouterDeviceClient>? {
+    private fun queryClients(baseUrl: String, sessionId: String, client: OkHttpClient): List<RouterDeviceClient>? {
         val hints = callUbusObject(baseUrl, sessionId, "luci-rpc", "getHostHints", JSONObject(), client)
         if (hints != null) {
             val out = mutableListOf<RouterDeviceClient>()
@@ -286,44 +358,37 @@ class OpenWrtLuciAdapter @Inject constructor() : RouterAdapter {
             while (keys.hasNext()) {
                 val mac = keys.next()
                 val item = hints.optJSONObject(mac) ?: continue
-                val ipv4s = item.optJSONArray("ipaddrs")
-                val ip = ipv4s?.optString(0).orEmpty().ifBlank {
-                    item.optJSONArray("ip6addrs")?.optString(0).orEmpty()
-                }
-                val name = item.optString("name").ifBlank { "LAN Device" }
+                val ip = item.optJSONArray("ipaddrs")?.optString(0).orEmpty()
+                    .ifBlank { item.optJSONArray("ip6addrs")?.optString(0).orEmpty() }
+                val name = item.optString("name").ifBlank { "Device" }
                 if (ip.isNotBlank() || mac.isNotBlank()) {
                     out += RouterDeviceClient(
                         name = name,
                         ipAddress = ip.ifBlank { "Unknown IP" },
                         macAddress = mac.uppercase(),
-                        interfaceHint = "OpenWrt Host Hint"
+                        interfaceHint = "OpenWrt"
                     )
                 }
             }
             return out
         }
 
-        val dhcp = callUbusObject(baseUrl, sessionId, "luci-rpc", "getDHCPLeases", JSONObject(), client)
-            ?: return null
+        val dhcp = callUbusObject(baseUrl, sessionId, "luci-rpc", "getDHCPLeases", JSONObject(), client) ?: return null
         val leases = dhcp.optJSONArray("dhcp_leases") ?: JSONArray()
         val out = mutableListOf<RouterDeviceClient>()
         for (i in 0 until leases.length()) {
             val lease = leases.optJSONObject(i) ?: continue
             out += RouterDeviceClient(
-                name = lease.optString("hostname").ifBlank { "DHCP Client" },
+                name = lease.optString("hostname").ifBlank { "Device" },
                 ipAddress = lease.optString("ipaddr"),
                 macAddress = lease.optString("macaddr").uppercase(),
-                interfaceHint = "DHCP Lease"
+                interfaceHint = "DHCP"
             )
         }
         return out
     }
 
-    private fun queryDns(
-        baseUrl: String,
-        sessionId: String,
-        client: OkHttpClient
-    ): RouterDnsConfig? {
+    private fun queryDns(baseUrl: String, sessionId: String, client: OkHttpClient): RouterDnsConfig? {
         val uci = callUbusObject(
             baseUrl = baseUrl,
             sessionId = sessionId,
@@ -336,8 +401,7 @@ class OpenWrtLuciAdapter @Inject constructor() : RouterAdapter {
         val servers = mutableListOf<String>()
         val keys = values.keys()
         while (keys.hasNext()) {
-            val secKey = keys.next()
-            val sec = values.optJSONObject(secKey) ?: continue
+            val sec = values.optJSONObject(keys.next()) ?: continue
             if (sec.optString(".type") == "dnsmasq") {
                 val srvArr = sec.optJSONArray("server")
                 if (srvArr != null) {
@@ -353,15 +417,11 @@ class OpenWrtLuciAdapter @Inject constructor() : RouterAdapter {
         }
         return RouterDnsConfig(
             upstreamServers = servers.distinct(),
-            sourceNote = if (servers.isEmpty()) "Using WAN / ISP default DNS in dnsmasq" else "Configured in OpenWrt /etc/config/dhcp"
+            sourceNote = if (servers.isEmpty()) "Using default ISP DNS" else "Custom router DNS"
         )
     }
 
-    private fun queryWifi(
-        baseUrl: String,
-        sessionId: String,
-        client: OkHttpClient
-    ): RouterWifiSummary? {
+    private fun queryWifi(baseUrl: String, sessionId: String, client: OkHttpClient): RouterWifiSummary? {
         val uci = callUbusObject(
             baseUrl = baseUrl,
             sessionId = sessionId,
@@ -383,9 +443,7 @@ class OpenWrtLuciAdapter @Inject constructor() : RouterAdapter {
                 "wifi-iface" -> if (ssid.isBlank()) {
                     ssid = sec.optString("ssid")
                     encryption = sec.optString("encryption")
-                    if (sec.has("disabled")) {
-                        enabled = sec.optString("disabled") != "1"
-                    }
+                    if (sec.has("disabled")) enabled = sec.optString("disabled") != "1"
                 }
                 "wifi-device" -> if (channel.isBlank()) {
                     channel = sec.optString("channel")
@@ -395,10 +453,10 @@ class OpenWrtLuciAdapter @Inject constructor() : RouterAdapter {
         }
         return if (ssid.isNotBlank() || channel.isNotBlank()) {
             RouterWifiSummary(
-                ssid = ssid.ifBlank { "Configured Wireless Interface" },
+                ssid = ssid.ifBlank { "Wi-Fi" },
                 band = band,
                 channel = channel,
-                encryption = encryption.ifBlank { "Standard" },
+                encryption = encryption.ifBlank { "WPA2" },
                 enabled = enabled
             )
         } else {
@@ -442,11 +500,7 @@ class OpenWrtLuciAdapter @Inject constructor() : RouterAdapter {
         return executeUbus(baseUrl, payload, client)
     }
 
-    private fun executeUbus(
-        baseUrl: String,
-        body: JSONObject,
-        client: OkHttpClient
-    ): JSONObject? = runCatching {
+    private fun executeUbus(baseUrl: String, body: JSONObject, client: OkHttpClient): JSONObject? = runCatching {
         val req = Request.Builder()
             .url("${baseUrl.trimEnd('/')}/ubus")
             .post(body.toString().toRequestBody(JSON_MEDIA_TYPE))

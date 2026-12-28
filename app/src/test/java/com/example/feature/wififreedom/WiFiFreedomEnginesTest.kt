@@ -43,11 +43,12 @@ class WiFiFreedomEnginesTest {
         val verified = RouterCapabilities(
             connectedDevices = true,
             dnsSettings = true,
+            wifiSettings = true,
             reboot = true
         )
         assertTrue(verified.hasAnyControl())
         assertEquals(
-            listOf("Connected Devices", "DNS Settings", "Reboot"),
+            listOf("Connected Devices", "DNS", "Wi-Fi name and password", "Restart router"),
             verified.confirmedFeatures()
         )
     }
@@ -98,17 +99,27 @@ class WiFiFreedomEnginesTest {
     }
 
     @Test
-    fun routerCompatibilityEngine_buildsHonestCompatibilityReport() {
+    fun routerCompatibilityEngine_buildsHonestCompatibilityReportAndHidesCertWhenHttpsUnreachable() {
         val jioAdapter = allAdapters.first { it.vendorId == RouterVendorId.JIOFIBER }
-        val report = RouterCompatibilityEngine.buildCompatibilityReport(
+        val fakeUnreachableCert = CertificateTrustInfo(
+            host = "192.168.29.1",
+            port = 443,
+            sha256Fingerprint = "AA:BB",
+            subject = "CN=router",
+            issuer = "CN=router",
+            validFrom = "",
+            validUntil = "",
+            isTrustedBySystem = false
+        )
+        val httpOnlyReport = RouterCompatibilityEngine.buildCompatibilityReport(
             vendorId = RouterVendorId.JIOFIBER,
             adapter = jioAdapter,
             capabilities = RouterCapabilities(),
             reachableAdminUrl = "http://192.168.29.1",
-            certInfo = null
+            certInfo = fakeUnreachableCert
         )
-        assertTrue(report.contains("ISP-managed"))
-        assertTrue(report.contains("Open Router Admin Page"))
+        assertTrue(httpOnlyReport.contains("ISP-managed"))
+        assertFalse(httpOnlyReport.contains("self-signed"))
 
         val openWrtAdapter = allAdapters.first { it.vendorId == RouterVendorId.OPENWRT }
         val verifiedCaps = RouterCapabilities(connectedDevices = true, dnsSettings = true)
@@ -120,7 +131,7 @@ class WiFiFreedomEnginesTest {
             certInfo = null
         )
         assertTrue(interactiveReport.contains("Connected Devices"))
-        assertTrue(interactiveReport.contains("DNS Settings"))
+        assertTrue(interactiveReport.contains("DNS"))
     }
 
     @Test
@@ -163,7 +174,7 @@ class WiFiFreedomEnginesTest {
     }
 
     @Test
-    fun routerDiscoveryEngine_validatesLocalGatewayScopeStrictly() {
+    fun routerDiscoveryEngine_validatesLocalGatewayScopeAndDeviceLabels() {
         assertEquals("192.168.1.1", RouterDiscoveryEngine.sanitizeGatewayHost("https://192.168.1.1:8443/cgi-bin/luci"))
         assertTrue(RouterDiscoveryEngine.isAllowedLocalGatewayHost("192.168.1.1"))
         assertTrue(RouterDiscoveryEngine.isAllowedLocalGatewayHost("10.0.0.1"))
@@ -172,5 +183,9 @@ class WiFiFreedomEnginesTest {
         assertTrue(RouterDiscoveryEngine.isAllowedLocalGatewayHost("openwrt.local"))
         assertFalse(RouterDiscoveryEngine.isAllowedLocalGatewayHost("8.8.8.8"))
         assertFalse(RouterDiscoveryEngine.isAllowedLocalGatewayHost("example.com"))
+
+        assertEquals("Smart TV / Cast" to "T", RouterDiscoveryEngine.classifyDeviceNameAndBadge(null, 8008))
+        assertEquals("Laptop" to "L", RouterDiscoveryEngine.classifyDeviceNameAndBadge("Laptop", null))
+        assertEquals("Unknown device" to "?", RouterDiscoveryEngine.classifyDeviceNameAndBadge(null, null))
     }
 }

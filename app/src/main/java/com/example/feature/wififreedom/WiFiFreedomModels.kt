@@ -2,15 +2,14 @@ package com.example.feature.wififreedom
 
 import androidx.compose.runtime.Immutable
 
-enum class WiFiFreedomSection(val label: String) {
-    OVERVIEW("Overview"),
-    SCAN_ROUTER("Scan Router"),
-    CONNECT_ROUTER("Connect Router"),
-    ROUTER_SETTINGS("Router Settings"),
-    CONNECTED_DEVICES("Connected Devices"),
-    NETWORK_DIAGNOSTICS("Network Diagnostics"),
-    AUTOMATIC_FIX("Automatic Fix"),
-    SECURITY_AUDIT("Security Audit")
+enum class WiFiFreedomSection(val title: String) {
+    HOME("WiFi Freedom"),
+    LOGIN("Router login"),
+    DEVICES("Devices"),
+    SPEED_TEST("Speed test"),
+    FIX_SAFETY("Fix and safety"),
+    ROUTER_SETTINGS("Router settings"),
+    WEB_PORTAL("Router web page")
 }
 
 enum class RouterVendorId(val displayName: String, val isOpenProtocolCapable: Boolean) {
@@ -53,30 +52,30 @@ data class RouterCapabilities(
 ) {
     fun confirmedFeatures(): List<String> = buildList {
         if (connectedDevices) add("Connected Devices")
-        if (dnsSettings) add("DNS Settings")
+        if (dnsSettings) add("DNS")
         if (firewall) add("Firewall")
-        if (parentalControls) add("Parental Controls")
-        if (macFilter) add("MAC Filter")
-        if (qosBandwidth) add("QoS / Bandwidth")
-        if (portForwarding) add("Port Forwarding")
-        if (dhcpSettings) add("DHCP Settings")
-        if (wifiSettings) add("Wi-Fi Settings")
-        if (reboot) add("Reboot")
-        if (configBackup) add("Config Backup")
+        if (parentalControls) add("Parental control")
+        if (macFilter) add("Blocked devices")
+        if (qosBandwidth) add("Speed limits")
+        if (portForwarding) add("Port forwarding")
+        if (dhcpSettings) add("DHCP")
+        if (wifiSettings) add("Wi-Fi name and password")
+        if (reboot) add("Restart router")
+        if (configBackup) add("Backup and restore")
     }
 
     fun capabilityEntries(): List<Pair<String, Boolean>> = listOf(
         "Connected Devices" to connectedDevices,
-        "DNS Settings" to dnsSettings,
+        "DNS" to dnsSettings,
         "Firewall" to firewall,
-        "Parental Controls" to parentalControls,
-        "MAC Filter" to macFilter,
-        "QoS / Bandwidth" to qosBandwidth,
-        "Port Forwarding" to portForwarding,
-        "DHCP Settings" to dhcpSettings,
-        "Wi-Fi Settings" to wifiSettings,
-        "Reboot" to reboot,
-        "Config Backup" to configBackup
+        "Parental control" to parentalControls,
+        "Blocked devices" to macFilter,
+        "Speed limits" to qosBandwidth,
+        "Port forwarding" to portForwarding,
+        "DHCP" to dhcpSettings,
+        "Wi-Fi name and password" to wifiSettings,
+        "Restart router" to reboot,
+        "Backup and restore" to configBackup
     )
 
     fun hasAnyControl(): Boolean =
@@ -104,6 +103,7 @@ data class RouterProbeResult(
     val ssidPermissionMissing: Boolean = false,
     val bssidMasked: String? = null,
     val securityLabel: String = "Unknown",
+    val shortSecurityLabel: String = "--",
     val signalDbm: Int? = null,
     val linkSpeedMbps: Int? = null,
     val frequencyMhz: Int? = null,
@@ -123,14 +123,15 @@ data class RouterProbeResult(
     val htmlSnippet: String = "",
     val detectedVendor: RouterVendorId = RouterVendorId.GENERIC,
     val detectedModel: String = "Unknown",
-    val protocolLabel: String = "Web Admin / Signature",
+    val protocolLabel: String = "Web page",
     val upnpFriendlyName: String? = null,
     val upnpManufacturer: String? = null,
     val upnpModelName: String? = null,
     val certificateInfo: CertificateTrustInfo? = null,
     val confirmedCapabilities: RouterCapabilities = RouterCapabilities(),
-    val compatibilitySummary: String = "Scan router to inspect capabilities.",
-    val probedAtMs: Long = 0L
+    val compatibilitySummary: String = "Scan router to inspect your network.",
+    val probedAtMs: Long = 0L,
+    val probeError: String? = null
 )
 
 enum class CredentialSaveMode {
@@ -153,6 +154,19 @@ data class RouterDeviceClient(
     val macAddress: String,
     val interfaceHint: String = "",
     val isStaticLease: Boolean = false
+)
+
+@Immutable
+data class LocalSubnetDevice(
+    val displayName: String,
+    val ipAddress: String,
+    val macAddress: String = "",
+    val badgeChar: String = "D",
+    val isThisPhone: Boolean = false,
+    val isRouter: Boolean = false,
+    val isNew: Boolean = false,
+    val responseMs: Long? = null,
+    val detailNote: String = ""
 )
 
 @Immutable
@@ -192,7 +206,18 @@ data class RouterAuthSession(
 data class RouterOperationOutcome(
     val success: Boolean,
     val message: String,
+    val verifiedAfterChange: Boolean = false,
     val confirmedSupported: Boolean = true
+)
+
+@Immutable
+data class SpeedTestReport(
+    val completedAtMs: Long = 0L,
+    val downloadMbps: Double? = null,
+    val uploadMbps: Double? = null,
+    val pingMs: Long? = null,
+    val packetLossPct: Int? = null,
+    val errorMessage: String? = null
 )
 
 enum class DiagStatus {
@@ -208,7 +233,8 @@ data class DiagCheckItem(
     val title: String,
     val status: DiagStatus,
     val summary: String,
-    val detail: String = ""
+    val detail: String = "",
+    val fixActionType: FixActionType? = null
 )
 
 @Immutable
@@ -220,13 +246,15 @@ data class NetworkDiagnosticsReport(
     val averageLatencyMs: Long? = null,
     val packetLossPct: Int = 0,
     val downloadMbps: Double? = null,
+    val uploadMbps: Double? = null,
     val dnsWorking: Boolean = false,
     val internetReachable: Boolean = false,
     val captivePortalDetected: Boolean = false,
     val proxyConfigured: String? = null,
     val vpnActive: Boolean = false,
     val filteringSuspected: Boolean = false,
-    val summaryLine: String = "Tap Run Full Diagnostics to test your Wi-Fi and internet path."
+    val summaryLine: String = "Tap Check again to inspect your Wi-Fi and safety.",
+    val errorMessage: String? = null
 )
 
 enum class AuditSeverity {
@@ -250,7 +278,7 @@ data class SecurityAuditReport(
     val openAdminPorts: List<Int> = emptyList(),
     val httpsSupported: Boolean = false,
     val wifiEncryptionStatus: String = "Unknown",
-    val dnsPrivacyStatus: String = "Standard ISP / Router DNS",
+    val dnsPrivacyStatus: String = "Standard Router / ISP DNS",
     val findings: List<SecurityAuditFinding> = emptyList()
 )
 
@@ -259,6 +287,7 @@ enum class FixActionType {
     OPEN_CAPTIVE_PORTAL_SIGNIN,
     OPEN_PRIVATE_DNS_SETTINGS,
     OPEN_VPN_SETTINGS,
+    OPEN_ROUTER_WEB_PAGE,
     REPROBE_ROUTER,
     REBOOT_ROUTER
 }
@@ -273,3 +302,15 @@ data class FixSuggestion(
     val requiresRouterAuth: Boolean = false,
     val requiresConfirmation: Boolean = false
 )
+
+enum class RouterSettingType(val title: String, val subtitle: String) {
+    WIFI_NAME_PASSWORD("Wi-Fi name and password", "Change your network"),
+    BLOCKED_DEVICES("Blocked devices", "Allow or block"),
+    PARENTAL_CONTROL("Parental control", "Internet time limits"),
+    SPEED_LIMITS("Speed limits", "QoS"),
+    DNS("DNS", "Choose a server"),
+    PORT_FORWARDING("Port forwarding", "Advanced"),
+    FIREWALL("Firewall", "Advanced"),
+    RESTART_ROUTER("Restart router", "Takes about a minute"),
+    BACKUP_RESTORE("Backup and restore", "Router settings")
+}

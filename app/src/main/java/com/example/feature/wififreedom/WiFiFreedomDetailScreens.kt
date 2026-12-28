@@ -1,0 +1,801 @@
+package com.example.feature.wififreedom
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.PriorityHigh
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.Waves
+import androidx.compose.material.icons.rounded.WifiTethering
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.ui.theme.PoppinsFontFamily
+import kotlin.math.roundToInt
+
+@Composable
+internal fun RouterLoginScreenContent(
+    state: WiFiFreedomUiState,
+    tokens: WiFiFreedomVisualTokens,
+    onGatewayChange: (String) -> Unit,
+    onUserChange: (String) -> Unit,
+    onPassChange: (String) -> Unit,
+    onRememberChange: (Boolean) -> Unit,
+    onLogin: () -> Unit,
+    onLogout: () -> Unit,
+    onOpenWebPage: () -> Unit,
+    onRetryScan: () -> Unit
+) {
+    var passwordVisible by rememberSaveable { mutableStateOf(false) }
+    var editingIp by rememberSaveable { mutableStateOf(false) }
+
+    val gatewayIp = state.manualGatewayInput.ifBlank { state.probe.gatewayIp.orEmpty() }
+    val loginTypeLabel = when {
+        state.probe.detectedVendor.isOpenProtocolCapable -> state.probe.protocolLabel
+        else -> "Web page"
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        HeroGradientCard(
+            title = when {
+                state.isScanningRouter -> "Finding router..."
+                gatewayIp.isNotBlank() -> "Router found"
+                else -> "No router found"
+            },
+            subtitle = gatewayIp.ifBlank { "Connect to Wi-Fi or tap Change IP" },
+            metrics = listOf(loginTypeLabel to "Login type"),
+            centeredMetrics = true
+        )
+
+        if (gatewayIp.isBlank() && !state.isScanningRouter) {
+            StateNoticeCard(
+                title = "No router address yet",
+                message = "Turn on Wi-Fi or enter your router IP below.",
+                tokens = tokens,
+                actionLabel = "Try again",
+                onAction = onRetryScan
+            )
+        }
+
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = tokens.card,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(20.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(
+                            text = "Admin login",
+                            fontFamily = PoppinsFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 17.sp,
+                            color = tokens.textPrimary
+                        )
+                        Text(
+                            text = "Usually printed under the router",
+                            fontFamily = PoppinsFontFamily,
+                            fontSize = 12.5.sp,
+                            color = tokens.textSecondary
+                        )
+                    }
+                    TextButton(
+                        onClick = { editingIp = !editingIp },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Text(
+                            text = if (editingIp) "Done" else "Change IP",
+                            fontFamily = PoppinsFontFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 13.sp,
+                            color = tokens.accent
+                        )
+                    }
+                }
+
+                if (editingIp) {
+                    Spacer(Modifier.height(8.dp))
+                    TextField(
+                        value = state.manualGatewayInput,
+                        onValueChange = onGatewayChange,
+                        placeholder = { Text("192.168.1.1", fontFamily = PoppinsFontFamily) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = filledFieldColors(tokens),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                Spacer(Modifier.height(14.dp))
+                TextField(
+                    value = state.usernameInput,
+                    onValueChange = onUserChange,
+                    placeholder = { Text("Username", fontFamily = PoppinsFontFamily) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = filledFieldColors(tokens),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("wifi_login_username")
+                )
+
+                Spacer(Modifier.height(12.dp))
+                TextField(
+                    value = state.passwordInput,
+                    onValueChange = onPassChange,
+                    placeholder = { Text("Password", fontFamily = PoppinsFontFamily) },
+                    singleLine = true,
+                    visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                            Icon(
+                                imageVector = if (passwordVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = if (passwordVisible) "Hide password" else "Show password",
+                                tint = tokens.textSecondary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = filledFieldColors(tokens),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("wifi_login_password")
+                )
+
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Checkbox(
+                        checked = state.rememberOnPhone,
+                        onCheckedChange = onRememberChange,
+                        colors = CheckboxDefaults.colors(
+                            checkedColor = tokens.accent,
+                            checkmarkColor = tokens.onAccent,
+                            uncheckedColor = tokens.textSecondary
+                        )
+                    )
+                    Text(
+                        text = "Remember on this phone",
+                        fontFamily = PoppinsFontFamily,
+                        fontSize = 14.sp,
+                        color = tokens.textPrimary
+                    )
+                }
+
+                Spacer(Modifier.height(12.dp))
+                if (state.authSession.isAuthenticated) {
+                    PillPrimaryButton(
+                        text = "Log out",
+                        tokens = tokens,
+                        onClick = onLogout,
+                        modifier = Modifier.testTag("wifi_logout_btn")
+                    )
+                } else {
+                    PillPrimaryButton(
+                        text = "Log in",
+                        tokens = tokens,
+                        loading = state.isAuthenticating,
+                        onClick = onLogin,
+                        modifier = Modifier.testTag("wifi_login_submit_btn")
+                    )
+                }
+            }
+        }
+
+        PillSecondaryButton(
+            text = "Open router web page",
+            tokens = tokens,
+            onClick = onOpenWebPage,
+            modifier = Modifier.testTag("wifi_open_web_btn")
+        )
+
+        Text(
+            text = "Works with any router that has a web page",
+            fontFamily = PoppinsFontFamily,
+            fontSize = 13.sp,
+            color = tokens.textSecondary,
+            modifier = Modifier.align(Alignment.CenterHorizontally)
+        )
+        Spacer(Modifier.height(12.dp))
+    }
+}
+
+@Composable
+internal fun DevicesScreenContent(
+    state: WiFiFreedomUiState,
+    tokens: WiFiFreedomVisualTokens,
+    onScanAgain: () -> Unit,
+    onDeviceClick: (LocalSubnetDevice) -> Unit
+) {
+    val count = state.devices.size
+    val newCount = state.devices.count { it.isNew }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        HeroGradientCard(
+            title = when {
+                state.isScanningDevices -> "Scanning devices..."
+                count == 1 -> "1 device found"
+                else -> "$count devices found"
+            },
+            subtitle = "Scanned your network. Some devices may not appear.",
+            metrics = listOf(
+                count.toString() to "Online",
+                newCount.toString() to "New"
+            ),
+            centeredMetrics = true
+        )
+
+        when {
+            state.isScanningDevices && state.devices.isEmpty() -> {
+                StateNoticeCard(
+                    title = "Scanning local Wi-Fi",
+                    message = "Checking active devices on your router network...",
+                    tokens = tokens,
+                    actionLabel = null,
+                    isLoading = true
+                )
+            }
+            state.devicesError != null && state.devices.isEmpty() -> {
+                StateNoticeCard(
+                    title = "Could not scan devices",
+                    message = state.devicesError,
+                    tokens = tokens,
+                    actionLabel = "Try again",
+                    onAction = onScanAgain
+                )
+            }
+            state.devices.isEmpty() -> {
+                StateNoticeCard(
+                    title = "No devices found",
+                    message = "Some sleeping or private devices may stay hidden.",
+                    tokens = tokens,
+                    actionLabel = "Try again",
+                    onAction = onScanAgain
+                )
+            }
+            else -> {
+                state.devices.forEach { dev ->
+                    RoundedRowCard(
+                        title = dev.displayName,
+                        subtitle = dev.ipAddress,
+                        tokens = tokens,
+                        leadingBadgeText = dev.badgeChar,
+                        trailingText = when {
+                            dev.isThisPhone -> "You"
+                            dev.isNew -> "New"
+                            else -> null
+                        },
+                        trailingAccent = dev.isThisPhone || dev.isNew,
+                        showChevron = !dev.isThisPhone && !dev.isNew,
+                        onClick = { onDeviceClick(dev) }
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(4.dp))
+        PillPrimaryButton(
+            text = if (state.isScanningDevices) "Scanning..." else "Scan again",
+            tokens = tokens,
+            loading = state.isScanningDevices,
+            onClick = onScanAgain,
+            modifier = Modifier.testTag("wifi_devices_scan_btn")
+        )
+        Spacer(Modifier.height(12.dp))
+    }
+}
+
+@Composable
+internal fun SpeedTestScreenContent(
+    state: WiFiFreedomUiState,
+    tokens: WiFiFreedomVisualTokens,
+    onRunTest: () -> Unit,
+    onStopTest: () -> Unit
+) {
+    val report = state.speedTestReport
+    val displayDownload = if (state.isRunningSpeedTest) state.liveDownloadMbps else report.downloadMbps
+    val uploadText = report.uploadMbps?.let { "${it.roundToInt()} Mbps" } ?: if (state.isRunningSpeedTest) "Testing..." else "-- Mbps"
+    val pingText = report.pingMs?.let { "$it ms" } ?: "-- ms"
+    val lossText = report.packetLossPct?.let { "$it%" } ?: "--%"
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        CircularSpeedGauge(
+            mbps = displayDownload,
+            isRunning = state.isRunningSpeedTest,
+            tokens = tokens
+        )
+
+        if (!report.errorMessage.isNullOrBlank() && !state.isRunningSpeedTest) {
+            StateNoticeCard(
+                title = "Speed test issue",
+                message = report.errorMessage,
+                tokens = tokens,
+                actionLabel = "Try again",
+                onAction = onRunTest
+            )
+        }
+
+        RoundedRowCard(
+            title = "Upload",
+            subtitle = uploadText,
+            tokens = tokens,
+            leadingIcon = Icons.Rounded.ArrowUpward
+        )
+        RoundedRowCard(
+            title = "Ping",
+            subtitle = pingText,
+            tokens = tokens,
+            leadingIcon = Icons.Rounded.SwapHoriz
+        )
+        RoundedRowCard(
+            title = "Packet loss",
+            subtitle = lossText,
+            tokens = tokens,
+            leadingIcon = Icons.Rounded.Waves
+        )
+
+        Spacer(Modifier.height(4.dp))
+        PillPrimaryButton(
+            text = if (state.isRunningSpeedTest) "Stop test" else "Test again",
+            tokens = tokens,
+            onClick = if (state.isRunningSpeedTest) onStopTest else onRunTest,
+            modifier = Modifier.testTag("wifi_speed_test_btn")
+        )
+        Spacer(Modifier.height(12.dp))
+    }
+}
+
+@Composable
+internal fun FixAndSafetyScreenContent(
+    state: WiFiFreedomUiState,
+    tokens: WiFiFreedomVisualTokens,
+    onCheckAgain: () -> Unit,
+    onFixClick: (FixActionType?) -> Unit
+) {
+    val checks = state.diagnosticsReport.checks
+    val passedCount = checks.count { it.status == DiagStatus.PASS || it.status == DiagStatus.INFO }
+    val warningCount = checks.count { it.status == DiagStatus.WARN || it.status == DiagStatus.FAIL }
+
+    val heroTitle = when {
+        state.isRunningSafetyCheck -> "Checking network..."
+        checks.isEmpty() -> "Ready to check"
+        warningCount == 0 -> "All checks passed"
+        warningCount == 1 -> "1 thing to check"
+        else -> "$warningCount things to check"
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        HeroGradientCard(
+            title = heroTitle,
+            subtitle = if (state.isRunningSafetyCheck) "Testing Wi-Fi, DNS, and router safety..." else "Last checked just now",
+            metrics = listOf(
+                passedCount.toString() to "Passed",
+                warningCount.toString() to "Warning"
+            ),
+            centeredMetrics = true
+        )
+
+        when {
+            state.isRunningSafetyCheck && checks.isEmpty() -> {
+                StateNoticeCard(
+                    title = "Checking network & safety",
+                    message = "Testing internet, DNS, VPN, encryption, and router web page...",
+                    tokens = tokens,
+                    actionLabel = null,
+                    isLoading = true
+                )
+            }
+            state.safetyError != null && checks.isEmpty() -> {
+                StateNoticeCard(
+                    title = "Check could not finish",
+                    message = state.safetyError,
+                    tokens = tokens,
+                    actionLabel = "Try again",
+                    onAction = onCheckAgain
+                )
+            }
+            else -> {
+                checks.forEach { check ->
+                    val isWarning = check.status == DiagStatus.WARN || check.status == DiagStatus.FAIL
+                    RoundedRowCard(
+                        title = check.title,
+                        subtitle = check.summary,
+                        tokens = tokens,
+                        leadingIcon = if (isWarning) Icons.Rounded.PriorityHigh else Icons.Rounded.Check,
+                        leadingIconTint = if (isWarning) tokens.warn else tokens.accent,
+                        trailingText = if (isWarning && check.fixActionType != null) "Fix" else null,
+                        trailingAccent = true,
+                        onClick = if (isWarning && check.fixActionType != null) {
+                            { onFixClick(check.fixActionType) }
+                        } else {
+                            null
+                        }
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(4.dp))
+        PillPrimaryButton(
+            text = if (state.isRunningSafetyCheck) "Checking..." else "Check again",
+            tokens = tokens,
+            loading = state.isRunningSafetyCheck,
+            onClick = onCheckAgain,
+            modifier = Modifier.testTag("wifi_fix_safety_btn")
+        )
+        Spacer(Modifier.height(12.dp))
+    }
+}
+
+@Composable
+internal fun RouterSettingsScreenContent(
+    state: WiFiFreedomUiState,
+    tokens: WiFiFreedomVisualTokens,
+    isNativeAvailable: (RouterSettingType) -> Boolean,
+    onSettingClick: (RouterSettingType) -> Unit
+) {
+    val rows: List<Pair<RouterSettingType, ImageVector>> = listOf(
+        RouterSettingType.WIFI_NAME_PASSWORD to Icons.Rounded.WifiTethering,
+        RouterSettingType.BLOCKED_DEVICES to Icons.Rounded.Block,
+        RouterSettingType.PARENTAL_CONTROL to Icons.Rounded.Timer,
+        RouterSettingType.SPEED_LIMITS to Icons.Rounded.Speed,
+        RouterSettingType.DNS to Icons.Rounded.Dns,
+        RouterSettingType.PORT_FORWARDING to Icons.Rounded.SwapHoriz,
+        RouterSettingType.FIREWALL to Icons.Rounded.Security,
+        RouterSettingType.RESTART_ROUTER to Icons.Rounded.Refresh,
+        RouterSettingType.BACKUP_RESTORE to Icons.AutoMirrored.Rounded.MenuBook
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(
+            text = "Items your router allows appear here",
+            fontFamily = PoppinsFontFamily,
+            fontSize = 13.5.sp,
+            color = tokens.textSecondary,
+            modifier = Modifier.padding(horizontal = 4.dp)
+        )
+
+        rows.forEach { (setting, icon) ->
+            val nativeSupported = isNativeAvailable(setting)
+            RoundedRowCard(
+                title = setting.title,
+                subtitle = setting.subtitle,
+                tokens = tokens,
+                leadingIcon = icon,
+                trailingText = if (nativeSupported) "Direct" else null,
+                trailingAccent = nativeSupported,
+                showChevron = !nativeSupported,
+                onClick = { onSettingClick(setting) }
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+    }
+}
+
+@Composable
+internal fun NativeDnsControlDialog(
+    state: WiFiFreedomUiState,
+    tokens: WiFiFreedomVisualTokens,
+    onPrimaryChange: (String) -> Unit,
+    onSecondaryChange: (String) -> Unit,
+    onApply: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = tokens.card,
+        titleContentColor = tokens.textPrimary,
+        textContentColor = tokens.textSecondary,
+        title = { Text("Router DNS", fontFamily = PoppinsFontFamily, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Choose upstream DNS servers for your router:", fontFamily = PoppinsFontFamily, fontSize = 13.sp)
+                OutlinedTextField(
+                    value = state.primaryDnsInput,
+                    onValueChange = onPrimaryChange,
+                    label = { Text("Primary DNS", fontFamily = PoppinsFontFamily) },
+                    placeholder = { Text("1.1.1.1", fontFamily = PoppinsFontFamily) },
+                    singleLine = true,
+                    colors = outlinedDialogColors(tokens),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = state.secondaryDnsInput,
+                    onValueChange = onSecondaryChange,
+                    label = { Text("Secondary DNS", fontFamily = PoppinsFontFamily) },
+                    placeholder = { Text("9.9.9.9", fontFamily = PoppinsFontFamily) },
+                    singleLine = true,
+                    colors = outlinedDialogColors(tokens),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onApply, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Save", fontFamily = PoppinsFontFamily, fontWeight = FontWeight.Bold, color = tokens.accent)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Cancel", fontFamily = PoppinsFontFamily, color = tokens.textSecondary)
+            }
+        }
+    )
+}
+
+@Composable
+internal fun NativeWifiControlDialog(
+    state: WiFiFreedomUiState,
+    tokens: WiFiFreedomVisualTokens,
+    onSsidChange: (String) -> Unit,
+    onPasswordChange: (String) -> Unit,
+    onApply: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = tokens.card,
+        titleContentColor = tokens.textPrimary,
+        textContentColor = tokens.textSecondary,
+        title = { Text("Wi-Fi name and password", fontFamily = PoppinsFontFamily, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Update your OpenWrt Wi-Fi network:", fontFamily = PoppinsFontFamily, fontSize = 13.sp)
+                OutlinedTextField(
+                    value = state.wifiSsidInput,
+                    onValueChange = onSsidChange,
+                    label = { Text("Wi-Fi name (SSID)", fontFamily = PoppinsFontFamily) },
+                    singleLine = true,
+                    colors = outlinedDialogColors(tokens),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = state.wifiPasswordInput,
+                    onValueChange = onPasswordChange,
+                    label = { Text("New password (optional)", fontFamily = PoppinsFontFamily) },
+                    placeholder = { Text("Leave blank to keep current", fontFamily = PoppinsFontFamily) },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    colors = outlinedDialogColors(tokens),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onApply, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Save", fontFamily = PoppinsFontFamily, fontWeight = FontWeight.Bold, color = tokens.accent)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Cancel", fontFamily = PoppinsFontFamily, color = tokens.textSecondary)
+            }
+        }
+    )
+}
+
+@Composable
+internal fun DeviceDetailDialog(
+    device: LocalSubnetDevice,
+    tokens: WiFiFreedomVisualTokens,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = tokens.card,
+        titleContentColor = tokens.textPrimary,
+        textContentColor = tokens.textSecondary,
+        title = { Text(device.displayName, fontFamily = PoppinsFontFamily, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("IP: ${device.ipAddress}", fontFamily = PoppinsFontFamily, fontSize = 13.sp, color = tokens.textPrimary)
+                if (device.macAddress.isNotBlank()) {
+                    Text("MAC: ${device.macAddress}", fontFamily = PoppinsFontFamily, fontSize = 13.sp)
+                }
+                if (device.detailNote.isNotBlank()) {
+                    Text(device.detailNote, fontFamily = PoppinsFontFamily, fontSize = 13.sp)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Close", fontFamily = PoppinsFontFamily, color = tokens.accent)
+            }
+        }
+    )
+}
+
+@Composable
+internal fun CertificateTrustPromptDialog(
+    cert: CertificateTrustInfo,
+    tokens: WiFiFreedomVisualTokens,
+    onTrust: () -> Unit,
+    onReject: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onReject,
+        containerColor = tokens.card,
+        titleContentColor = tokens.textPrimary,
+        textContentColor = tokens.textSecondary,
+        title = { Text("Trust router certificate?", fontFamily = PoppinsFontFamily, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Your router (${cert.host}) uses a self-signed HTTPS certificate. Trust it only on your own network.",
+                    fontFamily = PoppinsFontFamily,
+                    fontSize = 13.sp
+                )
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = tokens.fieldBg
+                ) {
+                    Text(
+                        text = cert.sha256Fingerprint,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        color = tokens.textPrimary,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onTrust, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Trust", fontFamily = PoppinsFontFamily, fontWeight = FontWeight.Bold, color = tokens.accent)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onReject, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Cancel", fontFamily = PoppinsFontFamily, color = tokens.danger)
+            }
+        }
+    )
+}
+
+@Composable
+internal fun RouterActionConfirmDialog(
+    pending: PendingRouterConfirmation,
+    tokens: WiFiFreedomVisualTokens,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val title = when (pending) {
+        is PendingRouterConfirmation.UpdateDns -> "Change router DNS?"
+        is PendingRouterConfirmation.UpdateWifi -> "Change Wi-Fi settings?"
+        PendingRouterConfirmation.RebootRouter -> "Restart router?"
+    }
+    val body = when (pending) {
+        is PendingRouterConfirmation.UpdateDns ->
+            "Apply DNS ${listOf(pending.primary, pending.secondary).filter { it.isNotBlank() }.joinToString(", ")} and verify on your router?"
+        is PendingRouterConfirmation.UpdateWifi ->
+            "Update Wi-Fi name to ${pending.ssid}? Connected devices may reconnect briefly."
+        PendingRouterConfirmation.RebootRouter ->
+            "Restarting your router drops Wi-Fi for about a minute."
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = tokens.card,
+        titleContentColor = tokens.textPrimary,
+        textContentColor = tokens.textSecondary,
+        title = { Text(title, fontFamily = PoppinsFontFamily, fontWeight = FontWeight.Bold) },
+        text = { Text(body, fontFamily = PoppinsFontFamily, fontSize = 13.sp) },
+        confirmButton = {
+            TextButton(onClick = onConfirm, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Confirm", fontFamily = PoppinsFontFamily, fontWeight = FontWeight.Bold, color = tokens.accent)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Cancel", fontFamily = PoppinsFontFamily, color = tokens.textSecondary)
+            }
+        }
+    )
+}
+
+@Composable
+private fun filledFieldColors(tokens: WiFiFreedomVisualTokens) = TextFieldDefaults.colors(
+    focusedContainerColor = tokens.fieldBg,
+    unfocusedContainerColor = tokens.fieldBg,
+    focusedTextColor = tokens.textPrimary,
+    unfocusedTextColor = tokens.textPrimary,
+    focusedPlaceholderColor = tokens.textSecondary,
+    unfocusedPlaceholderColor = tokens.textSecondary,
+    focusedIndicatorColor = Color.Transparent,
+    unfocusedIndicatorColor = Color.Transparent
+)
+
+@Composable
+private fun outlinedDialogColors(tokens: WiFiFreedomVisualTokens) = OutlinedTextFieldDefaults.colors(
+    focusedTextColor = tokens.textPrimary,
+    unfocusedTextColor = tokens.textPrimary,
+    focusedBorderColor = tokens.accent,
+    unfocusedBorderColor = tokens.divider,
+    focusedLabelColor = tokens.accent,
+    unfocusedLabelColor = tokens.textSecondary
+)

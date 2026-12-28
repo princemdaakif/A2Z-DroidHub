@@ -50,7 +50,7 @@ interface RouterAdapter {
         httpClient: OkHttpClient
     ): RouterOperationOutcome = RouterOperationOutcome(
         success = false,
-        message = "DNS changes are not verified for $displayName via headless API.",
+        message = "DNS changes use the router web page for $displayName.",
         confirmedSupported = false
     )
 
@@ -59,12 +59,23 @@ interface RouterAdapter {
         httpClient: OkHttpClient
     ): RouterWifiSummary? = null
 
+    suspend fun updateWifiSettings(
+        session: RouterAuthSession,
+        newSsid: String,
+        newKey: String?,
+        httpClient: OkHttpClient
+    ): RouterOperationOutcome = RouterOperationOutcome(
+        success = false,
+        message = "Wi-Fi changes use the router web page for $displayName.",
+        confirmedSupported = false
+    )
+
     suspend fun rebootRouter(
         session: RouterAuthSession,
         httpClient: OkHttpClient
     ): RouterOperationOutcome = RouterOperationOutcome(
         success = false,
-        message = "Remote reboot is not verified for $displayName via headless API.",
+        message = "Restart uses the router web page for $displayName.",
         confirmedSupported = false
     )
 }
@@ -115,25 +126,25 @@ object RouterCompatibilityEngine {
     ): String {
         if (adapter.isProtocolInteractive && capabilities.hasAnyControl()) {
             val features = capabilities.confirmedFeatures().joinToString(", ")
-            return "${adapter.displayName} supports ${adapter.protocolLabel}. Confirmed capabilities: $features."
+            return "${adapter.displayName} supports ${adapter.protocolLabel}. Confirmed controls: $features."
         }
-        val certNote = if (certInfo != null && !certInfo.isTrustedBySystem) {
-            " Gateway uses a self-signed HTTPS certificate (SHA-256 verification required before API calls)."
+        val certNote = if (certInfo != null && !certInfo.isTrustedBySystem && !reachableAdminUrl.isNullOrBlank() && reachableAdminUrl.startsWith("https://")) {
+            " Gateway uses a self-signed HTTPS certificate."
         } else {
             ""
         }
         val adminNote = if (!reachableAdminUrl.isNullOrBlank()) {
-            " Use 'Open Router Admin Page' to manage settings in your browser."
+            " Open the router web page below to view or change all router settings."
         } else {
-            " No HTTP/HTTPS admin interface responded on the gateway."
+            " No router admin web page responded on the Wi-Fi gateway."
         }
         return when (vendorId) {
             RouterVendorId.JIOFIBER, RouterVendorId.AIRTEL_XSTREAM ->
-                "${adapter.displayName} is an ISP-managed gateway without an open local control API. Read-only detection & phone diagnostics work normally.$adminNote$certNote"
+                "${adapter.displayName} is an ISP-managed gateway without an open API.$adminNote$certNote"
             RouterVendorId.GENERIC ->
-                "Generic or proprietary router firmware detected. Only verified network diagnostics and web admin portal launch are available unless OpenWrt uBUS or MikroTik REST is enabled.$adminNote$certNote"
+                "Web page login detected.$adminNote$certNote"
             else ->
-                "${adapter.displayName} detected via HTTP/UPnP signature. Proprietary web portals differ by firmware version, so headless router edits stay locked to prevent misconfiguration.$adminNote$certNote"
+                "${adapter.displayName} uses its web admin portal.$adminNote$certNote"
         }
     }
 }

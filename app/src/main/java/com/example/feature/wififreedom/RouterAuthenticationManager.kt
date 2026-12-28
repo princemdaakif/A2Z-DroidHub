@@ -6,8 +6,8 @@ import javax.inject.Singleton
 
 /**
  * Coordinates router login, TLS certificate trust verification, encrypted credential persistence,
- * and capability-gated router mutations (OpenWrt uBUS / MikroTik REST).
- * Never stores plaintext credentials or sends requests blindly to remote hosts.
+ * and capability-gated router mutations (OpenWrt / MikroTik verified first).
+ * Never guesses passwords, tries defaults, or claims unsupported controls.
  */
 @Singleton
 class RouterAuthenticationManager @Inject constructor(
@@ -28,7 +28,7 @@ class RouterAuthenticationManager @Inject constructor(
         if (!RouterDiscoveryEngine.isAllowedLocalGatewayHost(cleanHost)) {
             return RouterAuthSession(
                 isAuthenticated = false,
-                statusMessage = "Only local private gateway IPs (e.g. 192.168.1.1) or .local router hosts are allowed."
+                statusMessage = "Only private local router addresses (like 192.168.1.1) are allowed."
             )
         }
         if (username.isBlank()) {
@@ -59,20 +59,21 @@ class RouterAuthenticationManager @Inject constructor(
                     gatewayUrl = targetUrl,
                     vendorId = currentProbe.detectedVendor,
                     protocolUsed = currentProbe.protocolLabel,
-                    statusMessage = "Self-signed HTTPS router certificate requires your verification before login.",
+                    statusMessage = "Verify the router HTTPS certificate before logging in.",
                     pendingCertApproval = cert
                 )
             }
             approvedFp = cert.sha256Fingerprint
         }
 
+        val wifiNet = discoveryEngine.findActiveWifiNetwork()
         val adapter = adapterRegistry.findByVendorId(currentProbe.detectedVendor)
         val session = adapter.authenticateAndProbeCapabilities(
             gatewayUrl = targetUrl,
             username = username,
             password = password,
             trustedSha256 = approvedFp,
-            httpClientFactory = { fp -> discoveryEngine.buildClientForGateway(cleanHost, fp) }
+            httpClientFactory = { fp -> discoveryEngine.buildClientForGateway(cleanHost, fp, wifiNet) }
         )
 
         if (session.isAuthenticated) {
@@ -85,6 +86,9 @@ class RouterAuthenticationManager @Inject constructor(
     suspend fun approveCertificate(certInfo: CertificateTrustInfo) {
         credentialManager.saveTrustedCertificateFingerprint(certInfo.host, certInfo.sha256Fingerprint)
     }
+
+    suspend fun isCertificateApproved(host: String, sha256: String): Boolean =
+        credentialManager.isCertificateFingerprintTrusted(host, sha256)
 
     suspend fun loadSavedCredential(gatewayHost: String): DecryptedRouterCredential? =
         credentialManager.loadSavedCredentialsFor(RouterDiscoveryEngine.sanitizeGatewayHost(gatewayHost))
@@ -111,7 +115,8 @@ class RouterAuthenticationManager @Inject constructor(
         if (!session.isAuthenticated || !session.confirmedCapabilities.dnsSettings) {
             return RouterOperationOutcome(
                 success = false,
-                message = "DNS modification is not verified on this router.",
+                message = "DNS changes open the router web page for this router.",
+                verifiedAfterChange = false,
                 confirmedSupported = false
             )
         }
@@ -128,11 +133,31 @@ class RouterAuthenticationManager @Inject constructor(
         return adapterRegistry.findByVendorId(session.vendorId).fetchWifiSummary(session, client)
     }
 
+    suspend fun updateWifiSettings(
+        session: RouterAuthSession,
+        newSsid: String,
+        newKey: String?
+    ): RouterOperationOutcome {
+        if (!session.isAuthenticated || !session.confirmedCapabilities.wifiSettings) {
+            return RouterOperationOutcome(
+                success = false,
+                message = "Wi-Fi changes open the router web page for this router.",
+                verifiedAfterChange = false,
+                confirmedSupported = false
+            )
+        }
+        val host = RouterDiscoveryEngine.sanitizeGatewayHost(session.gatewayUrl)
+        val client = buildClientForSession(host)
+        return adapterRegistry.findByVendorId(session.vendorId)
+            .updateWifiSettings(session, newSsid, newKey, client)
+    }
+
     suspend fun rebootRouter(session: RouterAuthSession): RouterOperationOutcome {
         if (!session.isAuthenticated || !session.confirmedCapabilities.reboot) {
             return RouterOperationOutcome(
                 success = false,
-                message = "Remote reboot is not verified on this router.",
+                message = "Restart opens the router web page for this router.",
+                verifiedAfterChange = false,
                 confirmedSupported = false
             )
         }
@@ -146,6 +171,7 @@ class RouterAuthenticationManager @Inject constructor(
     }
 
     private suspend fun buildClientForSession(host: String): okhttp3.OkHttpClient {
+        val wifiNet = discoveryEngine.findActiveWifiNetwork()
         val probe = discoveryEngine.scanCurrentNetwork(host)
         val cert = probe.certificateInfo
         val fp = if (cert != null && credentialManager.isCertificateFingerprintTrusted(host, cert.sha256Fingerprint)) {
@@ -153,6 +179,6 @@ class RouterAuthenticationManager @Inject constructor(
         } else {
             null
         }
-        return discoveryEngine.buildClientForGateway(host, fp)
+        return discoveryEngine.buildClientForGateway(host, fp, wifiNet)
     }
 }

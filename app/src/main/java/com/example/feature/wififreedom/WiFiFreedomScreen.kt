@@ -5,14 +5,15 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,19 +29,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.OpenInBrowser
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Router
-import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -53,10 +54,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.ui.theme.PoppinsFontFamily
 
 /**
- * Universal WiFi Freedom — self-contained dashboard & router compatibility toolkit.
- * Matches A2Z DroidHub obsidian dark theme (#0B0C10 / #14161D / #222634).
+ * Universal WiFi Freedom — cleanly structured around the 6 core screens + in-app router WebView,
+ * matching A2Z DroidHub light & dark themes with Poppins typography and 120Hz transitions.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -66,9 +68,10 @@ fun WiFiFreedomScreen(
     viewModel: WiFiFreedomViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val tokens = rememberWiFiFreedomTokens()
 
-    BackHandler(enabled = state.activeSection != WiFiFreedomSection.OVERVIEW) {
-        viewModel.selectSection(WiFiFreedomSection.OVERVIEW)
+    BackHandler(enabled = state.navStack.size > 1) {
+        viewModel.navigateBack()
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -87,40 +90,67 @@ fun WiFiFreedomScreen(
         permissionLauncher.launch(perms)
     }
 
-    state.authSession.pendingCertApproval?.let { pendingCert ->
-        CertificateTrustDialog(
-            cert = pendingCert,
-            onTrust = { viewModel.approvePendingCertificateAndConnect() },
-            onReject = { viewModel.rejectPendingCertificate() }
+    state.selectedDevice?.let { device ->
+        DeviceDetailDialog(
+            device = device,
+            tokens = tokens,
+            onDismiss = { viewModel.selectDevice(null) }
         )
+    }
+
+    state.authSession.pendingCertApproval?.let { pendingCert ->
+        CertificateTrustPromptDialog(
+            cert = pendingCert,
+            tokens = tokens,
+            onTrust = viewModel::approvePendingCertificateAndLogin,
+            onReject = viewModel::rejectPendingCertificate
+        )
+    }
+
+    when (state.nativeControlSheet) {
+        RouterSettingType.DNS -> NativeDnsControlDialog(
+            state = state,
+            tokens = tokens,
+            onPrimaryChange = viewModel::updatePrimaryDns,
+            onSecondaryChange = viewModel::updateSecondaryDns,
+            onApply = viewModel::requestDnsConfirmation,
+            onDismiss = viewModel::dismissNativeControlSheet
+        )
+        RouterSettingType.WIFI_NAME_PASSWORD -> NativeWifiControlDialog(
+            state = state,
+            tokens = tokens,
+            onSsidChange = viewModel::updateWifiSsid,
+            onPasswordChange = viewModel::updateWifiPassword,
+            onApply = viewModel::requestWifiConfirmation,
+            onDismiss = viewModel::dismissNativeControlSheet
+        )
+        else -> Unit
     }
 
     state.pendingConfirmation?.let { pending ->
         RouterActionConfirmDialog(
             pending = pending,
-            onConfirm = { viewModel.executeConfirmedAction() },
-            onDismiss = { viewModel.dismissConfirmation() }
+            tokens = tokens,
+            onConfirm = viewModel::executeConfirmedAction,
+            onDismiss = viewModel::dismissConfirmation
         )
     }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
-        containerColor = WiFiObsidian.Bg,
+        containerColor = tokens.bg,
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = WiFiObsidian.Bg,
-                    titleContentColor = WiFiObsidian.TextPrimary,
-                    navigationIconContentColor = WiFiObsidian.TextPrimary,
-                    actionIconContentColor = WiFiObsidian.Accent
+                    containerColor = tokens.bg,
+                    titleContentColor = tokens.textPrimary,
+                    navigationIconContentColor = tokens.textPrimary
                 ),
                 navigationIcon = {
                     IconButton(
                         onClick = {
-                            if (state.activeSection == WiFiFreedomSection.OVERVIEW) {
+                            if (!viewModel.navigateBack()) {
                                 onBack()
-                            } else {
-                                viewModel.selectSection(WiFiFreedomSection.OVERVIEW)
                             }
                         },
                         modifier = Modifier.testTag("wifi_freedom_back_btn")
@@ -129,22 +159,13 @@ fun WiFiFreedomScreen(
                     }
                 },
                 title = {
-                    Column {
-                        Text("Universal WiFi Freedom", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            "Universal Router Control & Network Diagnostics",
-                            color = WiFiObsidian.TextSecondary,
-                            fontSize = 11.sp
-                        )
-                    }
-                },
-                actions = {
-                    IconButton(
-                        onClick = { viewModel.scanRouter() },
-                        modifier = Modifier.testTag("wifi_freedom_refresh_icon")
-                    ) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "Refresh router scan", modifier = Modifier.size(22.dp))
-                    }
+                    Text(
+                        text = state.activeSection.title,
+                        fontFamily = PoppinsFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 22.sp,
+                        color = tokens.textPrimary
+                    )
                 }
             )
         }
@@ -152,7 +173,7 @@ fun WiFiFreedomScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(WiFiObsidian.Bg)
+                .background(tokens.bg)
                 .padding(innerPadding),
             contentAlignment = Alignment.TopCenter
         ) {
@@ -161,110 +182,118 @@ fun WiFiFreedomScreen(
                     .fillMaxSize()
                     .widthIn(max = 720.dp)
             ) {
-                SectionTabBar(
-                    selected = state.activeSection,
-                    onSelect = { viewModel.selectSection(it) }
-                )
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
-                ) {
-                    state.actionBanner?.let { banner ->
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = WiFiObsidian.CardElevated,
-                            border = BorderStroke(1.dp, WiFiObsidian.Accent.copy(alpha = 0.55f)),
+                state.actionBanner?.let { banner ->
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = tokens.card,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                    ) {
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(bottom = 12.dp)
+                                .padding(horizontal = 14.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                            Text(
+                                text = banner,
+                                fontFamily = PoppinsFontFamily,
+                                fontSize = 12.5.sp,
+                                color = tokens.textPrimary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = viewModel::clearBanner,
+                                modifier = Modifier.heightIn(min = 48.dp)
                             ) {
                                 Text(
-                                    text = banner,
-                                    color = WiFiObsidian.TextPrimary,
-                                    fontSize = 12.sp,
-                                    modifier = Modifier.weight(1f)
+                                    text = "OK",
+                                    fontFamily = PoppinsFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    color = tokens.accent
                                 )
-                                OutlinedButton(
-                                    onClick = { viewModel.clearBanner() },
-                                    border = BorderStroke(1.dp, WiFiObsidian.Border),
-                                    modifier = Modifier.heightIn(min = 48.dp)
-                                ) {
-                                    Text("Dismiss", color = WiFiObsidian.TextSecondary, fontSize = 11.sp)
-                                }
                             }
                         }
                     }
+                }
 
-                    when (state.activeSection) {
-                        WiFiFreedomSection.OVERVIEW -> {
-                            RouterStatusCard(
-                                state = state,
-                                onRequestSsidPermission = requestWifiPermissions,
-                                onOpenAdminPage = { viewModel.openRouterAdminPage() }
-                            )
-                            Spacer(Modifier.height(16.dp))
-                            OverviewModulesGrid(
-                                onOpenSection = { viewModel.selectSection(it) },
-                                confirmedCapabilities = state.authSession.confirmedCapabilities,
-                                isAuthenticated = state.authSession.isAuthenticated
-                            )
-                        }
-                        WiFiFreedomSection.SCAN_ROUTER -> ScanRouterSection(
+                AnimatedContent(
+                    targetState = state.activeSection,
+                    transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(120)) },
+                    label = "wifi_freedom_section_transition",
+                    modifier = Modifier.fillMaxSize()
+                ) { section ->
+                    when (section) {
+                        WiFiFreedomSection.HOME -> WiFiFreedomHomeContent(
                             state = state,
-                            onGatewayChange = viewModel::updateManualGateway,
-                            onScan = { viewModel.scanRouter() },
-                            onOpenAdminPage = viewModel::openRouterAdminPage
+                            tokens = tokens,
+                            onRequestSsidPermission = requestWifiPermissions,
+                            onRetryScan = { viewModel.scanRouter() },
+                            onOpenDevices = { viewModel.openSection(WiFiFreedomSection.DEVICES) },
+                            onOpenSpeedTest = { viewModel.openSection(WiFiFreedomSection.SPEED_TEST) },
+                            onOpenFixInternet = { viewModel.openSection(WiFiFreedomSection.FIX_SAFETY) },
+                            onOpenSafetyCheck = {
+                                viewModel.runSafetyChecks()
+                                viewModel.openSection(WiFiFreedomSection.FIX_SAFETY)
+                            },
+                            onOpenWifiSettings = { viewModel.openSection(WiFiFreedomSection.ROUTER_SETTINGS) },
+                            onOpenBlockDevice = {
+                                if (state.authSession.isAuthenticated) {
+                                    viewModel.openSection(WiFiFreedomSection.ROUTER_SETTINGS)
+                                } else {
+                                    viewModel.openSection(WiFiFreedomSection.LOGIN)
+                                }
+                            },
+                            onOpenLogin = { viewModel.openSection(WiFiFreedomSection.LOGIN) }
                         )
-                        WiFiFreedomSection.CONNECT_ROUTER -> ConnectRouterSection(
+                        WiFiFreedomSection.LOGIN -> RouterLoginScreenContent(
                             state = state,
+                            tokens = tokens,
                             onGatewayChange = viewModel::updateManualGateway,
                             onUserChange = viewModel::updateUsername,
                             onPassChange = viewModel::updatePassword,
-                            onModeChange = viewModel::updateSaveMode,
-                            onLoadSaved = viewModel::loadSavedCredentialsForCurrentGateway,
-                            onConnect = viewModel::connectRouter,
-                            onLogoutWipe = viewModel::logoutAndWipe,
-                            onOpenAdminPage = viewModel::openRouterAdminPage
+                            onRememberChange = viewModel::updateRememberOnPhone,
+                            onLogin = viewModel::loginToRouter,
+                            onLogout = viewModel::logoutAndWipe,
+                            onOpenWebPage = viewModel::openRouterWebPage,
+                            onRetryScan = { viewModel.scanRouter() }
                         )
-                        WiFiFreedomSection.ROUTER_SETTINGS -> RouterSettingsSection(
+                        WiFiFreedomSection.DEVICES -> DevicesScreenContent(
                             state = state,
-                            onPrimaryDnsChange = viewModel::updatePrimaryDns,
-                            onSecondaryDnsChange = viewModel::updateSecondaryDns,
-                            onApplyDns = viewModel::requestDnsUpdateConfirmation,
-                            onOpenAdminPage = viewModel::openRouterAdminPage,
-                            onGoToConnect = { viewModel.selectSection(WiFiFreedomSection.CONNECT_ROUTER) }
+                            tokens = tokens,
+                            onScanAgain = viewModel::scanDevices,
+                            onDeviceClick = viewModel::selectDevice
                         )
-                        WiFiFreedomSection.CONNECTED_DEVICES -> ConnectedDevicesSection(
+                        WiFiFreedomSection.SPEED_TEST -> SpeedTestScreenContent(
                             state = state,
-                            onRefreshClients = viewModel::refreshConnectedDevices,
-                            onGoToConnect = { viewModel.selectSection(WiFiFreedomSection.CONNECT_ROUTER) },
-                            onOpenAdminPage = viewModel::openRouterAdminPage
+                            tokens = tokens,
+                            onRunTest = viewModel::runSpeedTest,
+                            onStopTest = viewModel::stopSpeedTest
                         )
-                        WiFiFreedomSection.NETWORK_DIAGNOSTICS -> NetworkDiagnosticsSection(
+                        WiFiFreedomSection.FIX_SAFETY -> FixAndSafetyScreenContent(
                             state = state,
-                            onRunDiagnostics = viewModel::runDiagnostics,
-                            onCancelDiagnostics = viewModel::cancelDiagnostics
+                            tokens = tokens,
+                            onCheckAgain = viewModel::runSafetyChecks,
+                            onFixClick = viewModel::triggerCheckFix
                         )
-                        WiFiFreedomSection.AUTOMATIC_FIX -> AutomaticFixSection(
+                        WiFiFreedomSection.ROUTER_SETTINGS -> RouterSettingsScreenContent(
                             state = state,
-                            onExecuteFix = viewModel::executeFixSuggestion
+                            tokens = tokens,
+                            isNativeAvailable = viewModel::isNativeSettingAvailable,
+                            onSettingClick = viewModel::onRouterSettingClicked
                         )
-                        WiFiFreedomSection.SECURITY_AUDIT -> SecurityAuditSection(
-                            state = state,
-                            onRunAudit = viewModel::runSecurityAudit
+                        WiFiFreedomSection.WEB_PORTAL -> RouterWebViewContent(
+                            initialUrl = state.webViewUrl,
+                            wifiNetwork = viewModel.findActiveWifiNetwork(),
+                            savedUsername = state.usernameInput,
+                            savedPassword = state.passwordInput,
+                            tokens = tokens,
+                            isCertificateApproved = viewModel::isCertificateApproved,
+                            onApproveCertificate = viewModel::approveCertificate
                         )
                     }
-                    Spacer(Modifier.height(24.dp))
                 }
             }
         }
@@ -272,186 +301,187 @@ fun WiFiFreedomScreen(
 }
 
 @Composable
-private fun SectionTabBar(
-    selected: WiFiFreedomSection,
-    onSelect: (WiFiFreedomSection) -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        WiFiFreedomSection.entries.forEach { section ->
-            val isSelected = selected == section
-            FilterChip(
-                selected = isSelected,
-                onClick = { onSelect(section) },
-                label = { Text(section.label, fontSize = 12.sp) },
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = WiFiObsidian.Accent.copy(alpha = 0.2f),
-                    selectedLabelColor = WiFiObsidian.Accent,
-                    containerColor = WiFiObsidian.Card,
-                    labelColor = WiFiObsidian.TextSecondary
-                ),
-                border = FilterChipDefaults.filterChipBorder(
-                    enabled = true,
-                    selected = isSelected,
-                    borderColor = WiFiObsidian.Border,
-                    selectedBorderColor = WiFiObsidian.Accent
-                ),
-                modifier = Modifier.heightIn(min = 48.dp)
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun RouterStatusCard(
+private fun WiFiFreedomHomeContent(
     state: WiFiFreedomUiState,
+    tokens: WiFiFreedomVisualTokens,
     onRequestSsidPermission: () -> Unit,
-    onOpenAdminPage: () -> Unit
+    onRetryScan: () -> Unit,
+    onOpenDevices: () -> Unit,
+    onOpenSpeedTest: () -> Unit,
+    onOpenFixInternet: () -> Unit,
+    onOpenSafetyCheck: () -> Unit,
+    onOpenWifiSettings: () -> Unit,
+    onOpenBlockDevice: () -> Unit,
+    onOpenLogin: () -> Unit
 ) {
     val probe = state.probe
-    val session = state.authSession
 
-    val ssidText = when {
-        !probe.wifiConnected -> "Not connected to Wi-Fi"
-        !probe.ssid.isNullOrBlank() -> probe.ssid
-        probe.ssidPermissionMissing -> "Hidden (Location permission needed)"
-        else -> "Wi-Fi Connected (SSID Hidden)"
+    val heroTitle = when {
+        state.isScanningRouter -> "Checking Wi-Fi..."
+        !probe.wifiConnected -> "Wi-Fi not connected"
+        !probe.ssid.isNullOrBlank() -> "${probe.ssid} connected"
+        else -> "Wi-Fi connected"
     }
-    val internetLabel = when {
-        probe.isCaptivePortal -> "Captive Portal Sign-In Required"
-        probe.hasValidatedInternet -> "Internet Online"
-        probe.wifiConnected -> "Connected (Internet Unverified)"
+    val heroSubtitle = when {
+        !probe.gatewayIp.isNullOrBlank() -> "Router ${probe.gatewayIp}"
+        else -> "No router detected"
+    }
+    val internetValue = when {
+        probe.isCaptivePortal -> "Sign in"
+        probe.hasValidatedInternet -> "Online"
+        probe.wifiConnected -> "No net"
         else -> "Offline"
     }
-    val internetColor = when {
-        probe.isCaptivePortal -> WiFiObsidian.Warn
-        probe.hasValidatedInternet -> WiFiObsidian.Good
-        else -> WiFiObsidian.Risk
-    }
+    val securityValue = probe.shortSecurityLabel.ifBlank { "--" }
+    val pingValue = state.quickPingMs?.let { "$it ms" } ?: "-- ms"
 
-    val confirmedList = session.confirmedCapabilities.confirmedFeatures()
-    val deviceCountText = when {
-        session.isAuthenticated && session.confirmedCapabilities.connectedDevices ->
-            "${session.connectedClients.size} device(s) verified"
-        else -> "Requires open router API / Web Admin"
-    }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        HeroGradientCard(
+            title = heroTitle,
+            subtitle = heroSubtitle,
+            metrics = listOf(
+                internetValue to "Internet",
+                securityValue to "Security",
+                pingValue to "Ping"
+            )
+        )
 
-    ObsidianCard(borderColor = WiFiObsidian.Border) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.Wifi, contentDescription = "Wi-Fi status", tint = WiFiObsidian.Accent, modifier = Modifier.size(22.dp))
-                Spacer(Modifier.width(8.dp))
-                Column {
-                    Text(ssidText, color = WiFiObsidian.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        if (probe.ssidPermissionMissing) {
+            Surface(
+                onClick = onRequestSsidPermission,
+                shape = RoundedCornerShape(14.dp),
+                color = tokens.card,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
                     Text(
-                        probe.detectedModel.takeIf { it.isNotBlank() && it != "Unknown" } ?: probe.detectedVendor.displayName,
-                        color = WiFiObsidian.TextSecondary,
-                        fontSize = 12.sp
+                        text = "Allow location to show Wi-Fi name",
+                        fontFamily = PoppinsFontFamily,
+                        fontSize = 13.sp,
+                        color = tokens.textPrimary
+                    )
+                    Text(
+                        text = "Allow",
+                        fontFamily = PoppinsFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        color = tokens.accent
                     )
                 }
             }
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = internetColor.copy(alpha = 0.14f)
+        }
+
+        if (state.scanError != null && !probe.wifiConnected) {
+            StateNoticeCard(
+                title = "Not connected to Wi-Fi",
+                message = "Connect your phone to Wi-Fi to view router tools.",
+                tokens = tokens,
+                actionLabel = "Try again",
+                onAction = onRetryScan
+            )
+        }
+
+        Text(
+            text = "No login needed",
+            fontFamily = PoppinsFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = 16.sp,
+            color = tokens.textPrimary
+        )
+
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text(
-                    text = internetLabel,
-                    color = internetColor,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                HomeGridTileCard(
+                    title = "Devices",
+                    subtitle = "Who is connected",
+                    icon = Icons.Rounded.Search,
+                    tokens = tokens,
+                    onClick = onOpenDevices,
+                    modifier = Modifier.weight(1f)
+                )
+                HomeGridTileCard(
+                    title = "Speed test",
+                    subtitle = "Download, upload",
+                    icon = Icons.Rounded.Bolt,
+                    tokens = tokens,
+                    onClick = onOpenSpeedTest,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                HomeGridTileCard(
+                    title = "Fix internet",
+                    subtitle = "Find problems",
+                    icon = Icons.Rounded.Add,
+                    tokens = tokens,
+                    onClick = onOpenFixInternet,
+                    modifier = Modifier.weight(1f)
+                )
+                HomeGridTileCard(
+                    title = "Safety check",
+                    subtitle = "Weak settings",
+                    icon = Icons.Rounded.Shield,
+                    tokens = tokens,
+                    onClick = onOpenSafetyCheck,
+                    modifier = Modifier.weight(1f)
                 )
             }
         }
 
-        if (probe.ssidPermissionMissing) {
-            Spacer(Modifier.height(10.dp))
-            OutlinedButton(
-                onClick = onRequestSsidPermission,
-                border = BorderStroke(1.dp, WiFiObsidian.AccentBlue),
-                modifier = Modifier.heightIn(min = 48.dp)
-            ) {
-                Text("Grant Location Permission to Display SSID", color = WiFiObsidian.AccentBlue, fontSize = 12.sp)
-            }
+        Text(
+            text = "Router login needed",
+            fontFamily = PoppinsFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = 16.sp,
+            color = tokens.textPrimary
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            HomeGridTileCard(
+                title = "Wi-Fi settings",
+                subtitle = "Name, password",
+                icon = Icons.Rounded.Settings,
+                tokens = tokens,
+                onClick = onOpenWifiSettings,
+                modifier = Modifier.weight(1f)
+            )
+            HomeGridTileCard(
+                title = "Block device",
+                subtitle = "Pause access",
+                icon = Icons.Rounded.Block,
+                tokens = tokens,
+                onClick = onOpenBlockDevice,
+                modifier = Modifier.weight(1f)
+            )
         }
 
-        Spacer(Modifier.height(10.dp))
-        KeyValueLine("Gateway / Router IP", probe.gatewayIp ?: "Not detected")
-        KeyValueLine("Manufacturer / Profile", probe.detectedVendor.displayName)
-        KeyValueLine("Active DNS", probe.dnsServers.takeIf { it.isNotEmpty() }?.joinToString(", ") ?: "None reported")
-        KeyValueLine("Wi-Fi Security", probe.securityLabel)
-        KeyValueLine("Connected Devices", deviceCountText)
-
-        Spacer(Modifier.height(10.dp))
-        Text("Confirmed Supported Features", color = WiFiObsidian.TextSecondary, fontSize = 12.sp)
-        Spacer(Modifier.height(6.dp))
-        if (confirmedList.isEmpty()) {
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = WiFiObsidian.CardElevated,
-                border = BorderStroke(1.dp, WiFiObsidian.Border),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Rounded.Router, contentDescription = "Compatibility info", tint = WiFiObsidian.Warn, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = if (probe.detectedVendor.isOpenProtocolCapable) {
-                            "Connect via router login to verify live control capabilities."
-                        } else {
-                            "Read-only detection + Diagnostics + Web Admin portal active."
-                        },
-                        color = WiFiObsidian.TextSecondary,
-                        fontSize = 12.sp
-                    )
-                }
-            }
-        } else {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                confirmedList.forEach { feat ->
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = WiFiObsidian.Good.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, WiFiObsidian.Good)
-                    ) {
-                        Text(
-                            text = feat,
-                            color = WiFiObsidian.Good,
-                            fontSize = 11.sp,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-            }
-        }
-
-        if (!probe.preferredAdminUrl.isNullOrBlank() || !probe.gatewayIp.isNullOrBlank()) {
-            Spacer(Modifier.height(12.dp))
-            OutlinedButton(
-                onClick = onOpenAdminPage,
-                border = BorderStroke(1.dp, WiFiObsidian.Accent),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag("wifi_freedom_overview_admin_btn")
-            ) {
-                Icon(Icons.Rounded.OpenInBrowser, contentDescription = "Open router admin page", tint = WiFiObsidian.Accent, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Open Router Admin Page (${probe.preferredAdminUrl ?: "http://${probe.gatewayIp}"})", color = WiFiObsidian.Accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            }
-        }
+        PillPrimaryButton(
+            text = if (state.authSession.isAuthenticated) "Router logged in" else "Log in to router",
+            tokens = tokens,
+            onClick = onOpenLogin,
+            modifier = Modifier.testTag("wifi_home_login_btn")
+        )
+        Spacer(Modifier.height(12.dp))
     }
 }
