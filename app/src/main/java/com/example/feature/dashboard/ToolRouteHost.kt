@@ -239,6 +239,13 @@ fun ToolRouteHost(
         }
         return
     }
+    if (baseToolId == "multiboot_usb") {
+        com.example.feature.tools.multiboot.MultibootUsbScreen(
+            onBack = onBack,
+            modifier = modifier
+        )
+        return
+    }
     val entry = remember(baseToolId) { ToolRegistry.findById(baseToolId) }
     val resolvedTitle = remember(baseToolId, entry) {
         entry?.name ?: when (baseToolId) {

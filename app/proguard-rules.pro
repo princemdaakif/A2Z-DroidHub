@@ -1,23 +1,47 @@
-# A2Z DroidHub — Tightened, Crash-Safe Release ProGuard / R8 Rules
+# A2Z DroidHub — Crash-Safe Release ProGuard / R8 Rules
 -dontobfuscate
 
-# Keep LineNumbers & Reflection attributes for crash reports, Retrofit & Moshi
--keepattributes SourceFile,LineNumberTable,Signature,InnerClasses,EnclosingMethod,RuntimeVisibleAnnotations,RuntimeVisibleParameterAnnotations,*Annotation*
+# Keep LineNumbers, Generics, MethodParameters & Reflection attributes for crash reports, Retrofit, Moshi & Kotlin Reflect
+-keepattributes SourceFile,LineNumberTable,Signature,InnerClasses,EnclosingMethod,Exceptions,MethodParameters,AnnotationDefault,RuntimeVisibleAnnotations,RuntimeVisibleParameterAnnotations,RuntimeVisibleTypeAnnotations,*Annotation*
 
-# Targeted app keeps so R8 can shrink and optimize unused UI/utility code safely
--keep class com.example.data.remote.** { *; }
--keep class com.example.data.local.** { *; }
--keep class com.example.feature.automation.TriggerInstance { *; }
--keep class com.example.feature.automation.ConditionInstance { *; }
--keep class com.example.feature.automation.ActionInstance { *; }
--keep class com.example.feature.automation.AutomationBackupBundleDto { *; }
--keep class com.example.feature.automation.AutomationBackupRuleDto { *; }
--keep class com.example.feature.home.widget.** { *; }
+# Keep Kotlin Metadata & enum reflective methods (Moshi, Hilt, Compose, R8 full mode)
+-keep class kotlin.Metadata { *; }
+-keepclassmembers enum * {
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
+}
+
+# Keep App Entry Points, Crash Handler, Startup, Display & Data Layers
+-keep class com.example.DroidHubApplication { *; }
+-keep class com.example.MainActivity { *; }
+-keep class com.example.core.crash.** { *; }
 -keep class com.example.core.startup.** { *; }
 -keep class com.example.core.perf.** { *; }
--keep class kotlin.Metadata { *; }
+-keep class com.example.core.display.** { *; }
+-keep class com.example.core.security.** { *; }
+-keep class com.example.data.remote.** { *; }
+-keep class com.example.data.local.** { *; }
+-keep class com.example.feature.home.widget.** { *; }
 
-# Keep Android manifest components (Services, Receivers, Tiles, NotificationListeners, Initializers, RoomDB, Workers)
+# Keep Feature Packages Used by Background Services, Reflection, IPC & Self-Update
+-keep class com.example.feature.transfer.** { *; }
+-keep class com.example.feature.automation.** { *; }
+-keep class com.example.feature.tools.system.** { *; }
+-keep class com.example.feature.pclink.** { *; }
+-keep class com.example.feature.shizuku.** { *; }
+-keep class com.example.feature.selfupdate.** { *; }
+-keep class com.example.feature.gaming.** { *; }
+-keep class com.example.feature.tools.multiboot.** { *; }
+-keep class com.example.feature.store.InstallResultReceiver { *; }
+-keep class com.example.feature.store.AppPackageChangedReceiver { *; }
+-keep class com.example.feature.store.AppStoreDownloadService { *; }
+-keep class com.example.feature.store.StoreAppItem { *; }
+-keep class com.example.feature.store.PackageAliasHelper { *; }
+
+# Keep Android manifest components & ViewModels
+-keep class * extends androidx.lifecycle.ViewModel {
+    public <init>(...);
+}
 -keep class * extends androidx.room.RoomDatabase { *; }
 -keep class * extends androidx.work.CoroutineWorker {
     public <init>(...);
@@ -28,33 +52,46 @@
 -keep class * extends android.app.Service { *; }
 -keep class * extends android.content.BroadcastReceiver { *; }
 
+# Keep Room, Hilt, Dagger, Inject, WorkManager & DataStore (safe against R8 full mode)
+-keep class androidx.room.** { *; }
+-keep class dagger.hilt.** { *; }
+-keep class androidx.hilt.** { *; }
+-keep class javax.inject.** { *; }
+-keep class androidx.datastore.** { *; }
+-dontwarn androidx.room.**
+
+# Keep Compose Runtime, Navigation, SplashScreen & Lifecycle Compose (several ship no consumer rules)
+-keep class androidx.compose.runtime.** { *; }
+-keep class androidx.core.splashscreen.** { *; }
+-keep class androidx.navigation.** { *; }
+-keep class androidx.activity.compose.** { *; }
+
+# Keep Coil (Coil 2.7.0 AARs ship no proguard.txt)
+-keep class coil.** { *; }
+-dontwarn coil.**
+
 # Keep Moshi & Kotlin reflective JSON adapters (used by KotlinJsonAdapterFactory)
 -keep class com.squareup.moshi.** { *; }
 -keep class kotlin.reflect.** { *; }
 -dontwarn com.squareup.moshi.**
--dontwarn androidx.room.**
 
-# Keep Retrofit interface generics (OkHttp, Coil, Hilt, Compose ship their own consumer rules)
+# Keep Retrofit & OkHttp
+-keep class retrofit2.** { *; }
+-keep class okhttp3.** { *; }
 -keep,allowobfuscation,allowshrinking interface retrofit2.Call
 -keep,allowobfuscation,allowshrinking class retrofit2.Response
 -keep,allowobfuscation,allowshrinking class kotlin.coroutines.Continuation
 -dontwarn retrofit2.**
 -dontwarn okhttp3.**
 -dontwarn okio.**
--dontwarn coil.**
 
 # Keep AndroidX ProfileInstaller & BiometricPrompt
 -keep class androidx.profileinstaller.** { *; }
 -keep class androidx.biometric.** { *; }
 -dontwarn androidx.metrics.**
 
-# Keep only the ML Kit modules actually used (no blanket com.google.mlkit.** keep)
--keep class com.google.mlkit.vision.barcode.** { *; }
--keep class com.google.mlkit.vision.text.** { *; }
--keep class com.google.mlkit.vision.documentscanner.** { *; }
--keep class com.google.mlkit.vision.face.** { *; }
--keep class com.google.mlkit.vision.segmentation.** { *; }
--keep class com.google.mlkit.nl.** { *; }
+# Keep ML Kit modules (bundled vision & NL models)
+-keep class com.google.mlkit.** { *; }
 -dontwarn com.google.mlkit.**
 
 # Keep Media3 Transformer & Effects (used by Storage Video Compressor)

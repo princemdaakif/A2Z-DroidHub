@@ -61,6 +61,7 @@ import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.VideoFile
 import androidx.compose.material.icons.rounded.VolumeUp
@@ -573,6 +574,13 @@ object ToolRegistry {
             Icons.Rounded.DeleteForever, ToolCategory.STORAGE_CLEANER, "Clean & Shred",
             shortHint = "Shred files",
             keywords = "secure delete shred erase permanent wipe files privacy"
+        ),
+        ToolRegistryEntry(
+            "multiboot_usb", "Multiboot USB",
+            "Set up a Ventoy bootable USB drive over OTG without root and add Windows or Linux ISOs",
+            Icons.Rounded.Usb, ToolCategory.STORAGE_CLEANER, "Files & Archives",
+            isPopular = true, shortHint = "Boot USB",
+            keywords = "multiboot usb ventoy otg bootable iso windows linux ubuntu kali mint fedora debian exfat"
         ),
 
         // =========================================================================

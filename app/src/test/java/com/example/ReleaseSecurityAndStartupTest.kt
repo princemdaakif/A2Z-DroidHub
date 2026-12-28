@@ -187,4 +187,40 @@ class ReleaseSecurityAndStartupTest {
         assertTrue(msg.contains("Signing key changed"))
         assertTrue(msg.contains("uninstall current version once"))
     }
+
+    @Test
+    fun roomMigration20To22DropsRemovedOttTablesAndPreservesExistingData() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbFile = java.io.File(context.cacheDir, "migration_20_22_startup_test.db")
+        if (dbFile.exists()) dbFile.delete()
+
+        val helper = androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory().create(
+            androidx.sqlite.db.SupportSQLiteOpenHelper.Configuration.builder(context)
+                .name(dbFile.absolutePath)
+                .callback(object : androidx.sqlite.db.SupportSQLiteOpenHelper.Callback(20) {
+                    override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                        db.execSQL("CREATE TABLE `keep_check` (`id` TEXT NOT NULL PRIMARY KEY, `val` TEXT NOT NULL)")
+                        db.execSQL("INSERT INTO `keep_check` (`id`, `val`) VALUES ('1', 'ok')")
+                    }
+                    override fun onUpgrade(db: androidx.sqlite.db.SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+                })
+                .build()
+        )
+        val db = helper.writableDatabase
+        com.example.data.local.AppDatabaseMigrations.MIGRATION_20_21.migrate(db)
+        com.example.data.local.AppDatabaseMigrations.MIGRATION_21_22.migrate(db)
+
+        db.query("SELECT `val` FROM `keep_check` WHERE `id`='1'").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals("ok", c.getString(0))
+        }
+        val removedTables = listOf("ott_watchlist", "ott_watch_history", "ott_addons", "ott_playlists")
+        removedTables.forEach { table ->
+            db.query("SELECT name FROM sqlite_master WHERE type='table' AND name=?", arrayOf(table)).use { c ->
+                assertFalse("Expected $table to be dropped", c.moveToFirst())
+            }
+        }
+        helper.close()
+        dbFile.delete()
+    }
 }

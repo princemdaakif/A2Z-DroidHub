@@ -154,4 +154,7 @@
     <string name="wallpapers_subtitle">Daily 4K, AMOLED &amp; curated backgrounds</string>
     <string name="title_edge_panel">Edge Panel</string>
     <string name="widget_edge_panel_name">Edge Panel</string>
+    <string name="title_multiboot_usb">Multiboot USB</string>
+    <string name="cd_multiboot_usb_drive">Connected USB drive</string>
+    <string name="cd_multiboot_iso_disc">ISO file</string>
 </resources>

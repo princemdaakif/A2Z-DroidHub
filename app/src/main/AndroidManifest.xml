@@ -102,6 +102,7 @@
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
     <uses-feature android:name="android.hardware.wifi.direct" android:required="false" />
     <uses-feature android:name="android.hardware.nfc" android:required="false" />
+    <uses-feature android:name="android.hardware.usb.host" android:required="false" />
 
     <!-- Android 11+ Package Visibility Queries -->
     <queries>
@@ -940,6 +941,12 @@
             android:name=".feature.store.AppStoreDownloadService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+
+        <!-- Multiboot USB Background Setup, Download & Copy Foreground Service -->
+        <service
+            android:name=".feature.tools.multiboot.MultibootForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice|dataSync" />
 
         <!-- Ensure merged AndroidX RemoteViewsCompatService explicitly declares android:exported -->
         <service

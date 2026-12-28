@@ -1,16 +1,19 @@
 package com.example.core.crash
 
+import android.app.Activity
 import android.app.Application
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.Bundle
 import android.os.Process
 import com.example.BuildConfig
 import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
+import java.lang.ref.WeakReference
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -32,15 +35,20 @@ object GlobalCrashHandler {
     private const val KEY_CRASH_TIMESTAMPS = "crash_loop_timestamps_csv"
     private const val KEY_CRASH_VERSION_CODE = "crash_loop_version_code"
     private const val CRASH_LOOP_WINDOW_MS = 3_000L
+    private const val CRASH_ACTIVITY_HANDOFF_MS = 250L
     const val SAFE_MODE_WINDOW_MS = 120_000L
     const val SAFE_MODE_THRESHOLD = 3
     private const val MAX_INTENT_REPORT_CHARS = 32_768
     const val EXTRA_CRASH_REPORT = "extra_crash_report"
 
     private val installed = AtomicBoolean(false)
+    private val lifecycleRegistered = AtomicBoolean(false)
 
     @Volatile
     private var currentScreen: String = "dashboard"
+
+    @Volatile
+    private var lastActivityRef: WeakReference<Activity>? = null
 
     fun recordCurrentScreen(screen: String) {
         if (screen.isNotBlank()) {
@@ -54,8 +62,29 @@ object GlobalCrashHandler {
 
     fun install(context: Context) {
         if (isCrashProcess()) return
-        if (!installed.compareAndSet(false, true)) return
         val appContext = context.applicationContext
+        if (appContext is Application && lifecycleRegistered.compareAndSet(false, true)) {
+            appContext.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
+                override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
+                    lastActivityRef = WeakReference(activity)
+                }
+                override fun onActivityStarted(activity: Activity) {
+                    lastActivityRef = WeakReference(activity)
+                }
+                override fun onActivityResumed(activity: Activity) {
+                    lastActivityRef = WeakReference(activity)
+                }
+                override fun onActivityPaused(activity: Activity) = Unit
+                override fun onActivityStopped(activity: Activity) = Unit
+                override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+                override fun onActivityDestroyed(activity: Activity) {
+                    if (lastActivityRef?.get() === activity) {
+                        lastActivityRef = null
+                    }
+                }
+            })
+        }
+        if (!installed.compareAndSet(false, true)) return
         val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
 
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
@@ -68,6 +97,8 @@ object GlobalCrashHandler {
             }
 
             if (launchedCrashUi && !isRunningUnderTest()) {
+                // Allow AMS/OEM window manager a brief window to hand off to the :crash process
+                runCatching { Thread.sleep(CRASH_ACTIVITY_HANDOFF_MS) }
                 runCatching { Process.killProcess(Process.myPid()) }
                 runCatching { exitProcess(10) }
             } else {
@@ -154,7 +185,16 @@ object GlobalCrashHandler {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             putExtra(EXTRA_CRASH_REPORT, report.take(MAX_INTENT_REPORT_CHARS))
         }
-        return runCatching {
+        val liveActivity = lastActivityRef?.get()?.takeIf { !it.isFinishing && !it.isDestroyed }
+        val launchedFromActivity = if (liveActivity != null) {
+            runCatching {
+                liveActivity.startActivity(intent)
+                true
+            }.getOrDefault(false)
+        } else {
+            false
+        }
+        return launchedFromActivity || runCatching {
             appContext.startActivity(intent)
             true
         }.getOrDefault(false)
