@@ -77,6 +77,7 @@ object ReleaseChannelFilter {
     )
 
     const val BRAVE_PACKAGE = "com.brave.browser"
+    const val TERMUX_PACKAGE = "com.termux"
     const val REVANCED_GMS_PACKAGE = "app.revanced.android.gms"
     const val MORPHE_GMS_PACKAGE = "app.morphe.android.gms"
 
@@ -96,12 +97,20 @@ object ReleaseChannelFilter {
         releaseName: String?,
         assetName: String?,
         prerelease: Boolean = false,
-        draft: Boolean = false
+        draft: Boolean = false,
+        allowGithubDebugAsset: Boolean = false
     ): Boolean {
         if (draft || prerelease) return true
+        val cleanedAsset = if (allowGithubDebugAsset && assetName != null &&
+            assetName.contains("github-debug", ignoreCase = true)
+        ) {
+            assetName.replace(Regex("(?i)\\+github-debug(?=[._-]|$)"), "")
+        } else {
+            assetName
+        }
         return isUnstableText(tagName) ||
             isUnstableText(releaseName) ||
-            isUnstableText(assetName)
+            isUnstableText(cleanedAsset)
     }
 
     /**
@@ -167,7 +176,16 @@ object ReleaseChannelFilter {
             }
             return true
         }
-        if (isUnstableRelease(tagName, releaseName, assetName, prerelease = prerelease, draft = false)) {
+        val allowGithubDebug = packageName == TERMUX_PACKAGE
+        if (isUnstableRelease(
+                tagName = tagName,
+                releaseName = releaseName,
+                assetName = assetName,
+                prerelease = prerelease,
+                draft = false,
+                allowGithubDebugAsset = allowGithubDebug
+            )
+        ) {
             return false
         }
         if (isUnstableVersionString(extractedVersion)) {
@@ -232,7 +250,14 @@ object ReleaseChannelFilter {
     ): Boolean {
         if (allowBetaDev) return true
         if (isPrerelease) return false
-        if (isUnstableVersionString(remoteVersion) || isUnstableText(remoteBuildTag) || isUnstableText(assetName)) {
+        val cleanedAsset = if (packageName == TERMUX_PACKAGE && assetName != null &&
+            assetName.contains("github-debug", ignoreCase = true)
+        ) {
+            assetName.replace(Regex("(?i)\\+github-debug(?=[._-]|$)"), "")
+        } else {
+            assetName
+        }
+        if (isUnstableVersionString(remoteVersion) || isUnstableText(remoteBuildTag) || isUnstableText(cleanedAsset)) {
             return false
         }
         if (packageName == BRAVE_PACKAGE) {

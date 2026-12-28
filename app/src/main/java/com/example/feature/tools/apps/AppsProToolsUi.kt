@@ -936,7 +936,7 @@ fun installApkFileBlockingSession(context: Context, file: File): Result<String> 
                 }
             }
             val intent = Intent(context, InstallResultReceiver::class.java).apply {
-                action = InstallResultReceiver.ACTION_INSTALL_RESULT
+                action = InstallResultReceiver.actionFor(context)
                 setPackage(context.packageName)
             }
             val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {

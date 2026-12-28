@@ -121,9 +121,9 @@ object PlayStoreColors {
     val SurfaceHigh: Color
         @Composable get() = SurfaceElevated
     val PrimaryBlue: Color
-        @Composable get() = LocalDroidHubColors.current.heroCard
+        @Composable get() = LocalDroidHubColors.current.navSelected
     val OnPrimaryBlue: Color
-        @Composable get() = Color.White
+        @Composable get() = if (LocalDroidHubColors.current.isDark) Color(0xFF0E1220) else Color.White
     val BlueContainer: Color
         @Composable get() = AccentBlueSoft
     val OnBlueContainer: Color

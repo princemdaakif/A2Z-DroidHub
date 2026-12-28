@@ -144,7 +144,9 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import coil.compose.AsyncImage
 import coil.request.CachePolicy
 import coil.request.ImageRequest
@@ -341,10 +343,15 @@ fun StoreScreen(
         isNotifBlocked = isNotificationsBlockedOrMuted(context)
     }
 
-    LaunchedEffect(Unit) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner) {
         viewModel.ensureNotificationChannel()
-        viewModel.pendingActivityIntents.collect { intent ->
-            runCatching { context.startActivity(intent) }
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            // Deliver any confirmation intent that arrived while the Activity was paused/transitioning
+            viewModel.consumeAndLaunchPendingConfirmIntent(context)
+            viewModel.pendingActivityIntents.collect { intent ->
+                viewModel.launchConfirmIntent(context, intent)
+            }
         }
     }
 
@@ -542,8 +549,8 @@ fun StoreScreen(
                             onOpenUnknownSources = {
                                 runCatching { installPermLauncher.launch(viewModel.createInstallPermissionIntent()) }
                             },
-                            onOpenConfirmPrompt = { viewModel.relaunchConfirmationPrompt(app.entity.id) },
-                            onUninstall = { viewModel.uninstallApp(app.entity.packageName) },
+                            onOpenConfirmPrompt = { viewModel.relaunchConfirmationPrompt(app.entity.id, context) },
+                            onUninstall = { viewModel.uninstallApp(app.effectiveInstalledPackageName) },
                             onReleaseNotes = { viewModel.showReleaseNotes(app) },
                             onVersionRollback = { viewModel.openVersionRollback(app) },
                             onToggleFavorite = { viewModel.toggleFavorite(app) },
@@ -621,7 +628,7 @@ fun StoreScreen(
                                     onOpenUnknownSources = {
                                         runCatching { installPermLauncher.launch(viewModel.createInstallPermissionIntent()) }
                                     },
-                                    onOpenConfirmPrompt = { viewModel.relaunchConfirmationPrompt(app.id) },
+                                    onOpenConfirmPrompt = { viewModel.relaunchConfirmationPrompt(app.id, context) },
                                     onToggleSave = { viewModel.toggleSaveOnlineApp(app) }
                                 )
                             }
@@ -749,8 +756,8 @@ fun StoreScreen(
                                         onOpenUnknownSources = {
                                             runCatching { installPermLauncher.launch(viewModel.createInstallPermissionIntent()) }
                                         },
-                                        onOpenConfirmPrompt = { viewModel.relaunchConfirmationPrompt(app.entity.id) },
-                                        onUninstall = { viewModel.uninstallApp(app.entity.packageName) },
+                                        onOpenConfirmPrompt = { viewModel.relaunchConfirmationPrompt(app.entity.id, context) },
+                                        onUninstall = { viewModel.uninstallApp(app.effectiveInstalledPackageName) },
                                         onReleaseNotes = { viewModel.showReleaseNotes(app) },
                                         onVersionRollback = { viewModel.openVersionRollback(app) },
                                         onToggleFavorite = { viewModel.toggleFavorite(app) },
@@ -784,7 +791,7 @@ fun StoreScreen(
                                             onOpenUnknownSources = {
                                                 runCatching { installPermLauncher.launch(viewModel.createInstallPermissionIntent()) }
                                             },
-                                            onOpenConfirmPrompt = { viewModel.relaunchConfirmationPrompt(app.id) },
+                                            onOpenConfirmPrompt = { viewModel.relaunchConfirmationPrompt(app.id, context) },
                                             onToggleSave = { viewModel.toggleSaveOnlineApp(app) }
                                         )
                                     }
@@ -864,8 +871,8 @@ fun StoreScreen(
                                                 onOpenUnknownSources = {
                                                     runCatching { installPermLauncher.launch(viewModel.createInstallPermissionIntent()) }
                                                 },
-                                                onOpenConfirmPrompt = { viewModel.relaunchConfirmationPrompt(app.entity.id) },
-                                                onUninstall = { viewModel.uninstallApp(app.entity.packageName) },
+                                                onOpenConfirmPrompt = { viewModel.relaunchConfirmationPrompt(app.entity.id, context) },
+                                                onUninstall = { viewModel.uninstallApp(app.effectiveInstalledPackageName) },
                                                 onReleaseNotes = { viewModel.showReleaseNotes(app) },
                                                 onVersionRollback = { viewModel.openVersionRollback(app) },
                                                 onToggleFavorite = { viewModel.toggleFavorite(app) },
@@ -1101,7 +1108,7 @@ fun StoreScreen(
                                         onOpenUnknownSources = {
                                             runCatching { installPermLauncher.launch(viewModel.createInstallPermissionIntent()) }
                                         },
-                                        onOpenConfirmPrompt = { viewModel.relaunchConfirmationPrompt(app.id) },
+                                        onOpenConfirmPrompt = { viewModel.relaunchConfirmationPrompt(app.id, context) },
                                         onToggleSave = { viewModel.toggleSaveOnlineApp(app) }
                                     )
                                 }
@@ -1160,8 +1167,8 @@ fun StoreScreen(
                                         onOpenUnknownSources = {
                                             runCatching { installPermLauncher.launch(viewModel.createInstallPermissionIntent()) }
                                         },
-                                        onOpenConfirmPrompt = { viewModel.relaunchConfirmationPrompt(app.entity.id) },
-                                        onUninstall = { viewModel.uninstallApp(app.entity.packageName) },
+                                        onOpenConfirmPrompt = { viewModel.relaunchConfirmationPrompt(app.entity.id, context) },
+                                        onUninstall = { viewModel.uninstallApp(app.effectiveInstalledPackageName) },
                                         onReleaseNotes = { viewModel.showReleaseNotes(app) },
                                         onVersionRollback = { viewModel.openVersionRollback(app) },
                                         onToggleFavorite = { viewModel.toggleFavorite(app) },
@@ -1285,8 +1292,8 @@ fun StoreScreen(
                                     onOpenUnknownSources = {
                                         runCatching { installPermLauncher.launch(viewModel.createInstallPermissionIntent()) }
                                     },
-                                    onOpenConfirmPrompt = { viewModel.relaunchConfirmationPrompt(app.entity.id) },
-                                    onUninstall = { viewModel.uninstallApp(app.entity.packageName) },
+                                    onOpenConfirmPrompt = { viewModel.relaunchConfirmationPrompt(app.entity.id, context) },
+                                    onUninstall = { viewModel.uninstallApp(app.effectiveInstalledPackageName) },
                                     onReleaseNotes = { viewModel.showReleaseNotes(app) },
                                     onVersionRollback = { viewModel.openVersionRollback(app) },
                                     onToggleFavorite = { viewModel.toggleFavorite(app) },
@@ -1325,7 +1332,7 @@ fun StoreScreen(
                                         onOpenUnknownSources = {
                                             runCatching { installPermLauncher.launch(viewModel.createInstallPermissionIntent()) }
                                         },
-                                        onOpenConfirmPrompt = { viewModel.relaunchConfirmationPrompt(app.id) },
+                                        onOpenConfirmPrompt = { viewModel.relaunchConfirmationPrompt(app.id, context) },
                                         onToggleSave = { viewModel.toggleSaveOnlineApp(app) }
                                     )
                                 }
@@ -1640,8 +1647,8 @@ fun StoreScreen(
                                     onOpenUnknownSources = {
                                         runCatching { installPermLauncher.launch(viewModel.createInstallPermissionIntent()) }
                                     },
-                                    onOpenConfirmPrompt = { viewModel.relaunchConfirmationPrompt(app.entity.id) },
-                                    onUninstall = { viewModel.uninstallApp(app.entity.packageName) },
+                                    onOpenConfirmPrompt = { viewModel.relaunchConfirmationPrompt(app.entity.id, context) },
+                                    onUninstall = { viewModel.uninstallApp(app.effectiveInstalledPackageName) },
                                     onReleaseNotes = { viewModel.showReleaseNotes(app) },
                                     onVersionRollback = { viewModel.openVersionRollback(app) },
                                     onToggleFavorite = { viewModel.toggleFavorite(app) },
@@ -1691,7 +1698,7 @@ fun StoreScreen(
                                     onOpenUnknownSources = {
                                         runCatching { installPermLauncher.launch(viewModel.createInstallPermissionIntent()) }
                                     },
-                                    onOpenConfirmPrompt = { viewModel.relaunchConfirmationPrompt(saved.entity.id) },
+                                    onOpenConfirmPrompt = { viewModel.relaunchConfirmationPrompt(saved.entity.id, context) },
                                     onRemove = { viewModel.removeSavedApp(saved.entity.id) }
                                 )
                             }

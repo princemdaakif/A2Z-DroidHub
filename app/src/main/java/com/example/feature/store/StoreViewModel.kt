@@ -1,5 +1,7 @@
 package com.example.feature.store
 
+import android.content.Context
+import android.content.Intent
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -980,7 +982,7 @@ class StoreViewModel @Inject constructor(
             return
         }
         if (item.status == AppInstallStatus.INSTALLED) {
-            if (!downloadManager.openInstalledApp(item.entity.packageName)) {
+            if (!downloadManager.openInstalledApp(item.effectiveInstalledPackageName)) {
                 snackbarFlow.value = "Could not open ${item.entity.name}."
             }
             return
@@ -1284,8 +1286,21 @@ class StoreViewModel @Inject constructor(
 
     fun uninstallAndRetryInstall(appId: String) = downloadManager.uninstallAndRetryInstall(appId)
 
-    fun relaunchConfirmationPrompt(appId: String) {
-        downloadManager.relaunchConfirmationPrompt(appId)
+    fun consumeAndLaunchPendingConfirmIntent(context: Context): Boolean =
+        downloadManager.consumeAndLaunchPendingConfirmIntent(context)
+
+    fun launchConfirmIntent(context: Context, intent: Intent) {
+        if (!downloadManager.consumeAndLaunchPendingConfirmIntent(context)) {
+            downloadManager.launchConfirmIntent(context, intent)
+        }
+    }
+
+    fun relaunchConfirmationPrompt(appId: String, context: Context? = null) {
+        if (context != null) {
+            downloadManager.relaunchConfirmationPrompt(appId, context)
+        } else {
+            downloadManager.relaunchConfirmationPrompt(appId)
+        }
     }
 
     fun openInstallHelp(appId: String) {

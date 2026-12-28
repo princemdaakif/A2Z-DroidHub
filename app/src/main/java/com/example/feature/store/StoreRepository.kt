@@ -61,10 +61,14 @@ data class StoreAppItem(
     val versionParseReason: String? = null,
     val isMuted: Boolean = false,
     val ignoredVersion: String? = null,
-    val isVersionIgnored: Boolean = false
+    val isVersionIgnored: Boolean = false,
+    val installedPackageName: String? = null
 ) {
     val hasActiveUpdate: Boolean
         get() = status == AppInstallStatus.UPDATE_AVAILABLE && !isMuted && !isVersionIgnored
+
+    val effectiveInstalledPackageName: String
+        get() = installedPackageName?.takeIf { it.isNotBlank() } ?: entity.packageName
 }
 
 @Immutable
@@ -416,7 +420,14 @@ class StoreRepository @Inject constructor(
         buildRecord: InstalledBuildRecordEntity? = null,
         allowBetaDev: Boolean = false
     ): StoreAppItem {
-        val inspection = PackageSignatureHelper.inspect(context, entity.packageName)
+        val primaryInspection = PackageSignatureHelper.inspect(context, entity.packageName)
+        val aliasInspection = if (!primaryInspection.isInstalled) {
+            PackageAliasHelper.findInstalledAlias(context, entity.packageName)
+        } else {
+            null
+        }
+        val inspection = aliasInspection ?: primaryInspection
+        val isAliasMatch = aliasInspection != null
         val installed = inspection.versionName
 
         val latestNorm = entity.latestVersion?.let { VersionComparator.normalize(it) }
@@ -435,7 +446,8 @@ class StoreRepository @Inject constructor(
                 systemConflictReason = inspection.systemConflictReason,
                 isMuted = state?.muted ?: false,
                 ignoredVersion = state?.ignoredVersion,
-                isVersionIgnored = isIgnored
+                isVersionIgnored = isIgnored,
+                installedPackageName = inspection.packageName
             )
         }
 
@@ -450,6 +462,22 @@ class StoreRepository @Inject constructor(
                 isMuted = state?.muted ?: false,
                 ignoredVersion = state?.ignoredVersion,
                 isVersionIgnored = isIgnored
+            )
+        }
+
+        if (isAliasMatch) {
+            return StoreAppItem(
+                entity = entity,
+                installedVersion = installed,
+                installedVersionCode = inspection.versionCode,
+                installedBuildTag = null,
+                installedBuildDate = null,
+                status = AppInstallStatus.INSTALLED,
+                versionParseReason = "Installed as ${inspection.packageName}",
+                isMuted = state?.muted ?: false,
+                ignoredVersion = state?.ignoredVersion,
+                isVersionIgnored = isIgnored,
+                installedPackageName = inspection.packageName
             )
         }
 
@@ -776,7 +804,12 @@ class StoreRepository @Inject constructor(
         val now = System.currentTimeMillis()
 
         val logs = apps.mapIndexed { idx, app ->
-            val inspection = PackageSignatureHelper.inspect(context, app.packageName)
+            val primaryInspection = PackageSignatureHelper.inspect(context, app.packageName)
+            val inspection = if (!primaryInspection.isInstalled) {
+                PackageAliasHelper.findInstalledAlias(context, app.packageName) ?: primaryInspection
+            } else {
+                primaryInspection
+            }
             val state = states[app.packageName]
             val buildRecord = builds[app.packageName]?.takeIf { rec ->
                 if (app.group == "MICROG" && rec.appId != app.id) return@takeIf false
@@ -965,26 +998,64 @@ class StoreRepository @Inject constructor(
                 latestFiveDiagnostics = selection.diagnosticsText
             )
         }.getOrElse { err ->
-            val purgeStaleUnstable = !effectiveAllowBeta && (
-                app.isPrerelease ||
-                    ReleaseChannelFilter.isUnstableVersionString(app.latestVersion) ||
-                    ReleaseChannelFilter.isUnstableText(app.apkFileName) ||
-                    ReleaseChannelFilter.isUnstableText(app.remoteBuildTag)
+            val fallbackEntity = if (app.group != "YOUTUBE" && app.group != "MICROG" &&
+                app.packageName != ReleaseChannelFilter.BRAVE_PACKAGE
+            ) {
+                runCatching { fetchFDroidFallbackForCatalogApp(app, effectiveAllowBeta) }.getOrNull()
+            } else {
+                null
+            }
+            if (fallbackEntity != null) {
+                fallbackEntity
+            } else {
+                val purgeStaleUnstable = !effectiveAllowBeta && (
+                    app.isPrerelease ||
+                        ReleaseChannelFilter.isUnstableVersionString(app.latestVersion) ||
+                        ReleaseChannelFilter.isUnstableText(app.apkFileName) ||
+                        ReleaseChannelFilter.isUnstableText(app.remoteBuildTag)
+                    )
+                app.copy(
+                    latestVersion = if (purgeStaleUnstable) null else app.latestVersion,
+                    remoteBuildTag = if (purgeStaleUnstable) null else app.remoteBuildTag,
+                    isPrerelease = if (purgeStaleUnstable) false else app.isPrerelease,
+                    apkDownloadUrl = if (purgeStaleUnstable) null else app.apkDownloadUrl,
+                    apkFileName = if (purgeStaleUnstable) null else app.apkFileName,
+                    lastSyncedEpochMs = System.currentTimeMillis(),
+                    sourceUnavailable = app.apkDownloadUrl.isNullOrBlank() || purgeStaleUnstable,
+                    latestFiveDiagnostics = "Sync note for $repoSlug: ${err.localizedMessage ?: "no stable release found"}"
                 )
-            app.copy(
-                latestVersion = if (purgeStaleUnstable) null else app.latestVersion,
-                remoteBuildTag = if (purgeStaleUnstable) null else app.remoteBuildTag,
-                isPrerelease = if (purgeStaleUnstable) false else app.isPrerelease,
-                apkDownloadUrl = if (purgeStaleUnstable) null else app.apkDownloadUrl,
-                apkFileName = if (purgeStaleUnstable) null else app.apkFileName,
-                lastSyncedEpochMs = System.currentTimeMillis(),
-                sourceUnavailable = app.apkDownloadUrl.isNullOrBlank() || purgeStaleUnstable,
-                latestFiveDiagnostics = "Sync note for $repoSlug: ${err.localizedMessage ?: "no stable release found"}"
-            )
+            }
         }
 
         catalogDao.upsert(updated)
         updated
+    }
+
+    private suspend fun fetchFDroidFallbackForCatalogApp(
+        app: CatalogAppEntity,
+        allowBetaDev: Boolean
+    ): CatalogAppEntity? {
+        val indexed = onlineAppSearchRepository.findIndexedAppsByPackages(listOf(app.packageName))
+            .firstOrNull { it.apkDownloadUrl.isNotBlank() }
+        if (indexed != null &&
+            (allowBetaDev || !ReleaseChannelFilter.isUnstableVersionString(indexed.latestVersion))
+        ) {
+            return app.copy(
+                latestVersion = indexed.latestVersion.ifBlank { app.latestVersion },
+                remoteVersionCode = indexed.versionCode.takeIf { it > 0L } ?: app.remoteVersionCode,
+                isPrerelease = false,
+                versionSourceUsed = indexed.source.name.lowercase(),
+                apkDownloadUrl = indexed.apkDownloadUrl,
+                apkFileName = indexed.apkFileName,
+                apkSizeBytes = indexed.apkSizeBytes.takeIf { it > 0L } ?: app.apkSizeBytes,
+                expectedSha256 = indexed.expectedSha256 ?: app.expectedSha256,
+                releaseHtmlUrl = indexed.sourceUrl.ifBlank { app.releaseHtmlUrl },
+                lastSyncedEpochMs = System.currentTimeMillis(),
+                sourceUnavailable = false,
+                latestFiveDiagnostics = "Resolved via ${indexed.source.label} fallback for ${app.packageName}"
+            )
+        }
+        return null
     }
 
     /**
@@ -1745,3 +1816,24 @@ private fun sortReleasesNewestFirst(
     repo: String,
     releases: List<GitHubReleaseDto>
 ): List<GitHubReleaseDto> = MicroGSelector.sortReleasesNewestFirst(owner, repo, releases)
+
+internal object PackageAliasHelper {
+    private val aliasesByPackage: Map<String, List<String>> = mapOf(
+        "app.morphe.android.gms" to listOf("app.revanced.android.gms", "com.mgoogle.android.gms"),
+        "app.revanced.android.gms" to listOf("app.morphe.android.gms", "com.mgoogle.android.gms"),
+        "dev.imranr.obtainium" to listOf("dev.imranr.obtainium.fdroid"),
+        "org.telegram.messenger" to listOf("org.telegram.messenger.web")
+    )
+
+    fun aliasesFor(packageName: String): List<String> = aliasesByPackage[packageName].orEmpty()
+
+    fun findInstalledAlias(context: Context, packageName: String): InstalledPackageInspection? {
+        for (alias in aliasesFor(packageName)) {
+            val info = PackageSignatureHelper.inspect(context, alias)
+            if (info.isInstalled && !info.hasSystemConflict) {
+                return info
+            }
+        }
+        return null
+    }
+}

@@ -160,6 +160,8 @@ object PackageSignatureHelper {
         if (revanced.isInstalled && !revanced.hasSystemConflict) return true
         val morphe = inspect(context, "app.morphe.android.gms")
         if (morphe.isInstalled && !morphe.hasSystemConflict) return true
+        val vanced = inspect(context, "com.mgoogle.android.gms")
+        if (vanced.isInstalled && !vanced.hasSystemConflict) return true
         val gms = inspect(context, GMS_PACKAGE)
         return gms.isInstalled && !gms.hasSystemConflict
     }

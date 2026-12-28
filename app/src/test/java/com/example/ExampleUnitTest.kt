@@ -1149,5 +1149,65 @@ class ExampleUnitTest {
         assertEquals(21, mig.startVersion)
         assertEquals(22, mig.endVersion)
     }
+
+    @Test
+    fun storeFixes_termuxStableAllowed_aliasesPresent_andInstallActionAligned() {
+        // Termux official GitHub stable APKs carry "+github-debug_" in their filename
+        assertTrue(
+            com.example.feature.store.ReleaseChannelFilter.isReleaseAllowedForPackage(
+                packageName = "com.termux",
+                tagName = "v0.118.3",
+                releaseName = "v0.118.3",
+                assetName = "termux-app_v0.118.3+github-debug_arm64-v8a.apk",
+                extractedVersion = "0.118.3",
+                prerelease = false,
+                draft = false,
+                allowBetaDev = false
+            )
+        )
+        // Real Termux prereleases/beta must still be rejected on the stable channel
+        assertFalse(
+            com.example.feature.store.ReleaseChannelFilter.isReleaseAllowedForPackage(
+                packageName = "com.termux",
+                tagName = "v0.119.0-beta.2",
+                releaseName = "v0.119.0-beta.2",
+                assetName = "termux-app_v0.119.0-beta.2+github-debug_arm64-v8a.apk",
+                extractedVersion = "0.119.0-beta.2",
+                prerelease = true,
+                draft = false,
+                allowBetaDev = false
+            )
+        )
+        // Other apps with "debug" APK filenames must still be blocked on stable channel
+        assertFalse(
+            com.example.feature.store.ReleaseChannelFilter.isReleaseAllowedForPackage(
+                packageName = "org.schabi.newpipe",
+                tagName = "v0.27.5",
+                releaseName = "v0.27.5",
+                assetName = "NewPipe_v0.27.5-debug.apk",
+                extractedVersion = "0.27.5",
+                prerelease = false,
+                draft = false,
+                allowBetaDev = false
+            )
+        )
+
+        // MicroG-RE aliases cover both legacy app.revanced.android.gms and v8+ app.morphe.android.gms
+        val microGAliases = com.example.feature.store.PackageAliasHelper.aliasesFor("app.morphe.android.gms")
+        assertTrue(microGAliases.contains("app.revanced.android.gms"))
+        assertTrue(microGAliases.contains("com.mgoogle.android.gms"))
+
+        // Obtainium F-Droid alias is covered
+        assertTrue(
+            com.example.feature.store.PackageAliasHelper.aliasesFor("dev.imranr.obtainium")
+                .contains("dev.imranr.obtainium.fdroid")
+        )
+
+        // InstallResultReceiver action matches the app's package prefix
+        assertTrue(
+            com.example.feature.store.InstallResultReceiver.ACTION_INSTALL_RESULT
+                .startsWith("com.deviceinfo.yfrxwb.")
+        )
+    }
 }
 

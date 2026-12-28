@@ -1,45 +1,59 @@
-# A2Z DroidHub — Crash-Safe Release ProGuard / R8 Rules
+# A2Z DroidHub — Tightened, Crash-Safe Release ProGuard / R8 Rules
 -dontobfuscate
+
+# Keep LineNumbers & Reflection attributes for crash reports, Retrofit & Moshi
+-keepattributes SourceFile,LineNumberTable,Signature,InnerClasses,EnclosingMethod,RuntimeVisibleAnnotations,RuntimeVisibleParameterAnnotations,*Annotation*
 
 # Targeted app keeps so R8 can shrink and optimize unused UI/utility code safely
 -keep class com.example.data.remote.** { *; }
 -keep class com.example.data.local.** { *; }
+-keep class com.example.feature.automation.TriggerInstance { *; }
+-keep class com.example.feature.automation.ConditionInstance { *; }
+-keep class com.example.feature.automation.ActionInstance { *; }
+-keep class com.example.feature.automation.AutomationBackupBundleDto { *; }
+-keep class com.example.feature.automation.AutomationBackupRuleDto { *; }
+-keep class com.example.feature.home.widget.** { *; }
+-keep class com.example.core.startup.** { *; }
+-keep class com.example.core.perf.** { *; }
+-keep class kotlin.Metadata { *; }
 
-# Keep Moshi & Kotlin reflective JSON adapters
--keep class com.squareup.moshi.** { *; }
--keep class kotlin.reflect.** { *; }
--dontwarn com.squareup.moshi.**
-
-# Keep Room runtime & Hilt generated components
--keep class androidx.room.** { *; }
--dontwarn androidx.room.**
+# Keep Android manifest components (Services, Receivers, Tiles, NotificationListeners, Initializers, RoomDB, Workers)
 -keep class * extends androidx.room.RoomDatabase { *; }
--keep class dagger.hilt.** { *; }
--keep class javax.inject.** { *; }
-
-# Keep Retrofit, OkHttp, LineNumbers & Reflection attributes
--keepattributes SourceFile,LineNumberTable,Signature,InnerClasses,EnclosingMethod,RuntimeVisibleAnnotations,RuntimeVisibleParameterAnnotations
-
-# Keep WorkManager workers instantiated via HiltWorkerFactory
 -keep class * extends androidx.work.CoroutineWorker {
     public <init>(...);
 }
-
-# Keep AndroidX App Startup Initializers
 -keep class * extends androidx.startup.Initializer { *; }
--keep class com.example.core.startup.** { *; }
+-keep class * extends android.service.quicksettings.TileService { *; }
+-keep class * extends android.service.notification.NotificationListenerService { *; }
+-keep class * extends android.app.Service { *; }
+-keep class * extends android.content.BroadcastReceiver { *; }
 
-# Keep Glance widgets
--keep class com.example.feature.home.widget.** { *; }
+# Keep Moshi & Kotlin reflective JSON adapters (used by KotlinJsonAdapterFactory)
+-keep class com.squareup.moshi.** { *; }
+-keep class kotlin.reflect.** { *; }
+-dontwarn com.squareup.moshi.**
+-dontwarn androidx.room.**
 
-# Keep AndroidX ProfileInstaller
+# Keep Retrofit interface generics (OkHttp, Coil, Hilt, Compose ship their own consumer rules)
+-keep,allowobfuscation,allowshrinking interface retrofit2.Call
+-keep,allowobfuscation,allowshrinking class retrofit2.Response
+-keep,allowobfuscation,allowshrinking class kotlin.coroutines.Continuation
+-dontwarn retrofit2.**
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn coil.**
+
+# Keep AndroidX ProfileInstaller & BiometricPrompt
 -keep class androidx.profileinstaller.** { *; }
+-keep class androidx.biometric.** { *; }
+-dontwarn androidx.metrics.**
 
-# Keep ML Kit Barcode Scanning, Text Recognition (OCR), Language ID, Translate & Document Scanner
+# Keep only the ML Kit modules actually used (no blanket com.google.mlkit.** keep)
 -keep class com.google.mlkit.vision.barcode.** { *; }
 -keep class com.google.mlkit.vision.text.** { *; }
 -keep class com.google.mlkit.vision.documentscanner.** { *; }
 -keep class com.google.mlkit.vision.face.** { *; }
+-keep class com.google.mlkit.vision.segmentation.** { *; }
 -keep class com.google.mlkit.nl.** { *; }
 -dontwarn com.google.mlkit.**
 
@@ -48,8 +62,12 @@
 -keep class androidx.media3.effect.** { *; }
 -dontwarn androidx.media3.**
 
-# Keep BiometricPrompt
--keep class androidx.biometric.** { *; }
+# Keep Tesseract4Android & Leptonica JNI bindings (used by Screen Translate OCR)
+-keep class cz.adaptech.tesseract4android.** { *; }
+-keep class com.googlecode.tesseract.android.** { *; }
+-keep class com.googlecode.leptonica.android.** { *; }
+-dontwarn cz.adaptech.tesseract4android.**
+-dontwarn com.googlecode.**
 
 # Keep Apache Commons Compress & XZ for 7z extraction
 -keep class org.apache.commons.compress.** { *; }
@@ -57,45 +75,27 @@
 -dontwarn org.apache.commons.compress.**
 -dontwarn java.nio.file.**
 
-# Keep foreground services, VPN service, system receivers/services, and default SMS restore components
--keep class com.example.feature.transfer.** { *; }
--keep class com.example.feature.automation.** { *; }
--keep class com.example.feature.tools.system.** { *; }
--keep class kotlin.Metadata { *; }
--keep class com.example.feature.tools.device.**Service { *; }
--keep class com.example.feature.tools.apps.**Service { *; }
--keep class com.example.feature.tools.network.**Service { *; }
--keep class com.example.feature.tools.utilities.**Service { *; }
-
 # Keep youtubedl-android, FFmpeg, aria2c
 -keep class com.yausername.** { *; }
--keep class com.yausername.youtubedl_android.** { *; }
 -dontwarn com.yausername.**
 
-# Keep NanoHTTPD local servers & PC Link
+# Keep NanoHTTPD local servers & Apache Commons Net FTP
 -keep class fi.iki.elonen.** { *; }
--keep class com.example.feature.pclink.** { *; }
 -dontwarn fi.iki.elonen.**
-
-# Keep Shizuku API & Binder providers
--keep class rikka.shizuku.** { *; }
--keep class moe.shizuku.** { *; }
--keep class com.example.feature.shizuku.** { *; }
--dontwarn rikka.shizuku.**
--dontwarn moe.shizuku.**
-
-# Keep ML Kit Subject Segmentation & Nearby Connections
--keep class com.google.mlkit.vision.segmentation.** { *; }
--keep class com.google.android.gms.nearby.** { *; }
--dontwarn com.google.android.gms.nearby.**
-
-# Keep Apache Commons Net FTP constants
 -keep class org.apache.commons.net.** { *; }
 -dontwarn org.apache.commons.net.**
 
-# Keep JankStats monitor & suppress optional metrics warnings
--keep class com.example.core.perf.** { *; }
--dontwarn androidx.metrics.**
+# Keep Shizuku API & Binder providers & LibSU root shell
+-keep class rikka.shizuku.** { *; }
+-keep class moe.shizuku.** { *; }
+-dontwarn rikka.shizuku.**
+-dontwarn moe.shizuku.**
+-keep class com.topjohnwu.superuser.** { *; }
+-dontwarn com.topjohnwu.superuser.**
+
+# Keep Nearby Connections
+-keep class com.google.android.gms.nearby.** { *; }
+-dontwarn com.google.android.gms.nearby.**
 
 # Keep Apache POI HSSF (.xls) & suppress optional PDFBox/POI/Commons-Compress warnings
 -keep class org.apache.poi.hssf.** { *; }
@@ -110,53 +110,3 @@
 -dontwarn org.apache.commons.logging.**
 -dontwarn java.awt.**
 -dontwarn javax.xml.stream.**
-
-# Keep Retrofit, OkHttp & Kotlinx Serialization
--keepattributes *Annotation*, Signature, InnerClasses, EnclosingMethod
--keep,allowobfuscation,allowshrinking interface retrofit2.Call
--keep,allowobfuscation,allowshrinking class retrofit2.Response
--keep,allowobfuscation,allowshrinking class kotlin.coroutines.Continuation
--dontwarn retrofit2.**
--keep class okhttp3.** { *; }
--dontwarn okhttp3.**
--dontwarn okio.**
--keepattributes *Annotation*, InnerClasses
--dontnote kotlinx.serialization.AnnotationsKt
--keepclassmembers class kotlinx.serialization.json.** {
-    *** Companion;
-}
--keepclasseswithmembers class kotlinx.serialization.json.** {
-    kotlinx.serialization.KSerializer serializer(...);
-}
--keep,includedescriptorclasses class com.example.**$$serializer { *; }
--keepclassmembers class com.example.** {
-    *** Companion;
-}
--keepclasseswithmembers class com.example.** {
-    kotlinx.serialization.KSerializer serializer(...);
-}
--dontwarn kotlinx.serialization.**
-
-# Keep Jetpack Compose runtime & Coil image decoders
--keep class androidx.compose.runtime.** { *; }
--keep class coil.** { *; }
--dontwarn coil.**
-
-# Keep Self-Updater, Automation, Gaming & Quick Settings Tile components
--keep class com.example.feature.selfupdate.** { *; }
--keep class com.example.feature.gaming.** { *; }
--keep class * extends android.service.quicksettings.TileService { *; }
--keep class * extends android.service.notification.NotificationListenerService { *; }
-
-# Keep LibSU root shell
--keep class com.topjohnwu.superuser.** { *; }
--dontwarn com.topjohnwu.superuser.**
-
-# Keep Tesseract4Android & Leptonica JNI bindings (used by Screen Translate OCR)
--keep class cz.adaptech.tesseract4android.** { *; }
--keep class com.googlecode.tesseract.android.** { *; }
--keep class com.googlecode.leptonica.android.** { *; }
--dontwarn cz.adaptech.tesseract4android.**
--dontwarn com.googlecode.**
--keep class com.google.mlkit.** { *; }
-

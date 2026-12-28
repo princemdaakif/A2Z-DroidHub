@@ -103,7 +103,9 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import coil.compose.AsyncImage
 import coil.request.CachePolicy
 import coil.request.ImageRequest
@@ -187,9 +189,13 @@ fun AppDetailScreen(
         }
     }
 
-    LaunchedEffect(Unit) {
-        viewModel.pendingActivityIntents.collect { intent ->
-            runCatching { context.startActivity(intent) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            viewModel.consumeAndLaunchPendingConfirmIntent(context)
+            viewModel.pendingActivityIntents.collect { intent ->
+                viewModel.launchConfirmIntent(context, intent)
+            }
         }
     }
 
@@ -636,7 +642,7 @@ fun AppDetailScreen(
 
                                     if (item.installedVersion != null && item.status != AppInstallStatus.SYSTEM_CONFLICT) {
                                         OutlinedButton(
-                                            onClick = { viewModel.uninstallApp(item.entity.packageName) },
+                                            onClick = { viewModel.uninstallApp(item.effectiveInstalledPackageName) },
                                             shape = CircleShape,
                                             border = BorderStroke(1.dp, PlayStoreColors.Track),
                                             modifier = Modifier
@@ -687,7 +693,7 @@ fun AppDetailScreen(
                             onOpenUnknownSources = {
                                 runCatching { installPermLauncher.launch(viewModel.createInstallPermissionIntent()) }
                             },
-                            onOpenConfirmPrompt = { viewModel.relaunchConfirmationPrompt(item.entity.id) }
+                            onOpenConfirmPrompt = { viewModel.relaunchConfirmationPrompt(item.entity.id, context) }
                         )
                     }
                 }
@@ -905,6 +911,9 @@ fun AppDetailScreen(
                             color = PlayStoreColors.TextPrimary
                         )
                         DetailMetadataRow("Package ID", item.entity.packageName)
+                        if (item.installedPackageName != null && item.installedPackageName != item.entity.packageName) {
+                            DetailMetadataRow("Installed as", item.installedPackageName)
+                        }
                         DetailMetadataRow(
                             "Matched ABI",
                             Build.SUPPORTED_ABIS.firstOrNull() ?: "universal"

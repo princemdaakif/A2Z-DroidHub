@@ -1,8 +1,10 @@
 package com.example.feature.store
 
+import android.app.Activity
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
@@ -44,6 +46,7 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.ZipFile
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -147,6 +150,8 @@ class ApkDownloadInstallManager @Inject constructor(
 
     private val _pendingActivityIntents = MutableSharedFlow<Intent>(extraBufferCapacity = 8)
     val pendingActivityIntents: SharedFlow<Intent> = _pendingActivityIntents.asSharedFlow()
+
+    private val pendingConfirmRef = AtomicReference<Pair<String, Intent>?>(null)
 
     private val _permissionNeededEvents = MutableSharedFlow<CatalogAppEntity>(extraBufferCapacity = 4)
     val permissionNeededEvents: SharedFlow<CatalogAppEntity> = _permissionNeededEvents.asSharedFlow()
@@ -836,16 +841,45 @@ class ApkDownloadInstallManager @Inject constructor(
         }
     }
 
-    fun relaunchConfirmationPrompt(appId: String): Boolean {
-        val intent = _downloads.value[appId]?.confirmIntent ?: return false
-        return runCatching {
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(intent)
+    fun consumeAndLaunchPendingConfirmIntent(callerContext: Context): Boolean {
+        val (appId, intent) = pendingConfirmRef.getAndSet(null) ?: return false
+        return launchConfirmIntent(callerContext, intent, appId)
+    }
+
+    fun launchConfirmIntent(callerContext: Context, intent: Intent, appId: String? = null): Boolean {
+        val activity = callerContext.findHostActivity()
+        val targetIntent = Intent(intent)
+        val launched = runCatching {
+            if (activity != null && !activity.isFinishing && !activity.isDestroyed) {
+                // Clear NEW_TASK when launching directly from the foreground Activity so Android 14/15/16
+                // opens PackageInstaller immediately inside the task without BAL blocks or freezing.
+                targetIntent.flags = targetIntent.flags and Intent.FLAG_ACTIVITY_NEW_TASK.inv()
+                activity.startActivity(targetIntent)
+            } else {
+                targetIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                callerContext.startActivity(targetIntent)
+            }
             true
-        }.getOrElse {
-            _pendingActivityIntents.tryEmit(intent)
-            true
+        }.getOrElse { err ->
+            if (!appId.isNullOrBlank()) {
+                updateState(appId) {
+                    it.copy(
+                        phase = DownloadPhase.INSTALLING,
+                        confirmIntent = intent,
+                        statusDetails = err.localizedMessage ?: err.javaClass.simpleName,
+                        message = "Tap Confirm to open the system installer."
+                    )
+                }
+            }
+            false
         }
+        return launched
+    }
+
+    fun relaunchConfirmationPrompt(appId: String, callerContext: Context = context): Boolean {
+        val intent = _downloads.value[appId]?.confirmIntent ?: return false
+        pendingConfirmRef.set(null)
+        return launchConfirmIntent(callerContext, intent, appId)
     }
 
     private fun verifyAndInstall(
@@ -1129,7 +1163,7 @@ class ApkDownloadInstallManager @Inject constructor(
                 }
 
                 val callbackIntent = Intent(context, InstallResultReceiver::class.java).apply {
-                    action = InstallResultReceiver.ACTION_INSTALL_RESULT
+                    action = InstallResultReceiver.actionFor(context)
                     setPackage(context.packageName)
                     putExtra(InstallResultReceiver.EXTRA_APP_ID, app.id)
                     putExtra(InstallResultReceiver.EXTRA_APP_NAME, app.name)
@@ -1209,7 +1243,6 @@ class ApkDownloadInstallManager @Inject constructor(
         when (status) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 if (confirmIntent != null) {
-                    confirmIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     updateState(appId) {
                         it.copy(
                             phase = DownloadPhase.INSTALLING,
@@ -1218,16 +1251,16 @@ class ApkDownloadInstallManager @Inject constructor(
                             message = "Confirm installation when prompted..."
                         )
                     }
-                    // Deliver to active foreground Activity collector first (avoids Android 14/15+ BAL blocks on BroadcastReceiver)
-                    val sentToForeground = _pendingActivityIntents.subscriptionCount.value > 0 &&
+                    // Queue atomically for the single resumed foreground Activity so it is never
+                    // lost during pause/resume transitions or double-launched by backstack screens.
+                    pendingConfirmRef.set(appId to confirmIntent)
+                    val hasSubscriber = _pendingActivityIntents.subscriptionCount.value > 0
+                    if (hasSubscriber) {
                         _pendingActivityIntents.tryEmit(confirmIntent)
-                    if (!sentToForeground) {
-                        val launched = runCatching {
-                            context.startActivity(confirmIntent)
-                            true
-                        }.getOrDefault(false)
-                        if (!launched) {
-                            _pendingActivityIntents.tryEmit(confirmIntent)
+                    } else {
+                        val launched = launchConfirmIntent(context, confirmIntent, appId)
+                        if (launched) {
+                            pendingConfirmRef.compareAndSet(appId to confirmIntent, null)
                         }
                     }
                 } else {
@@ -1816,11 +1849,19 @@ class InstallResultReceiver : BroadcastReceiver() {
     }
 
     companion object {
-        const val ACTION_INSTALL_RESULT = "com.deviceinfo.aakif.ACTION_PACKAGE_INSTALL_RESULT"
+        const val ACTION_INSTALL_RESULT = "com.deviceinfo.yfrxwb.ACTION_PACKAGE_INSTALL_RESULT"
         const val EXTRA_APP_ID = "extra_app_id"
         const val EXTRA_APP_NAME = "extra_app_name"
         const val EXTRA_PACKAGE_NAME = "extra_package_name"
         const val EXTRA_APK_PATH = "extra_apk_path"
         const val EXTRA_APK_SIZE = "extra_apk_size"
+
+        fun actionFor(context: Context): String = "${context.packageName}.ACTION_PACKAGE_INSTALL_RESULT"
     }
+}
+
+private tailrec fun Context.findHostActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findHostActivity()
+    else -> null
 }
