@@ -52,6 +52,18 @@ class BluetoothHidController(
     private var lastStatus = HidSupportStatus.CHECKING
     private var lastDetail = ""
     private var timeoutRunnable: Runnable? = null
+    private var pollRunnable: Runnable? = null
+    private var autoRetriedAddress: String? = null
+
+    @SuppressLint("MissingPermission")
+    fun localPhoneName(): String {
+        val btName = if (hasConnectPermission()) {
+            runCatching { bluetoothAdapter?.name }.getOrNull()
+        } else {
+            null
+        }
+        return btName?.takeIf { it.isNotBlank() } ?: Build.MODEL?.takeIf { it.isNotBlank() } ?: "This phone"
+    }
 
     fun hasConnectPermission(): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -251,10 +263,11 @@ class BluetoothHidController(
                 }
                 if (wasConnectingThis) {
                     connectingAddress = null
+                    autoRetriedAddress = null
                     emit(
                         HidSupportStatus.SUPPORTED,
-                        "PC did not open keyboard & mouse mode.",
-                        suggestRepairHelp = true
+                        "PC didn't accept keyboard/mouse mode. Tap Pair new PC to re-pair.",
+                        suggestRepairHelp = false
                     )
                     return
                 }
@@ -273,26 +286,67 @@ class BluetoothHidController(
     private fun scheduleConnectTimeout(device: BluetoothDevice) {
         cancelConnectTimeout()
         val addr = device.address
-        val r = Runnable {
-            if (connectingAddress == addr && currentConnected?.address != addr) {
-                connectingAddress = null
+
+        // Poll connection state every 750ms: some OEM ROMs (Vivo/Samsung/Xiaomi) reach CONNECTED
+        // silently without reliably delivering the broadcast immediately.
+        val poller = object : Runnable {
+            override fun run() {
+                if (connectingAddress != addr || currentConnected?.address == addr) return
                 val hid = hidDevice
                 if (hid != null && hasConnectPermission()) {
-                    // Check if proxy actually reached CONNECTED behind the scenes
                     val actual = runCatching { hid.getConnectionState(device) }
                         .getOrDefault(BluetoothProfile.STATE_DISCONNECTED)
                     if (actual == BluetoothProfile.STATE_CONNECTED) {
+                        cancelConnectTimeout()
                         currentConnected = device
+                        connectingAddress = null
+                        autoRetriedAddress = null
                         emit(HidSupportStatus.SUPPORTED, "Connected")
+                        return
+                    }
+                }
+                mainHandler.postDelayed(this, CONNECT_POLL_INTERVAL_MS)
+            }
+        }
+        pollRunnable = poller
+        mainHandler.postDelayed(poller, CONNECT_POLL_INTERVAL_MS)
+
+        val r = Runnable {
+            if (connectingAddress == addr && currentConnected?.address != addr) {
+                val hid = hidDevice
+                if (hid != null && hasConnectPermission()) {
+                    val actual = runCatching { hid.getConnectionState(device) }
+                        .getOrDefault(BluetoothProfile.STATE_DISCONNECTED)
+                    if (actual == BluetoothProfile.STATE_CONNECTED) {
+                        cancelConnectTimeout()
+                        currentConnected = device
+                        connectingAddress = null
+                        autoRetriedAddress = null
+                        emit(HidSupportStatus.SUPPORTED, "Connected")
+                        return@Runnable
+                    }
+                    // Try one fast reconnect automatically before giving up
+                    if (autoRetriedAddress != addr && appRegistered) {
+                        autoRetriedAddress = addr
+                        runCatching { hid.disconnect(device) }
+                        mainHandler.postDelayed({
+                            if (connectingAddress == addr && currentConnected?.address != addr) {
+                                runCatching { hid.connect(device) }
+                            }
+                        }, 350L)
+                        mainHandler.postDelayed(timeoutRunnable ?: return@Runnable, RETRY_TIMEOUT_MS)
+                        emit(HidSupportStatus.SUPPORTED, "Retrying...")
                         return@Runnable
                     }
                     runCatching { hid.disconnect(device) }
                 }
-                val pcName = if (hasConnectPermission()) device.name?.takeIf { it.isNotBlank() } ?: "This PC" else "This PC"
-                val phoneName = if (hasConnectPermission()) bluetoothAdapter?.name?.takeIf { it.isNotBlank() } ?: "this phone" else "this phone"
+                cancelConnectTimeout()
+                connectingAddress = null
+                autoRetriedAddress = null
+                val pcName = if (hasConnectPermission()) device.name?.takeIf { it.isNotBlank() } ?: "PC" else "PC"
                 emit(
                     HidSupportStatus.SUPPORTED,
-                    "$pcName stayed on Connecting. If it is already paired on Windows (shows a Phone icon), remove \"$phoneName\" in Windows Bluetooth settings and pair again from this screen.",
+                    "$pcName is busy or paired as Phone only. Tap Fix & re-pair.",
                     suggestRepairHelp = true
                 )
             }
@@ -304,6 +358,8 @@ class BluetoothHidController(
     private fun cancelConnectTimeout() {
         timeoutRunnable?.let { mainHandler.removeCallbacks(it) }
         timeoutRunnable = null
+        pollRunnable?.let { mainHandler.removeCallbacks(it) }
+        pollRunnable = null
     }
 
     private fun ensureReceiverRegistered() {
@@ -375,14 +431,16 @@ class BluetoothHidController(
     @SuppressLint("MissingPermission")
     private fun registerHidApp(hid: BluetoothHidDevice) {
         try {
+            val sdpName = buildUniqueSdpName(localPhoneName())
             val sdp = BluetoothHidDeviceAppSdpSettings(
-                "A2Z DroidHub",
-                "Wireless keyboard and mouse",
+                sdpName,
+                "Wireless keyboard & mouse",
                 "A2Z DroidHub",
                 BluetoothHidDevice.SUBCLASS1_COMBO,
                 HidReportDescriptor.DESCRIPTOR
             )
-            // Pass null QoS settings so phone Bluetooth HAL & Windows negotiate default L2CAP MTU reliably.
+            // Pass null QoS settings so phone Bluetooth HAL & Windows negotiate default L2CAP MTU reliably
+            // even when up to 5 phones are connected to the same PC simultaneously.
             var registered = hid.registerApp(sdp, null, null, mainExecutor, hidCallback)
             if (!registered) {
                 // Clean up any stale prior app registration and try once more
@@ -448,6 +506,7 @@ class BluetoothHidController(
                 }
             }
 
+            autoRetriedAddress = null
             connectingAddress = address
             scheduleConnectTimeout(device)
             emit(HidSupportStatus.SUPPORTED, "Connecting...")
@@ -457,7 +516,7 @@ class BluetoothHidController(
                 connectingAddress = null
                 emit(
                     HidSupportStatus.SUPPORTED,
-                    "Could not start connection. Check that the PC is paired as a keyboard & mouse.",
+                    "Couldn't start connection. Tap Fix & re-pair.",
                     suggestRepairHelp = true
                 )
             }
@@ -623,6 +682,22 @@ class BluetoothHidController(
     }
 
     companion object {
-        private const val CONNECT_TIMEOUT_MS = 9_000L
+        private const val CONNECT_TIMEOUT_MS = 5_000L
+        private const val RETRY_TIMEOUT_MS = 4_500L
+        private const val CONNECT_POLL_INTERVAL_MS = 750L
+
+        /**
+         * Builds a unique, short SDP HID name per phone (<= 32 chars) so connecting
+         * 5 Android phones simultaneously to one Windows/Mac/Linux PC never collides.
+         */
+        fun buildUniqueSdpName(deviceLabel: String?): String {
+            val clean = deviceLabel
+                ?.replace(Regex("""\s+"""), " ")
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
+                ?: return "DroidHub Input"
+            val candidate = "DroidHub - $clean"
+            return if (candidate.length <= 32) candidate else candidate.take(32).trimEnd()
+        }
     }
 }

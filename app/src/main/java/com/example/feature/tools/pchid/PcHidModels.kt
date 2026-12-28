@@ -82,11 +82,15 @@ data class PcHidUiState(
     val isSendingText: Boolean = false,
     val presentationTimerSeconds: Long = 0L,
     val presentationTimerRunning: Boolean = false,
+    val localDeviceName: String = "",
     val errorMessage: String? = null,
     val infoMessage: String? = null
 ) {
     val isConnected: Boolean
         get() = connectedAddress != null
+
+    val isConnectingAny: Boolean
+        get() = pairedComputers.any { it.isConnecting } || otherPairedDevices.any { it.isConnecting }
 
     val isHidReady: Boolean
         get() = supportStatus == HidSupportStatus.SUPPORTED

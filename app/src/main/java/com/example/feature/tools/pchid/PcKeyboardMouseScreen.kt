@@ -76,6 +76,8 @@ fun PcKeyboardMouseScreen(
                     putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 300)
                 }
                 discoverableLauncher.launch(intent)
+                val name = state.localDeviceName.ifBlank { "this phone" }
+                viewModel.showInfo("Visible for 5 min as \"$name\". Add it on your PC.")
             }
         }
     }
@@ -84,8 +86,8 @@ fun PcKeyboardMouseScreen(
         viewModel.ensureStarted()
     }
 
-    // Keep screen on only while connected and enabled in settings.
-    val shouldKeepScreenOn = state.isConnected && state.settings.keepScreenOn
+    // Keep screen on while connecting (prevents dropped multi-phone handshakes) or when enabled while connected.
+    val shouldKeepScreenOn = (state.isConnected && state.settings.keepScreenOn) || state.isConnectingAny
     DisposableEffect(view, shouldKeepScreenOn) {
         val previous = view.keepScreenOn
         view.keepScreenOn = shouldKeepScreenOn
@@ -204,6 +206,8 @@ fun PcKeyboardMouseScreen(
                                         putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 300)
                                     }
                                     discoverableLauncher.launch(intent)
+                                    val name = state.localDeviceName.ifBlank { "this phone" }
+                                    viewModel.showInfo("Visible for 5 min as \"$name\". Add it on your PC.")
                                 }
                             }
                         },

@@ -1,5 +1,10 @@
 package com.example.feature.tools.pchid
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -16,15 +21,20 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.BluetoothDisabled
 import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -49,8 +59,8 @@ import com.example.ui.theme.SemanticWarn
 import com.example.ui.theme.SemanticWarnDark
 
 /**
- * Screen 1 — Connect: PC <-> phone visual card, My computers with Connect button,
- * Add new computer action, Connection not working? repair help, and Other Bluetooth devices.
+ * Screen 1 — Simple Connect screen designed for fast 1-tap pairing
+ * and smooth simultaneous control across up to 5 Android phones via Bluetooth HID.
  */
 @Composable
 fun PcConnectScreenContent(
@@ -67,13 +77,14 @@ fun PcConnectScreenContent(
     val palette = LocalDroidHubColors.current
     val warnColor = if (palette.isDark) SemanticWarnDark else SemanticWarn
     val controlsEnabled = state.isHidReady
+    val phoneLabel = state.localDeviceName.ifBlank { "This phone" }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         if (state.supportStatus != HidSupportStatus.SUPPORTED && state.supportStatus != HidSupportStatus.CHECKING) {
             Surface(
@@ -106,9 +117,9 @@ fun PcConnectScreenContent(
             }
         }
 
-        // Hero PC <-> Phone card matching screenshot
+        // Calm, compact hero card showing the exact phone name for effortless multi-phone setup
         Surface(
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(24.dp),
             color = colors.cardBg,
             border = BorderStroke(1.dp, colors.cardBorder),
             modifier = Modifier.fillMaxWidth()
@@ -121,101 +132,100 @@ fun PcConnectScreenContent(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Computer,
-                        contentDescription = null,
-                        tint = colors.primary,
-                        modifier = Modifier.size(34.dp)
-                    )
-                    Icon(
-                        imageVector = Icons.Rounded.SwapHoriz,
-                        contentDescription = null,
-                        tint = colors.primary,
-                        modifier = Modifier.size(28.dp)
-                    )
-                    Icon(
-                        imageVector = Icons.Rounded.Smartphone,
-                        contentDescription = null,
-                        tint = colors.primary,
-                        modifier = Modifier.size(32.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(colors.primarySoftBg),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Computer,
+                            contentDescription = null,
+                            tint = colors.primary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                    if (state.isConnectingAny) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.4.dp,
+                            color = colors.primary
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.SwapHoriz,
+                            contentDescription = null,
+                            tint = colors.primary.copy(alpha = 0.85f),
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(colors.primarySoftBg),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Smartphone,
+                            contentDescription = null,
+                            tint = colors.primary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
                 }
                 Spacer(Modifier.height(14.dp))
                 Text(
-                    text = "Control your PC",
+                    text = if (state.isConnectingAny) "Connecting..." else "Ready for PC",
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontWeight = FontWeight.Bold,
-                        fontSize = 18.sp
+                        fontSize = 19.sp
                     ),
                     color = colors.textPrimary
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Bluetooth only. No PC software.",
-                    style = MaterialTheme.typography.bodySmall,
+                    text = phoneLabel,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                     color = colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center
                 )
+                Spacer(Modifier.height(12.dp))
+                Surface(
+                    shape = CircleShape,
+                    color = colors.primarySoftBg
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Bluetooth,
+                            contentDescription = null,
+                            tint = colors.primary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "Multi-phone ready · Up to 5 phones",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.primary
+                        )
+                    }
+                }
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "My computers",
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                color = colors.textPrimary
-            )
-            TextButton(
-                onClick = onToggleRepairHelp,
-                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
-            ) {
-                Text(
-                    text = "Pairing fix",
-                    color = colors.primary,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-        }
-
-        if (state.pairedComputers.isEmpty()) {
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = colors.cardBg,
-                border = BorderStroke(1.dp, colors.cardBorder),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = if (state.supportStatus == HidSupportStatus.PERMISSION_REQUIRED) {
-                        "Allow Bluetooth permission to see your paired computers."
-                    } else {
-                        "No paired computers yet. Tap \"Add new computer\", then pair from your PC's Bluetooth settings."
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.textSecondary,
-                    modifier = Modifier.padding(18.dp)
-                )
-            }
-        } else {
-            state.pairedComputers.forEach { pc ->
-                ComputerRowCard(
-                    pc = pc,
-                    controlsEnabled = controlsEnabled,
-                    colors = colors,
-                    onClick = { onConnectPc(pc) }
-                )
-            }
-        }
-
+        // Primary 1-tap pairing button
         val primaryLabel = when (state.supportStatus) {
             HidSupportStatus.PERMISSION_REQUIRED -> "Allow Bluetooth"
             HidSupportStatus.BLUETOOTH_DISABLED -> "Turn on Bluetooth"
-            else -> "Add new computer"
+            else -> "Pair new PC"
         }
         val primaryEnabled = state.supportStatus == HidSupportStatus.SUPPORTED ||
             state.supportStatus == HidSupportStatus.PERMISSION_REQUIRED ||
@@ -248,6 +258,45 @@ fun PcConnectScreenContent(
             )
         }
 
+        // Your paired PCs
+        Text(
+            text = "Your PCs",
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+            color = colors.textPrimary
+        )
+
+        if (state.pairedComputers.isEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = colors.cardBg,
+                border = BorderStroke(1.dp, colors.cardBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = if (state.supportStatus == HidSupportStatus.PERMISSION_REQUIRED) {
+                        "Allow Bluetooth to see your paired PCs."
+                    } else {
+                        "Tap \"Pair new PC\", then select \"$phoneLabel\" on your PC."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.textSecondary,
+                    modifier = Modifier.padding(18.dp)
+                )
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                state.pairedComputers.forEach { pc ->
+                    ComputerRowCard(
+                        pc = pc,
+                        controlsEnabled = controlsEnabled,
+                        colors = colors,
+                        onClick = { onConnectPc(pc) }
+                    )
+                }
+            }
+        }
+
+        // Compact Fix & re-pair toggle (clean card only shown when needed)
         Box(
             modifier = Modifier.fillMaxWidth(),
             contentAlignment = Alignment.Center
@@ -259,55 +308,71 @@ fun PcConnectScreenContent(
                     .testTag("pc_hid_help_toggle_btn")
             ) {
                 Text(
-                    text = "Connection not working?",
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                    text = "Fix & re-pair",
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = colors.primary
+                )
+                Spacer(Modifier.width(4.dp))
+                Icon(
+                    imageVector = if (state.showRepairHelp) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = null,
+                    tint = colors.primary,
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }
 
-        if (state.showRepairHelp) {
+        AnimatedVisibility(
+            visible = state.showRepairHelp,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = colors.cardBg,
-                border = BorderStroke(1.dp, warnColor.copy(alpha = 0.5f)),
+                border = BorderStroke(1.dp, colors.cardBorder),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("pc_hid_repair_help_card")
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
-                        text = "How to fix pairing or stuck Connecting",
+                        text = "Quick re-pair (2 steps)",
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                         color = colors.textPrimary
                     )
                     Text(
-                        text = "1. On PC: Remove this phone in Bluetooth settings (and Forget the PC on this phone).\n" +
-                            "2. Stay on this screen and tap Make phone visible.\n" +
-                            "3. On PC: Add Bluetooth device -> select your phone again.",
+                        text = "1. Remove \"$phoneLabel\" in your PC's Bluetooth settings.\n" +
+                            "2. Tap Make visible below, then add it again on your PC.",
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.textSecondary
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         OutlinedButton(
                             onClick = onMakeVisible,
                             shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                            border = BorderStroke(1.dp, colors.cardBorder),
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
                         ) {
-                            Text("Make phone visible")
+                            Text("Make visible", maxLines = 1)
                         }
                         OutlinedButton(
                             onClick = onOpenBluetoothSettings,
                             shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                            border = BorderStroke(1.dp, colors.cardBorder),
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
                         ) {
-                            Text("Bluetooth settings")
+                            Text("BT settings", maxLines = 1)
                         }
                     }
                 }
@@ -323,7 +388,7 @@ fun PcConnectScreenContent(
             ) {
                 Text(
                     if (state.showOtherDevices) {
-                        "Hide other Bluetooth devices (${state.otherPairedDevices.size})"
+                        "Hide other devices (${state.otherPairedDevices.size})"
                     } else {
                         "Other Bluetooth devices (${state.otherPairedDevices.size})"
                     },
@@ -331,13 +396,15 @@ fun PcConnectScreenContent(
                 )
             }
             if (state.showOtherDevices) {
-                state.otherPairedDevices.forEach { dev ->
-                    ComputerRowCard(
-                        pc = dev,
-                        controlsEnabled = controlsEnabled,
-                        colors = colors,
-                        onClick = { onConnectPc(dev) }
-                    )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    state.otherPairedDevices.forEach { dev ->
+                        ComputerRowCard(
+                            pc = dev,
+                            controlsEnabled = controlsEnabled,
+                            colors = colors,
+                            onClick = { onConnectPc(dev) }
+                        )
+                    }
                 }
             }
         }
@@ -355,7 +422,10 @@ private fun ComputerRowCard(
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = colors.cardBg,
-        border = BorderStroke(1.dp, colors.cardBorder),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (pc.isConnecting) colors.primary.copy(alpha = 0.5f) else colors.cardBorder
+        ),
         modifier = Modifier
             .fillMaxWidth()
             .alpha(if (controlsEnabled) 1f else 0.55f)
@@ -395,11 +465,15 @@ private fun ComputerRowCard(
                 Text(
                     text = when {
                         pc.isConnected -> "Connected"
-                        pc.isConnecting -> "Connecting... (tap to stop)"
+                        pc.isConnecting -> "Connecting..."
                         else -> "Paired"
                     },
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (pc.isConnected) colors.connectedGreen else colors.textSecondary
+                    color = when {
+                        pc.isConnected -> colors.connectedGreen
+                        pc.isConnecting -> colors.primary
+                        else -> colors.textSecondary
+                    }
                 )
             }
             Spacer(Modifier.width(10.dp))
@@ -407,16 +481,28 @@ private fun ComputerRowCard(
                 shape = RoundedCornerShape(14.dp),
                 color = if (pc.isConnecting) colors.primary else colors.primarySoftBg
             ) {
-                Text(
-                    text = when {
-                        pc.isConnected -> "Open"
-                        pc.isConnecting -> "Cancel"
-                        else -> "Connect"
-                    },
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                    color = if (pc.isConnecting) colors.onPrimary else colors.primary,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (pc.isConnecting) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp,
+                            color = colors.onPrimary
+                        )
+                    }
+                    Text(
+                        text = when {
+                            pc.isConnected -> "Open"
+                            pc.isConnecting -> "Stop"
+                            else -> "Connect"
+                        },
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = if (pc.isConnecting) colors.onPrimary else colors.primary
+                    )
+                }
             }
         }
     }

@@ -88,4 +88,43 @@ class PcHidToolsTest {
         val reloadedButtons = repo.loadCustomButtons()
         assertTrue(reloadedButtons.any { it.id == "custom_1" && it.name == "Task Mgr" && it.color == CustomButtonColor.BLUE })
     }
+
+    @Test
+    fun buildUniqueSdpName_producesDistinctShortNamesForMultiplePhones() {
+        assertEquals("DroidHub Input", BluetoothHidController.buildUniqueSdpName(null))
+        assertEquals("DroidHub Input", BluetoothHidController.buildUniqueSdpName("   "))
+
+        val names = listOf(
+            BluetoothHidController.buildUniqueSdpName("Pixel 8"),
+            BluetoothHidController.buildUniqueSdpName("vivo T2 Pro 5G"),
+            BluetoothHidController.buildUniqueSdpName("Samsung S24 Ultra"),
+            BluetoothHidController.buildUniqueSdpName("OnePlus 12"),
+            BluetoothHidController.buildUniqueSdpName("Redmi Note 13 Pro Plus 5G Edition")
+        )
+        assertEquals(5, names.toSet().size)
+        names.forEach { name ->
+            assertTrue("Expected SDP name <= 32 chars, got ${name.length}: $name", name.length <= 32)
+            assertTrue(name.startsWith("DroidHub - "))
+        }
+    }
+
+    @Test
+    fun uiState_isConnectingAny_tracksComputersAndOtherDevices() {
+        val idle = PcHidUiState(
+            localDeviceName = "Phone 1",
+            pairedComputers = listOf(PairedPcInfo("PC", "00:11:22:33:44:55"))
+        )
+        assertFalse(idle.isConnectingAny)
+        assertEquals("Phone 1", idle.localDeviceName)
+
+        val connectingComputer = idle.copy(
+            pairedComputers = listOf(PairedPcInfo("PC", "00:11:22:33:44:55", isConnecting = true))
+        )
+        assertTrue(connectingComputer.isConnectingAny)
+
+        val connectingOther = idle.copy(
+            otherPairedDevices = listOf(PairedPcInfo("Laptop", "AA:BB:CC:DD:EE:FF", isConnecting = true))
+        )
+        assertTrue(connectingOther.isConnectingAny)
+    }
 }

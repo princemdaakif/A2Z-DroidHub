@@ -95,6 +95,7 @@ class PcHidViewModel @Inject constructor(
                     isSendingText = if (disconnectedNow) false else prev.isSendingText,
                     presentationTimerRunning = if (disconnectedNow) false else prev.presentationTimerRunning,
                     settings = updatedSettings,
+                    localDeviceName = controller.localPhoneName(),
                     showRepairHelp = if (connected != null) false else (prev.showRepairHelp || suggestRepairHelp),
                     errorMessage = if (suggestRepairHelp && detail.isNotBlank()) detail else prev.errorMessage
                 )
@@ -138,6 +139,7 @@ class PcHidViewModel @Inject constructor(
         if (!startedOnce) {
             startedOnce = true
         }
+        _uiState.update { it.copy(localDeviceName = controller.localPhoneName()) }
         controller.start()
     }
 
@@ -145,6 +147,7 @@ class PcHidViewModel @Inject constructor(
     fun hasAdvertisePermission(): Boolean = controller.hasAdvertisePermission()
 
     fun refreshDevices() {
+        _uiState.update { it.copy(localDeviceName = controller.localPhoneName()) }
         controller.start()
         controller.refreshPairedComputers()
     }
@@ -201,7 +204,7 @@ class PcHidViewModel @Inject constructor(
             _uiState.update {
                 it.copy(
                     showRepairHelp = true,
-                    errorMessage = "Could not connect to ${pc.name}. If it shows a Phone icon on PC, remove it on Windows and re-pair from this screen."
+                    errorMessage = "Couldn't connect to ${pc.name}. Tap Pair new PC if needed."
                 )
             }
         }
