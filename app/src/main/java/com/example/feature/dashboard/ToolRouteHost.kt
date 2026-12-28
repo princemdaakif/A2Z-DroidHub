@@ -246,6 +246,27 @@ fun ToolRouteHost(
         )
         return
     }
+    if (baseToolId == "fake_drive_checker") {
+        com.example.feature.tools.drivechecker.FakeDriveCheckerScreen(
+            onBack = onBack,
+            modifier = modifier
+        )
+        return
+    }
+    if (baseToolId == "pc_keyboard_mouse") {
+        com.example.feature.tools.pchid.PcKeyboardMouseScreen(
+            onBack = onBack,
+            modifier = modifier
+        )
+        return
+    }
+    if (baseToolId == "serial_terminal") {
+        com.example.feature.tools.serial.SerialTerminalScreen(
+            onBack = onBack,
+            modifier = modifier
+        )
+        return
+    }
     val entry = remember(baseToolId) { ToolRegistry.findById(baseToolId) }
     val resolvedTitle = remember(baseToolId, entry) {
         entry?.name ?: when (baseToolId) {

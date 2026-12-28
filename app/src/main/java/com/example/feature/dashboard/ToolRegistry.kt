@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.HealthAndSafety
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.InstallMobile
+import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Lan
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Lock
@@ -48,6 +49,7 @@ import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.ScreenshotMonitor
+import androidx.compose.material.icons.rounded.SdStorage
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
@@ -57,6 +59,7 @@ import androidx.compose.material.icons.rounded.SignalCellularAlt
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material.icons.rounded.Timer
@@ -218,6 +221,13 @@ object ToolRegistry {
             Icons.Rounded.Lan, ToolCategory.TRANSFER_SHARE, "PC & Diagnostics",
             shortHint = "Phone to PC",
             keywords = "connect pc computer laptop wireless ftp browser transfer cableless"
+        ),
+        ToolRegistryEntry(
+            "pc_keyboard_mouse", "PC Keyboard and Mouse",
+            "Use your phone as a Bluetooth touchpad, full keyboard and media remote with no PC software",
+            Icons.Rounded.Keyboard, ToolCategory.TRANSFER_SHARE, "PC & Diagnostics",
+            isPopular = true, shortHint = "PC remote",
+            keywords = "pc keyboard mouse touchpad trackpad bluetooth hid remote media windows mac linux ctrl alt win"
         ),
         ToolRegistryEntry(
             "apk_lan_share", "APK Share over Wi-Fi",
@@ -581,6 +591,13 @@ object ToolRegistry {
             Icons.Rounded.Usb, ToolCategory.STORAGE_CLEANER, "Files & Archives",
             isPopular = true, shortHint = "Boot USB",
             keywords = "multiboot usb ventoy otg bootable iso windows linux ubuntu kali mint fedora debian exfat"
+        ),
+        ToolRegistryEntry(
+            "fake_drive_checker", "Fake Drive Checker",
+            "Test SD cards and USB pendrives for fake capacity, speed and errors without touching your files",
+            Icons.Rounded.SdStorage, ToolCategory.STORAGE_CLEANER, "Files & Archives",
+            isPopular = true, shortHint = "Verify drive",
+            keywords = "fake drive checker sd card usb pendrive otg capacity h2testw speed test fat32 verify genuine"
         ),
 
         // =========================================================================
@@ -1009,6 +1026,13 @@ object ToolRegistry {
             Icons.Rounded.Calculate, ToolCategory.UTILITIES, "Everyday Tools",
             shortHint = "Convert",
             keywords = "unit converter calculator length weight temperature currency data"
+        ),
+        ToolRegistryEntry(
+            "serial_terminal", "Serial Terminal",
+            "Connect CH340, CP210x, FTDI or USB CDC devices over OTG with baud selection and log saving",
+            Icons.Rounded.Terminal, ToolCategory.UTILITIES, "Everyday Tools",
+            isPopular = true, shortHint = "USB OTG UART",
+            keywords = "serial terminal otg usb uart ch340 cp210x ftdi cdc esp32 arduino baud console log"
         ),
 
         // =========================================================================

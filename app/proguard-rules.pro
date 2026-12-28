@@ -32,6 +32,9 @@
 -keep class com.example.feature.selfupdate.** { *; }
 -keep class com.example.feature.gaming.** { *; }
 -keep class com.example.feature.tools.multiboot.** { *; }
+-keep class com.example.feature.tools.drivechecker.** { *; }
+-keep class com.example.feature.tools.pchid.** { *; }
+-keep class com.example.feature.tools.serial.** { *; }
 -keep class com.example.feature.store.InstallResultReceiver { *; }
 -keep class com.example.feature.store.AppPackageChangedReceiver { *; }
 -keep class com.example.feature.store.AppStoreDownloadService { *; }

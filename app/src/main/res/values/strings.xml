@@ -157,4 +157,10 @@
     <string name="title_multiboot_usb">Multiboot USB</string>
     <string name="cd_multiboot_usb_drive">Connected USB drive</string>
     <string name="cd_multiboot_iso_disc">ISO file</string>
+    <string name="title_fake_drive_checker">Fake drive checker</string>
+    <string name="title_drive_check_result">Result</string>
+    <string name="cd_drive_status">Drive connection status</string>
+    <string name="title_pc_keyboard_mouse">PC keyboard and mouse</string>
+    <string name="cd_paired_pc">Paired computer</string>
+    <string name="title_serial_terminal">Serial terminal</string>
 </resources>
