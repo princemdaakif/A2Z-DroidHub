@@ -309,6 +309,13 @@ fun ToolRouteHost(
         )
         return
     }
+    if (baseToolId == "wifi_freedom") {
+        com.example.feature.wififreedom.WiFiFreedomScreen(
+            onBack = onBack,
+            modifier = modifier
+        )
+        return
+    }
     val entry = remember(baseToolId) { ToolRegistry.findById(baseToolId) }
     val resolvedTitle = remember(baseToolId, entry) {
         entry?.name ?: when (baseToolId) {

@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.PrivacyTip
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Route
+import androidx.compose.material.icons.rounded.Router
 import androidx.compose.material.icons.rounded.ScreenshotMonitor
 import androidx.compose.material.icons.rounded.SdStorage
 import androidx.compose.material.icons.rounded.Security
@@ -467,6 +468,14 @@ object ToolRegistry {
             Icons.Rounded.PrivacyTip, ToolCategory.NETWORK_PRIVACY, "Wi-Fi & Diagnostics",
             shortHint = "Leak test",
             keywords = "ip leak dns leak vpn check privacy resolver"
+        ),
+        ToolRegistryEntry(
+            "wifi_freedom", "Universal WiFi Freedom",
+            "Universal Router Control & Network Diagnostics",
+            Icons.Rounded.Router, ToolCategory.NETWORK_PRIVACY, "Wi-Fi & Diagnostics",
+            tier = ToolTier.FREE,
+            shortHint = "Router & Net",
+            keywords = "universal wifi freedom router openwrt mikrotik upnp diagnostics dns security audit captive portal"
         ),
 
         // =========================================================================
