@@ -281,6 +281,34 @@ fun ToolRouteHost(
         )
         return
     }
+    if (baseToolId == "second_screen") {
+        com.example.feature.tools.secondscreen.SecondScreenScreen(
+            onBack = onBack,
+            modifier = modifier
+        )
+        return
+    }
+    if (baseToolId == "usb_cloner") {
+        com.example.feature.tools.usbcloner.UsbClonerScreen(
+            onBack = onBack,
+            modifier = modifier
+        )
+        return
+    }
+    if (baseToolId == "partition_viewer") {
+        com.example.feature.tools.partition.PartitionViewerScreen(
+            onBack = onBack,
+            modifier = modifier
+        )
+        return
+    }
+    if (baseToolId == "file_recovery") {
+        com.example.feature.tools.recovery.FileRecoveryScreen(
+            onBack = onBack,
+            modifier = modifier
+        )
+        return
+    }
     val entry = remember(baseToolId) { ToolRegistry.findById(baseToolId) }
     val resolvedTitle = remember(baseToolId, entry) {
         entry?.name ?: when (baseToolId) {

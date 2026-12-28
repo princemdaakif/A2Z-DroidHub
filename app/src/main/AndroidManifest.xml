@@ -955,6 +955,18 @@
             android:exported="false"
             android:foregroundServiceType="connectedDevice|dataSync" />
 
+        <!-- USB Cloner Backup & Restore Foreground Service -->
+        <service
+            android:name=".feature.tools.usbcloner.UsbClonerForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice|dataSync" />
+
+        <!-- File Recovery Read-Only Scan & Save Foreground Service -->
+        <service
+            android:name=".feature.tools.recovery.FileRecoveryForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice|dataSync" />
+
         <!-- Ensure merged AndroidX RemoteViewsCompatService explicitly declares android:exported -->
         <service
             android:name="androidx.core.widget.RemoteViewsCompatService"

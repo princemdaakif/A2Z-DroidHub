@@ -37,6 +37,10 @@
 -keep class com.example.feature.tools.serial.** { *; }
 -keep class com.example.feature.tools.espflash.** { *; }
 -keep class com.example.feature.tools.pcmonitor.** { *; }
+-keep class com.example.feature.tools.secondscreen.** { *; }
+-keep class com.example.feature.tools.usbcloner.** { *; }
+-keep class com.example.feature.tools.partition.** { *; }
+-keep class com.example.feature.tools.recovery.** { *; }
 -keep class com.example.feature.store.InstallResultReceiver { *; }
 -keep class com.example.feature.store.AppPackageChangedReceiver { *; }
 -keep class com.example.feature.store.AppStoreDownloadService { *; }

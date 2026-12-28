@@ -165,4 +165,8 @@
     <string name="title_serial_terminal">Serial terminal</string>
     <string name="title_esp32_flasher">ESP32 flasher</string>
     <string name="title_pc_monitor">PC monitor</string>
+    <string name="title_second_screen">Second screen</string>
+    <string name="title_usb_cloner">USB cloner</string>
+    <string name="title_partition_viewer">Partition viewer</string>
+    <string name="title_file_recovery">File recovery</string>
 </resources>

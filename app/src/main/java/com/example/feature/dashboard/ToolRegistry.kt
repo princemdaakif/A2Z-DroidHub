@@ -237,6 +237,13 @@ object ToolRegistry {
             keywords = "pc monitor cpu ram temp temperature disk network windows helper pairing encrypted stats"
         ),
         ToolRegistryEntry(
+            "second_screen", "Second Screen",
+            "Use your phone as an extra Windows display with touch via helper and MIT Virtual Display Driver",
+            Icons.Rounded.ScreenshotMonitor, ToolCategory.TRANSFER_SHARE, "PC & Diagnostics",
+            isPopular = true, shortHint = "Extra display",
+            keywords = "second screen extend display monitor touch windows helper virtual display driver wifi usb"
+        ),
+        ToolRegistryEntry(
             "apk_lan_share", "APK Share over Wi-Fi",
             "Share any installed app to another phone using a QR code or link",
             Icons.Rounded.Share, ToolCategory.TRANSFER_SHARE, "PC & Diagnostics",
@@ -605,6 +612,27 @@ object ToolRegistry {
             Icons.Rounded.SdStorage, ToolCategory.STORAGE_CLEANER, "Files & Archives",
             isPopular = true, shortHint = "Verify drive",
             keywords = "fake drive checker sd card usb pendrive otg capacity h2testw speed test fat32 verify genuine"
+        ),
+        ToolRegistryEntry(
+            "usb_cloner", "USB Cloner",
+            "Back up a whole USB drive to a raw .img file and restore it with space check and SHA-256 verification",
+            Icons.Rounded.Backup, ToolCategory.STORAGE_CLEANER, "Files & Archives",
+            isPopular = true, shortHint = "Clone USB",
+            keywords = "usb cloner clone backup restore image img raw sector sha256 verify otg pendrive"
+        ),
+        ToolRegistryEntry(
+            "partition_viewer", "Partition viewer",
+            "Inspect USB MBR/GPT partition layout, sizes and file systems strictly read-only over OTG",
+            Icons.Rounded.Layers, ToolCategory.STORAGE_CLEANER, "Files & Archives",
+            isPopular = true, shortHint = "MBR & GPT",
+            keywords = "partition viewer mbr gpt efi exfat fat32 ntfs ext4 iso9660 usb otg read only"
+        ),
+        ToolRegistryEntry(
+            "file_recovery", "File recovery",
+            "Scan USB drives and card readers read-only for deleted photos, videos and documents, saving safely to another drive",
+            Icons.Rounded.SdStorage, ToolCategory.STORAGE_CLEANER, "Files & Archives",
+            isPopular = true, shortHint = "Recover files",
+            keywords = "file recovery undelete deleted photos videos documents usb card reader otg read only carve fat32"
         ),
 
         // =========================================================================
