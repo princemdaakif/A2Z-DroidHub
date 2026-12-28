@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
@@ -564,12 +565,16 @@ class AppStoreDownloadService : Service() {
     }
 
     private fun createConfirmInstallPendingIntent(appId: String): PendingIntent {
-        val intent = Intent(this, AppStoreDownloadService::class.java).apply {
-            action = ACTION_CONFIRM_INSTALL
+        val intent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(
+                MainActivity.EXTRA_START_ROUTE,
+                "apps?updateAll=false&focusUpdates=true&confirmAppId=${Uri.encode(appId)}"
+            )
             putExtra(EXTRA_APP_ID, appId)
         }
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        return PendingIntent.getService(this, ("confirm_$appId").hashCode(), intent, flags)
+        return PendingIntent.getActivity(this, ("confirm_$appId").hashCode(), intent, flags)
     }
 
     private fun createOpenStorePendingIntent(appId: String?): PendingIntent {

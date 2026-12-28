@@ -56,10 +56,10 @@ class SignatureRouterProfileAdapter(
             isAuthenticated = false,
             gatewayUrl = gatewayUrl,
             vendorId = vendorId,
-            protocolUsed = protocolLabel,
+            protocolUsed = "WebView Portal",
             confirmedCapabilities = RouterCapabilities(),
-            statusMessage = "$displayName does not expose a verified open headless API.",
-            readOnlyReason = "Use 'Open Router Admin Page' to sign in directly via your router's official HTTPS/HTTP portal. Credentials were not sent blindly."
+            statusMessage = "Signing in via the in-app router web page...",
+            readOnlyReason = null
         )
     }
 }

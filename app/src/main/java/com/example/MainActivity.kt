@@ -67,7 +67,10 @@ import androidx.compose.ui.unit.sp
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.fragment.app.FragmentActivity
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -359,6 +362,12 @@ class MainActivity : FragmentActivity() {
     }
 }
 
+private tailrec fun android.content.Context.findActivity(): android.app.Activity? = when (this) {
+    is android.app.Activity -> this
+    is android.content.ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 private fun DroidHubDashboardNavHost(
@@ -542,15 +551,44 @@ private fun DroidHubDashboardNavHost(
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, selfUpdateManager) {
         val mgr = selfUpdateManager
-        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_START && mgr != null) {
-                scope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                    runCatching { mgr.checkOnAppOpen() }
+        val observer = LifecycleEventObserver { _, event ->
+            if (mgr == null) return@LifecycleEventObserver
+            when (event) {
+                Lifecycle.Event.ON_START -> {
+                    scope.launch(Dispatchers.IO) {
+                        runCatching { mgr.checkOnAppOpen() }
+                    }
                 }
+                Lifecycle.Event.ON_RESUME -> {
+                    mgr.setForegroundActivityResumed(true)
+                    val hostActivity = context.findActivity()
+                    if (hostActivity != null) {
+                        mgr.consumePendingConfirmForResumedActivity(hostActivity)
+                    }
+                    scope.launch(Dispatchers.IO) {
+                        runCatching { mgr.reconcileStateOnResume() }
+                    }
+                }
+                Lifecycle.Event.ON_PAUSE -> {
+                    mgr.setForegroundActivityResumed(false)
+                }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(lifecycleOwner, selfUpdateManager) {
+        val mgr = selfUpdateManager ?: return@LaunchedEffect
+        val hostActivity = context.findActivity() ?: return@LaunchedEffect
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            mgr.setForegroundActivityResumed(true)
+            mgr.consumePendingConfirmForResumedActivity(hostActivity)
+            mgr.pendingConfirmEvents.collect { confirmIntent ->
+                mgr.launchPendingConfirmIntentFromActivity(hostActivity, confirmIntent)
+            }
+        }
     }
 
     val sharedLinkEvent by com.example.feature.downloader.SharedLinkBus.events.collectAsStateWithLifecycle()
@@ -745,17 +783,33 @@ private fun DroidHubDashboardNavHost(
         }
 
         composable(
-            route = "apps?updateAll={updateAll}&focusUpdates={focusUpdates}",
+            route = "apps?updateAll={updateAll}&focusUpdates={focusUpdates}&confirmAppId={confirmAppId}",
             arguments = listOf(
                 navArgument("updateAll") { type = NavType.BoolType; defaultValue = false },
-                navArgument("focusUpdates") { type = NavType.BoolType; defaultValue = false }
+                navArgument("focusUpdates") { type = NavType.BoolType; defaultValue = false },
+                navArgument("confirmAppId") { type = NavType.StringType; defaultValue = "" }
             )
         ) { backStackEntry ->
             val storeViewModel: StoreViewModel = hiltViewModel()
             val triggerUpdateAll = backStackEntry.arguments?.getBoolean("updateAll") ?: false
             val focusUpdates = backStackEntry.arguments?.getBoolean("focusUpdates") ?: false
+            val rawConfirmAppId = backStackEntry.arguments?.getString("confirmAppId").orEmpty()
+            val decodedConfirmAppId = remember(rawConfirmAppId) {
+                runCatching { Uri.decode(rawConfirmAppId) }.getOrDefault(rawConfirmAppId)
+            }
             LaunchedEffect(triggerUpdateAll) {
                 if (triggerUpdateAll) storeViewModel.requestUpdateAllWhenReady()
+            }
+            var confirmHandled by remember(decodedConfirmAppId) { mutableStateOf(false) }
+            LaunchedEffect(decodedConfirmAppId, lifecycleOwner) {
+                if (decodedConfirmAppId.isNotBlank() && !confirmHandled) {
+                    lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                        if (!confirmHandled) {
+                            confirmHandled = true
+                            storeViewModel.relaunchConfirmationPrompt(decodedConfirmAppId, context)
+                        }
+                    }
+                }
             }
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                 StoreScreen(

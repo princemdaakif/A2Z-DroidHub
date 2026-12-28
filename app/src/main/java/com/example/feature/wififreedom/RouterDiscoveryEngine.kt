@@ -512,7 +512,7 @@ class RouterDiscoveryEngine @Inject constructor(
             val snippet = resp.body?.string()?.take(8192).orEmpty()
             val title = RouterCompatibilityEngine.extractHtmlTitle(snippet)
             HttpProbeSnapshot(
-                url = url,
+                url = resp.request.url.toString().ifBlank { url },
                 statusCode = resp.code,
                 serverHeader = resp.header("Server").orEmpty(),
                 wwwAuthHeader = resp.header("WWW-Authenticate").orEmpty(),

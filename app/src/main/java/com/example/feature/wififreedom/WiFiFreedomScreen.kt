@@ -46,6 +46,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -69,6 +70,25 @@ fun WiFiFreedomScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val tokens = rememberWiFiFreedomTokens()
+
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val webController = remember(context) {
+        RouterWebSessionController(
+            context = context,
+            isCertificateApproved = viewModel::isCertificateApproved,
+            onApproveCertificate = viewModel::approveCertificate,
+            onPageLoggedIn = viewModel::onWebPortalLoggedIn,
+            onLoginErrorDetected = viewModel::onWebLoginError
+        )
+    }
+
+    androidx.compose.runtime.DisposableEffect(webController) {
+        viewModel.attachWebController(webController)
+        onDispose {
+            viewModel.detachWebController(webController)
+            webController.destroy()
+        }
+    }
 
     BackHandler(enabled = state.navStack.size > 1) {
         viewModel.navigateBack()
@@ -108,6 +128,12 @@ fun WiFiFreedomScreen(
     }
 
     when (state.nativeControlSheet) {
+        RouterSettingType.STATUS -> NativeRouterStatusDialog(
+            state = state,
+            tokens = tokens,
+            onRefresh = viewModel::refreshRouterStatus,
+            onDismiss = viewModel::dismissNativeControlSheet
+        )
         RouterSettingType.DNS -> NativeDnsControlDialog(
             state = state,
             tokens = tokens,
@@ -285,13 +311,12 @@ fun WiFiFreedomScreen(
                             onSettingClick = viewModel::onRouterSettingClicked
                         )
                         WiFiFreedomSection.WEB_PORTAL -> RouterWebViewContent(
-                            initialUrl = state.webViewUrl,
-                            wifiNetwork = viewModel.findActiveWifiNetwork(),
+                            controller = webController,
+                            fallbackUrl = state.webViewUrl,
                             savedUsername = state.usernameInput,
                             savedPassword = state.passwordInput,
                             tokens = tokens,
-                            isCertificateApproved = viewModel::isCertificateApproved,
-                            onApproveCertificate = viewModel::approveCertificate
+                            isCertificateApproved = viewModel::isCertificateApproved
                         )
                     }
                 }

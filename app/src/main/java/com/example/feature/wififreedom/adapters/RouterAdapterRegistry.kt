@@ -7,17 +7,19 @@ import javax.inject.Singleton
 
 /**
  * Central modular registry combining open-protocol adapters (OpenWrt uBUS, MikroTik REST),
- * UPnP/IGD hardware detection, and vendor signature compatibility profiles.
+ * GPON Home Gateway WebView DOM adapter, UPnP/IGD hardware detection, and vendor signature profiles.
  */
 @Singleton
 class RouterAdapterRegistry @Inject constructor(
     val openWrtAdapter: OpenWrtLuciAdapter,
     val mikroTikAdapter: MikroTikRestAdapter,
+    val gponGatewayAdapter: GponGatewayAdapter,
     val upnpIgdAdapter: UpnpIgdAdapter
 ) {
     val allAdapters: List<RouterAdapter> = buildList {
         add(openWrtAdapter)
         add(mikroTikAdapter)
+        add(gponGatewayAdapter)
         add(upnpIgdAdapter)
         addAll(SignatureRouterProfiles.allSignatureAdapters())
     }

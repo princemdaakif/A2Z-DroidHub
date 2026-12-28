@@ -107,6 +107,12 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
+private tailrec fun android.content.Context.findSelfUpdateHostActivity(): android.app.Activity? = when (this) {
+    is android.app.Activity -> this
+    is android.content.ContextWrapper -> baseContext.findSelfUpdateHostActivity()
+    else -> null
+}
+
 @Immutable
 private data class UpdateSheetPalette(
     val isDark: Boolean,
@@ -419,8 +425,9 @@ fun SelfUpdateDialogHost(
                 )
             },
             confirmButton = {
+                val hostActivity = LocalContext.current.findSelfUpdateHostActivity()
                 Button(
-                    onClick = { selfUpdateManager.proceedWithPendingUserAction() },
+                    onClick = { selfUpdateManager.proceedWithPendingUserAction(activity = hostActivity) },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = p.primaryButtonBg,
                         contentColor = p.primaryButtonText
@@ -1094,9 +1101,12 @@ private fun AnimatedUpdateBottomSheet(
                 Button(
                     onClick = {
                         runCatching { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
-                        if (isDownloading) selfUpdateManager.cancelDownload()
-                        else if (state.stage == SelfUpdateStage.SUCCEEDED) selfUpdateManager.dismissDialog()
-                        else selfUpdateManager.remindLater()
+                        when {
+                            isDownloading -> selfUpdateManager.cancelDownload()
+                            isInstalling -> selfUpdateManager.cancelOngoingInstall()
+                            state.stage == SelfUpdateStage.SUCCEEDED -> selfUpdateManager.dismissDialog()
+                            else -> selfUpdateManager.remindLater()
+                        }
                     },
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1112,6 +1122,7 @@ private fun AnimatedUpdateBottomSheet(
                     Text(
                         text = when {
                             isDownloading -> "Cancel"
+                            isInstalling -> "Cancel install"
                             state.stage == SelfUpdateStage.SUCCEEDED -> "Done"
                             else -> "Remind me later"
                         },

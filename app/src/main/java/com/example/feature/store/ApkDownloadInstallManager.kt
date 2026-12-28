@@ -46,7 +46,7 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.zip.ZipFile
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -151,7 +151,8 @@ class ApkDownloadInstallManager @Inject constructor(
     private val _pendingActivityIntents = MutableSharedFlow<Intent>(extraBufferCapacity = 8)
     val pendingActivityIntents: SharedFlow<Intent> = _pendingActivityIntents.asSharedFlow()
 
-    private val pendingConfirmRef = AtomicReference<Pair<String, Intent>?>(null)
+    private val pendingConfirmIntents = ConcurrentHashMap<String, Intent>()
+    private val pendingConfirmOrder = ConcurrentLinkedQueue<String>()
 
     private val _permissionNeededEvents = MutableSharedFlow<CatalogAppEntity>(extraBufferCapacity = 4)
     val permissionNeededEvents: SharedFlow<CatalogAppEntity> = _permissionNeededEvents.asSharedFlow()
@@ -841,17 +842,66 @@ class ApkDownloadInstallManager @Inject constructor(
         }
     }
 
+    private fun enqueuePendingConfirm(appId: String, confirmIntent: Intent) {
+        pendingConfirmIntents[appId] = confirmIntent
+        if (!pendingConfirmOrder.contains(appId)) {
+            pendingConfirmOrder.offer(appId)
+        }
+    }
+
+    private fun clearPendingConfirm(appId: String) {
+        pendingConfirmIntents.remove(appId)
+        pendingConfirmOrder.remove(appId)
+    }
+
+    internal fun pendingConfirmQueueSize(): Int = pendingConfirmIntents.size
+
     fun consumeAndLaunchPendingConfirmIntent(callerContext: Context): Boolean {
-        val (appId, intent) = pendingConfirmRef.getAndSet(null) ?: return false
-        return launchConfirmIntent(callerContext, intent, appId)
+        val activity = callerContext.findHostActivity()
+        if (activity == null || activity.isFinishing || activity.isDestroyed) {
+            return false
+        }
+        while (true) {
+            val nextAppId = pendingConfirmOrder.poll() ?: break
+            val intent = pendingConfirmIntents.remove(nextAppId) ?: continue
+            val launched = launchConfirmIntent(activity, intent, nextAppId)
+            if (!launched) {
+                enqueuePendingConfirm(nextAppId, intent)
+                return false
+            }
+            return true
+        }
+        // Fallback scan in case map contains an entry whose queue token was removed concurrently.
+        val fallbackEntry = pendingConfirmIntents.entries.firstOrNull() ?: return false
+        val removed = pendingConfirmIntents.remove(fallbackEntry.key, fallbackEntry.value)
+        if (!removed) return false
+        val launched = launchConfirmIntent(activity, fallbackEntry.value, fallbackEntry.key)
+        if (!launched) {
+            enqueuePendingConfirm(fallbackEntry.key, fallbackEntry.value)
+        }
+        return launched
     }
 
     fun launchConfirmIntent(callerContext: Context, intent: Intent, appId: String? = null): Boolean {
         val activity = callerContext.findHostActivity()
+        val hasResumedActivity = activity != null && !activity.isFinishing && !activity.isDestroyed
+        // Android 14-17 BAL blocks non-Activity context.startActivity without throwing; keep pending instead of losing it.
+        if (!hasResumedActivity && !appId.isNullOrBlank()) {
+            enqueuePendingConfirm(appId, intent)
+            updateState(appId) {
+                it.copy(
+                    phase = DownloadPhase.INSTALLING,
+                    confirmIntent = intent,
+                    message = "Tap Confirm to open the system installer."
+                )
+            }
+            return false
+        }
+
         val targetIntent = Intent(intent)
-        val launched = runCatching {
-            if (activity != null && !activity.isFinishing && !activity.isDestroyed) {
-                // Clear NEW_TASK when launching directly from the foreground Activity so Android 14/15/16
+        return runCatching {
+            if (hasResumedActivity && activity != null) {
+                // Clear NEW_TASK when launching directly from the foreground Activity so Android 14-17
                 // opens PackageInstaller immediately inside the task without BAL blocks or freezing.
                 targetIntent.flags = targetIntent.flags and Intent.FLAG_ACTIVITY_NEW_TASK.inv()
                 activity.startActivity(targetIntent)
@@ -862,6 +912,7 @@ class ApkDownloadInstallManager @Inject constructor(
             true
         }.getOrElse { err ->
             if (!appId.isNullOrBlank()) {
+                enqueuePendingConfirm(appId, intent)
                 updateState(appId) {
                     it.copy(
                         phase = DownloadPhase.INSTALLING,
@@ -873,12 +924,13 @@ class ApkDownloadInstallManager @Inject constructor(
             }
             false
         }
-        return launched
     }
 
     fun relaunchConfirmationPrompt(appId: String, callerContext: Context = context): Boolean {
-        val intent = _downloads.value[appId]?.confirmIntent ?: return false
-        pendingConfirmRef.set(null)
+        val intent = pendingConfirmIntents.remove(appId)
+            ?: _downloads.value[appId]?.confirmIntent
+            ?: return false
+        pendingConfirmOrder.remove(appId)
         return launchConfirmIntent(callerContext, intent, appId)
     }
 
@@ -1133,6 +1185,17 @@ class ApkDownloadInstallManager @Inject constructor(
         val installer = context.packageManager.packageInstaller
         val totalSize = apkFiles.sumOf { it.length() }.coerceAtLeast(1L)
 
+        if (resolvedPackageName.isNotBlank() && !resolvedPackageName.startsWith("github.")) {
+            runCatching {
+                installer.mySessions
+                    .filter { it.appPackageName == resolvedPackageName }
+                    .forEach { stale ->
+                        sessionToAppId.remove(stale.sessionId)
+                        runCatching { installer.abandonSession(stale.sessionId) }
+                    }
+            }
+        }
+
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setSize(totalSize)
             setAppLabel(app.name)
@@ -1144,6 +1207,9 @@ class ApkDownloadInstallManager @Inject constructor(
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 setPackageSource(PackageInstaller.PACKAGE_SOURCE_DOWNLOADED_FILE)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                runCatching { setRequestUpdateOwnership(true) }
             }
         }
 
@@ -1251,19 +1317,14 @@ class ApkDownloadInstallManager @Inject constructor(
                             message = "Confirm installation when prompted..."
                         )
                     }
-                    // Queue atomically for the single resumed foreground Activity so it is never
-                    // lost during pause/resume transitions or double-launched by backstack screens.
-                    pendingConfirmRef.set(appId to confirmIntent)
-                    val hasSubscriber = _pendingActivityIntents.subscriptionCount.value > 0
-                    if (hasSubscriber) {
+                    // Queue into FIFO confirm queue so multi-app "Update all" never overwrites or drops
+                    // confirmation prompts when the foreground Activity pauses during app 1's system prompt.
+                    enqueuePendingConfirm(appId, confirmIntent)
+                    if (_pendingActivityIntents.subscriptionCount.value > 0) {
                         _pendingActivityIntents.tryEmit(confirmIntent)
-                    } else {
-                        val launched = launchConfirmIntent(context, confirmIntent, appId)
-                        if (launched) {
-                            pendingConfirmRef.compareAndSet(appId to confirmIntent, null)
-                        }
                     }
                 } else {
+                    clearPendingConfirm(appId)
                     sessionToAppId.remove(sessionId)
                     timeoutJobs.remove(appId)?.cancel()
                     if (resolvedPkg.isNotBlank()) {
@@ -1283,11 +1344,13 @@ class ApkDownloadInstallManager @Inject constructor(
             }
 
             PackageInstaller.STATUS_SUCCESS -> {
+                clearPendingConfirm(appId)
                 sessionToAppId.remove(sessionId)
                 completeInstallSuccess(appId, resolvedPkg, apkPath)
             }
 
             else -> {
+                clearPendingConfirm(appId)
                 sessionToAppId.remove(sessionId)
                 timeoutJobs.remove(appId)?.cancel()
                 if (resolvedPkg.isNotBlank()) {
@@ -1364,6 +1427,7 @@ class ApkDownloadInstallManager @Inject constructor(
     }
 
     private fun completeInstallSuccess(appId: String, packageName: String, apkPath: String?) {
+        clearPendingConfirm(appId)
         timeoutJobs.remove(appId)?.cancel()
         if (packageName.isNotBlank()) {
             installingPackageToAppId.remove(packageName)
@@ -1485,16 +1549,31 @@ class ApkDownloadInstallManager @Inject constructor(
 
     private fun startInstallTimeout(appId: String) {
         timeoutJobs.remove(appId)?.cancel()
+        val timeoutMs = if (_skipInstallScanPro.value) {
+            maxOf(INSTALL_TIMEOUT_MS, 105_000L)
+        } else {
+            INSTALL_TIMEOUT_MS
+        }
         timeoutJobs[appId] = scope.launch {
-            delay(INSTALL_TIMEOUT_MS)
+            delay(timeoutMs)
             val current = _downloads.value[appId]
             if (current != null && current.phase == DownloadPhase.INSTALLING && !current.awaitingUninstallRetry) {
-                updateState(appId) {
-                    it.copy(
-                        phase = DownloadPhase.ERROR,
-                        failureType = InstallFailureType.TIMEOUT,
-                        message = "Install did not finish"
-                    )
+                if (current.confirmIntent != null) {
+                    // Keep queued confirmation recoverable instead of failing multi-app batch updates while awaiting user tap.
+                    updateState(appId) {
+                        it.copy(
+                            phase = DownloadPhase.INSTALLING,
+                            message = "Tap Confirm to finish installing"
+                        )
+                    }
+                } else {
+                    updateState(appId) {
+                        it.copy(
+                            phase = DownloadPhase.ERROR,
+                            failureType = InstallFailureType.TIMEOUT,
+                            message = "Install did not finish"
+                        )
+                    }
                 }
             }
         }

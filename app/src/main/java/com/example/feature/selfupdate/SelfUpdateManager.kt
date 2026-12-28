@@ -1,5 +1,6 @@
 package com.example.feature.selfupdate
 
+import android.app.Activity
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -35,14 +36,20 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -137,8 +144,29 @@ class SelfUpdateManager @Inject constructor(
     private val _uiState = MutableStateFlow(SelfUpdateUiState())
     val uiState: StateFlow<SelfUpdateUiState> = _uiState.asStateFlow()
 
+    private val _pendingConfirmEvents = MutableSharedFlow<Intent>(
+        extraBufferCapacity = 4,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
+    val pendingConfirmEvents: SharedFlow<Intent> = _pendingConfirmEvents.asSharedFlow()
+
     @Volatile
     private var pendingConfirmIntent: Intent? = null
+
+    @Volatile
+    private var confirmIntentLaunchedOnce: Boolean = false
+
+    @Volatile
+    private var isForegroundActivityResumed: Boolean = false
+
+    @Volatile
+    private var installWatchdogJob: Job? = null
+
+    @Volatile
+    private var activeProInstallJob: Job? = null
+
+    @Volatile
+    private var installStartedElapsedMs: Long = 0L
 
     @Volatile
     private var activeDownloadJob: Job? = null
@@ -535,11 +563,18 @@ class SelfUpdateManager @Inject constructor(
 
             if (snap.mode == SelfUpdateMode.INSTALL_AUTO) {
                 val shizukuReady = isShizukuReady()
-                val (silentAllowed, _) = SelfUpdateVerifier.evaluateSilentUpdateSupport(context, shizukuReady)
-                if (shizukuReady && snap.autoInstallViaShizuku) {
+                if (shizukuReady) {
                     val ok = installViaProSync(candidate, apkFile, fromUserScreen = false)
                     if (ok) return@withContext BackgroundUpdateOutcome.AutoInstallStarted(candidate)
-                } else if (silentAllowed) {
+                    // Background Shizuku failure should fall back cleanly to READY_TO_INSTALL notification.
+                    _uiState.update {
+                        it.copy(
+                            stage = SelfUpdateStage.READY_TO_INSTALL,
+                            failureType = SelfUpdateFailureType.NONE,
+                            statusMessage = "Update v${candidate.versionName} verified and ready to install."
+                        )
+                    }
+                } else if (SelfUpdateVerifier.canAttemptUnattendedSelfUpdate(context)) {
                     val committed = commitPackageInstallerSession(
                         candidate = candidate,
                         apkFile = apkFile,
@@ -992,23 +1027,31 @@ class SelfUpdateManager @Inject constructor(
             }
         }
 
-        val (remoteLatest, _, fetchError) = fetchLatestCandidateRateLimitFree(
-            includeBeta = snap.includeBeta,
-            targetFullFlavor = targetFullFlavor
-        )
+        try {
+            val fetchedTriple = withTimeoutOrNull(30_000L) {
+                fetchLatestCandidateRateLimitFree(
+                    includeBeta = snap.includeBeta,
+                    targetFullFlavor = targetFullFlavor
+                )
+            } ?: Triple(
+                null,
+                "Timed out",
+                "Timed out checking for updates. Please verify your internet connection and try again."
+            )
+            val (remoteLatest, _, fetchError) = fetchedTriple
 
-        if (fetchError != null || remoteLatest == null) {
-            if (manual) {
-                _uiState.update {
-                    it.copy(
-                        stage = SelfUpdateStage.FAILED,
-                        failureType = SelfUpdateFailureType.NETWORK_OR_RATE_LIMIT,
-                        statusMessage = fetchError ?: "Could not check for updates right now."
-                    )
+            if (fetchError != null || remoteLatest == null) {
+                if (manual) {
+                    _uiState.update {
+                        it.copy(
+                            stage = SelfUpdateStage.FAILED,
+                            failureType = SelfUpdateFailureType.NETWORK_OR_RATE_LIMIT,
+                            statusMessage = fetchError ?: "Could not check for updates right now."
+                        )
+                    }
                 }
+                return@withContext null
             }
-            return@withContext null
-        }
 
         val (installedName, installedCode) = getInstalledVersionInfo()
         val isNewer = SelfUpdateVerifier.isCandidateNewer(
@@ -1038,19 +1081,28 @@ class SelfUpdateManager @Inject constructor(
             return@withContext null
         }
 
-        _uiState.update {
-            it.copy(
-                stage = SelfUpdateStage.UPDATE_AVAILABLE,
-                candidate = remoteLatest,
-                verification = null,
-                cachedApkPath = null,
-                failureType = SelfUpdateFailureType.NONE,
-                statusMessage = "A2Z DroidHub v${remoteLatest.versionName} is available.",
-                manualFeedbackMessage = null,
-                showUpdateDialog = if (manual) true else it.showUpdateDialog
-            )
+            _uiState.update {
+                it.copy(
+                    stage = SelfUpdateStage.UPDATE_AVAILABLE,
+                    candidate = remoteLatest,
+                    verification = null,
+                    cachedApkPath = null,
+                    failureType = SelfUpdateFailureType.NONE,
+                    statusMessage = "A2Z DroidHub v${remoteLatest.versionName} is available.",
+                    manualFeedbackMessage = null,
+                    showUpdateDialog = if (manual) true else it.showUpdateDialog
+                )
+            }
+            remoteLatest
+        } finally {
+            if (_uiState.value.stage == SelfUpdateStage.CHECKING) {
+                _uiState.update { st ->
+                    st.copy(
+                        stage = if (st.candidate != null) SelfUpdateStage.UPDATE_AVAILABLE else SelfUpdateStage.IDLE
+                    )
+                }
+            }
         }
-        remoteLatest
     }
 
     fun switchToLiteBuild() {
@@ -1173,8 +1225,9 @@ class SelfUpdateManager @Inject constructor(
 
     private fun triggerPreferredInstall(fromUserScreen: Boolean) {
         val state = _uiState.value
-        if (state.autoInstallViaShizuku && isShizukuReady()) {
-            launchProInstall()
+        val useShizuku = (state.autoInstallViaShizuku || state.mode == SelfUpdateMode.INSTALL_AUTO) && isShizukuReady()
+        if (useShizuku) {
+            launchProInstall(fallbackToStandardOnTransportFailure = fromUserScreen)
         } else {
             launchStandardInstall(fromUserScreen = fromUserScreen)
         }
@@ -1534,6 +1587,195 @@ class SelfUpdateManager @Inject constructor(
         _uiState.update { it.copy(showUnknownSourcesDialog = false) }
     }
 
+    fun setForegroundActivityResumed(resumed: Boolean) {
+        isForegroundActivityResumed = resumed
+    }
+
+    fun launchPendingConfirmIntentFromActivity(activity: Activity, intent: Intent): Boolean {
+        if (activity.isFinishing || activity.isDestroyed) return false
+        val launchIntent = Intent(intent).apply {
+            flags = flags and Intent.FLAG_ACTIVITY_NEW_TASK.inv()
+        }
+        confirmIntentLaunchedOnce = true
+        pendingConfirmIntent = null
+        startInstallWatchdog(_uiState.value.candidate)
+        return runCatching {
+            activity.startActivity(launchIntent)
+        }.onFailure {
+            pendingConfirmIntent = intent
+            confirmIntentLaunchedOnce = false
+            cancelInstallWatchdog()
+            _uiState.update {
+                it.copy(
+                    stage = SelfUpdateStage.READY_TO_INSTALL,
+                    hasPendingUserAction = true,
+                    statusMessage = "Tap Continue to confirm updating A2Z DroidHub in place."
+                )
+            }
+        }.isSuccess
+    }
+
+    fun consumePendingConfirmForResumedActivity(activity: Activity) {
+        if (!isForegroundActivityResumed) return
+        if (!_uiState.value.showUpdateDialog) return
+        if (confirmIntentLaunchedOnce) return
+        val intent = pendingConfirmIntent ?: return
+        launchPendingConfirmIntentFromActivity(activity, intent)
+    }
+
+    suspend fun reconcileStateOnResume() {
+        val state = _uiState.value
+        val candidate = state.candidate
+        val (_, installedNow) = getInstalledVersionInfo()
+        if (candidate != null && !candidate.isPreview && installedNow >= candidate.versionCode) {
+            cancelInstallWatchdog()
+            pendingConfirmIntent = null
+            confirmIntentLaunchedOnce = false
+            _uiState.update {
+                it.copy(
+                    stage = SelfUpdateStage.SUCCEEDED,
+                    hasPendingUserAction = false,
+                    failureType = SelfUpdateFailureType.NONE,
+                    statusMessage = "Updated to v${candidate.versionName} successfully."
+                )
+            }
+            return
+        }
+
+        if (state.stage == SelfUpdateStage.INSTALLING && activeProInstallJob?.isActive != true) {
+            // Brief grace window so genuine PackageInstaller callbacks arriving right after user action settle first.
+            delay(1_200L)
+            val latest = _uiState.value
+            val (_, installedAfterGrace) = getInstalledVersionInfo()
+            if (latest.candidate != null && !latest.candidate.isPreview && installedAfterGrace >= latest.candidate.versionCode) {
+                cancelInstallWatchdog()
+                pendingConfirmIntent = null
+                confirmIntentLaunchedOnce = false
+                _uiState.update {
+                    it.copy(
+                        stage = SelfUpdateStage.SUCCEEDED,
+                        hasPendingUserAction = false,
+                        failureType = SelfUpdateFailureType.NONE,
+                        statusMessage = "Updated to v${latest.candidate.versionName} successfully."
+                    )
+                }
+                return
+            }
+            if (latest.stage == SelfUpdateStage.INSTALLING &&
+                activeProInstallJob?.isActive != true &&
+                pendingConfirmIntent == null
+            ) {
+                cancelInstallWatchdog()
+                confirmIntentLaunchedOnce = false
+                val apkExists = latest.cachedApkPath?.let { File(it).exists() } == true
+                _uiState.update {
+                    it.copy(
+                        stage = if (apkExists) SelfUpdateStage.READY_TO_INSTALL else SelfUpdateStage.FAILED,
+                        hasPendingUserAction = false,
+                        failureType = if (apkExists) SelfUpdateFailureType.NONE else SelfUpdateFailureType.CORRUPTED_FILE,
+                        statusMessage = if (apkExists) {
+                            "Installation did not complete. Tap Install now to try again."
+                        } else {
+                            "Downloaded APK file is no longer cached. Tap Try again to download."
+                        }
+                    )
+                }
+            }
+        } else if (state.stage == SelfUpdateStage.DOWNLOADING && activeDownloadJob?.isActive != true && candidate?.isPreview != true) {
+            val apkExists = state.cachedApkPath?.let { File(it).exists() } == true
+            _uiState.update {
+                it.copy(
+                    stage = if (apkExists) SelfUpdateStage.READY_TO_INSTALL else SelfUpdateStage.UPDATE_AVAILABLE,
+                    downloadSpeedBytesPerSec = 0L,
+                    etaSeconds = -1L,
+                    statusMessage = "Download paused. Tap Update now to resume."
+                )
+            }
+        }
+    }
+
+    fun cancelOngoingInstall() {
+        cancelInstallWatchdog()
+        activeProInstallJob?.cancel()
+        activeProInstallJob = null
+        pendingConfirmIntent = null
+        confirmIntentLaunchedOnce = false
+        val current = _uiState.value
+        val apkExists = current.cachedApkPath?.let { File(it).exists() } == true
+        _uiState.update {
+            it.copy(
+                stage = if (apkExists) SelfUpdateStage.READY_TO_INSTALL else SelfUpdateStage.UPDATE_AVAILABLE,
+                hasPendingUserAction = false,
+                failureType = SelfUpdateFailureType.NONE,
+                statusMessage = "Installation paused. Tap Install now whenever you're ready."
+            )
+        }
+    }
+
+    private fun startInstallWatchdog(
+        expectedCandidate: SelfUpdateCandidate?,
+        timeoutMs: Long = INSTALL_WATCHDOG_TIMEOUT_MS
+    ) {
+        installStartedElapsedMs = SystemClock.elapsedRealtime()
+        installWatchdogJob?.cancel()
+        installWatchdogJob = scope.launch {
+            delay(timeoutMs)
+            val current = _uiState.value
+            if (current.stage != SelfUpdateStage.INSTALLING) return@launch
+
+            val targetCode = expectedCandidate?.versionCode ?: current.candidate?.versionCode ?: Int.MAX_VALUE
+            val (_, installedCode) = getInstalledVersionInfo()
+            if (targetCode in 1..installedCode) {
+                pendingConfirmIntent = null
+                confirmIntentLaunchedOnce = false
+                _uiState.update {
+                    it.copy(
+                        stage = SelfUpdateStage.SUCCEEDED,
+                        hasPendingUserAction = false,
+                        failureType = SelfUpdateFailureType.NONE,
+                        statusMessage = "Updated to v${expectedCandidate?.versionName ?: current.installedVersionName} successfully."
+                    )
+                }
+                return@launch
+            }
+
+            if (activeProInstallJob?.isActive == true) {
+                activeProInstallJob?.cancel()
+                activeProInstallJob = null
+            }
+
+            val apkExists = current.cachedApkPath?.let { File(it).exists() } == true
+            val hasPending = pendingConfirmIntent != null
+            selfUpdatePreferences.appendLog(
+                SelfUpdateInstallLogEntry(
+                    timestampMs = System.currentTimeMillis(),
+                    versionName = expectedCandidate?.versionName ?: current.candidate?.versionName ?: "update",
+                    versionCode = expectedCandidate?.versionCode ?: current.candidate?.versionCode ?: 0,
+                    status = "INSTALL_WATCHDOG_RECOVERY",
+                    failureType = SelfUpdateFailureType.NONE,
+                    detail = "Install step timed out without a final system callback; recovered to ready state."
+                )
+            )
+            _uiState.update {
+                it.copy(
+                    stage = if (apkExists) SelfUpdateStage.READY_TO_INSTALL else SelfUpdateStage.FAILED,
+                    hasPendingUserAction = hasPending && apkExists,
+                    failureType = if (apkExists) SelfUpdateFailureType.NONE else SelfUpdateFailureType.CORRUPTED_FILE,
+                    statusMessage = when {
+                        !apkExists -> "Downloaded APK file is no longer cached. Tap Try again to download."
+                        hasPending -> "Tap Continue to confirm updating A2Z DroidHub in place."
+                        else -> "Installer timed out waiting for confirmation. Tap Install now to try again."
+                    }
+                )
+            }
+        }
+    }
+
+    private fun cancelInstallWatchdog() {
+        installWatchdogJob?.cancel()
+        installWatchdogJob = null
+    }
+
     private suspend fun launchFileProviderInstallFallback(
         candidate: SelfUpdateCandidate,
         apkFile: File
@@ -1566,7 +1808,9 @@ class SelfUpdateManager @Inject constructor(
                     statusMessage = "Opened Android Package Installer..."
                 )
             }
+            startInstallWatchdog(candidate)
         }.onFailure { err ->
+            cancelInstallWatchdog()
             val msg = "Could not launch Package Installer: ${err.message ?: "Unknown error"}"
             _uiState.update {
                 it.copy(
@@ -1600,13 +1844,26 @@ class SelfUpdateManager @Inject constructor(
 
         val commitResult = runCatching {
             val installer = context.packageManager.packageInstaller
+            runCatching {
+                installer.mySessions
+                    .filter { it.appPackageName == context.packageName }
+                    .forEach { stale -> runCatching { installer.abandonSession(stale.sessionId) } }
+            }
+            val allowUnattended = !fromUserScreen && SelfUpdateVerifier.canAttemptUnattendedSelfUpdate(context)
             val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
                 setAppPackageName(context.packageName)
+                setSize(apkFile.length())
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
+                    setRequireUserAction(
+                        if (allowUnattended) PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED
+                        else PackageInstaller.SessionParams.USER_ACTION_REQUIRED
+                    )
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     setPackageSource(PackageInstaller.PACKAGE_SOURCE_DOWNLOADED_FILE)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    runCatching { setRequestUpdateOwnership(true) }
                 }
             }
             val sessionId = installer.createSession(params)
@@ -1620,6 +1877,7 @@ class SelfUpdateManager @Inject constructor(
                 }
                 val callbackIntent = Intent(context, SelfUpdateInstallReceiver::class.java).apply {
                     action = ACTION_SELF_UPDATE_INSTALL_STATUS
+                    setPackage(context.packageName)
                 }
                 val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
@@ -1637,6 +1895,7 @@ class SelfUpdateManager @Inject constructor(
         }
 
         if (commitResult.isFailure) {
+            cancelInstallWatchdog()
             val msg = commitResult.exceptionOrNull()?.message ?: "Unable to start PackageInstaller session"
             selfUpdatePreferences.appendLog(
                 SelfUpdateInstallLogEntry(
@@ -1651,12 +1910,15 @@ class SelfUpdateManager @Inject constructor(
             return@withContext false
         }
 
+        startInstallWatchdog(candidate)
         true
     }
 
     suspend fun handlePendingUserAction(confirmIntent: Intent?) {
         if (confirmIntent == null) return
         pendingConfirmIntent = confirmIntent
+        confirmIntentLaunchedOnce = false
+        cancelInstallWatchdog()
         val candidate = _uiState.value.candidate
         selfUpdatePreferences.appendLog(
             SelfUpdateInstallLogEntry(
@@ -1668,38 +1930,78 @@ class SelfUpdateManager @Inject constructor(
                 detail = "Android requested 1-tap confirmation to finish updating in place."
             )
         )
-        if (_uiState.value.showUpdateDialog) {
-            // Directly launch system confirmation dialog for smooth standard Android update UX
-            pendingConfirmIntent = null
-            confirmIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            val launched = runCatching { context.startActivity(confirmIntent) }.isSuccess
-            if (!launched) {
-                pendingConfirmIntent = confirmIntent
-                _uiState.update {
-                    it.copy(
-                        stage = SelfUpdateStage.READY_TO_INSTALL,
-                        hasPendingUserAction = true,
-                        statusMessage = "Tap Continue to confirm updating A2Z DroidHub in place."
-                    )
-                }
+        // Android 14-17 BAL silently blocks applicationContext.startActivity(...) from a BroadcastReceiver.
+        // Only emit directly when MainActivity is resumed & collecting with the update dialog open.
+        val canLaunchInForeground = _uiState.value.showUpdateDialog &&
+            isForegroundActivityResumed &&
+            _pendingConfirmEvents.subscriptionCount.value > 0
+
+        if (canLaunchInForeground) {
+            _uiState.update {
+                it.copy(
+                    stage = SelfUpdateStage.INSTALLING,
+                    hasPendingUserAction = false,
+                    statusMessage = "Waiting for Android installer confirmation..."
+                )
             }
-        } else if (candidate != null) {
+            startInstallWatchdog(candidate)
+            _pendingConfirmEvents.tryEmit(confirmIntent)
+        } else {
             _uiState.update {
                 it.copy(
                     stage = SelfUpdateStage.READY_TO_INSTALL,
-                    hasPendingUserAction = true
+                    hasPendingUserAction = true,
+                    statusMessage = "Tap Continue to confirm updating A2Z DroidHub in place."
                 )
             }
-            val appPrefs = runCatching { preferencesRepository.getSnapshot() }.getOrNull()
-            if (appPrefs?.updateNotificationsEnabled != false) {
-                SelfUpdateWorker.postUpdateReadyNotification(context, candidate)
+            if (candidate != null) {
+                val appPrefs = runCatching { preferencesRepository.getSnapshot() }.getOrNull()
+                if (appPrefs?.updateNotificationsEnabled != false) {
+                    SelfUpdateWorker.postUpdateReadyNotification(context, candidate)
+                }
             }
         }
     }
 
-    fun proceedWithPendingUserAction() {
-        val intent = pendingConfirmIntent ?: return
+    fun proceedWithPendingUserAction(activity: Activity? = null) {
+        val intent = pendingConfirmIntent
+        if (intent == null) {
+            retryInstall()
+            return
+        }
+        if (activity != null && !activity.isFinishing && !activity.isDestroyed) {
+            _uiState.update {
+                it.copy(
+                    hasPendingUserAction = false,
+                    stage = SelfUpdateStage.INSTALLING,
+                    statusMessage = "Waiting for Android installer confirmation..."
+                )
+            }
+            if (!launchPendingConfirmIntentFromActivity(activity, intent)) {
+                val apkPath = _uiState.value.cachedApkPath
+                val candidate = _uiState.value.candidate
+                if (apkPath != null && candidate != null && File(apkPath).exists()) {
+                    scope.launch { launchFileProviderInstallFallback(candidate, File(apkPath)) }
+                }
+            }
+            return
+        }
+
+        if (isForegroundActivityResumed && _pendingConfirmEvents.subscriptionCount.value > 0) {
+            _uiState.update {
+                it.copy(
+                    hasPendingUserAction = false,
+                    stage = SelfUpdateStage.INSTALLING,
+                    statusMessage = "Waiting for Android installer confirmation..."
+                )
+            }
+            startInstallWatchdog(_uiState.value.candidate)
+            _pendingConfirmEvents.tryEmit(intent)
+            return
+        }
+
         pendingConfirmIntent = null
+        confirmIntentLaunchedOnce = true
         _uiState.update {
             it.copy(
                 hasPendingUserAction = false,
@@ -1707,8 +2009,10 @@ class SelfUpdateManager @Inject constructor(
                 statusMessage = "Waiting for Android installer confirmation..."
             )
         }
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        runCatching { context.startActivity(intent) }.onFailure { err ->
+        startInstallWatchdog(_uiState.value.candidate)
+        val launchIntent = Intent(intent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(launchIntent) }.onFailure { err ->
+            cancelInstallWatchdog()
             val apkPath = _uiState.value.cachedApkPath
             val candidate = _uiState.value.candidate
             if (apkPath != null && candidate != null && File(apkPath).exists()) {
@@ -1726,22 +2030,26 @@ class SelfUpdateManager @Inject constructor(
     }
 
     fun dismissPendingUserAction() {
+        cancelInstallWatchdog()
         pendingConfirmIntent = null
+        confirmIntentLaunchedOnce = false
+        val apkExists = _uiState.value.cachedApkPath?.let { File(it).exists() } == true
         _uiState.update {
             it.copy(
                 hasPendingUserAction = false,
-                stage = SelfUpdateStage.READY_TO_INSTALL,
+                stage = if (apkExists) SelfUpdateStage.READY_TO_INSTALL else SelfUpdateStage.UPDATE_AVAILABLE,
                 statusMessage = "Update is verified and ready whenever you want to install."
             )
         }
     }
 
-    fun launchProInstall() {
+    fun launchProInstall(fallbackToStandardOnTransportFailure: Boolean = false) {
         val candidate = _uiState.value.candidate ?: return
         val apkPath = _uiState.value.cachedApkPath ?: return
         val apkFile = File(apkPath)
         if (!apkFile.exists()) return
-        scope.launch {
+        activeProInstallJob?.cancel()
+        activeProInstallJob = scope.launch {
             val preCheck = SelfUpdateVerifier.inspectAndVerifyApk(
                 context = context,
                 apkFile = apkFile,
@@ -1761,7 +2069,18 @@ class SelfUpdateManager @Inject constructor(
                 return@launch
             }
             archiveCurrentApkForRollback(context)
-            installViaProSync(candidate, apkFile, fromUserScreen = true)
+            val ok = installViaProSync(candidate, apkFile, fromUserScreen = true)
+            if (!ok && fallbackToStandardOnTransportFailure && isActive) {
+                val failure = _uiState.value.failureType
+                val nonRecoverable = failure == SelfUpdateFailureType.DIFFERENT_SIGNING_KEY ||
+                    failure == SelfUpdateFailureType.VERSION_NOT_NEWER ||
+                    failure == SelfUpdateFailureType.ABI_INCOMPATIBLE ||
+                    failure == SelfUpdateFailureType.MIN_SDK_TOO_HIGH ||
+                    failure == SelfUpdateFailureType.PLAY_PROTECT_BLOCKED
+                if (!nonRecoverable) {
+                    launchStandardInstall(fromUserScreen = true)
+                }
+            }
         }
     }
 
@@ -1779,62 +2098,78 @@ class SelfUpdateManager @Inject constructor(
             it.copy(
                 stage = SelfUpdateStage.INSTALLING,
                 failureType = SelfUpdateFailureType.NONE,
+                hasPendingUserAction = false,
                 statusMessage = "Installing automatically via Shizuku..."
             )
         }
-        val result = ShizukuInstallerHelper.installWithShizuku(
-            context = context,
-            apkFiles = listOf(apkFile),
-            skipInstallScanPro = false
-        )
-        if (result.success) {
-            selfUpdatePreferences.appendLog(
-                SelfUpdateInstallLogEntry(
-                    timestampMs = System.currentTimeMillis(),
-                    versionName = candidate.versionName,
-                    versionCode = candidate.versionCode,
-                    status = "SHIZUKU_INSTALL_SUCCESS",
-                    failureType = SelfUpdateFailureType.NONE,
-                    detail = result.message
-                )
-            )
-            _uiState.update {
-                it.copy(
-                    stage = SelfUpdateStage.SUCCEEDED,
-                    failureType = SelfUpdateFailureType.NONE,
-                    statusMessage = result.message
+        startInstallWatchdog(candidate, timeoutMs = 100_000L)
+        try {
+            val result = withTimeoutOrNull(95_000L) {
+                ShizukuInstallerHelper.installWithShizuku(
+                    context = context,
+                    apkFiles = listOf(apkFile),
+                    skipInstallScanPro = false
                 )
             }
-            true
-        } else {
-            val failure = SelfUpdateVerifier.classifyInstallResult(
-                PackageInstaller.STATUS_FAILURE,
-                result.message
-            )
-            selfUpdatePreferences.appendLog(
-                SelfUpdateInstallLogEntry(
-                    timestampMs = System.currentTimeMillis(),
-                    versionName = candidate.versionName,
-                    versionCode = candidate.versionCode,
-                    status = "SHIZUKU_INSTALL_FAILED",
-                    failureType = failure,
-                    detail = result.message
+            val (_, installedAfter) = getInstalledVersionInfo()
+            if (result?.success == true || installedAfter >= candidate.versionCode) {
+                val okMsg = result?.message ?: "Updated to v${candidate.versionName} via Shizuku."
+                selfUpdatePreferences.appendLog(
+                    SelfUpdateInstallLogEntry(
+                        timestampMs = System.currentTimeMillis(),
+                        versionName = candidate.versionName,
+                        versionCode = candidate.versionCode,
+                        status = "SHIZUKU_INSTALL_SUCCESS",
+                        failureType = SelfUpdateFailureType.NONE,
+                        detail = okMsg
+                    )
                 )
-            )
-            _uiState.update {
-                it.copy(
-                    stage = SelfUpdateStage.FAILED,
-                    failureType = failure,
-                    statusMessage = result.message,
-                    showPlayProtectSheet = false
+                _uiState.update {
+                    it.copy(
+                        stage = SelfUpdateStage.SUCCEEDED,
+                        failureType = SelfUpdateFailureType.NONE,
+                        statusMessage = okMsg
+                    )
+                }
+                true
+            } else {
+                val errMsg = result?.message
+                    ?: "Shizuku install timed out on Android ${Build.VERSION.RELEASE}. Trying standard installer..."
+                val failure = SelfUpdateVerifier.classifyInstallResult(
+                    PackageInstaller.STATUS_FAILURE,
+                    errMsg
                 )
+                selfUpdatePreferences.appendLog(
+                    SelfUpdateInstallLogEntry(
+                        timestampMs = System.currentTimeMillis(),
+                        versionName = candidate.versionName,
+                        versionCode = candidate.versionCode,
+                        status = "SHIZUKU_INSTALL_FAILED",
+                        failureType = failure,
+                        detail = errMsg
+                    )
+                )
+                _uiState.update {
+                    it.copy(
+                        stage = SelfUpdateStage.FAILED,
+                        failureType = failure,
+                        statusMessage = errMsg,
+                        showPlayProtectSheet = false
+                    )
+                }
+                false
             }
-            false
+        } catch (ce: CancellationException) {
+            throw ce
+        } finally {
+            cancelInstallWatchdog()
         }
     }
 
     suspend fun handleInstallCallback(status: Int, statusMessage: String?) {
+        cancelInstallWatchdog()
         pendingConfirmIntent = null
+        confirmIntentLaunchedOnce = false
         val candidate = _uiState.value.candidate
         val versionName = candidate?.versionName ?: "update"
         val versionCode = candidate?.versionCode ?: 0
@@ -2254,6 +2589,7 @@ class SelfUpdateManager @Inject constructor(
     companion object {
         private const val APP_RESUME_DEBOUNCE_MS = 60L * 60L * 1000L
         private const val SNOOZE_24_HOURS_MS = 24L * 60L * 60L * 1000L
+        private const val INSTALL_WATCHDOG_TIMEOUT_MS = 45_000L
         private const val LATEST_APK_FILE_NAME = "A2Z-DroidHub-latest.apk"
         const val ACTION_SELF_UPDATE_INSTALL_STATUS = "com.deviceinfo.aakif.SELF_UPDATE_INSTALL_STATUS"
         private const val ROLLBACK_DIR = "rollback"

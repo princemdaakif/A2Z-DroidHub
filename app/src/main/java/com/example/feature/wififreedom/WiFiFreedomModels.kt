@@ -15,6 +15,7 @@ enum class WiFiFreedomSection(val title: String) {
 enum class RouterVendorId(val displayName: String, val isOpenProtocolCapable: Boolean) {
     OPENWRT("OpenWrt (LuCI / uBUS)", true),
     MIKROTIK("MikroTik RouterOS", true),
+    GPON_GATEWAY("GPON Home Gateway", true),
     UPNP_IGD("UPnP / IGD Gateway", false),
     TP_LINK("TP-Link", false),
     D_LINK("D-Link", false),
@@ -38,6 +39,7 @@ enum class RouterVendorId(val displayName: String, val isOpenProtocolCapable: Bo
 
 @Immutable
 data class RouterCapabilities(
+    val statusReadback: Boolean = false,
     val connectedDevices: Boolean = false,
     val dnsSettings: Boolean = false,
     val firewall: Boolean = false,
@@ -51,6 +53,7 @@ data class RouterCapabilities(
     val configBackup: Boolean = false
 ) {
     fun confirmedFeatures(): List<String> = buildList {
+        if (statusReadback) add("Router Status")
         if (connectedDevices) add("Connected Devices")
         if (dnsSettings) add("DNS")
         if (firewall) add("Firewall")
@@ -65,6 +68,7 @@ data class RouterCapabilities(
     }
 
     fun capabilityEntries(): List<Pair<String, Boolean>> = listOf(
+        "Router Status" to statusReadback,
         "Connected Devices" to connectedDevices,
         "DNS" to dnsSettings,
         "Firewall" to firewall,
@@ -79,8 +83,9 @@ data class RouterCapabilities(
     )
 
     fun hasAnyControl(): Boolean =
-        connectedDevices || dnsSettings || firewall || parentalControls || macFilter ||
-            qosBandwidth || portForwarding || dhcpSettings || wifiSettings || reboot || configBackup
+        statusReadback || connectedDevices || dnsSettings || firewall || parentalControls ||
+            macFilter || qosBandwidth || portForwarding || dhcpSettings || wifiSettings ||
+            reboot || configBackup
 }
 
 @Immutable
@@ -181,8 +186,37 @@ data class RouterWifiSummary(
     val band: String = "",
     val channel: String = "",
     val encryption: String = "",
-    val enabled: Boolean? = null
+    val enabled: Boolean? = null,
+    val formIndex: Int = -1,
+    val docKey: String = "",
+    val ssidFieldName: String = "",
+    val passwordFieldName: String = "",
+    val enabledFieldName: String = "",
+    val submitLabel: String = ""
 )
+
+@Immutable
+data class RouterStatusEntry(
+    val label: String,
+    val value: String
+)
+
+@Immutable
+data class WebMenuDestination(
+    val label: String,
+    val url: String = "",
+    val docKey: String = "",
+    val domId: String = "",
+    val settingType: RouterSettingType? = null
+)
+
+enum class WebLoginPhase {
+    IDLE,
+    LOADING_PAGE,
+    AWAITING_MANUAL_LOGIN,
+    LOGGED_IN,
+    FAILED
+}
 
 @Immutable
 data class RouterAuthSession(
@@ -199,6 +233,8 @@ data class RouterAuthSession(
     val connectedClients: List<RouterDeviceClient> = emptyList(),
     val dnsConfig: RouterDnsConfig? = null,
     val wifiSummary: RouterWifiSummary? = null,
+    val statusEntries: List<RouterStatusEntry> = emptyList(),
+    val discoveredMenuLinks: List<WebMenuDestination> = emptyList(),
     val pendingCertApproval: CertificateTrustInfo? = null
 )
 
@@ -304,6 +340,7 @@ data class FixSuggestion(
 )
 
 enum class RouterSettingType(val title: String, val subtitle: String) {
+    STATUS("Router status", "Model, PON & WAN info"),
     WIFI_NAME_PASSWORD("Wi-Fi name and password", "Change your network"),
     BLOCKED_DEVICES("Blocked devices", "Allow or block"),
     PARENTAL_CONTROL("Parental control", "Internet time limits"),

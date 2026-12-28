@@ -83,6 +83,17 @@ class RouterAuthenticationManager @Inject constructor(
         return session.copy(saveMode = saveMode)
     }
 
+    suspend fun saveVerifiedWebCredentials(
+        gatewayHost: String,
+        username: String,
+        password: String,
+        saveMode: CredentialSaveMode
+    ) {
+        val cleanHost = RouterDiscoveryEngine.sanitizeGatewayHost(gatewayHost)
+        if (cleanHost.isBlank() || username.isBlank()) return
+        credentialManager.saveCredentials(cleanHost, username, password, saveMode)
+    }
+
     suspend fun approveCertificate(certInfo: CertificateTrustInfo) {
         credentialManager.saveTrustedCertificateFingerprint(certInfo.host, certInfo.sha256Fingerprint)
     }

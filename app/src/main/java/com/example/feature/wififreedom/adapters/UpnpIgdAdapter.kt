@@ -55,9 +55,9 @@ class UpnpIgdAdapter @Inject constructor() : RouterAdapter {
         isAuthenticated = false,
         gatewayUrl = gatewayUrl,
         vendorId = vendorId,
-        protocolUsed = protocolLabel,
-        statusMessage = "UPnP / IGD exposes read-only hardware identity only.",
-        readOnlyReason = "Use 'Open Router Admin Page' to authenticate on your router's official portal."
+        protocolUsed = "WebView Portal",
+        statusMessage = "Signing in via the in-app router web page...",
+        readOnlyReason = null
     )
 
     suspend fun discoverGatewayUpnp(

@@ -248,6 +248,8 @@ object ShizukuInstallerHelper {
             logs += "settings put global verifier_verify_adb_installs 0 -> exit=${offAdb.exitCode}"
         }
 
+        val createdSessionId = mutableListOf<String>()
+        var committedSuccessfully = false
         try {
             val flags = buildList {
                 if (replaceKeepData) add("-r")
@@ -259,7 +261,7 @@ object ShizukuInstallerHelper {
 
             val totalBytes = apkFiles.sumOf { it.length() }.coerceAtLeast(1L)
             val createCmd = "pm install-create -S $totalBytes $flags".trim()
-            val createRes = ShizukuManager.runLoggedShellCommand(appCtx, TOOL_NAME, createCmd, timeoutSec = 25L)
+            val createRes = ShizukuManager.runLoggedShellCommand(appCtx, TOOL_NAME, createCmd, timeoutSec = 20L)
             logs += "$createCmd -> exit=${createRes.exitCode} ${createRes.stdout} ${createRes.stderr}".trim()
 
             val sessionId = Regex("\\[(\\d+)]").find(createRes.stdout)?.groupValues?.getOrNull(1)
@@ -273,14 +275,31 @@ object ShizukuInstallerHelper {
                     commandLogs = logs
                 )
             }
+            createdSessionId.add(sessionId)
 
             apkFiles.forEachIndexed { idx, file ->
-                val escapedPath = file.absolutePath.replace("'", "'\\''")
-                val writeCmd = "cat '$escapedPath' | pm install-write -S ${file.length()} $sessionId split_$idx.apk -"
-                val writeRes = ShizukuManager.runLoggedShellCommand(appCtx, TOOL_NAME, writeCmd, timeoutSec = 60L)
+                if (!file.isFile || !file.canRead() || file.length() <= 0L) {
+                    return@withContext ProInstallExecutionResult(
+                        success = false,
+                        stillBlockedByPlayProtect = false,
+                        message = "APK file is missing or unreadable: ${file.name}",
+                        commandLogs = logs
+                    )
+                }
+                // Stream bytes directly over Shizuku process stdin so Android 14-17 SELinux rules on /data/user/0 never break `cat`
+                val writeCmd = "pm install-write -S ${file.length()} $sessionId split_$idx.apk -"
+                var writeRes = ShizukuManager.runShellCommandWithInputFile(
+                    command = writeCmd,
+                    inputFile = file,
+                    timeoutSec = 45L
+                )
+                if (!writeRes.isSuccess && writeRes.exitCode != -2) {
+                    val escapedPath = file.absolutePath.replace("'", "'\\''")
+                    val fallbackCmd = "cat '$escapedPath' | pm install-write -S ${file.length()} $sessionId split_$idx.apk -"
+                    writeRes = ShizukuManager.runLoggedShellCommand(appCtx, TOOL_NAME, fallbackCmd, timeoutSec = 45L)
+                }
                 logs += "pm install-write (${file.name}, ${file.length()} B) -> exit=${writeRes.exitCode}"
                 if (!writeRes.isSuccess) {
-                    ShizukuManager.runLoggedShellCommand(appCtx, TOOL_NAME, "pm install-abandon $sessionId")
                     val combined = "${writeRes.stdout} ${writeRes.stderr}"
                     val blocked = PlayProtectHelper.isPlayProtectBlocked(null, combined)
                     return@withContext ProInstallExecutionResult(
@@ -293,11 +312,12 @@ object ShizukuInstallerHelper {
             }
 
             val commitCmd = "pm install-commit $sessionId"
-            val commitRes = ShizukuManager.runLoggedShellCommand(appCtx, TOOL_NAME, commitCmd, timeoutSec = 60L, verified = true)
+            val commitRes = ShizukuManager.runLoggedShellCommand(appCtx, TOOL_NAME, commitCmd, timeoutSec = 45L, verified = true)
             val combinedOut = "${commitRes.stdout} ${commitRes.stderr}".trim()
             logs += "$commitCmd -> exit=${commitRes.exitCode} $combinedOut"
 
             val succeeded = commitRes.isSuccess && (combinedOut.contains("Success", ignoreCase = true) || combinedOut.isBlank())
+            committedSuccessfully = succeeded
             val blocked = !succeeded && PlayProtectHelper.isPlayProtectBlocked(null, combinedOut)
             return@withContext ProInstallExecutionResult(
                 success = succeeded,
@@ -310,13 +330,27 @@ object ShizukuInstallerHelper {
                 commandLogs = logs
             )
         } finally {
-            if (skipInstallScanPro) {
-                // ALWAYS restore exact previous settings immediately even on exception or failure
-                restoreVerifierSetting(appCtx, "verifier_verify_adb_installs", previousAdbVerify, logs)
-                if (previousPkgVerifier != null) {
-                    restoreVerifierSetting(appCtx, "package_verifier_enable", previousPkgVerifier, logs)
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                if (!committedSuccessfully) {
+                    createdSessionId.lastOrNull()?.let { sid ->
+                        runCatching {
+                            ShizukuManager.runLoggedShellCommand(
+                                appCtx,
+                                TOOL_NAME,
+                                "pm install-abandon $sid",
+                                timeoutSec = 10L
+                            )
+                        }
+                    }
                 }
-                UndoSnapshotStore.removeSnapshot(appCtx, "install_verifier_snapshot")
+                if (skipInstallScanPro) {
+                    // ALWAYS restore exact previous settings immediately even on exception, timeout, or cancellation
+                    restoreVerifierSetting(appCtx, "verifier_verify_adb_installs", previousAdbVerify, logs)
+                    if (previousPkgVerifier != null) {
+                        restoreVerifierSetting(appCtx, "package_verifier_enable", previousPkgVerifier, logs)
+                    }
+                    UndoSnapshotStore.removeSnapshot(appCtx, "install_verifier_snapshot")
+                }
             }
         }
     }

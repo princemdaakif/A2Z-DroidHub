@@ -39,8 +39,13 @@ class SelfUpdateWorker @AssistedInject constructor(
             return Result.success()
         }
 
-        val outcome = runCatching { selfUpdateManager.runBackgroundUpdateCycle(isAppStart = false) }
-            .getOrDefault(BackgroundUpdateOutcome.Skipped)
+        val outcome = try {
+            selfUpdateManager.runBackgroundUpdateCycle(isAppStart = false)
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            BackgroundUpdateOutcome.Skipped
+        }
 
         if (prefs?.updateNotificationsEnabled == false) {
             return Result.success()

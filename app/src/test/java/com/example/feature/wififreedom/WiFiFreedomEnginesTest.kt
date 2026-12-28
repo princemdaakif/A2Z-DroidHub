@@ -118,7 +118,7 @@ class WiFiFreedomEnginesTest {
             reachableAdminUrl = "http://192.168.29.1",
             certInfo = fakeUnreachableCert
         )
-        assertTrue(httpOnlyReport.contains("ISP-managed"))
+        assertTrue(httpOnlyReport.contains("web admin portal inside the app"))
         assertFalse(httpOnlyReport.contains("self-signed"))
 
         val openWrtAdapter = allAdapters.first { it.vendorId == RouterVendorId.OPENWRT }

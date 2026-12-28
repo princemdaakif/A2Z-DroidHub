@@ -139,12 +139,14 @@ object RouterCompatibilityEngine {
             " No router admin web page responded on the Wi-Fi gateway."
         }
         return when (vendorId) {
+            RouterVendorId.GPON_GATEWAY ->
+                "${adapter.displayName} uses its web login portal inside the app.$adminNote$certNote"
             RouterVendorId.JIOFIBER, RouterVendorId.AIRTEL_XSTREAM ->
-                "${adapter.displayName} is an ISP-managed gateway without an open API.$adminNote$certNote"
+                "${adapter.displayName} uses its web admin portal inside the app.$adminNote$certNote"
             RouterVendorId.GENERIC ->
                 "Web page login detected.$adminNote$certNote"
             else ->
-                "${adapter.displayName} uses its web admin portal.$adminNote$certNote"
+                "${adapter.displayName} uses its web admin portal inside the app.$adminNote$certNote"
         }
     }
 }

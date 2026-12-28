@@ -26,6 +26,7 @@ import androidx.core.content.ContextCompat
  */
 class BluetoothHidController(
     private val context: Context,
+    private val onNumLockChanged: (Boolean?) -> Unit = {},
     private val onStateChanged: (
         status: HidSupportStatus,
         detail: String,
@@ -87,6 +88,7 @@ class BluetoothHidController(
                             appRegistered = false
                             currentConnected = null
                             connectingAddress = null
+                            onNumLockChanged(null)
                             emit(
                                 HidSupportStatus.BLUETOOTH_DISABLED,
                                 "Turn on Bluetooth on your phone to connect."
@@ -145,6 +147,7 @@ class BluetoothHidController(
             proxyRequested = false
             currentConnected = null
             connectingAddress = null
+            onNumLockChanged(null)
             emit(HidSupportStatus.UNSUPPORTED, "Bluetooth keyboard & mouse service disconnected.")
         }
     }
@@ -175,6 +178,7 @@ class BluetoothHidController(
                 cancelConnectTimeout()
                 currentConnected = null
                 connectingAddress = null
+                onNumLockChanged(null)
                 emit(
                     HidSupportStatus.REGISTER_FAILED,
                     "This phone did not allow registering as a Bluetooth keyboard and mouse."
@@ -205,7 +209,11 @@ class BluetoothHidController(
         }
 
         override fun onSetReport(device: BluetoothDevice, type: Byte, id: Byte, data: ByteArray?) {
-            // Host may send keyboard LED state (Num/Caps/Scroll lock) as an output report.
+            if (type == BluetoothHidDevice.REPORT_TYPE_OUTPUT && data != null && data.isNotEmpty()) {
+                val ledMask = data[0].toInt() and 0xFF
+                val numLockOn = (ledMask and HidReportDescriptor.LED_NUM_LOCK) != 0
+                onNumLockChanged(numLockOn)
+            }
         }
 
         @SuppressLint("MissingPermission")
@@ -239,6 +247,7 @@ class BluetoothHidController(
                 if (wasConnectedThis) {
                     releaseAllInputs(device)
                     currentConnected = null
+                    onNumLockChanged(null)
                 }
                 if (wasConnectingThis) {
                     connectingAddress = null
@@ -478,6 +487,7 @@ class BluetoothHidController(
         }
         currentConnected = null
         connectingAddress = null
+        onNumLockChanged(null)
         emit(HidSupportStatus.SUPPORTED, "Disconnected")
     }
 

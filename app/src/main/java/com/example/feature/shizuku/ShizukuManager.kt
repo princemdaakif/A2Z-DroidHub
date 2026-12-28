@@ -24,9 +24,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import rikka.shizuku.Shizuku
 import rikka.shizuku.ShizukuRemoteProcess
 import java.io.BufferedReader
+import java.io.File
+import java.io.FileInputStream
 import java.io.InputStreamReader
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -176,15 +179,39 @@ object ShizukuManager {
      * against Shizuku API 13.1.5 without hidden-API stub errors.
      */
     suspend fun runShellCommand(command: String, timeoutSec: Long = 15L): ShellResult =
-        withContext(Dispatchers.IO) {
-            if (refreshStatus() != ShizukuStatus.READY) {
-                return@withContext ShellResult(
-                    exitCode = -1,
-                    stdout = "",
-                    stderr = "Shizuku is not running or permission has not been granted."
-                )
-            }
-            runCatching {
+        executeShizukuProcess(command = command, inputFile = null, timeoutSec = timeoutSec)
+
+    /**
+     * Executes a shell command through Shizuku and streams [inputFile] directly into the
+     * remote process stdin (e.g., `pm install-write -S <size> <sessionId> split_0.apk -`),
+     * avoiding Android 14-17 SELinux / app-private directory restrictions on `cat /data/user/0/...`.
+     */
+    suspend fun runShellCommandWithInputFile(
+        command: String,
+        inputFile: File,
+        timeoutSec: Long = 45L
+    ): ShellResult = executeShizukuProcess(
+        command = command,
+        inputFile = inputFile,
+        timeoutSec = timeoutSec
+    )
+
+    private suspend fun executeShizukuProcess(
+        command: String,
+        inputFile: File?,
+        timeoutSec: Long
+    ): ShellResult = withContext(Dispatchers.IO) {
+        if (refreshStatus() != ShizukuStatus.READY) {
+            return@withContext ShellResult(
+                exitCode = -1,
+                stdout = "",
+                stderr = "Shizuku is not running or permission has not been granted."
+            )
+        }
+        val safeTimeoutSec = timeoutSec.coerceAtLeast(3L)
+        val result = withTimeoutOrNull((safeTimeoutSec + 4L) * 1000L) {
+            var process: ShizukuRemoteProcess? = null
+            try {
                 val method = Shizuku::class.java.getDeclaredMethod(
                     "newProcess",
                     Array<String>::class.java,
@@ -192,18 +219,19 @@ object ShizukuManager {
                     String::class.java
                 )
                 method.isAccessible = true
-                val process = method.invoke(
+                val proc = method.invoke(
                     null,
                     arrayOf("sh", "-c", command),
                     null,
                     null
                 ) as ShizukuRemoteProcess
+                process = proc
 
                 val stdout = StringBuilder()
                 val stderr = StringBuilder()
                 val outThread = Thread {
                     runCatching {
-                        BufferedReader(InputStreamReader(process.inputStream)).use { reader ->
+                        BufferedReader(InputStreamReader(proc.inputStream)).use { reader ->
                             var line: String?
                             while (reader.readLine().also { line = it } != null) {
                                 stdout.appendLine(line)
@@ -213,7 +241,7 @@ object ShizukuManager {
                 }.apply { isDaemon = true; start() }
                 val errThread = Thread {
                     runCatching {
-                        BufferedReader(InputStreamReader(process.errorStream)).use { reader ->
+                        BufferedReader(InputStreamReader(proc.errorStream)).use { reader ->
                             var line: String?
                             while (reader.readLine().also { line = it } != null) {
                                 stderr.appendLine(line)
@@ -222,21 +250,59 @@ object ShizukuManager {
                     }
                 }.apply { isDaemon = true; start() }
 
-                val finished = process.waitFor(timeoutSec, TimeUnit.SECONDS)
-                if (!finished) {
-                    runCatching { process.destroy() }
+                val writeError = StringBuilder()
+                val inThread = if (inputFile != null) {
+                    Thread {
+                        runCatching {
+                            FileInputStream(inputFile).use { fis ->
+                                proc.outputStream.use { os ->
+                                    val buffer = ByteArray(64 * 1024)
+                                    var read: Int
+                                    while (fis.read(buffer).also { read = it } != -1) {
+                                        os.write(buffer, 0, read)
+                                    }
+                                    os.flush()
+                                }
+                            }
+                        }.onFailure { ex ->
+                            writeError.append(ex.message ?: "stdin write error")
+                            runCatching { proc.outputStream.close() }
+                        }
+                    }.apply { isDaemon = true; start() }
+                } else {
+                    runCatching { proc.outputStream.close() }
+                    null
                 }
+
+                val finished = proc.waitFor(safeTimeoutSec, TimeUnit.SECONDS)
+                if (!finished) {
+                    runCatching { proc.destroy() }
+                }
+                inThread?.join(750L)
                 outThread.join(750L)
                 errThread.join(750L)
-                val code = if (finished) process.exitValue() else -2
-                val errOut = stderr.toString().trim().ifBlank {
-                    if (!finished) "Command timed out after ${timeoutSec}s" else ""
+                val code = if (finished) runCatching { proc.exitValue() }.getOrDefault(-1) else -2
+                val errOut = buildString {
+                    val se = stderr.toString().trim()
+                    if (se.isNotBlank()) append(se)
+                    if (writeError.isNotEmpty()) {
+                        if (isNotEmpty()) append(" | ")
+                        append(writeError.toString())
+                    }
+                    if (!finished && isEmpty()) {
+                        append("Command timed out after ${safeTimeoutSec}s")
+                    }
                 }
                 ShellResult(code, stdout.toString().trim(), errOut)
-            }.getOrElse { ex ->
+            } catch (ex: Throwable) {
+                if (ex is kotlinx.coroutines.CancellationException) throw ex
                 ShellResult(-1, "", ex.message ?: "Shizuku execution error")
+            } finally {
+                runCatching { process?.destroy() }
             }
         }
+        result ?: ShellResult(-2, "", "Command timed out after ${safeTimeoutSec}s")
+    }
 
     suspend fun runLoggedShellCommand(
         context: Context,

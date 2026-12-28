@@ -1169,11 +1169,23 @@ object SelfUpdateVerifier {
         }.getOrDefault(false)
     }
 
+    fun canAttemptUnattendedSelfUpdate(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
+        val canRequest = runCatching { context.packageManager.canRequestPackageInstalls() }.getOrDefault(false)
+        if (!canRequest) return false
+        if (!hasUpdateWithoutUserActionPermission(context)) return false
+        val (installerPkg, _) = getInstallerInfo(context)
+        return installerPkg == context.packageName
+    }
+
     fun evaluateSilentUpdateSupport(context: Context, shizukuReady: Boolean): Pair<Boolean, String> {
         if (shizukuReady) {
             return true to "Shizuku Pro installer is active — updates can install via user-authorized Shizuku."
         }
-        return false to "Standard Android confirmation prompt is always used (Play Protect safe)."
+        if (canAttemptUnattendedSelfUpdate(context)) {
+            return true to "Android unattended update permission is active because this app installed itself previously."
+        }
+        return false to "Standard Android confirmation prompt is used (Play Protect safe)."
     }
 
     fun classifyInstallResult(status: Int, statusMessage: String?): SelfUpdateFailureType {

@@ -515,6 +515,7 @@ internal fun RouterSettingsScreenContent(
     onSettingClick: (RouterSettingType) -> Unit
 ) {
     val rows: List<Pair<RouterSettingType, ImageVector>> = listOf(
+        RouterSettingType.STATUS to Icons.Rounded.Dns,
         RouterSettingType.WIFI_NAME_PASSWORD to Icons.Rounded.WifiTethering,
         RouterSettingType.BLOCKED_DEVICES to Icons.Rounded.Block,
         RouterSettingType.PARENTAL_CONTROL to Icons.Rounded.Timer,
@@ -534,7 +535,11 @@ internal fun RouterSettingsScreenContent(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(
-            text = "Items your router allows appear here",
+            text = if (state.isReadingWebRouter) {
+                "Reading router menu and forms..."
+            } else {
+                "Items your router allows appear here"
+            },
             fontFamily = PoppinsFontFamily,
             fontSize = 13.5.sp,
             color = tokens.textSecondary,
@@ -556,6 +561,65 @@ internal fun RouterSettingsScreenContent(
         }
         Spacer(Modifier.height(12.dp))
     }
+}
+
+@Composable
+internal fun NativeRouterStatusDialog(
+    state: WiFiFreedomUiState,
+    tokens: WiFiFreedomVisualTokens,
+    onRefresh: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = tokens.card,
+        titleContentColor = tokens.textPrimary,
+        textContentColor = tokens.textSecondary,
+        title = { Text("Router status", fontFamily = PoppinsFontFamily, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val entries = state.authSession.statusEntries
+                if (entries.isEmpty()) {
+                    Text(
+                        text = if (state.isReadingWebRouter) "Reading status from router..." else "No status table found on current page.",
+                        fontFamily = PoppinsFontFamily,
+                        fontSize = 13.sp
+                    )
+                } else {
+                    entries.forEach { entry ->
+                        Column {
+                            Text(
+                                text = entry.label,
+                                fontFamily = PoppinsFontFamily,
+                                fontSize = 11.5.sp,
+                                color = tokens.textSecondary
+                            )
+                            Text(
+                                text = entry.value,
+                                fontFamily = PoppinsFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.5.sp,
+                                color = tokens.textPrimary
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Close", fontFamily = PoppinsFontFamily, fontWeight = FontWeight.Bold, color = tokens.accent)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onRefresh, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Refresh", fontFamily = PoppinsFontFamily, color = tokens.textSecondary)
+            }
+        }
+    )
 }
 
 @Composable
@@ -626,7 +690,11 @@ internal fun NativeWifiControlDialog(
         title = { Text("Wi-Fi name and password", fontFamily = PoppinsFontFamily, fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Update your OpenWrt Wi-Fi network:", fontFamily = PoppinsFontFamily, fontSize = 13.sp)
+                Text(
+                    "Update Wi-Fi settings on your ${state.authSession.vendorId.displayName}:",
+                    fontFamily = PoppinsFontFamily,
+                    fontSize = 13.sp
+                )
                 OutlinedTextField(
                     value = state.wifiSsidInput,
                     onValueChange = onSsidChange,
