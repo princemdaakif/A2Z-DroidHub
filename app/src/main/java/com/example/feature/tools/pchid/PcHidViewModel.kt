@@ -26,16 +26,19 @@ class PcHidViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(PcHidUiState())
     val uiState: StateFlow<PcHidUiState> = _uiState.asStateFlow()
 
-    private val controller = BluetoothHidController(context) { status, detail, paired, connected ->
+    private val controller = BluetoothHidController(context) { status, detail, computers, otherDevices, connected, suggestRepairHelp ->
         _uiState.update { prev ->
             val disconnectedNow = prev.connectedAddress != null && connected == null
             prev.copy(
                 supportStatus = status,
                 statusDetail = detail,
-                pairedComputers = paired,
+                pairedComputers = computers,
+                otherPairedDevices = otherDevices,
                 connectedAddress = connected?.address,
                 connectedName = connected?.name,
-                activeModifiers = if (disconnectedNow) 0 else prev.activeModifiers
+                activeModifiers = if (disconnectedNow) 0 else prev.activeModifiers,
+                showRepairHelp = if (connected != null) false else (prev.showRepairHelp || suggestRepairHelp),
+                errorMessage = if (suggestRepairHelp && detail.isNotBlank()) detail else prev.errorMessage
             )
         }
     }
@@ -59,6 +62,14 @@ class PcHidViewModel @Inject constructor(
         _uiState.update { it.copy(activeTab = tab) }
     }
 
+    fun toggleOtherDevices() {
+        _uiState.update { it.copy(showOtherDevices = !it.showOtherDevices) }
+    }
+
+    fun toggleRepairHelp() {
+        _uiState.update { it.copy(showRepairHelp = !it.showRepairHelp) }
+    }
+
     fun clearMessages() {
         _uiState.update { it.copy(errorMessage = null, infoMessage = null) }
     }
@@ -70,7 +81,12 @@ class PcHidViewModel @Inject constructor(
         }
         val started = controller.connect(pc.address)
         if (!started) {
-            _uiState.update { it.copy(errorMessage = "Could not connect to ${pc.name}. Make sure it is awake and nearby.") }
+            _uiState.update {
+                it.copy(
+                    showRepairHelp = true,
+                    errorMessage = "Could not connect to ${pc.name}. If it shows a Phone icon on PC, remove it on Windows and re-pair from this screen."
+                )
+            }
         }
     }
 

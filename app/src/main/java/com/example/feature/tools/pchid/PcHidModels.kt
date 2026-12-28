@@ -19,13 +19,17 @@ data class PairedPcInfo(
     val name: String,
     val address: String,
     val isConnected: Boolean = false,
-    val isConnecting: Boolean = false
+    val isConnecting: Boolean = false,
+    val isComputerClass: Boolean = true
 )
 
 data class PcHidUiState(
     val supportStatus: HidSupportStatus = HidSupportStatus.CHECKING,
     val statusDetail: String = "",
     val pairedComputers: List<PairedPcInfo> = emptyList(),
+    val otherPairedDevices: List<PairedPcInfo> = emptyList(),
+    val showOtherDevices: Boolean = false,
+    val showRepairHelp: Boolean = false,
     val connectedAddress: String? = null,
     val connectedName: String? = null,
     val activeTab: HidControlTab = HidControlTab.TOUCHPAD,

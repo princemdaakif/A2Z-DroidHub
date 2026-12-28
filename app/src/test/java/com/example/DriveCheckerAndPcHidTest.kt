@@ -6,6 +6,9 @@ import com.example.feature.tools.drivechecker.DriveCheckReport
 import com.example.feature.tools.drivechecker.DriveFormatters
 import com.example.feature.tools.drivechecker.DrivePatternCodec
 import com.example.feature.tools.pchid.HidReportDescriptor
+import com.example.feature.tools.pchid.HidSupportStatus
+import com.example.feature.tools.pchid.PairedPcInfo
+import com.example.feature.tools.pchid.PcHidUiState
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -218,5 +221,27 @@ class DriveCheckerAndPcHidTest {
         assertArrayEquals(ByteArray(8), HidReportDescriptor.emptyKeyboardReport())
         assertArrayEquals(ByteArray(4), HidReportDescriptor.emptyMouseReport())
         assertArrayEquals(ByteArray(2), HidReportDescriptor.emptyConsumerReport())
+    }
+
+    @Test
+    fun uiState_separatesComputersAndTracksModifiers() {
+        val pc = PairedPcInfo(name = "DESKTOP-3C270IA", address = "00:11:22:33:44:55", isComputerClass = true)
+        val buds = PairedPcInfo(name = "AirPods Pro", address = "AA:BB:CC:DD:EE:FF", isComputerClass = false)
+        val state = PcHidUiState(
+            supportStatus = HidSupportStatus.SUPPORTED,
+            pairedComputers = listOf(pc),
+            otherPairedDevices = listOf(buds),
+            showRepairHelp = true,
+            activeModifiers = HidReportDescriptor.MOD_LEFT_CTRL or HidReportDescriptor.MOD_LEFT_ALT
+        )
+        assertTrue(state.isHidReady)
+        assertFalse(state.isConnected)
+        assertTrue(state.hasModifier(HidReportDescriptor.MOD_LEFT_CTRL))
+        assertTrue(state.hasModifier(HidReportDescriptor.MOD_LEFT_ALT))
+        assertFalse(state.hasModifier(HidReportDescriptor.MOD_LEFT_SHIFT))
+        assertEquals(1, state.pairedComputers.size)
+        assertEquals(1, state.otherPairedDevices.size)
+        assertTrue(state.pairedComputers.first().isComputerClass)
+        assertFalse(state.otherPairedDevices.first().isComputerClass)
     }
 }
