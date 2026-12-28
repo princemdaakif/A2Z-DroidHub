@@ -163,11 +163,8 @@ fun DashboardScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val settings by viewModel.userSettings.collectAsStateWithLifecycle()
-    val shizukuStatus by ShizukuManager.status.collectAsStateWithLifecycle()
-    val rootEnv by RootManager.envState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val scope = rememberCoroutineScope()
     val listState = rememberSaveable(saver = androidx.compose.foundation.lazy.LazyListState.Saver) {
         androidx.compose.foundation.lazy.LazyListState()
     }
@@ -177,10 +174,6 @@ fun DashboardScreen(
     val reduceAnimations = settings.reduceAnimations
     var showEditQuickAccess by remember { mutableStateOf(false) }
     var infoSheetToolId by remember { mutableStateOf<String?>(null) }
-    var homeAccessMode by rememberSaveable { mutableStateOf(AccessModeTab.ALL) }
-    var explainerCollapsed by rememberSaveable { mutableStateOf(true) }
-    var showCompareModesSheet by remember { mutableStateOf(false) }
-    var isRecheckingRoot by remember { mutableStateOf(false) }
 
     DisposableEffect(lifecycleOwner, isTabActive) {
         viewModel.setDashboardActive(
@@ -197,24 +190,6 @@ fun DashboardScreen(
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             viewModel.setDashboardActive(false)
-        }
-    }
-
-    LaunchedEffect(Unit) {
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            runCatching { ShizukuManager.refreshStatus(context) }
-        }
-        if (rootEnv.lastCheckedMs == 0L) {
-            runCatching { RootManager.refreshRootStatus(context, forceNewShell = false) }
-        }
-    }
-
-    val modeToolCounts = remember {
-        AccessModeTab.entries.associateWith { tab ->
-            when (tab.tier) {
-                null -> ToolRegistry.allTools.size
-                else -> ToolRegistry.allTools.count { it.tier == tab.tier }
-            }
         }
     }
 
@@ -345,36 +320,20 @@ fun DashboardScreen(
         else UserSettings.DEFAULT_QUICK_ACCESS_IDS.mapNotNull { byId[it] }
     }
 
-    val visibleCategories = remember(simpleMode, homeAccessMode) {
-        val base = if (simpleMode) {
-            listOf(
-                ToolCategory.TRANSFER_SHARE,
-                ToolCategory.APPS_PACKAGES,
-                ToolCategory.NETWORK_PRIVACY,
-                ToolCategory.DEVICE_HEALTH,
-                ToolCategory.STORAGE_CLEANER,
-                ToolCategory.UTILITIES
-            )
-        } else {
-            ToolCategory.entries
-        }
-        when (val tier = homeAccessMode.tier) {
-            null -> base
-            else -> base.filter { cat -> ToolRegistry.toolsForCategory(cat).any { it.tier == tier } }
-        }
-    }
-
     val isSearching = state.searchQuery.isNotBlank()
 
     fun launchQuickTile(id: String) {
-        when (id) {
-            "transfer", "transfer_hub" -> onOpenTransfer()
-            "apps", "apps_store" -> onOpenApps(false)
-            "automation_hub" -> onOpenAutomation()
-            else -> {
-                ToolRegistry.findById(id)?.let { entry ->
-                    viewModel.recordToolOpened(entry.id)
-                    onOpenTool(entry)
+        runCatching {
+            when (id) {
+                "transfer", "transfer_hub" -> onOpenTransfer()
+                "apps", "apps_store" -> onOpenApps(false)
+                "automation_hub" -> onOpenAutomation()
+                "device_info" -> onOpenDeviceInfo()
+                else -> {
+                    ToolRegistry.findById(id)?.let { entry ->
+                        viewModel.recordToolOpened(entry.id)
+                        onOpenTool(entry)
+                    } ?: onOpenAllToolsTab()
                 }
             }
         }
@@ -598,7 +557,7 @@ fun DashboardScreen(
                     )
                 }
 
-                // 4) Quick start (3-column grid + existing Edit button)
+                // 3) Useful tools (3-column grid + Edit button)
                 item(key = "home_quick_start") {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(
@@ -607,7 +566,7 @@ fun DashboardScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Quick start",
+                                text = "Useful tools",
                                 style = MaterialTheme.typography.titleMedium.copy(
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 18.sp
@@ -733,192 +692,72 @@ fun DashboardScreen(
                     }
                 }
 
-                // 5) Network Diag, QR Maker, Device Report shortcuts
-                item(key = "home_quick_utilities_strip") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("home_quick_utilities_strip"),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        val quickItems = listOf(
-                            Triple("Network Diag", Icons.Rounded.NetworkCheck, "tool/network_speed" to ObsidianPalette.CatTransfer),
-                            Triple("QR Maker", Icons.Rounded.QrCode2, "tool/wifi_qr" to ObsidianPalette.CatDevice),
-                            Triple("Device Report", Icons.Rounded.Description, "device_info" to ObsidianPalette.CatBattery)
-                        )
-                        quickItems.forEach { (label, icon, routeAndColor) ->
-                            val (route, accent) = routeAndColor
-                            Surface(
-                                shape = RoundedCornerShape(18.dp),
-                                color = ObsidianPalette.Surface,
-                                border = null,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .minimumInteractiveComponentSize()
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .clickable {
-                                        if (route == "device_info") {
-                                            onOpenDeviceInfo()
-                                        } else {
-                                            val toolId = route.removePrefix("tool/")
-                                            viewModel.recordToolOpened(toolId)
-                                            onOpenRoute(route)
-                                        }
-                                    }
-                                    .testTag("home_quick_${label.lowercase().replace(" ", "_")}")
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    ProCategoryIconBadge(
-                                        icon = icon,
-                                        accent = accent,
-                                        containerSize = 36.dp,
-                                        iconSize = 18.dp,
-                                        cornerRadius = 11.dp
-                                    )
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontSize = 11.5.sp
-                                        ),
-                                        color = ObsidianPalette.TextPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        textAlign = TextAlign.Center
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // 6) "For you": Price Tracker & Wallpaper Studio rows
-                item(key = "home_featured_modules") {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(
-                            text = "For you",
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 18.sp
-                            ),
-                            color = ObsidianPalette.TextPrimary
-                        )
-
-                        FeaturedModuleBanner(
-                            icon = Icons.Rounded.ShoppingBag,
-                            accent = ObsidianPalette.CatBattery,
-                            title = "Price Tracker",
-                            badgeText = if (state.priceTrackerSummary.droppedCount > 0) {
-                                "${state.priceTrackerSummary.droppedCount} drop${if (state.priceTrackerSummary.droppedCount > 1) "s" else ""}"
-                            } else {
-                                null
-                            },
-                            subtitle = when {
-                                !state.priceTrackerSummary.topDropTitle.isNullOrBlank() ->
-                                    "${state.priceTrackerSummary.topDropTitle} • -${state.priceTrackerSummary.topDropPct}%"
-                                state.priceTrackerSummary.trackedCount > 0 ->
-                                    "Tracking ${state.priceTrackerSummary.trackedCount} product${if (state.priceTrackerSummary.trackedCount > 1) "s" else ""}"
-                                else ->
-                                    "Amazon, Flipkart and Myntra"
-                            },
-                            buttonLabel = "Open",
-                            reduceAnimations = reduceAnimations,
-                            onClick = {
-                                viewModel.recordToolOpened("price_tracker")
-                                onOpenRoute("tool/price_tracker")
-                            },
-                            modifier = Modifier.testTag("dashboard_price_tracker_card")
-                        )
-
-                        FeaturedModuleBanner(
-                            icon = Icons.Rounded.Wallpaper,
-                            accent = ObsidianPalette.CatCustomize,
-                            title = "Wallpaper Studio",
-                            badgeText = null,
-                            subtitle = when {
-                                state.wallpapersSummary.dailyNewCount > 0 ->
-                                    "${state.wallpapersSummary.dailyNewCount} new wallpapers"
-                                state.wallpapersSummary.cachedCount > 0 ->
-                                    "${state.wallpapersSummary.cachedCount} wallpapers ready"
-                                else ->
-                                    "Daily 4K and AMOLED wallpapers"
-                            },
-                            buttonLabel = "Open",
-                            reduceAnimations = reduceAnimations,
-                            onClick = {
-                                viewModel.recordToolOpened("wallpapers_hub")
-                                onOpenRoute("tool/wallpapers_hub")
-                            },
-                            modifier = Modifier.testTag("dashboard_wallpapers_card")
-                        )
-                    }
-                }
-
-                // 7) "Browse by category": same 2-column category cards as All tools
-                item(key = "home_categories_header") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = if (simpleMode) "Essential categories" else "Browse by category",
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 18.sp
-                            ),
-                            color = ObsidianPalette.TextPrimary
-                        )
-                        Surface(
-                            shape = CircleShape,
-                            color = ObsidianPalette.Surface,
-                            border = null,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clip(CircleShape)
-                                .clickable(onClick = onOpenAllToolsTab)
-                                .testTag("dashboard_see_all_tools_btn")
-                        ) {
-                            Text(
-                                text = "See all",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = ObsidianPalette.NavSelected,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                            )
-                        }
-                    }
-                }
-
-                item(key = "home_categories_grouped_card") {
-                    DroidHubCategoryTwoColumnGrid(
-                        categories = visibleCategories,
-                        countProvider = { cat ->
-                            val list = ToolRegistry.toolsForCategory(cat)
-                            val tier = homeAccessMode.tier
-                            if (tier == null) list.size else list.count { it.tier == tier }
-                        },
-                        badgeProvider = { cat ->
-                            if (cat == ToolCategory.APPS_PACKAGES) state.updatesCount else 0
-                        },
+                // 4) Clean single card to open All tools tab (no 12-category clutter on Home)
+                item(key = "home_all_tools_shortcut") {
+                    val (interactionSource, scale) = rememberSpringPressInteraction(
                         reduceAnimations = reduceAnimations,
-                        onOpenCategory = onOpenCategory,
-                        tagPrefix = "category_tile",
-                        rowModifierProvider = { cat ->
-                            sharedBoundsModifier(
-                                key = "category_box_${cat.name}",
-                                reduceAnimations = reduceAnimations,
-                                sharedTransitionScope = sharedTransitionScope,
-                                animatedVisibilityScope = animatedVisibilityScope
-                            )
-                        },
-                        modifier = Modifier.testTag("home_categories_group")
+                        pressedScale = 0.985f
                     )
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .scale(scale)
+                            .clip(RoundedCornerShape(18.dp))
+                            .clickable(
+                                interactionSource = interactionSource,
+                                indication = androidx.compose.material3.ripple(),
+                                role = Role.Button,
+                                onClick = { runCatching { onOpenAllToolsTab() } }
+                            )
+                            .testTag("dashboard_see_all_tools_btn"),
+                        shape = RoundedCornerShape(18.dp),
+                        color = ObsidianPalette.Surface,
+                        border = null,
+                        tonalElevation = 0.dp,
+                        shadowElevation = 0.dp
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            ProCategoryIconBadge(
+                                icon = AppSymbols.Apps,
+                                accent = ObsidianPalette.NavSelected,
+                                containerSize = 44.dp,
+                                iconSize = 21.dp,
+                                cornerRadius = 14.dp
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "All tools (${ToolRegistry.allTools.size})",
+                                    style = MaterialTheme.typography.titleSmall.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 15.5.sp
+                                    ),
+                                    color = ObsidianPalette.TextPrimary
+                                )
+                                Text(
+                                    text = "PC tools, Shizuku, device tests and utilities",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
+                                    color = ObsidianPalette.TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = "Open all tools",
+                                tint = ObsidianPalette.TextMuted,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                 }
 
                 // 8) Footer
@@ -972,15 +811,6 @@ fun DashboardScreen(
             },
             onTogglePinToHome = { viewModel.togglePinToHomeFavorites(infoSheetTool.id) },
             onToggleFavorite = { viewModel.toggleFavoriteTool(infoSheetTool.id) }
-        )
-    }
-
-    if (showCompareModesSheet) {
-        CompareModesBottomSheet(
-            shizukuStatus = shizukuStatus,
-            rootEnv = rootEnv,
-            onDismiss = { showCompareModesSheet = false },
-            onOpenShizukuGuide = { onOpenRoute("tool/pro_tutorials") }
         )
     }
 

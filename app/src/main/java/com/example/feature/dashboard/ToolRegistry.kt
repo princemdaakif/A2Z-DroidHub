@@ -922,6 +922,13 @@ object ToolRegistry {
             keywords = "background jobs scheduler cancel restrict shizuku"
         ),
         ToolRegistryEntry(
+            "shizuku_display_tweaks", "Display tweaks",
+            "Adjust screen size (DPI) and refresh rate via Shizuku with auto-revert safety",
+            Icons.Rounded.ScreenshotMonitor, ToolCategory.PRO_SHIZUKU, "Shizuku Pro Tools",
+            tier = ToolTier.PRO, shortHint = "Size & Hz",
+            keywords = "display tweaks dpi screen size resolution refresh rate 120hz shizuku wm density"
+        ),
+        ToolRegistryEntry(
             "pro_tutorials", "Pro & Install Tutorials",
             "Easy step-by-step guides for Shizuku setup & Play Protect prompts",
             Icons.Rounded.EditNote, ToolCategory.PRO_SHIZUKU, "Guides",

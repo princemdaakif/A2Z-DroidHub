@@ -744,6 +744,10 @@ fun ToolRouteHost(
                     initialToolKey = "wakeup_inspector",
                     onOpenToolRoute = onOpenToolRoute
                 )
+                "shizuku_display_tweaks" -> com.example.feature.shizuku.DisplayTweaksToolScreen(
+                    onOpenShizukuSetup = { onOpenToolRoute("tool/pro_tutorials") },
+                    modifier = contentModifier
+                )
                 "shizuku_job_manager" -> ShizukuProToolsScreen(
                     initialTab = 0,
                     initialToolKey = "job_manager",
