@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ws_label_clock">Widget Studio · Clock</string>
+    <string name="ws_label_battery">Widget Studio · Battery</string>
+    <string name="ws_label_temp">Widget Studio · Temp</string>
+    <string name="ws_label_ram">Widget Studio · RAM</string>
+    <string name="ws_label_storage">Widget Studio · Storage</string>
+    <string name="ws_label_network">Widget Studio · Network</string>
+    <string name="ws_label_device">Widget Studio · Device</string>
+    <string name="ws_label_dashboard">Widget Studio · Dashboard</string>
+
+    <string name="ws_desc_clock">Customizable digital &amp; analog clock in 12 original styles.</string>
+    <string name="ws_desc_battery">Live battery level, charging state &amp; temperature ring.</string>
+    <string name="ws_desc_temp">Battery temperature and Android thermal status monitor.</string>
+    <string name="ws_desc_ram">Live RAM usage, free memory &amp; CPU status when available.</string>
+    <string name="ws_desc_storage">Internal storage used and available space meter.</string>
+    <string name="ws_desc_network">Network type, Wi-Fi signal strength &amp; connectivity status.</string>
+    <string name="ws_desc_device">Device model, manufacturer &amp; Android version card.</string>
+    <string name="ws_desc_dashboard">All-in-one customizable telemetry dashboard widget.</string>
+</resources>

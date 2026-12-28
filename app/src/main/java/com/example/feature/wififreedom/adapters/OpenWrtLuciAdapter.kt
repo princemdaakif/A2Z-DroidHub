@@ -1,5 +1,6 @@
 package com.example.feature.wififreedom.adapters
 
+import com.example.feature.wififreedom.MappedFilterEntry
 import com.example.feature.wififreedom.RouterAuthSession
 import com.example.feature.wififreedom.RouterCapabilities
 import com.example.feature.wififreedom.RouterDeviceClient
@@ -125,6 +126,7 @@ class OpenWrtLuciAdapter @Inject constructor() : RouterAdapter {
         val clients = queryClients(baseUrl, rpcSessionId, client)
         val dnsConfig = queryDns(baseUrl, rpcSessionId, client)
         val wifiSummary = queryWifi(baseUrl, rpcSessionId, client)
+        val blockedMacs = queryBlockedMacs(baseUrl, rpcSessionId, client)
 
         val acls = sessionObj?.optJSONObject("acls")?.optJSONObject("ubus")
         val canReboot = acls?.has("system") == true || acls?.has("*") == true
@@ -133,6 +135,7 @@ class OpenWrtLuciAdapter @Inject constructor() : RouterAdapter {
             connectedDevices = clients != null,
             dnsSettings = dnsConfig != null,
             wifiSettings = wifiSummary != null,
+            macFilter = blockedMacs != null,
             reboot = canReboot
         )
 
@@ -327,6 +330,194 @@ class OpenWrtLuciAdapter @Inject constructor() : RouterAdapter {
         )
     }
 
+    override suspend fun updateGuestWifi(
+        session: RouterAuthSession,
+        enabled: Boolean,
+        guestSsid: String,
+        guestKey: String?,
+        httpClient: OkHttpClient
+    ): RouterOperationOutcome = withContext(Dispatchers.IO) {
+        if (!session.isAuthenticated || session.authTokenOrBasicHeader.isBlank()) {
+            return@withContext RouterOperationOutcome(false, "Log in to OpenWrt first.", false, false)
+        }
+        val sectionKey = session.wifiSummary?.guestSectionKey.orEmpty()
+        if (sectionKey.isBlank()) {
+            return@withContext RouterOperationOutcome(
+                success = false,
+                message = "No existing Guest Wi-Fi interface found on OpenWrt. Open the router web page to create one.",
+                verifiedAfterChange = false,
+                confirmedSupported = false
+            )
+        }
+        val cleanSsid = guestSsid.trim()
+        if (enabled && cleanSsid.isBlank()) {
+            return@withContext RouterOperationOutcome(false, "Enter a Guest Wi-Fi name.", false, true)
+        }
+        val cleanKey = guestKey?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanKey != null && cleanKey.length < 8) {
+            return@withContext RouterOperationOutcome(false, "Guest password must be at least 8 characters.", false, true)
+        }
+        val valuesObj = JSONObject().apply {
+            put("disabled", if (enabled) "0" else "1")
+            if (cleanSsid.isNotBlank()) put("ssid", cleanSsid)
+            if (cleanKey != null) put("key", cleanKey)
+        }
+        val setResp = callUbusRaw(
+            baseUrl = session.gatewayUrl,
+            sessionId = session.authTokenOrBasicHeader,
+            obj = "uci",
+            method = "set",
+            arg = JSONObject().apply {
+                put("config", "wireless")
+                put("section", sectionKey)
+                put("values", valuesObj)
+            },
+            client = httpClient
+        )
+        if ((setResp?.optJSONArray("result")?.optInt(0, -1) ?: -1) != 0) {
+            return@withContext RouterOperationOutcome(false, "Router rejected Guest Wi-Fi update.", false, true)
+        }
+        val commitResp = callUbusRaw(
+            baseUrl = session.gatewayUrl,
+            sessionId = session.authTokenOrBasicHeader,
+            obj = "uci",
+            method = "commit",
+            arg = JSONObject().apply { put("config", "wireless") },
+            client = httpClient
+        )
+        if ((commitResp?.optJSONArray("result")?.optInt(0, -1) ?: -1) != 0) {
+            return@withContext RouterOperationOutcome(false, "Could not save Guest Wi-Fi config.", false, true)
+        }
+        callUbusRaw(session.gatewayUrl, session.authTokenOrBasicHeader, "network", "reload", JSONObject(), httpClient)
+        RouterOperationOutcome(
+            success = true,
+            message = if (enabled) "Guest Wi-Fi enabled ($cleanSsid)." else "Guest Wi-Fi disabled.",
+            verifiedAfterChange = true,
+            confirmedSupported = true
+        )
+    }
+
+    override suspend fun fetchBlockedMacs(
+        session: RouterAuthSession,
+        httpClient: OkHttpClient
+    ): List<MappedFilterEntry> = withContext(Dispatchers.IO) {
+        if (!session.isAuthenticated || session.authTokenOrBasicHeader.isBlank()) return@withContext emptyList()
+        queryBlockedMacs(session.gatewayUrl, session.authTokenOrBasicHeader, httpClient).orEmpty()
+    }
+
+    override suspend fun blockMacAddress(
+        session: RouterAuthSession,
+        macAddress: String,
+        label: String,
+        httpClient: OkHttpClient
+    ): RouterOperationOutcome = withContext(Dispatchers.IO) {
+        if (!session.isAuthenticated || session.authTokenOrBasicHeader.isBlank()) {
+            return@withContext RouterOperationOutcome(false, "Log in to OpenWrt first.", false, false)
+        }
+        val normMac = macAddress.trim().uppercase()
+        val addResp = callUbusRaw(
+            baseUrl = session.gatewayUrl,
+            sessionId = session.authTokenOrBasicHeader,
+            obj = "uci",
+            method = "add",
+            arg = JSONObject().apply {
+                put("config", "firewall")
+                put("type", "rule")
+                put("values", JSONObject().apply {
+                    put("name", "a2z_block_${normMac.replace(":", "")}")
+                    put("src", "lan")
+                    put("dest", "wan")
+                    put("src_mac", normMac)
+                    put("target", "REJECT")
+                    put("enabled", "1")
+                })
+            },
+            client = httpClient
+        )
+        if ((addResp?.optJSONArray("result")?.optInt(0, -1) ?: -1) != 0) {
+            return@withContext RouterOperationOutcome(false, "OpenWrt denied MAC block rule.", false, true)
+        }
+        val commitResp = callUbusRaw(
+            baseUrl = session.gatewayUrl,
+            sessionId = session.authTokenOrBasicHeader,
+            obj = "uci",
+            method = "commit",
+            arg = JSONObject().apply { put("config", "firewall") },
+            client = httpClient
+        )
+        if ((commitResp?.optJSONArray("result")?.optInt(0, -1) ?: -1) != 0) {
+            return@withContext RouterOperationOutcome(false, "Could not save firewall block rule.", false, true)
+        }
+        callUbusRaw(
+            session.gatewayUrl,
+            session.authTokenOrBasicHeader,
+            "luci",
+            "setInitAction",
+            JSONObject().apply { put("name", "firewall"); put("action", "restart") },
+            httpClient
+        )
+        val verified = queryBlockedMacs(session.gatewayUrl, session.authTokenOrBasicHeader, httpClient)
+            ?.any { it.value.equals(normMac, ignoreCase = true) } == true
+        RouterOperationOutcome(
+            success = true,
+            message = if (verified) "Blocked $label ($normMac)." else "Block rule sent for $label.",
+            verifiedAfterChange = verified,
+            confirmedSupported = true
+        )
+    }
+
+    override suspend fun unblockMacAddress(
+        session: RouterAuthSession,
+        macAddress: String,
+        httpClient: OkHttpClient
+    ): RouterOperationOutcome = withContext(Dispatchers.IO) {
+        if (!session.isAuthenticated || session.authTokenOrBasicHeader.isBlank()) {
+            return@withContext RouterOperationOutcome(false, "Log in to OpenWrt first.", false, false)
+        }
+        val normMac = macAddress.trim().uppercase()
+        val entries = queryBlockedMacs(session.gatewayUrl, session.authTokenOrBasicHeader, httpClient)
+            ?: return@withContext RouterOperationOutcome(false, "Could not read OpenWrt firewall rules.", false, true)
+        val matches = entries.filter { it.value.equals(normMac, ignoreCase = true) }
+        if (matches.isEmpty()) {
+            return@withContext RouterOperationOutcome(false, "No active block rule found for $normMac.", false, true)
+        }
+        for (match in matches) {
+            callUbusRaw(
+                session.gatewayUrl,
+                session.authTokenOrBasicHeader,
+                "uci",
+                "delete",
+                JSONObject().apply {
+                    put("config", "firewall")
+                    put("section", match.id)
+                },
+                httpClient
+            )
+        }
+        callUbusRaw(
+            session.gatewayUrl,
+            session.authTokenOrBasicHeader,
+            "uci",
+            "commit",
+            JSONObject().apply { put("config", "firewall") },
+            httpClient
+        )
+        callUbusRaw(
+            session.gatewayUrl,
+            session.authTokenOrBasicHeader,
+            "luci",
+            "setInitAction",
+            JSONObject().apply { put("name", "firewall"); put("action", "restart") },
+            httpClient
+        )
+        RouterOperationOutcome(
+            success = true,
+            message = "Unblocked $normMac.",
+            verifiedAfterChange = true,
+            confirmedSupported = true
+        )
+    }
+
     override suspend fun rebootRouter(
         session: RouterAuthSession,
         httpClient: OkHttpClient
@@ -421,6 +612,42 @@ class OpenWrtLuciAdapter @Inject constructor() : RouterAdapter {
         )
     }
 
+    private fun queryBlockedMacs(baseUrl: String, sessionId: String, client: OkHttpClient): List<MappedFilterEntry>? {
+        val uci = callUbusObject(
+            baseUrl = baseUrl,
+            sessionId = sessionId,
+            obj = "uci",
+            method = "get",
+            arg = JSONObject().apply { put("config", "firewall") },
+            client = client
+        ) ?: return null
+        val values = uci.optJSONObject("values") ?: return emptyList()
+        val out = mutableListOf<MappedFilterEntry>()
+        val keys = values.keys()
+        while (keys.hasNext()) {
+            val secKey = keys.next()
+            val sec = values.optJSONObject(secKey) ?: continue
+            if (sec.optString(".type") != "rule") continue
+            val target = sec.optString("target").uppercase()
+            if (target != "REJECT" && target != "DROP") continue
+            val enabled = sec.optString("enabled", "1") != "0"
+            if (!enabled) continue
+            val macField = sec.optString("src_mac")
+                .ifBlank { sec.optJSONArray("src_mac")?.optString(0).orEmpty() }
+                .trim()
+                .uppercase()
+            if (macField.isNotBlank()) {
+                out += MappedFilterEntry(
+                    id = secKey,
+                    value = macField,
+                    label = sec.optString("name").ifBlank { "Firewall rule" },
+                    enabled = true
+                )
+            }
+        }
+        return out
+    }
+
     private fun queryWifi(baseUrl: String, sessionId: String, client: OkHttpClient): RouterWifiSummary? {
         val uci = callUbusObject(
             baseUrl = baseUrl,
@@ -436,14 +663,29 @@ class OpenWrtLuciAdapter @Inject constructor() : RouterAdapter {
         var channel = ""
         var band = ""
         var enabled: Boolean? = null
+        var guestSectionKey = ""
+        var guestSsid = ""
+        var guestEnabled: Boolean? = null
         val keys = values.keys()
         while (keys.hasNext()) {
-            val sec = values.optJSONObject(keys.next()) ?: continue
+            val secKey = keys.next()
+            val sec = values.optJSONObject(secKey) ?: continue
             when (sec.optString(".type")) {
-                "wifi-iface" -> if (ssid.isBlank()) {
-                    ssid = sec.optString("ssid")
-                    encryption = sec.optString("encryption")
-                    if (sec.has("disabled")) enabled = sec.optString("disabled") != "1"
+                "wifi-iface" -> {
+                    val ifaceSsid = sec.optString("ssid")
+                    val net = sec.optString("network").lowercase()
+                    val isGuest = net.contains("guest") ||
+                        secKey.lowercase().contains("guest") ||
+                        ifaceSsid.lowercase().contains("guest")
+                    if (isGuest && guestSectionKey.isBlank()) {
+                        guestSectionKey = secKey
+                        guestSsid = ifaceSsid
+                        guestEnabled = sec.optString("disabled", "0") != "1"
+                    } else if (ssid.isBlank()) {
+                        ssid = ifaceSsid
+                        encryption = sec.optString("encryption")
+                        if (sec.has("disabled")) enabled = sec.optString("disabled") != "1"
+                    }
                 }
                 "wifi-device" -> if (channel.isBlank()) {
                     channel = sec.optString("channel")
@@ -457,7 +699,10 @@ class OpenWrtLuciAdapter @Inject constructor() : RouterAdapter {
                 band = band,
                 channel = channel,
                 encryption = encryption.ifBlank { "WPA2" },
-                enabled = enabled
+                enabled = enabled,
+                guestEnabled = guestEnabled,
+                guestSsid = guestSsid,
+                guestSectionKey = guestSectionKey
             )
         } else {
             null

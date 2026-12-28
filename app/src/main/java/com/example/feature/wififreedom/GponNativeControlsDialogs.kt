@@ -8,10 +8,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -44,6 +47,7 @@ internal fun NativeMacFilterDialog(
     var manualMac by rememberSaveable { mutableStateOf("") }
     val macForm = state.macFilterForm
     val rules = state.macFilterEntries
+    val canBlockDirectly = macForm != null || state.authSession.confirmedCapabilities.macFilter
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -57,21 +61,21 @@ internal fun NativeMacFilterDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    "Block or unblock devices using your router's mapped MAC filter page. This phone cannot be blocked.",
+                    "Block or unblock devices with one tap and instant Undo. This phone cannot be blocked.",
                     fontFamily = PoppinsFontFamily,
                     fontSize = 12.5.sp
                 )
 
-                if (macForm == null && rules.isEmpty()) {
+                if (!canBlockDirectly && rules.isEmpty()) {
                     Text(
-                        "Open your router's MAC filter page once so it can be mapped cleanly.",
+                        "Open your router's MAC filter page once so auto-map can detect it.",
                         fontFamily = PoppinsFontFamily,
                         fontSize = 12.5.sp,
                         color = tokens.warn
                     )
                 }
 
-                if (macForm != null) {
+                if (canBlockDirectly) {
                     OutlinedTextField(
                         value = manualMac,
                         onValueChange = { manualMac = it },
@@ -93,7 +97,7 @@ internal fun NativeMacFilterDialog(
                     }
                 }
 
-                if (state.devices.any { it.macAddress.isNotBlank() && !it.isThisPhone && !it.isRouter } && macForm != null) {
+                if (state.devices.any { it.macAddress.isNotBlank() && !it.isThisPhone && !it.isRouter } && canBlockDirectly) {
                     Text(
                         "Connected devices",
                         fontFamily = PoppinsFontFamily,
@@ -158,7 +162,7 @@ internal fun NativeMacFilterDialog(
                                 }
                                 TextButton(
                                     onClick = { onRequestUnblockEntry(entry) },
-                                    enabled = entry.deleteSelector.isNotBlank(),
+                                    enabled = entry.deleteSelector.isNotBlank() || state.authSession.protocolUsed != "WebView Portal",
                                     modifier = Modifier.heightIn(min = 48.dp)
                                 ) {
                                     Text("Unblock", fontFamily = PoppinsFontFamily, fontWeight = FontWeight.Bold, color = tokens.accent)
@@ -212,6 +216,32 @@ internal fun NativeUrlFilterDialog(
                     fontSize = 12.5.sp
                 )
                 if (form != null) {
+                    Text(
+                        text = "Quick block",
+                        fontFamily = PoppinsFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.sp,
+                        color = tokens.textPrimary
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        WiFiFreedomPresets.quickBlockDomains.forEach { domain ->
+                            FilterChip(
+                                selected = hostInput.equals(domain, ignoreCase = true),
+                                onClick = { hostInput = domain },
+                                label = { Text(domain, fontFamily = PoppinsFontFamily, fontSize = 12.sp) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = tokens.fieldBg,
+                                    labelColor = tokens.textPrimary
+                                ),
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            )
+                        }
+                    }
                     OutlinedTextField(
                         value = hostInput,
                         onValueChange = { hostInput = it },
@@ -229,7 +259,7 @@ internal fun NativeUrlFilterDialog(
                         },
                         modifier = Modifier.heightIn(min = 48.dp)
                     ) {
-                        Text("Add block", fontFamily = PoppinsFontFamily, fontWeight = FontWeight.Bold, color = tokens.accent)
+                        Text("Block website", fontFamily = PoppinsFontFamily, fontWeight = FontWeight.Bold, color = tokens.accent)
                     }
                 } else {
                     Text(

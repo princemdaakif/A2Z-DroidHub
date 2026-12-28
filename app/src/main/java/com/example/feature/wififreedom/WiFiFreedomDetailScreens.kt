@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -37,11 +38,15 @@ import androidx.compose.material.icons.rounded.WifiTethering
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
@@ -269,8 +274,10 @@ internal fun RouterLoginScreenContent(
 internal fun DevicesScreenContent(
     state: WiFiFreedomUiState,
     tokens: WiFiFreedomVisualTokens,
+    isDeviceBlocked: (LocalSubnetDevice) -> Boolean,
     onScanAgain: () -> Unit,
-    onDeviceClick: (LocalSubnetDevice) -> Unit
+    onDeviceClick: (LocalSubnetDevice) -> Unit,
+    onQuickToggleBlock: (LocalSubnetDevice) -> Unit
 ) {
     val count = state.devices.size
     val newCount = state.devices.count { it.isNew }
@@ -326,20 +333,86 @@ internal fun DevicesScreenContent(
             }
             else -> {
                 state.devices.forEach { dev ->
-                    RoundedRowCard(
-                        title = dev.displayName,
-                        subtitle = dev.ipAddress,
-                        tokens = tokens,
-                        leadingBadgeText = dev.badgeChar,
-                        trailingText = when {
-                            dev.isThisPhone -> "You"
-                            dev.isNew -> "New"
-                            else -> null
-                        },
-                        trailingAccent = dev.isThisPhone || dev.isNew,
-                        showChevron = !dev.isThisPhone && !dev.isNew,
-                        onClick = { onDeviceClick(dev) }
-                    )
+                    val blocked = isDeviceBlocked(dev)
+                    val canQuickToggle = !dev.isThisPhone && !dev.isRouter && dev.macAddress.isNotBlank()
+                    if (canQuickToggle) {
+                        Surface(
+                            onClick = { onDeviceClick(dev) },
+                            shape = RoundedCornerShape(18.dp),
+                            color = tokens.card,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (blocked) tokens.danger.copy(alpha = 0.16f) else tokens.fieldBg,
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
+                                        Text(
+                                            text = dev.badgeChar,
+                                            fontFamily = PoppinsFontFamily,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (blocked) tokens.danger else tokens.accent
+                                        )
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = dev.displayName,
+                                        fontFamily = PoppinsFontFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 14.5.sp,
+                                        color = tokens.textPrimary
+                                    )
+                                    Text(
+                                        text = if (blocked) "${dev.ipAddress} · Blocked" else dev.ipAddress,
+                                        fontFamily = PoppinsFontFamily,
+                                        fontSize = 12.sp,
+                                        color = if (blocked) tokens.danger else tokens.textSecondary
+                                    )
+                                }
+                                TextButton(
+                                    onClick = { onQuickToggleBlock(dev) },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("wifi_device_toggle_block_${dev.macAddress.replace(":", "")}")
+                                ) {
+                                    Text(
+                                        text = if (blocked) "Unblock" else "Block",
+                                        fontFamily = PoppinsFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp,
+                                        color = if (blocked) tokens.accent else tokens.danger
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        RoundedRowCard(
+                            title = dev.displayName,
+                            subtitle = dev.ipAddress,
+                            tokens = tokens,
+                            leadingBadgeText = dev.badgeChar,
+                            trailingText = when {
+                                dev.isThisPhone -> "You"
+                                dev.isNew -> "New"
+                                else -> null
+                            },
+                            trailingAccent = dev.isThisPhone || dev.isNew,
+                            showChevron = !dev.isThisPhone && !dev.isNew,
+                            onClick = { onDeviceClick(dev) }
+                        )
+                    }
                 }
             }
         }
@@ -665,6 +738,7 @@ internal fun NativeDnsControlDialog(
     tokens: WiFiFreedomVisualTokens,
     onPrimaryChange: (String) -> Unit,
     onSecondaryChange: (String) -> Unit,
+    onApplyPreset: (DnsPreset) -> Unit,
     onApply: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -675,8 +749,41 @@ internal fun NativeDnsControlDialog(
         textContentColor = tokens.textSecondary,
         title = { Text("Router DNS", fontFamily = PoppinsFontFamily, fontWeight = FontWeight.Bold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Choose upstream DNS servers for your router:", fontFamily = PoppinsFontFamily, fontSize = 13.sp)
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("One-tap DNS presets (with Undo):", fontFamily = PoppinsFontFamily, fontSize = 12.5.sp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    WiFiFreedomPresets.dnsPresets.forEach { preset ->
+                        val selected = state.primaryDnsInput.trim() == preset.primary
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onApplyPreset(preset) },
+                            label = {
+                                Text(
+                                    text = preset.label,
+                                    fontFamily = PoppinsFontFamily,
+                                    fontSize = 12.sp
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = tokens.fieldBg,
+                                selectedContainerColor = tokens.accent.copy(alpha = 0.2f),
+                                labelColor = tokens.textPrimary,
+                                selectedLabelColor = tokens.accent
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("wifi_dns_preset_${preset.id}")
+                        )
+                    }
+                }
                 OutlinedTextField(
                     value = state.primaryDnsInput,
                     onValueChange = onPrimaryChange,
@@ -716,17 +823,28 @@ internal fun NativeWifiControlDialog(
     tokens: WiFiFreedomVisualTokens,
     onSsidChange: (String) -> Unit,
     onPasswordChange: (String) -> Unit,
-    onApply: () -> Unit,
+    onGuestEnabledChange: (Boolean) -> Unit,
+    onGuestSsidChange: (String) -> Unit,
+    onGuestPasswordChange: (String) -> Unit,
+    onApplyMain: () -> Unit,
+    onApplyGuest: () -> Unit,
+    onOpenWebPage: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val hasGuestSupport = state.authSession.wifiSummary?.guestSectionKey?.isNotBlank() == true
+    val hasMappedGuestForm = state.guestWifiForm != null
+
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = tokens.card,
         titleContentColor = tokens.textPrimary,
         textContentColor = tokens.textSecondary,
-        title = { Text("Wi-Fi name and password", fontFamily = PoppinsFontFamily, fontWeight = FontWeight.Bold) },
+        title = { Text("Wi-Fi & Guest Wi-Fi", fontFamily = PoppinsFontFamily, fontWeight = FontWeight.Bold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Text(
                     "Warning: Changing Wi-Fi name or password will disconnect this phone until you reconnect.",
                     fontFamily = PoppinsFontFamily,
@@ -735,9 +853,11 @@ internal fun NativeWifiControlDialog(
                     color = tokens.warn
                 )
                 Text(
-                    "Update Wi-Fi settings on your ${state.authSession.vendorId.displayName}:",
+                    "Main Wi-Fi (${state.authSession.vendorId.displayName})",
                     fontFamily = PoppinsFontFamily,
-                    fontSize = 13.sp
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp,
+                    color = tokens.textPrimary
                 )
                 OutlinedTextField(
                     value = state.wifiSsidInput,
@@ -757,11 +877,91 @@ internal fun NativeWifiControlDialog(
                     colors = outlinedDialogColors(tokens),
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                Spacer(Modifier.height(4.dp))
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = tokens.fieldBg,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Guest Wi-Fi",
+                                fontFamily = PoppinsFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp,
+                                color = tokens.textPrimary
+                            )
+                            if (hasGuestSupport) {
+                                Switch(
+                                    checked = state.guestWifiEnabledInput,
+                                    onCheckedChange = onGuestEnabledChange,
+                                    colors = SwitchDefaults.colors(checkedTrackColor = tokens.accent)
+                                )
+                            }
+                        }
+                        if (hasGuestSupport) {
+                            OutlinedTextField(
+                                value = state.guestWifiSsidInput,
+                                onValueChange = onGuestSsidChange,
+                                label = { Text("Guest network name", fontFamily = PoppinsFontFamily) },
+                                singleLine = true,
+                                colors = outlinedDialogColors(tokens),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = state.guestWifiPasswordInput,
+                                onValueChange = onGuestPasswordChange,
+                                label = { Text("Guest password (optional)", fontFamily = PoppinsFontFamily) },
+                                singleLine = true,
+                                visualTransformation = PasswordVisualTransformation(),
+                                colors = outlinedDialogColors(tokens),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            TextButton(
+                                onClick = onApplyGuest,
+                                modifier = Modifier
+                                    .align(Alignment.End)
+                                    .heightIn(min = 48.dp)
+                            ) {
+                                Text("Save guest Wi-Fi", fontFamily = PoppinsFontFamily, fontWeight = FontWeight.Bold, color = tokens.accent)
+                            }
+                        } else if (hasMappedGuestForm) {
+                            Text(
+                                "Guest Wi-Fi page detected on your router. Open the web page to edit fields safely.",
+                                fontFamily = PoppinsFontFamily,
+                                fontSize = 12.sp,
+                                color = tokens.textSecondary
+                            )
+                            TextButton(
+                                onClick = onOpenWebPage,
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Text("Open Guest Wi-Fi page", fontFamily = PoppinsFontFamily, fontWeight = FontWeight.SemiBold, color = tokens.accent)
+                            }
+                        } else {
+                            Text(
+                                "No Guest Wi-Fi interface mapped yet. Open your router web page once so auto-map can detect it.",
+                                fontFamily = PoppinsFontFamily,
+                                fontSize = 12.sp,
+                                color = tokens.textSecondary
+                            )
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
-            TextButton(onClick = onApply, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("Save", fontFamily = PoppinsFontFamily, fontWeight = FontWeight.Bold, color = tokens.accent)
+            TextButton(onClick = onApplyMain, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Save main", fontFamily = PoppinsFontFamily, fontWeight = FontWeight.Bold, color = tokens.accent)
             }
         },
         dismissButton = {
@@ -860,6 +1060,7 @@ internal fun RouterActionConfirmDialog(
     val title = when (pending) {
         is PendingRouterConfirmation.UpdateDns -> "Change router DNS?"
         is PendingRouterConfirmation.UpdateWifi -> "Change Wi-Fi settings?"
+        is PendingRouterConfirmation.UpdateGuestWifi -> "Update Guest Wi-Fi?"
         is PendingRouterConfirmation.BlockMac -> "Block device?"
         is PendingRouterConfirmation.UnblockMac -> "Unblock device?"
         is PendingRouterConfirmation.AddUrlBlock -> "Block website?"
@@ -880,6 +1081,21 @@ internal fun RouterActionConfirmDialog(
                 append('\n')
                 append(RouterMapExporter.formatConfirmationChangeRow("Password", "", pending.key, isSecret = true))
                 append("\n\nWarning: This phone will disconnect from Wi-Fi and you will need to reconnect.")
+            }
+        }
+        is PendingRouterConfirmation.UpdateGuestWifi -> {
+            buildString {
+                append(
+                    RouterMapExporter.formatConfirmationChangeRow(
+                        "Guest Wi-Fi",
+                        if (pending.oldEnabled) "ON" else "OFF",
+                        if (pending.enabled) "ON" else "OFF"
+                    )
+                )
+                append('\n')
+                append(RouterMapExporter.formatConfirmationChangeRow("Guest SSID", pending.oldSsid, pending.guestSsid))
+                append('\n')
+                append(RouterMapExporter.formatConfirmationChangeRow("Guest password", "", pending.guestKey, isSecret = true))
             }
         }
         is PendingRouterConfirmation.BlockMac ->

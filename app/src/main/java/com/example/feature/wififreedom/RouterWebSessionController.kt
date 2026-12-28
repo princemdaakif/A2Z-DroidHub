@@ -45,7 +45,9 @@ data class WebSessionUiState(
     val pendingSslCert: CertificateTrustInfo? = null,
     val pendingHttpAuthRealm: String? = null,
     val loginPhase: WebLoginPhase = WebLoginPhase.IDLE,
-    val lastSnapshot: WebDomEvaluationSnapshot? = null
+    val lastSnapshot: WebDomEvaluationSnapshot? = null,
+    val autoMapEnabled: Boolean = true,
+    val lastAutoMapNote: String = ""
 )
 
 /**
@@ -76,8 +78,19 @@ class RouterWebSessionController(
     private var pendingPass: String = ""
     private var shouldAttemptAutoFill: Boolean = false
     private var autoFillDispatchedForAttempt: Boolean = false
+    private var autoMapEnabled: Boolean = true
 
     private var pageFinishSignal: CompletableDeferred<String>? = null
+
+    fun setAutoMapEnabled(enabled: Boolean) {
+        autoMapEnabled = enabled
+        _state.update {
+            it.copy(
+                autoMapEnabled = enabled,
+                lastAutoMapNote = if (enabled) "Auto-map active" else "Auto-map paused"
+            )
+        }
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     fun getOrCreateWebView(): WebView {
@@ -391,13 +404,20 @@ class RouterWebSessionController(
                             manualLoginNotice = null
                         )
                     }
-                    onPageInspected(snap)
+                    if (firstLogin || autoMapEnabled) {
+                        onPageInspected(snap)
+                        if (autoMapEnabled && snap.mappedPages.isNotEmpty()) {
+                            _state.update { it.copy(lastAutoMapNote = "Mapped ${snap.mappedPages.last().pagePath}") }
+                        }
+                    }
                     if (firstLogin) {
                         onPageLoggedIn(snap)
                     }
                     return@evaluateJavascript
                 }
-                onPageInspected(snap)
+                if (autoMapEnabled) {
+                    onPageInspected(snap)
+                }
                 if (snap.hasLoginError && autoFillDispatchedForAttempt) {
                     shouldAttemptAutoFill = false
                     clearPendingCredentialsFromMemory()
@@ -838,6 +858,8 @@ class RouterWebSessionController(
               var dnsForm = null;
               var parentalForm = null;
               var portForwardForm = null;
+              var qosForm = null;
+              var guestWifiForm = null;
 
               function safePath(href) {
                 try {
@@ -875,6 +897,8 @@ class RouterWebSessionController(
                 if (low.indexOf('mac filter') !== -1 || low.indexOf('macfilter') !== -1 || low.indexOf('blacklist') !== -1) return 'mac_filter';
                 if (low.indexOf('url filter') !== -1 || low.indexOf('urlfilter') !== -1 || low.indexOf('domain filter') !== -1 || low.indexOf('website') !== -1) return 'url_filter';
                 if (low.indexOf('parental') !== -1 || low.indexOf('time limit') !== -1 || low.indexOf('schedule') !== -1) return 'parental_control';
+                if (low.indexOf('qos') !== -1 || low.indexOf('bandwidth') !== -1 || low.indexOf('speed limit') !== -1 || low.indexOf('rate limit') !== -1 || low.indexOf('traffic control') !== -1) return 'qos';
+                if (low.indexOf('guest') !== -1 && (low.indexOf('ssid') !== -1 || low.indexOf('wi-fi') !== -1 || low.indexOf('wifi') !== -1 || low.indexOf('wlan') !== -1)) return 'guest_wifi';
                 if (low.indexOf('port forward') !== -1 || low.indexOf('virtual server') !== -1 || low.indexOf('nat') !== -1) return 'port_forwarding';
                 if (low.indexOf('dns') !== -1) return 'dns';
                 if (low.indexOf('ssid') !== -1 || low.indexOf('wlan') !== -1 || low.indexOf('wireless') !== -1) return 'wifi';
@@ -1147,6 +1171,8 @@ class RouterWebSessionController(
                     if (!dnsForm && formCat === 'dns') dnsForm = gObj;
                     if (!parentalForm && formCat === 'parental_control') parentalForm = gObj;
                     if (!portForwardForm && formCat === 'port_forwarding') portForwardForm = gObj;
+                    if (!qosForm && formCat === 'qos') qosForm = gObj;
+                    if (!guestWifiForm && formCat === 'guest_wifi') guestWifiForm = gObj;
                   }
                 }
 
@@ -1184,7 +1210,9 @@ class RouterWebSessionController(
                 adminPasswordForm: adminPasswordForm,
                 dnsForm: dnsForm,
                 parentalForm: parentalForm,
-                portForwardForm: portForwardForm
+                portForwardForm: portForwardForm,
+                qosForm: qosForm,
+                guestWifiForm: guestWifiForm
               });
             })();
         """.trimIndent()

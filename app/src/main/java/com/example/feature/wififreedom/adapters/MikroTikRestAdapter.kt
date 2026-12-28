@@ -1,5 +1,6 @@
 package com.example.feature.wififreedom.adapters
 
+import com.example.feature.wififreedom.MappedFilterEntry
 import com.example.feature.wififreedom.RouterAuthSession
 import com.example.feature.wififreedom.RouterCapabilities
 import com.example.feature.wififreedom.RouterDeviceClient
@@ -73,11 +74,13 @@ class MikroTikRestAdapter @Inject constructor() : RouterAdapter {
         val clients = queryLeases(baseUrl, basicHeader, client)
         val dns = queryDns(baseUrl, basicHeader, client)
         val wifi = queryWifi(baseUrl, basicHeader, client)
+        val blockedMacs = queryBlockedMacs(baseUrl, basicHeader, client)
 
         val confirmed = RouterCapabilities(
             connectedDevices = clients != null,
             dnsSettings = dns != null,
             wifiSettings = wifi != null,
+            macFilter = blockedMacs != null,
             reboot = true
         )
 
@@ -152,6 +155,72 @@ class MikroTikRestAdapter @Inject constructor() : RouterAdapter {
     ): RouterWifiSummary? = withContext(Dispatchers.IO) {
         if (!session.isAuthenticated || session.authTokenOrBasicHeader.isBlank()) return@withContext null
         queryWifi(session.gatewayUrl, session.authTokenOrBasicHeader, httpClient)
+    }
+
+    override suspend fun fetchBlockedMacs(
+        session: RouterAuthSession,
+        httpClient: OkHttpClient
+    ): List<MappedFilterEntry> = withContext(Dispatchers.IO) {
+        if (!session.isAuthenticated || session.authTokenOrBasicHeader.isBlank()) return@withContext emptyList()
+        queryBlockedMacs(session.gatewayUrl, session.authTokenOrBasicHeader, httpClient).orEmpty()
+    }
+
+    override suspend fun blockMacAddress(
+        session: RouterAuthSession,
+        macAddress: String,
+        label: String,
+        httpClient: OkHttpClient
+    ): RouterOperationOutcome = withContext(Dispatchers.IO) {
+        if (!session.isAuthenticated || session.authTokenOrBasicHeader.isBlank()) {
+            return@withContext RouterOperationOutcome(false, "Log in to MikroTik first.", false, false)
+        }
+        val normMac = macAddress.trim().uppercase()
+        val payload = JSONObject().apply {
+            put("chain", "forward")
+            put("src-mac-address", normMac)
+            put("action", "drop")
+            put("comment", "a2z_block:$label")
+        }
+        val ok = putJson(session.gatewayUrl, "/rest/ip/firewall/filter", session.authTokenOrBasicHeader, payload, httpClient)
+        if (!ok) {
+            return@withContext RouterOperationOutcome(false, "MikroTik rejected firewall MAC block.", false, true)
+        }
+        val verified = queryBlockedMacs(session.gatewayUrl, session.authTokenOrBasicHeader, httpClient)
+            ?.any { it.value.equals(normMac, ignoreCase = true) } == true
+        RouterOperationOutcome(
+            success = true,
+            message = if (verified) "Blocked $label ($normMac)." else "Firewall block rule sent for $label.",
+            verifiedAfterChange = verified,
+            confirmedSupported = true
+        )
+    }
+
+    override suspend fun unblockMacAddress(
+        session: RouterAuthSession,
+        macAddress: String,
+        httpClient: OkHttpClient
+    ): RouterOperationOutcome = withContext(Dispatchers.IO) {
+        if (!session.isAuthenticated || session.authTokenOrBasicHeader.isBlank()) {
+            return@withContext RouterOperationOutcome(false, "Log in to MikroTik first.", false, false)
+        }
+        val normMac = macAddress.trim().uppercase()
+        val matches = queryBlockedMacs(session.gatewayUrl, session.authTokenOrBasicHeader, httpClient)
+            ?.filter { it.value.equals(normMac, ignoreCase = true) }
+            .orEmpty()
+        if (matches.isEmpty()) {
+            return@withContext RouterOperationOutcome(false, "No active block rule found for $normMac.", false, true)
+        }
+        var deletedAny = false
+        for (entry in matches) {
+            if (deletePath(session.gatewayUrl, "/rest/ip/firewall/filter/${entry.id}", session.authTokenOrBasicHeader, httpClient)) {
+                deletedAny = true
+            }
+        }
+        if (deletedAny) {
+            RouterOperationOutcome(true, "Unblocked $normMac.", verifiedAfterChange = true, confirmedSupported = true)
+        } else {
+            RouterOperationOutcome(false, "Could not remove block rule for $normMac.", false, true)
+        }
     }
 
     override suspend fun rebootRouter(
@@ -239,6 +308,46 @@ class MikroTikRestAdapter @Inject constructor() : RouterAdapter {
             if (raw.isBlank()) null else JSONArray(raw)
         }
     }.getOrNull()
+
+    private fun queryBlockedMacs(baseUrl: String, basicHeader: String, client: OkHttpClient): List<MappedFilterEntry>? {
+        val arr = getArray(baseUrl, "/rest/ip/firewall/filter", basicHeader, client) ?: return null
+        val out = mutableListOf<MappedFilterEntry>()
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONObject(i) ?: continue
+            val action = item.optString("action").lowercase()
+            if (action != "drop" && action != "reject") continue
+            if (item.optString("disabled") == "true") continue
+            val mac = item.optString("src-mac-address").trim().uppercase()
+            val id = item.optString(".id").trim()
+            if (mac.isNotBlank() && id.isNotBlank()) {
+                out += MappedFilterEntry(
+                    id = id,
+                    value = mac,
+                    label = item.optString("comment").ifBlank { "RouterOS rule" },
+                    enabled = true
+                )
+            }
+        }
+        return out
+    }
+
+    private fun putJson(baseUrl: String, path: String, basicHeader: String, payload: JSONObject, client: OkHttpClient): Boolean = runCatching {
+        val req = Request.Builder()
+            .url("${baseUrl.trimEnd('/')}$path")
+            .header("Authorization", basicHeader)
+            .put(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        client.newCall(req).execute().use { it.isSuccessful }
+    }.getOrDefault(false)
+
+    private fun deletePath(baseUrl: String, path: String, basicHeader: String, client: OkHttpClient): Boolean = runCatching {
+        val req = Request.Builder()
+            .url("${baseUrl.trimEnd('/')}$path")
+            .header("Authorization", basicHeader)
+            .delete()
+            .build()
+        client.newCall(req).execute().use { it.isSuccessful }
+    }.getOrDefault(false)
 
     private fun postJson(baseUrl: String, path: String, basicHeader: String, payload: JSONObject, client: OkHttpClient): Boolean = runCatching {
         val req = Request.Builder()

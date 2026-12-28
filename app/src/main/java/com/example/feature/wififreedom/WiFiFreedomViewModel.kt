@@ -29,6 +29,14 @@ sealed interface PendingRouterConfirmation {
         val key: String
     ) : PendingRouterConfirmation
 
+    data class UpdateGuestWifi(
+        val oldEnabled: Boolean,
+        val oldSsid: String,
+        val enabled: Boolean,
+        val guestSsid: String,
+        val guestKey: String
+    ) : PendingRouterConfirmation
+
     data class BlockMac(
         val macAddress: String,
         val deviceLabel: String
@@ -92,8 +100,13 @@ data class WiFiFreedomUiState(
     val secondaryDnsInput: String = "",
     val wifiSsidInput: String = "",
     val wifiPasswordInput: String = "",
+    val guestWifiEnabledInput: Boolean = false,
+    val guestWifiSsidInput: String = "",
+    val guestWifiPasswordInput: String = "",
     val nativeControlSheet: RouterSettingType? = null,
     val pendingConfirmation: PendingRouterConfirmation? = null,
+    val lastUndoAction: UndoableRouterAction? = null,
+    val autoMapEnabled: Boolean = true,
     val webViewUrl: String = "",
     val actionBanner: String? = null,
     val isBusyAction: Boolean = false,
@@ -105,10 +118,25 @@ data class WiFiFreedomUiState(
     val adminPasswordForm: MappedAdminPasswordForm? = null,
     val dnsForm: MappedGenericForm? = null,
     val parentalControlForm: MappedGenericForm? = null,
-    val portForwardingForm: MappedGenericForm? = null
+    val portForwardingForm: MappedGenericForm? = null,
+    val qosForm: MappedGenericForm? = null,
+    val guestWifiForm: MappedGenericForm? = null
 ) {
     val activeSection: WiFiFreedomSection
         get() = navStack.lastOrNull() ?: WiFiFreedomSection.HOME
+
+    val mappedControlsCount: Int
+        get() = listOfNotNull(
+            macFilterForm,
+            urlFilterForm,
+            adminPasswordForm,
+            dnsForm,
+            parentalControlForm,
+            portForwardingForm,
+            qosForm,
+            guestWifiForm,
+            authSession.wifiSummary?.takeIf { it.ssidFieldName.isNotBlank() }
+        ).size
 }
 
 @HiltViewModel
@@ -144,6 +172,7 @@ class WiFiFreedomViewModel @Inject constructor(
 
     fun attachWebController(controller: RouterWebSessionController) {
         webController = controller
+        controller.setAutoMapEnabled(_uiState.value.autoMapEnabled)
     }
 
     fun detachWebController(controller: RouterWebSessionController) {
@@ -237,6 +266,29 @@ class WiFiFreedomViewModel @Inject constructor(
         _uiState.update { it.copy(wifiPasswordInput = value) }
     }
 
+    fun updateGuestWifiEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(guestWifiEnabledInput = enabled) }
+    }
+
+    fun updateGuestWifiSsid(value: String) {
+        _uiState.update { it.copy(guestWifiSsidInput = value) }
+    }
+
+    fun updateGuestWifiPassword(value: String) {
+        _uiState.update { it.copy(guestWifiPasswordInput = value) }
+    }
+
+    fun toggleAutoMap() {
+        val next = !_uiState.value.autoMapEnabled
+        webController?.setAutoMapEnabled(next)
+        _uiState.update {
+            it.copy(
+                autoMapEnabled = next,
+                actionBanner = if (next) "Auto-map ON: browse menus to capture pages safely." else "Auto-map paused."
+            )
+        }
+    }
+
     fun selectDevice(device: LocalSubnetDevice?) {
         _uiState.update { it.copy(selectedDevice = device) }
     }
@@ -246,7 +298,7 @@ class WiFiFreedomViewModel @Inject constructor(
     }
 
     fun clearBanner() {
-        _uiState.update { it.copy(actionBanner = null) }
+        _uiState.update { it.copy(actionBanner = null, lastUndoAction = null) }
     }
 
     fun scanRouter(overrideGateway: String? = null) {
@@ -523,6 +575,7 @@ class WiFiFreedomViewModel @Inject constructor(
                 }
                 if (session.isAuthenticated) {
                     val dnsList = session.dnsConfig?.upstreamServers.orEmpty()
+                    val blockedList = authManager.fetchBlockedMacs(session)
                     _uiState.update { cur ->
                         cur.copy(
                             authSession = session,
@@ -530,6 +583,9 @@ class WiFiFreedomViewModel @Inject constructor(
                             primaryDnsInput = dnsList.getOrNull(0) ?: cur.primaryDnsInput,
                             secondaryDnsInput = dnsList.getOrNull(1) ?: cur.secondaryDnsInput,
                             wifiSsidInput = session.wifiSummary?.ssid ?: cur.wifiSsidInput,
+                            guestWifiEnabledInput = session.wifiSummary?.guestEnabled ?: cur.guestWifiEnabledInput,
+                            guestWifiSsidInput = session.wifiSummary?.guestSsid?.ifBlank { cur.guestWifiSsidInput } ?: cur.guestWifiSsidInput,
+                            macFilterEntries = if (blockedList.isNotEmpty()) blockedList else cur.macFilterEntries,
                             actionBanner = session.statusMessage
                         )
                     }
@@ -633,7 +689,9 @@ class WiFiFreedomViewModel @Inject constructor(
                     dnsForm = snapshot.dnsForm ?: cur.dnsForm,
                     parentalControlForm = snapshot.parentalControlForm ?: cur.parentalControlForm,
                     portForwardingForm = snapshot.portForwardingForm ?: cur.portForwardingForm,
-                    actionBanner = "Logged in. Open menu pages in WebView to map controls."
+                    qosForm = snapshot.qosForm ?: cur.qosForm,
+                    guestWifiForm = snapshot.guestWifiForm ?: cur.guestWifiForm,
+                    actionBanner = "Logged in. Auto-map is ON — open menu pages to map controls."
                 )
             }
             // Do NOT hijack the live WebView frameset after login — passive inspection runs in-place.
@@ -661,6 +719,8 @@ class WiFiFreedomViewModel @Inject constructor(
             val nextDnsForm = snapshot.dnsForm ?: cur.dnsForm
             val nextParentalForm = snapshot.parentalControlForm ?: cur.parentalControlForm
             val nextPortForm = snapshot.portForwardingForm ?: cur.portForwardingForm
+            val nextQosForm = snapshot.qosForm ?: cur.qosForm
+            val nextGuestForm = snapshot.guestWifiForm ?: cur.guestWifiForm
             val nextWifi = snapshot.wifiSummary ?: cur.authSession.wifiSummary
             val nextStatus = if (snapshot.statusEntries.isNotEmpty()) snapshot.statusEntries else cur.authSession.statusEntries
             val nextClients = if (snapshot.connectedClients.isNotEmpty()) snapshot.connectedClients else cur.authSession.connectedClients
@@ -670,12 +730,13 @@ class WiFiFreedomViewModel @Inject constructor(
             val nextCaps = cur.authSession.confirmedCapabilities.copy(
                 statusReadback = cur.authSession.confirmedCapabilities.statusReadback || nextStatus.isNotEmpty(),
                 connectedDevices = cur.authSession.confirmedCapabilities.connectedDevices || nextClients.isNotEmpty(),
-                wifiSettings = cur.authSession.confirmedCapabilities.wifiSettings || (nextWifi != null && nextWifi.ssidFieldName.isNotBlank()),
+                wifiSettings = cur.authSession.confirmedCapabilities.wifiSettings || (nextWifi != null && nextWifi.ssidFieldName.isNotBlank()) || nextGuestForm != null,
                 macFilter = cur.authSession.confirmedCapabilities.macFilter || nextMacForm != null || nextMacEntries.isNotEmpty(),
                 urlFilter = cur.authSession.confirmedCapabilities.urlFilter || nextUrlForm != null || nextUrlEntries.isNotEmpty(),
                 adminPassword = cur.authSession.confirmedCapabilities.adminPassword || nextAdminForm != null,
                 dnsSettings = cur.authSession.confirmedCapabilities.dnsSettings || nextDnsForm != null,
                 parentalControls = cur.authSession.confirmedCapabilities.parentalControls || nextParentalForm != null,
+                qosBandwidth = cur.authSession.confirmedCapabilities.qosBandwidth || nextQosForm != null,
                 portForwarding = cur.authSession.confirmedCapabilities.portForwarding || nextPortForm != null,
                 reboot = cur.authSession.confirmedCapabilities.reboot || discoveredRebootSelector.isNotBlank()
             )
@@ -689,6 +750,8 @@ class WiFiFreedomViewModel @Inject constructor(
                 dnsForm = nextDnsForm,
                 parentalControlForm = nextParentalForm,
                 portForwardingForm = nextPortForm,
+                qosForm = nextQosForm,
+                guestWifiForm = nextGuestForm,
                 wifiSsidInput = snapshot.wifiSummary?.ssid?.takeIf { it.isNotBlank() } ?: cur.wifiSsidInput,
                 authSession = cur.authSession.copy(
                     discoveredMenuLinks = mergedLinks,
@@ -724,6 +787,18 @@ class WiFiFreedomViewModel @Inject constructor(
         return RouterMapExporter.exportToJson(
             routerLabel = label,
             pages = state.mappedPages,
+            menuPaths = state.authSession.discoveredMenuLinks
+        )
+    }
+
+    fun buildDiagnosticsBackupExport(): String {
+        val state = _uiState.value
+        val label = "${state.probe.detectedVendor.displayName} ${state.probe.detectedModel}".trim()
+        return WiFiFreedomPresets.buildDiagnosticsAndBackupExport(
+            routerLabel = label,
+            probe = state.probe,
+            report = state.diagnosticsReport,
+            mappedPages = state.mappedPages,
             menuPaths = state.authSession.discoveredMenuLinks
         )
     }
@@ -876,20 +951,23 @@ class WiFiFreedomViewModel @Inject constructor(
     fun isNativeSettingAvailable(settingType: RouterSettingType): Boolean {
         val state = _uiState.value
         val session = state.authSession
+        if (settingType == RouterSettingType.BACKUP_RESTORE) return true
         if (!session.isAuthenticated) return false
         return when (settingType) {
             RouterSettingType.STATUS -> session.confirmedCapabilities.statusReadback
             RouterSettingType.DNS -> session.confirmedCapabilities.dnsSettings || state.dnsForm != null
             RouterSettingType.RESTART_ROUTER -> session.confirmedCapabilities.reboot
             RouterSettingType.WIFI_NAME_PASSWORD ->
-                session.confirmedCapabilities.wifiSettings &&
-                    (session.vendorId == RouterVendorId.OPENWRT || session.protocolUsed == "WebView Portal")
+                (session.confirmedCapabilities.wifiSettings &&
+                    (session.vendorId == RouterVendorId.OPENWRT || session.protocolUsed == "WebView Portal")) ||
+                    state.guestWifiForm != null
             RouterSettingType.BLOCKED_DEVICES ->
-                state.macFilterForm != null || state.macFilterEntries.isNotEmpty()
+                session.confirmedCapabilities.macFilter || state.macFilterForm != null || state.macFilterEntries.isNotEmpty()
             RouterSettingType.URL_FILTER ->
                 state.urlFilterForm != null || state.urlFilterEntries.isNotEmpty()
             RouterSettingType.ADMIN_PASSWORD -> state.adminPasswordForm != null
             RouterSettingType.PARENTAL_CONTROL -> state.parentalControlForm != null
+            RouterSettingType.SPEED_LIMITS -> state.qosForm != null
             RouterSettingType.PORT_FORWARDING -> state.portForwardingForm != null
             else -> false
         }
@@ -906,10 +984,12 @@ class WiFiFreedomViewModel @Inject constructor(
                 _uiState.update { it.copy(nativeControlSheet = RouterSettingType.STATUS) }
             }
             RouterSettingType.WIFI_NAME_PASSWORD -> {
-                val curSsid = _uiState.value.authSession.wifiSummary?.ssid.orEmpty()
+                val curWifi = _uiState.value.authSession.wifiSummary
                 _uiState.update {
                     it.copy(
-                        wifiSsidInput = curSsid.ifBlank { it.wifiSsidInput },
+                        wifiSsidInput = curWifi?.ssid?.ifBlank { it.wifiSsidInput } ?: it.wifiSsidInput,
+                        guestWifiEnabledInput = curWifi?.guestEnabled ?: it.guestWifiEnabledInput,
+                        guestWifiSsidInput = curWifi?.guestSsid?.ifBlank { it.guestWifiSsidInput } ?: it.guestWifiSsidInput,
                         nativeControlSheet = settingType
                     )
                 }
@@ -922,15 +1002,182 @@ class WiFiFreedomViewModel @Inject constructor(
             RouterSettingType.URL_FILTER,
             RouterSettingType.ADMIN_PASSWORD,
             RouterSettingType.PARENTAL_CONTROL,
-            RouterSettingType.PORT_FORWARDING -> {
+            RouterSettingType.SPEED_LIMITS,
+            RouterSettingType.PORT_FORWARDING,
+            RouterSettingType.BACKUP_RESTORE -> {
                 _uiState.update { it.copy(nativeControlSheet = settingType) }
             }
             else -> openRouterWebPage(settingType)
         }
     }
 
+    fun isDeviceBlocked(device: LocalSubnetDevice): Boolean {
+        val mac = device.macAddress.trim()
+        if (mac.isBlank()) return false
+        return _uiState.value.macFilterEntries.any { it.value.equals(mac, ignoreCase = true) }
+    }
+
+    fun applyDnsPreset(preset: DnsPreset) {
+        val state = _uiState.value
+        val session = state.authSession
+        _uiState.update {
+            it.copy(
+                primaryDnsInput = preset.primary,
+                secondaryDnsInput = preset.secondary
+            )
+        }
+        if (session.isAuthenticated &&
+            session.protocolUsed != "WebView Portal" &&
+            session.confirmedCapabilities.dnsSettings
+        ) {
+            val prevPrimary = session.dnsConfig?.upstreamServers?.getOrNull(0)
+                ?: state.probe.dnsServers.getOrNull(0).orEmpty()
+            val prevSecondary = session.dnsConfig?.upstreamServers?.getOrNull(1)
+                ?: state.probe.dnsServers.getOrNull(1).orEmpty()
+            _uiState.update { it.copy(nativeControlSheet = null, isBusyAction = true, lastUndoAction = null) }
+            viewModelScope.launch {
+                val res = authManager.updateDnsConfig(session, preset.primary, preset.secondary)
+                if (res.success) {
+                    val updatedDns = authManager.fetchDnsConfig(session)
+                    val undo = if (prevPrimary.isNotBlank() && prevPrimary != preset.primary) {
+                        UndoableRouterAction.RestoreDns(prevPrimary, prevSecondary, "Undo")
+                    } else {
+                        null
+                    }
+                    _uiState.update {
+                        it.copy(
+                            isBusyAction = false,
+                            authSession = it.authSession.copy(dnsConfig = updatedDns),
+                            actionBanner = "DNS set to ${preset.label} (${preset.primary}).",
+                            lastUndoAction = undo
+                        )
+                    }
+                } else {
+                    _uiState.update { it.copy(isBusyAction = false, actionBanner = res.message) }
+                }
+            }
+        }
+    }
+
+    fun quickToggleBlockDevice(device: LocalSubnetDevice) {
+        val mac = device.macAddress.trim()
+        if (mac.isBlank()) {
+            _uiState.update { it.copy(actionBanner = "Log in to router to read this device's MAC address.") }
+            return
+        }
+        if (!_uiState.value.authSession.isAuthenticated) {
+            openSection(WiFiFreedomSection.LOGIN)
+            return
+        }
+        val existingEntry = _uiState.value.macFilterEntries.firstOrNull { it.value.equals(mac, ignoreCase = true) }
+        if (existingEntry != null) {
+            requestUnblockMac(existingEntry)
+        } else {
+            requestBlockMac(mac, device.displayName, device.ipAddress)
+        }
+    }
+
+    fun requestGuestWifiUpdate() {
+        val state = _uiState.value
+        val ssid = state.guestWifiSsidInput.trim()
+        val key = state.guestWifiPasswordInput.trim()
+        if (state.guestWifiEnabledInput && ssid.isBlank()) {
+            _uiState.update { it.copy(actionBanner = "Enter a Guest Wi-Fi name.") }
+            return
+        }
+        if (key.isNotEmpty() && key.length < 8) {
+            _uiState.update { it.copy(actionBanner = "Guest Wi-Fi password must be at least 8 characters.") }
+            return
+        }
+        _uiState.update {
+            it.copy(
+                nativeControlSheet = null,
+                pendingConfirmation = PendingRouterConfirmation.UpdateGuestWifi(
+                    oldEnabled = state.authSession.wifiSummary?.guestEnabled == true,
+                    oldSsid = state.authSession.wifiSummary?.guestSsid.orEmpty(),
+                    enabled = state.guestWifiEnabledInput,
+                    guestSsid = ssid,
+                    guestKey = key
+                )
+            )
+        }
+    }
+
+    fun undoLastAction() {
+        val undo = _uiState.value.lastUndoAction ?: return
+        val session = _uiState.value.authSession
+        _uiState.update { it.copy(lastUndoAction = null, isBusyAction = true) }
+        viewModelScope.launch {
+            val outcome = when (undo) {
+                is UndoableRouterAction.RestoreDns -> {
+                    val res = authManager.updateDnsConfig(session, undo.previousPrimary, undo.previousSecondary)
+                    if (res.success) {
+                        val updatedDns = authManager.fetchDnsConfig(session)
+                        _uiState.update {
+                            it.copy(
+                                primaryDnsInput = undo.previousPrimary,
+                                secondaryDnsInput = undo.previousSecondary,
+                                authSession = it.authSession.copy(dnsConfig = updatedDns)
+                            )
+                        }
+                    }
+                    res
+                }
+                is UndoableRouterAction.UnblockMac -> {
+                    if (session.protocolUsed == "WebView Portal") {
+                        val entry = undo.entry ?: _uiState.value.macFilterEntries.firstOrNull {
+                            it.value.equals(undo.macAddress, ignoreCase = true)
+                        }
+                        if (entry != null) {
+                            executeWebDeleteFilterAndVerify(entry, "MAC filter")
+                        } else {
+                            RouterOperationOutcome(false, "Open router web page to finish unblocking ${undo.macAddress}.", false, false)
+                        }
+                    } else {
+                        val res = authManager.unblockMacAddress(session, undo.macAddress)
+                        if (res.success) {
+                            val updated = authManager.fetchBlockedMacs(session)
+                            _uiState.update { it.copy(macFilterEntries = updated) }
+                        }
+                        res
+                    }
+                }
+                is UndoableRouterAction.BlockMac -> {
+                    if (session.protocolUsed == "WebView Portal") {
+                        executeWebBlockMacAndVerify(undo.macAddress)
+                    } else {
+                        val res = authManager.blockMacAddress(session, undo.macAddress, undo.deviceLabel)
+                        if (res.success) {
+                            val updated = authManager.fetchBlockedMacs(session)
+                            _uiState.update { it.copy(macFilterEntries = updated) }
+                        }
+                        res
+                    }
+                }
+                is UndoableRouterAction.RemoveUrlBlock -> {
+                    val entry = undo.entry ?: _uiState.value.urlFilterEntries.firstOrNull {
+                        it.value.equals(undo.urlOrHost, ignoreCase = true)
+                    }
+                    if (entry != null) {
+                        executeWebDeleteFilterAndVerify(entry, "website block")
+                    } else {
+                        RouterOperationOutcome(false, "Open router web page to remove ${undo.urlOrHost}.", false, false)
+                    }
+                }
+                is UndoableRouterAction.AddUrlBlock -> executeWebAddUrlBlockAndVerify(undo.urlOrHost)
+            }
+            _uiState.update {
+                it.copy(
+                    isBusyAction = false,
+                    actionBanner = if (outcome.success) "Undone: ${outcome.message}" else outcome.message
+                )
+            }
+        }
+    }
+
     fun requestBlockMac(macAddress: String, deviceLabel: String, targetIp: String? = null) {
         val state = _uiState.value
+        val session = state.authSession
         val cleanMac = macAddress.trim().uppercase()
         if (cleanMac.isBlank()) {
             _uiState.update { it.copy(actionBanner = "Enter a valid MAC address.") }
@@ -940,20 +1187,58 @@ class WiFiFreedomViewModel @Inject constructor(
             _uiState.update { it.copy(actionBanner = "Safety block: you cannot block this phone.") }
             return
         }
-        _uiState.update {
-            it.copy(
-                nativeControlSheet = null,
-                pendingConfirmation = PendingRouterConfirmation.BlockMac(cleanMac, deviceLabel)
-            )
+        // Reversible action: apply immediately with inline status + one-tap Undo banner
+        _uiState.update { it.copy(nativeControlSheet = null, isBusyAction = true, lastUndoAction = null) }
+        viewModelScope.launch {
+            val outcome = if (session.protocolUsed == "WebView Portal") {
+                executeWebBlockMacAndVerify(cleanMac)
+            } else {
+                val res = authManager.blockMacAddress(session, cleanMac, deviceLabel)
+                if (res.success) {
+                    val updated = authManager.fetchBlockedMacs(session)
+                    _uiState.update { it.copy(macFilterEntries = updated) }
+                }
+                res
+            }
+            _uiState.update {
+                it.copy(
+                    isBusyAction = false,
+                    actionBanner = outcome.message,
+                    lastUndoAction = if (outcome.success) {
+                        UndoableRouterAction.UnblockMac(cleanMac, label = "Undo")
+                    } else {
+                        null
+                    }
+                )
+            }
         }
     }
 
     fun requestUnblockMac(entry: MappedFilterEntry) {
-        _uiState.update {
-            it.copy(
-                nativeControlSheet = null,
-                pendingConfirmation = PendingRouterConfirmation.UnblockMac(entry)
-            )
+        val session = _uiState.value.authSession
+        _uiState.update { it.copy(nativeControlSheet = null, isBusyAction = true, lastUndoAction = null) }
+        viewModelScope.launch {
+            val outcome = if (session.protocolUsed == "WebView Portal") {
+                executeWebDeleteFilterAndVerify(entry, "MAC filter")
+            } else {
+                val res = authManager.unblockMacAddress(session, entry.value)
+                if (res.success) {
+                    val updated = authManager.fetchBlockedMacs(session)
+                    _uiState.update { it.copy(macFilterEntries = updated) }
+                }
+                res
+            }
+            _uiState.update {
+                it.copy(
+                    isBusyAction = false,
+                    actionBanner = outcome.message,
+                    lastUndoAction = if (outcome.success) {
+                        UndoableRouterAction.BlockMac(entry.value, entry.label.ifBlank { entry.value }, label = "Undo")
+                    } else {
+                        null
+                    }
+                )
+            }
         }
     }
 
@@ -963,20 +1248,38 @@ class WiFiFreedomViewModel @Inject constructor(
             _uiState.update { it.copy(actionBanner = "Enter a website or domain to block.") }
             return
         }
-        _uiState.update {
-            it.copy(
-                nativeControlSheet = null,
-                pendingConfirmation = PendingRouterConfirmation.AddUrlBlock(clean)
-            )
+        _uiState.update { it.copy(nativeControlSheet = null, isBusyAction = true, lastUndoAction = null) }
+        viewModelScope.launch {
+            val outcome = executeWebAddUrlBlockAndVerify(clean)
+            _uiState.update {
+                it.copy(
+                    isBusyAction = false,
+                    actionBanner = outcome.message,
+                    lastUndoAction = if (outcome.success) {
+                        UndoableRouterAction.RemoveUrlBlock(clean, label = "Undo")
+                    } else {
+                        null
+                    }
+                )
+            }
         }
     }
 
     fun requestRemoveUrlBlock(entry: MappedFilterEntry) {
-        _uiState.update {
-            it.copy(
-                nativeControlSheet = null,
-                pendingConfirmation = PendingRouterConfirmation.RemoveUrlBlock(entry)
-            )
+        _uiState.update { it.copy(nativeControlSheet = null, isBusyAction = true, lastUndoAction = null) }
+        viewModelScope.launch {
+            val outcome = executeWebDeleteFilterAndVerify(entry, "website block")
+            _uiState.update {
+                it.copy(
+                    isBusyAction = false,
+                    actionBanner = outcome.message,
+                    lastUndoAction = if (outcome.success) {
+                        UndoableRouterAction.AddUrlBlock(entry.value, label = "Undo")
+                    } else {
+                        null
+                    }
+                )
+            }
         }
     }
 
@@ -1009,6 +1312,12 @@ class WiFiFreedomViewModel @Inject constructor(
         val p2 = state.secondaryDnsInput.trim()
         if (p1.isBlank() && p2.isBlank()) {
             _uiState.update { it.copy(actionBanner = "Enter at least one DNS IP.") }
+            return
+        }
+        if ((p1.isNotBlank() && !WiFiFreedomPresets.isValidIpv4(p1)) ||
+            (p2.isNotBlank() && !WiFiFreedomPresets.isValidIpv4(p2))
+        ) {
+            _uiState.update { it.copy(actionBanner = "Enter valid IPv4 DNS addresses (e.g. 1.1.1.1).") }
             return
         }
         val oldSummary = state.authSession.dnsConfig?.upstreamServers
@@ -1055,10 +1364,19 @@ class WiFiFreedomViewModel @Inject constructor(
         viewModelScope.launch {
             val outcome = when (action) {
                 is PendingRouterConfirmation.UpdateDns -> {
+                    val prevParts = action.oldSummary.split(',').map { it.trim() }.filter { WiFiFreedomPresets.isValidIpv4(it) }
                     val res = authManager.updateDnsConfig(session, action.primary, action.secondary)
                     if (res.success) {
                         val updatedDns = authManager.fetchDnsConfig(session)
-                        _uiState.update { it.copy(authSession = it.authSession.copy(dnsConfig = updatedDns)) }
+                        val undo = prevParts.firstOrNull()?.let { prev1 ->
+                            UndoableRouterAction.RestoreDns(prev1, prevParts.getOrNull(1).orEmpty(), "Undo")
+                        }
+                        _uiState.update {
+                            it.copy(
+                                authSession = it.authSession.copy(dnsConfig = updatedDns),
+                                lastUndoAction = undo
+                            )
+                        }
                     }
                     res
                 }
@@ -1078,6 +1396,24 @@ class WiFiFreedomViewModel @Inject constructor(
                         }
                         res
                     }
+                }
+                is PendingRouterConfirmation.UpdateGuestWifi -> {
+                    val res = authManager.updateGuestWifi(
+                        session = session,
+                        enabled = action.enabled,
+                        guestSsid = action.guestSsid,
+                        guestKey = action.guestKey.ifBlank { null }
+                    )
+                    if (res.success) {
+                        val updatedWifi = authManager.fetchWifiSummary(session)
+                        _uiState.update {
+                            it.copy(
+                                guestWifiPasswordInput = "",
+                                authSession = it.authSession.copy(wifiSummary = updatedWifi)
+                            )
+                        }
+                    }
+                    res
                 }
                 is PendingRouterConfirmation.BlockMac -> executeWebBlockMacAndVerify(action.macAddress)
                 is PendingRouterConfirmation.UnblockMac -> executeWebDeleteFilterAndVerify(action.entry, "MAC filter")
@@ -1279,12 +1615,13 @@ class WiFiFreedomViewModel @Inject constructor(
     private fun buildWebCapabilities(snapshot: WebDomEvaluationSnapshot): RouterCapabilities = RouterCapabilities(
         statusReadback = snapshot.statusEntries.isNotEmpty(),
         connectedDevices = snapshot.connectedClients.isNotEmpty(),
-        wifiSettings = snapshot.wifiSummary != null && snapshot.wifiSummary.ssidFieldName.isNotBlank(),
+        wifiSettings = (snapshot.wifiSummary != null && snapshot.wifiSummary.ssidFieldName.isNotBlank()) || snapshot.guestWifiForm != null,
         macFilter = snapshot.macFilterForm != null || snapshot.macFilterEntries.isNotEmpty(),
         urlFilter = snapshot.urlFilterForm != null || snapshot.urlFilterEntries.isNotEmpty(),
         adminPassword = snapshot.adminPasswordForm != null,
         dnsSettings = snapshot.dnsForm != null,
         parentalControls = snapshot.parentalControlForm != null,
+        qosBandwidth = snapshot.qosForm != null,
         portForwarding = snapshot.portForwardingForm != null,
         reboot = snapshot.rebootControlFound && snapshot.rebootElementSelector.isNotBlank()
     )

@@ -198,7 +198,10 @@ data class RouterWifiSummary(
     val ssidFieldName: String = "",
     val passwordFieldName: String = "",
     val enabledFieldName: String = "",
-    val submitLabel: String = ""
+    val submitLabel: String = "",
+    val guestEnabled: Boolean? = null,
+    val guestSsid: String = "",
+    val guestSectionKey: String = ""
 )
 
 @Immutable

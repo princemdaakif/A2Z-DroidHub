@@ -47,7 +47,9 @@ data class WebDomEvaluationSnapshot(
     val adminPasswordForm: MappedAdminPasswordForm? = null,
     val dnsForm: MappedGenericForm? = null,
     val parentalControlForm: MappedGenericForm? = null,
-    val portForwardingForm: MappedGenericForm? = null
+    val portForwardingForm: MappedGenericForm? = null,
+    val qosForm: MappedGenericForm? = null,
+    val guestWifiForm: MappedGenericForm? = null
 ) {
     val isLikelyLoggedIn: Boolean
         get() = !hasLoginForm && !hasLoginError && (
@@ -61,7 +63,9 @@ data class WebDomEvaluationSnapshot(
                 adminPasswordForm != null ||
                 dnsForm != null ||
                 parentalControlForm != null ||
-                portForwardingForm != null
+                portForwardingForm != null ||
+                qosForm != null ||
+                guestWifiForm != null
             )
 }
 
@@ -177,7 +181,9 @@ class GponGatewayAdapter @Inject constructor() : RouterAdapter {
                 adminPasswordForm = parseAdminPasswordForm(obj.optJSONObject("adminPasswordForm")),
                 dnsForm = parseGenericForm(obj.optJSONObject("dnsForm")),
                 parentalControlForm = parseGenericForm(obj.optJSONObject("parentalForm")),
-                portForwardingForm = parseGenericForm(obj.optJSONObject("portForwardForm"))
+                portForwardingForm = parseGenericForm(obj.optJSONObject("portForwardForm")),
+                qosForm = parseGenericForm(obj.optJSONObject("qosForm")),
+                guestWifiForm = parseGenericForm(obj.optJSONObject("guestWifiForm"))
             )
         }
 

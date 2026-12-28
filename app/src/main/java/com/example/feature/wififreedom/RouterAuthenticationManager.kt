@@ -163,6 +163,70 @@ class RouterAuthenticationManager @Inject constructor(
             .updateWifiSettings(session, newSsid, newKey, client)
     }
 
+    suspend fun updateGuestWifi(
+        session: RouterAuthSession,
+        enabled: Boolean,
+        guestSsid: String,
+        guestKey: String?
+    ): RouterOperationOutcome {
+        if (!session.isAuthenticated || !session.confirmedCapabilities.wifiSettings) {
+            return RouterOperationOutcome(
+                success = false,
+                message = "Guest Wi-Fi opens the router web page for this router.",
+                verifiedAfterChange = false,
+                confirmedSupported = false
+            )
+        }
+        val host = RouterDiscoveryEngine.sanitizeGatewayHost(session.gatewayUrl)
+        val client = buildClientForSession(host)
+        return adapterRegistry.findByVendorId(session.vendorId)
+            .updateGuestWifi(session, enabled, guestSsid, guestKey, client)
+    }
+
+    suspend fun fetchBlockedMacs(session: RouterAuthSession): List<MappedFilterEntry> {
+        if (!session.isAuthenticated || !session.confirmedCapabilities.macFilter) return emptyList()
+        val host = RouterDiscoveryEngine.sanitizeGatewayHost(session.gatewayUrl)
+        val client = buildClientForSession(host)
+        return adapterRegistry.findByVendorId(session.vendorId).fetchBlockedMacs(session, client)
+    }
+
+    suspend fun blockMacAddress(
+        session: RouterAuthSession,
+        macAddress: String,
+        label: String
+    ): RouterOperationOutcome {
+        if (!session.isAuthenticated || !session.confirmedCapabilities.macFilter) {
+            return RouterOperationOutcome(
+                success = false,
+                message = "MAC blocking opens the router web page for this router.",
+                verifiedAfterChange = false,
+                confirmedSupported = false
+            )
+        }
+        val host = RouterDiscoveryEngine.sanitizeGatewayHost(session.gatewayUrl)
+        val client = buildClientForSession(host)
+        return adapterRegistry.findByVendorId(session.vendorId)
+            .blockMacAddress(session, macAddress, label, client)
+    }
+
+    suspend fun unblockMacAddress(
+        session: RouterAuthSession,
+        macAddress: String
+    ): RouterOperationOutcome {
+        if (!session.isAuthenticated || !session.confirmedCapabilities.macFilter) {
+            return RouterOperationOutcome(
+                success = false,
+                message = "MAC unblocking opens the router web page for this router.",
+                verifiedAfterChange = false,
+                confirmedSupported = false
+            )
+        }
+        val host = RouterDiscoveryEngine.sanitizeGatewayHost(session.gatewayUrl)
+        val client = buildClientForSession(host)
+        return adapterRegistry.findByVendorId(session.vendorId)
+            .unblockMacAddress(session, macAddress, client)
+    }
+
     suspend fun rebootRouter(session: RouterAuthSession): RouterOperationOutcome {
         if (!session.isAuthenticated || !session.confirmedCapabilities.reboot) {
             return RouterOperationOutcome(

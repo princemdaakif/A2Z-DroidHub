@@ -1,0 +1,205 @@
+package com.example.feature.tvremote
+
+import androidx.compose.runtime.Immutable
+
+enum class TvTransport(val label: String, val priority: Int) {
+    IR("IR Blaster", 1),
+    WIFI("Wi-Fi", 2),
+    BLUETOOTH("Bluetooth", 3)
+}
+
+enum class TvProtocol(
+    val displayName: String,
+    val transport: TvTransport,
+    val supportsText: Boolean = false,
+    val supportsTouchpad: Boolean = false,
+    val supportsPowerOn: Boolean = false
+) {
+    IR_NEC("IR (NEC 38kHz)", TvTransport.IR, supportsPowerOn = true),
+    IR_SAMSUNG("IR (Samsung32)", TvTransport.IR, supportsPowerOn = true),
+    IR_SONY_SIRC("IR (Sony SIRC)", TvTransport.IR, supportsPowerOn = true),
+    IR_RC5("IR (Philips RC5)", TvTransport.IR, supportsPowerOn = true),
+    IR_RC6("IR (RC6)", TvTransport.IR, supportsPowerOn = true),
+    WIFI_ROKU_ECP("Roku ECP", TvTransport.WIFI, supportsText = true, supportsPowerOn = false),
+    WIFI_SAMSUNG_TIZEN("Samsung Tizen WS", TvTransport.WIFI, supportsText = true, supportsPowerOn = false),
+    WIFI_LG_WEBOS("LG webOS SSAP", TvTransport.WIFI, supportsText = true, supportsTouchpad = true, supportsPowerOn = false),
+    WIFI_SONY_BRAVIA("Sony Bravia IRCC", TvTransport.WIFI, supportsText = false, supportsPowerOn = true),
+    WIFI_XIAOMI_MITV("Xiaomi Mi TV HTTP", TvTransport.WIFI, supportsText = false, supportsPowerOn = false),
+    WIFI_ANDROID_TV("Android / Google TV", TvTransport.WIFI, supportsText = false, supportsPowerOn = false),
+    WIFI_HISENSE_VIDAA("Hisense / VIDAA", TvTransport.WIFI, supportsText = false, supportsPowerOn = false),
+    WIFI_FIRE_TV("Amazon Fire TV", TvTransport.WIFI, supportsText = false, supportsPowerOn = false),
+    WIFI_UNKNOWN("Smart TV (Unverified)", TvTransport.WIFI, supportsText = false, supportsPowerOn = false),
+    BT_HID("Bluetooth HID Remote", TvTransport.BLUETOOTH, supportsText = true, supportsTouchpad = true, supportsPowerOn = false)
+}
+
+enum class TvBrand(val displayName: String, val irProtocol: TvProtocol) {
+    SAMSUNG("Samsung", TvProtocol.IR_SAMSUNG),
+    LG("LG", TvProtocol.IR_NEC),
+    SONY("Sony", TvProtocol.IR_SONY_SIRC),
+    TCL("TCL", TvProtocol.IR_NEC),
+    HISENSE("Hisense", TvProtocol.IR_NEC),
+    XIAOMI("Xiaomi / Mi TV", TvProtocol.IR_NEC),
+    PANASONIC("Panasonic", TvProtocol.IR_NEC),
+    TOSHIBA("Toshiba", TvProtocol.IR_NEC),
+    PHILIPS("Philips", TvProtocol.IR_RC5),
+    SHARP("Sharp", TvProtocol.IR_NEC),
+    VIZIO("Vizio", TvProtocol.IR_NEC),
+    ROKU("Roku TV", TvProtocol.IR_NEC),
+    ONEPLUS("OnePlus TV", TvProtocol.IR_NEC),
+    REALME("Realme TV", TvProtocol.IR_NEC),
+    VU("Vu TV", TvProtocol.IR_NEC),
+    HAIER("Haier", TvProtocol.IR_NEC),
+    SANSUI("Sansui", TvProtocol.IR_NEC),
+    ONIDA("Onida", TvProtocol.IR_NEC),
+    VIDEOCON("Videocon", TvProtocol.IR_NEC),
+    GENERIC_NEC("Other (NEC Generic)", TvProtocol.IR_NEC)
+}
+
+enum class TvCommand(val label: String) {
+    POWER("Power"),
+    POWER_ON("Power On"),
+    POWER_OFF("Power Off"),
+    VOLUME_UP("Volume +"),
+    VOLUME_DOWN("Volume -"),
+    MUTE("Mute"),
+    CHANNEL_UP("Channel +"),
+    CHANNEL_DOWN("Channel -"),
+    UP("Up"),
+    DOWN("Down"),
+    LEFT("Left"),
+    RIGHT("Right"),
+    OK("OK"),
+    BACK("Back"),
+    HOME("Home"),
+    MENU("Menu"),
+    SOURCE("Source"),
+    INFO("Info"),
+    PLAY_PAUSE("Play/Pause"),
+    PLAY("Play"),
+    PAUSE("Pause"),
+    REWIND("Rewind"),
+    FAST_FORWARD("Forward"),
+    NUM_0("0"),
+    NUM_1("1"),
+    NUM_2("2"),
+    NUM_3("3"),
+    NUM_4("4"),
+    NUM_5("5"),
+    NUM_6("6"),
+    NUM_7("7"),
+    NUM_8("8"),
+    NUM_9("9")
+}
+
+enum class TvConnectionState(val label: String) {
+    DISCONNECTED("Disconnected"),
+    CONNECTING("Connecting..."),
+    PAIRING("Approve on TV..."),
+    CONNECTED("Connected"),
+    READY_IR("IR Ready"),
+    UNSUPPORTED("Pairing / Driver Needed"),
+    ERROR("Connection Error")
+}
+
+enum class TvRemoteTab(val title: String) {
+    REMOTE("Remote"),
+    SCAN("Scan"),
+    TEST("Test"),
+    SAVED("TVs")
+}
+
+@Immutable
+data class TvCapabilities(
+    val power: Boolean = true,
+    val volume: Boolean = true,
+    val channel: Boolean = true,
+    val dpad: Boolean = true,
+    val media: Boolean = true,
+    val keypad: Boolean = true,
+    val sourceInput: Boolean = true,
+    val touchpad: Boolean = false,
+    val textInput: Boolean = false,
+    val voiceInput: Boolean = false
+)
+
+@Immutable
+data class IrHardwareStatus(
+    val hasBuiltInIr: Boolean = false,
+    val carrierRangesLabel: String = "",
+    val externalUsbIrDevices: List<String> = emptyList()
+) {
+    val hasAnyDetectedIrHardware: Boolean
+        get() = hasBuiltInIr || externalUsbIrDevices.isNotEmpty()
+}
+
+@Immutable
+data class TvDeviceCandidate(
+    val id: String,
+    val name: String,
+    val brand: TvBrand,
+    val transport: TvTransport,
+    val protocol: TvProtocol,
+    val hostIp: String = "",
+    val port: Int = 0,
+    val btAddress: String = "",
+    val modelHint: String = "",
+    val codeSetIndex: Int = 0,
+    val isVerifiedInteractive: Boolean = true,
+    val note: String = ""
+)
+
+@Immutable
+data class SavedTvProfile(
+    val id: String,
+    val name: String,
+    val brand: TvBrand,
+    val transport: TvTransport,
+    val protocol: TvProtocol,
+    val hostIp: String = "",
+    val port: Int = 0,
+    val btAddress: String = "",
+    val codeSetIndex: Int = 0,
+    val lastConnectedMs: Long = 0L,
+    val hasPairingToken: Boolean = false,
+    val supportsText: Boolean = protocol.supportsText,
+    val supportsTouchpad: Boolean = protocol.supportsTouchpad,
+    val modelHint: String = ""
+)
+
+data class TvCommandResult(
+    val success: Boolean,
+    val message: String,
+    val latencyMs: Long = 0L,
+    val requiresPairing: Boolean = false,
+    val isUnsupported: Boolean = false
+)
+
+@Immutable
+data class TvRemoteUiState(
+    val activeTab: TvRemoteTab = TvRemoteTab.REMOTE,
+    val irHardware: IrHardwareStatus = IrHardwareStatus(),
+    val isScanning: Boolean = false,
+    val discoveredDevices: List<TvDeviceCandidate> = emptyList(),
+    val savedProfiles: List<SavedTvProfile> = emptyList(),
+    val activeProfile: SavedTvProfile? = null,
+    val pendingTestCandidate: TvDeviceCandidate? = null,
+    val connectionState: TvConnectionState = TvConnectionState.DISCONNECTED,
+    val statusMessage: String = "Tap Scan to find your TV or select an IR brand.",
+    val lastCommandFeedback: String? = null,
+    val lastCommandOk: Boolean = true,
+    val lastLatencyMs: Long? = null,
+    val capabilities: TvCapabilities = TvCapabilities(),
+    val selectedIrBrand: TvBrand = TvBrand.SAMSUNG,
+    val selectedIrCodeSet: Int = 0,
+    val manualIpInput: String = "",
+    val sonyPskInput: String = "",
+    val textInputBuffer: String = "",
+    val showKeypadSheet: Boolean = false,
+    val showTouchpadSheet: Boolean = false,
+    val showKeyboardSheet: Boolean = false,
+    val isWifiConnected: Boolean = false,
+    val isBluetoothAvailable: Boolean = false,
+    val isBluetoothPermissionMissing: Boolean = false,
+    val isSendingCommand: Boolean = false,
+    val testResults: Map<TvCommand, Boolean> = emptyMap()
+)

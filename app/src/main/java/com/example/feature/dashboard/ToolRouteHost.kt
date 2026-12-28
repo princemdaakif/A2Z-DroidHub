@@ -316,6 +316,20 @@ fun ToolRouteHost(
         )
         return
     }
+    if (baseToolId == "tv_remote") {
+        com.example.feature.tvremote.UniversalTvRemoteScreen(
+            onBack = onBack,
+            modifier = modifier
+        )
+        return
+    }
+    if (baseToolId == "widget_studio") {
+        com.example.features.widgetstudio.ui.WidgetStudioScreen(
+            onBack = onBack,
+            modifier = modifier
+        )
+        return
+    }
     val entry = remember(baseToolId) { ToolRegistry.findById(baseToolId) }
     val resolvedTitle = remember(baseToolId, entry) {
         entry?.name ?: when (baseToolId) {

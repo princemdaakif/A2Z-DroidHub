@@ -52,6 +52,7 @@ import androidx.compose.material.icons.rounded.Router
 import androidx.compose.material.icons.rounded.ScreenshotMonitor
 import androidx.compose.material.icons.rounded.SdStorage
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.SettingsRemote
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.ShoppingBag
@@ -476,6 +477,24 @@ object ToolRegistry {
             tier = ToolTier.FREE,
             shortHint = "Router & Net",
             keywords = "universal wifi freedom router openwrt mikrotik upnp diagnostics dns security audit captive portal"
+        ),
+        ToolRegistryEntry(
+            "tv_remote", "UNIVERSAL TV REMOTE",
+            "Control Smart TVs & IR TVs via IR blaster, Wi-Fi & Bluetooth",
+            Icons.Rounded.SettingsRemote, ToolCategory.NETWORK_PRIVACY, "Wi-Fi & Diagnostics",
+            tier = ToolTier.FREE,
+            isPopular = true,
+            shortHint = "TV Remote",
+            keywords = "universal tv remote ir blaster wifi bluetooth samsung lg sony roku fire tv android tv google tv tcl hisense xiaomi vidaa"
+        ),
+        ToolRegistryEntry(
+            "widget_studio", "WIDGET STUDIO",
+            "Customizable home-screen widgets in 12 original styles with live device telemetry",
+            Icons.Rounded.Widgets, ToolCategory.DEVICE_HEALTH, "Health & Specs",
+            tier = ToolTier.FREE,
+            isPopular = true,
+            shortHint = "Live Widgets",
+            keywords = "widget studio home screen clock analog battery temp ram storage network device info dashboard nothing one ui pixel amoled glass"
         ),
 
         // =========================================================================

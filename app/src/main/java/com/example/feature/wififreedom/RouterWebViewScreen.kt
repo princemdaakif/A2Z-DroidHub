@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Lock
@@ -35,6 +36,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -56,8 +58,11 @@ internal fun RouterWebViewContent(
     savedUsername: String,
     savedPassword: String,
     mappedPageCount: Int,
+    mappedControlsCount: Int,
+    autoMapEnabled: Boolean,
     tokens: WiFiFreedomVisualTokens,
     isCertificateApproved: suspend (String, String) -> Boolean,
+    onToggleAutoMap: () -> Unit,
     onCapturePage: () -> Unit,
     onExportMap: () -> Unit
 ) {
@@ -191,61 +196,96 @@ internal fun RouterWebViewContent(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 2.dp),
-            shape = RoundedCornerShape(12.dp)
+            shape = RoundedCornerShape(14.dp)
         ) {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
             ) {
-                Text(
-                    text = if (mappedPageCount == 1) "1 page mapped" else "$mappedPageCount pages mapped",
-                    fontFamily = PoppinsFontFamily,
-                    fontSize = 11.5.sp,
-                    color = tokens.textSecondary,
-                    modifier = Modifier.padding(start = 4.dp)
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
                     TextButton(
-                        onClick = onCapturePage,
-                        modifier = Modifier.heightIn(min = 48.dp)
+                        onClick = onToggleAutoMap,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("wifi_webview_automap_toggle")
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Visibility,
-                            contentDescription = "Capture current page",
-                            tint = tokens.accent,
-                            modifier = Modifier.size(16.dp)
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .background(
+                                    color = if (autoMapEnabled) tokens.accent else tokens.textSecondary,
+                                    shape = CircleShape
+                                )
                         )
                         Text(
-                            text = " Capture",
+                            text = if (autoMapEnabled) " Auto-map ON" else " Auto-map paused",
                             fontFamily = PoppinsFontFamily,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = tokens.accent
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (autoMapEnabled) tokens.accent else tokens.textSecondary
                         )
                     }
-                    TextButton(
-                        onClick = onExportMap,
-                        enabled = mappedPageCount > 0,
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Share,
-                            contentDescription = "Export router map",
-                            tint = if (mappedPageCount > 0) tokens.accent else tokens.textSecondary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = " Export",
-                            fontFamily = PoppinsFontFamily,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (mappedPageCount > 0) tokens.accent else tokens.textSecondary
-                        )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(
+                            onClick = onCapturePage,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("wifi_webview_capture_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Visibility,
+                                contentDescription = "Capture current page",
+                                tint = tokens.accent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = " Capture",
+                                fontFamily = PoppinsFontFamily,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = tokens.accent
+                            )
+                        }
+                        TextButton(
+                            onClick = onExportMap,
+                            enabled = mappedPageCount > 0,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("wifi_webview_export_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Share,
+                                contentDescription = "Export router map",
+                                tint = if (mappedPageCount > 0) tokens.accent else tokens.textSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = " Export",
+                                fontFamily = PoppinsFontFamily,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (mappedPageCount > 0) tokens.accent else tokens.textSecondary
+                            )
+                        }
                     }
                 }
+                val note = webState.lastAutoMapNote.ifBlank {
+                    "Browse router menus — secrets, MACs & IPs are stripped automatically."
+                }
+                Text(
+                    text = "$mappedPageCount pages · $mappedControlsCount controls · $note",
+                    fontFamily = PoppinsFontFamily,
+                    fontSize = 10.5.sp,
+                    color = tokens.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 4.dp)
+                )
             }
         }
 

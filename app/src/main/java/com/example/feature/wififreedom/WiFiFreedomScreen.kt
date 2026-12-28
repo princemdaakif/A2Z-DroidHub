@@ -96,6 +96,18 @@ fun WiFiFreedomScreen(
         }
     }
 
+    val shareDiagnosticsBackup: () -> Unit = {
+        val text = viewModel.buildDiagnosticsBackupExport()
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "A2Z DroidHub Router Diagnostics & Map")
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        runCatching {
+            context.startActivity(Intent.createChooser(intent, "Share router diagnostics"))
+        }
+    }
+
     androidx.compose.runtime.DisposableEffect(webController) {
         viewModel.attachWebController(webController)
         onDispose {
@@ -171,6 +183,7 @@ fun WiFiFreedomScreen(
                     tokens = tokens,
                     onPrimaryChange = viewModel::updatePrimaryDns,
                     onSecondaryChange = viewModel::updateSecondaryDns,
+                    onApplyPreset = viewModel::applyDnsPreset,
                     onApply = viewModel::requestDnsConfirmation,
                     onDismiss = viewModel::dismissNativeControlSheet
                 )
@@ -181,7 +194,15 @@ fun WiFiFreedomScreen(
             tokens = tokens,
             onSsidChange = viewModel::updateWifiSsid,
             onPasswordChange = viewModel::updateWifiPassword,
-            onApply = viewModel::requestWifiConfirmation,
+            onGuestEnabledChange = viewModel::updateGuestWifiEnabled,
+            onGuestSsidChange = viewModel::updateGuestWifiSsid,
+            onGuestPasswordChange = viewModel::updateGuestWifiPassword,
+            onApplyMain = viewModel::requestWifiConfirmation,
+            onApplyGuest = viewModel::requestGuestWifiUpdate,
+            onOpenWebPage = {
+                viewModel.dismissNativeControlSheet()
+                viewModel.openRouterWebPage(RouterSettingType.WIFI_NAME_PASSWORD)
+            },
             onDismiss = viewModel::dismissNativeControlSheet
         )
         RouterSettingType.BLOCKED_DEVICES -> NativeMacFilterDialog(
@@ -213,17 +234,39 @@ fun WiFiFreedomScreen(
             onDismiss = viewModel::dismissNativeControlSheet
         )
         RouterSettingType.PARENTAL_CONTROL -> state.parentalControlForm?.let { form ->
-            NativeMappedFormDialog(
+            NativePresetMappedFormDialog(
                 title = "Parental control",
-                subtitle = "Update parental control fields mapped from your router page.",
+                subtitle = "Set internet timers or update fields mapped from your router.",
+                presetsLabel = "Quick timer presets",
+                presets = WiFiFreedomPresets.parentalTimerPresets,
                 form = form,
                 tokens = tokens,
+                presetMapper = WiFiFreedomPresets::applyParentalPresetToForm,
                 onRequestSubmit = { vals ->
                     viewModel.requestMappedFormSubmit(RouterSettingType.PARENTAL_CONTROL, "Parental control", form, vals)
                 },
                 onOpenWebPage = {
                     viewModel.dismissNativeControlSheet()
                     viewModel.openRouterWebPage(RouterSettingType.PARENTAL_CONTROL)
+                },
+                onDismiss = viewModel::dismissNativeControlSheet
+            )
+        }
+        RouterSettingType.SPEED_LIMITS -> state.qosForm?.let { form ->
+            NativePresetMappedFormDialog(
+                title = "Speed limits (QoS)",
+                subtitle = "Pick a speed limit preset or edit mapped QoS fields.",
+                presetsLabel = "Quick speed presets",
+                presets = WiFiFreedomPresets.qosSpeedPresets,
+                form = form,
+                tokens = tokens,
+                presetMapper = WiFiFreedomPresets::applySpeedPresetToForm,
+                onRequestSubmit = { vals ->
+                    viewModel.requestMappedFormSubmit(RouterSettingType.SPEED_LIMITS, "Speed limits", form, vals)
+                },
+                onOpenWebPage = {
+                    viewModel.dismissNativeControlSheet()
+                    viewModel.openRouterWebPage(RouterSettingType.SPEED_LIMITS)
                 },
                 onDismiss = viewModel::dismissNativeControlSheet
             )
@@ -244,6 +287,17 @@ fun WiFiFreedomScreen(
                 onDismiss = viewModel::dismissNativeControlSheet
             )
         }
+        RouterSettingType.BACKUP_RESTORE -> NativeBackupDiagnosticsDialog(
+            state = state,
+            tokens = tokens,
+            onRunDiagnostics = viewModel::runSafetyChecks,
+            onShareExport = shareDiagnosticsBackup,
+            onOpenWebBackup = {
+                viewModel.dismissNativeControlSheet()
+                viewModel.openRouterWebPage(RouterSettingType.BACKUP_RESTORE)
+            },
+            onDismiss = viewModel::dismissNativeControlSheet
+        )
         else -> Unit
     }
 
@@ -309,6 +363,7 @@ fun WiFiFreedomScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 4.dp)
+                            .testTag("wifi_inline_status_banner")
                     ) {
                         Row(
                             modifier = Modifier
@@ -324,6 +379,21 @@ fun WiFiFreedomScreen(
                                 color = tokens.textPrimary,
                                 modifier = Modifier.weight(1f)
                             )
+                            state.lastUndoAction?.let { undo ->
+                                TextButton(
+                                    onClick = viewModel::undoLastAction,
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("wifi_banner_undo_btn")
+                                ) {
+                                    Text(
+                                        text = undo.label,
+                                        fontFamily = PoppinsFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        color = tokens.warn
+                                    )
+                                }
+                            }
                             TextButton(
                                 onClick = viewModel::clearBanner,
                                 modifier = Modifier.heightIn(min = 48.dp)
@@ -383,8 +453,10 @@ fun WiFiFreedomScreen(
                         WiFiFreedomSection.DEVICES -> DevicesScreenContent(
                             state = state,
                             tokens = tokens,
+                            isDeviceBlocked = viewModel::isDeviceBlocked,
                             onScanAgain = viewModel::scanDevices,
-                            onDeviceClick = viewModel::selectDevice
+                            onDeviceClick = viewModel::selectDevice,
+                            onQuickToggleBlock = viewModel::quickToggleBlockDevice
                         )
                         WiFiFreedomSection.SPEED_TEST -> SpeedTestScreenContent(
                             state = state,
@@ -412,8 +484,11 @@ fun WiFiFreedomScreen(
                             savedUsername = state.usernameInput,
                             savedPassword = state.passwordInput,
                             mappedPageCount = state.mappedPages.size,
+                            mappedControlsCount = state.mappedControlsCount,
+                            autoMapEnabled = state.autoMapEnabled,
                             tokens = tokens,
                             isCertificateApproved = viewModel::isCertificateApproved,
+                            onToggleAutoMap = viewModel::toggleAutoMap,
                             onCapturePage = viewModel::captureCurrentPageForMap,
                             onExportMap = shareRouterMap
                         )

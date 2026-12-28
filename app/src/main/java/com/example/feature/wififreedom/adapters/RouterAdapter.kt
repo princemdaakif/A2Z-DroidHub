@@ -1,6 +1,7 @@
 package com.example.feature.wififreedom.adapters
 
 import com.example.feature.wififreedom.CertificateTrustInfo
+import com.example.feature.wififreedom.MappedFilterEntry
 import com.example.feature.wififreedom.RouterAuthSession
 import com.example.feature.wififreedom.RouterCapabilities
 import com.example.feature.wififreedom.RouterDeviceClient
@@ -67,6 +68,44 @@ interface RouterAdapter {
     ): RouterOperationOutcome = RouterOperationOutcome(
         success = false,
         message = "Wi-Fi changes use the router web page for $displayName.",
+        confirmedSupported = false
+    )
+
+    suspend fun updateGuestWifi(
+        session: RouterAuthSession,
+        enabled: Boolean,
+        guestSsid: String,
+        guestKey: String?,
+        httpClient: OkHttpClient
+    ): RouterOperationOutcome = RouterOperationOutcome(
+        success = false,
+        message = "Guest Wi-Fi uses the router web page for $displayName.",
+        confirmedSupported = false
+    )
+
+    suspend fun fetchBlockedMacs(
+        session: RouterAuthSession,
+        httpClient: OkHttpClient
+    ): List<MappedFilterEntry> = emptyList()
+
+    suspend fun blockMacAddress(
+        session: RouterAuthSession,
+        macAddress: String,
+        label: String,
+        httpClient: OkHttpClient
+    ): RouterOperationOutcome = RouterOperationOutcome(
+        success = false,
+        message = "MAC blocking uses the router web page for $displayName.",
+        confirmedSupported = false
+    )
+
+    suspend fun unblockMacAddress(
+        session: RouterAuthSession,
+        macAddress: String,
+        httpClient: OkHttpClient
+    ): RouterOperationOutcome = RouterOperationOutcome(
+        success = false,
+        message = "MAC unblocking uses the router web page for $displayName.",
         confirmedSupported = false
     )
 

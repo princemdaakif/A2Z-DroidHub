@@ -1,0 +1,705 @@
+package com.example.feature.tvremote
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.VolumeMute
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Dialpad
+import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.FastRewind
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Input
+import androidx.compose.material.icons.rounded.Keyboard
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PowerSettingsNew
+import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Send
+import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.ui.theme.PoppinsFontFamily
+
+@Composable
+fun RemoteMainTab(
+    state: TvRemoteUiState,
+    onCommand: (TvCommand) -> Unit,
+    onOpenKeypad: (Boolean) -> Unit,
+    onOpenTouchpad: (Boolean) -> Unit,
+    onOpenKeyboard: (Boolean) -> Unit,
+    onTextChanged: (String) -> Unit,
+    onSendText: () -> Unit,
+    onVoiceClick: () -> Unit,
+    onPointerDelta: (Float, Float) -> Unit,
+    onPointerClick: () -> Unit,
+    onGoScan: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        if (state.activeProfile == null) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = TvPalette.SurfaceElevated,
+                border = BorderStroke(1.dp, TvPalette.ElectricBlue.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("tv_empty_banner")
+                    .clickable(onClick = onGoScan)
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "No TV paired yet",
+                            color = TvPalette.TextPrimary,
+                            fontFamily = PoppinsFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp
+                        )
+                        Text(
+                            text = "Tap here to scan IR, Wi-Fi, or Bluetooth TVs.",
+                            color = TvPalette.TextSecondary,
+                            fontFamily = PoppinsFontFamily,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Text(
+                        text = "Scan",
+                        color = TvPalette.ElectricBlue,
+                        fontFamily = PoppinsFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    )
+                }
+            }
+        }
+
+        // Top Primary Controls: Power, Source, Mute
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TactileRemoteKey(
+                onClick = { onCommand(TvCommand.POWER) },
+                icon = Icons.Rounded.PowerSettingsNew,
+                label = "Power",
+                contentDesc = "Power TV on or off",
+                testTag = "tv_btn_power",
+                shape = CircleShape,
+                containerColor = TvPalette.PowerRed.copy(alpha = 0.16f),
+                contentColor = TvPalette.PowerRed,
+                borderColor = TvPalette.PowerRed.copy(alpha = 0.5f),
+                strongHaptic = true,
+                modifier = Modifier.size(68.dp)
+            )
+            TactileRemoteKey(
+                onClick = { onCommand(TvCommand.SOURCE) },
+                icon = Icons.Rounded.Input,
+                label = "Source",
+                contentDesc = "Change TV input source",
+                testTag = "tv_btn_source",
+                shape = CircleShape,
+                contentColor = TvPalette.ElectricBlue,
+                modifier = Modifier.size(62.dp)
+            )
+            TactileRemoteKey(
+                onClick = { onCommand(TvCommand.MUTE) },
+                icon = Icons.AutoMirrored.Rounded.VolumeMute,
+                label = "Mute",
+                contentDesc = "Mute or unmute volume",
+                testTag = "tv_btn_mute",
+                shape = CircleShape,
+                modifier = Modifier.size(62.dp)
+            )
+        }
+
+        // Circular Sculpted D-Pad
+        CircularDpad(
+            onCommand = onCommand,
+            modifier = Modifier
+                .fillMaxWidth(0.76f)
+                .aspectRatio(1f)
+        )
+
+        // Back / Home / Menu Row
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            TactileRemoteKey(
+                onClick = { onCommand(TvCommand.BACK) },
+                icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                label = "Back",
+                contentDesc = "Back button",
+                testTag = "tv_btn_back",
+                modifier = Modifier
+                    .weight(1f)
+                    .height(58.dp)
+            )
+            TactileRemoteKey(
+                onClick = { onCommand(TvCommand.HOME) },
+                icon = Icons.Rounded.Home,
+                label = "Home",
+                contentDesc = "Home button",
+                testTag = "tv_btn_home",
+                containerColor = TvPalette.RoyalBlue.copy(alpha = 0.22f),
+                contentColor = TvPalette.ElectricBlue,
+                borderColor = TvPalette.ElectricBlue.copy(alpha = 0.45f),
+                modifier = Modifier
+                    .weight(1.15f)
+                    .height(58.dp)
+            )
+            TactileRemoteKey(
+                onClick = { onCommand(TvCommand.MENU) },
+                icon = Icons.Rounded.Menu,
+                label = "Menu",
+                contentDesc = "Menu button",
+                testTag = "tv_btn_menu",
+                modifier = Modifier
+                    .weight(1f)
+                    .height(58.dp)
+            )
+        }
+
+        // Sculpted Vertical Volume & Channel Rockers + Center Quick Mode Buttons
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            RockerPillar(
+                topLabel = "VOL",
+                onUp = { onCommand(TvCommand.VOLUME_UP) },
+                onDown = { onCommand(TvCommand.VOLUME_DOWN) },
+                upTag = "tv_btn_vol_up",
+                downTag = "tv_btn_vol_down",
+                accent = TvPalette.ElectricBlue,
+                modifier = Modifier.weight(1f)
+            )
+
+            Column(
+                modifier = Modifier.weight(1.05f),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                TactileRemoteKey(
+                    onClick = { onOpenKeypad(!state.showKeypadSheet) },
+                    icon = Icons.Rounded.Dialpad,
+                    label = "123",
+                    contentDesc = "Toggle number keypad",
+                    testTag = "tv_btn_toggle_keypad",
+                    containerColor = if (state.showKeypadSheet) TvPalette.RoyalBlue.copy(alpha = 0.35f) else TvPalette.KeySurface,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                )
+                TactileRemoteKey(
+                    onClick = { onOpenTouchpad(!state.showTouchpadSheet) },
+                    icon = Icons.Rounded.TouchApp,
+                    label = "Pad",
+                    contentDesc = "Toggle touchpad mode",
+                    testTag = "tv_btn_toggle_touchpad",
+                    containerColor = if (state.showTouchpadSheet) TvPalette.Violet.copy(alpha = 0.35f) else TvPalette.KeySurface,
+                    contentColor = if (state.capabilities.touchpad) TvPalette.VioletSoft else TvPalette.TextSecondary,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                )
+                TactileRemoteKey(
+                    onClick = { onOpenKeyboard(!state.showKeyboardSheet) },
+                    icon = Icons.Rounded.Keyboard,
+                    label = "Type",
+                    contentDesc = "Toggle keyboard text input",
+                    testTag = "tv_btn_toggle_keyboard",
+                    containerColor = if (state.showKeyboardSheet) TvPalette.RoyalBlue.copy(alpha = 0.35f) else TvPalette.KeySurface,
+                    contentColor = if (state.capabilities.textInput) TvPalette.ElectricBlue else TvPalette.TextSecondary,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                )
+            }
+
+            RockerPillar(
+                topLabel = "CH",
+                onUp = { onCommand(TvCommand.CHANNEL_UP) },
+                onDown = { onCommand(TvCommand.CHANNEL_DOWN) },
+                upTag = "tv_btn_ch_up",
+                downTag = "tv_btn_ch_down",
+                accent = TvPalette.VioletSoft,
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        // Media Playback Row + Voice
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            TactileRemoteKey(
+                onClick = { onCommand(TvCommand.REWIND) },
+                icon = Icons.Rounded.FastRewind,
+                contentDesc = "Rewind",
+                testTag = "tv_btn_rewind",
+                modifier = Modifier
+                    .weight(1f)
+                    .height(54.dp)
+            )
+            TactileRemoteKey(
+                onClick = { onCommand(TvCommand.PLAY_PAUSE) },
+                icon = Icons.Rounded.PlayArrow,
+                label = "Play/Pause",
+                contentDesc = "Play or pause media",
+                testTag = "tv_btn_play_pause",
+                containerColor = TvPalette.SurfaceElevated,
+                borderColor = TvPalette.ElectricBlue.copy(alpha = 0.45f),
+                modifier = Modifier
+                    .weight(1.45f)
+                    .height(54.dp)
+            )
+            TactileRemoteKey(
+                onClick = { onCommand(TvCommand.FAST_FORWARD) },
+                icon = Icons.Rounded.FastForward,
+                contentDesc = "Fast forward",
+                testTag = "tv_btn_ffwd",
+                modifier = Modifier
+                    .weight(1f)
+                    .height(54.dp)
+            )
+            TactileRemoteKey(
+                onClick = onVoiceClick,
+                icon = Icons.Rounded.Mic,
+                contentDesc = "Voice search and control",
+                testTag = "tv_btn_voice",
+                containerColor = TvPalette.Violet.copy(alpha = 0.24f),
+                contentColor = TvPalette.VioletSoft,
+                borderColor = TvPalette.Violet.copy(alpha = 0.5f),
+                modifier = Modifier
+                    .weight(0.95f)
+                    .height(54.dp)
+            )
+        }
+
+        // Expandable Number Keypad
+        if (state.showKeypadSheet) {
+            NumberKeypadCard(
+                onCommand = onCommand,
+                onClose = { onOpenKeypad(false) }
+            )
+        }
+
+        // Expandable Touchpad
+        if (state.showTouchpadSheet) {
+            TouchpadCard(
+                supported = state.capabilities.touchpad,
+                onMove = onPointerDelta,
+                onClick = onPointerClick,
+                onClose = { onOpenTouchpad(false) }
+            )
+        }
+
+        // Expandable Keyboard Text Input
+        if (state.showKeyboardSheet) {
+            KeyboardInputCard(
+                supported = state.capabilities.textInput,
+                value = state.textInputBuffer,
+                onValueChange = onTextChanged,
+                onSend = onSendText,
+                onClose = { onOpenKeyboard(false) }
+            )
+        }
+
+        Spacer(Modifier.height(10.dp))
+    }
+}
+
+@Composable
+private fun CircularDpad(
+    onCommand: (TvCommand) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val haptics = LocalHapticFeedback.current
+    Box(
+        modifier = modifier
+            .shadow(14.dp, CircleShape, ambientColor = TvPalette.Violet.copy(alpha = 0.3f))
+            .clip(CircleShape)
+            .background(TvPalette.DpadRingGradient)
+            .padding(2.dp)
+            .clip(CircleShape)
+            .background(TvPalette.Surface),
+        contentAlignment = Alignment.Center
+    ) {
+        // Directional Zones
+        IconButton(
+            onClick = {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onCommand(TvCommand.UP)
+            },
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 12.dp)
+                .size(64.dp)
+                .testTag("tv_btn_up")
+        ) {
+            Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "Navigate Up", tint = TvPalette.TextPrimary, modifier = Modifier.size(36.dp))
+        }
+
+        IconButton(
+            onClick = {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onCommand(TvCommand.DOWN)
+            },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 12.dp)
+                .size(64.dp)
+                .testTag("tv_btn_down")
+        ) {
+            Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Navigate Down", tint = TvPalette.TextPrimary, modifier = Modifier.size(36.dp))
+        }
+
+        IconButton(
+            onClick = {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onCommand(TvCommand.LEFT)
+            },
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .padding(start = 12.dp)
+                .size(64.dp)
+                .testTag("tv_btn_left")
+        ) {
+            Icon(Icons.Rounded.KeyboardArrowLeft, contentDescription = "Navigate Left", tint = TvPalette.TextPrimary, modifier = Modifier.size(36.dp))
+        }
+
+        IconButton(
+            onClick = {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onCommand(TvCommand.RIGHT)
+            },
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = 12.dp)
+                .size(64.dp)
+                .testTag("tv_btn_right")
+        ) {
+            Icon(Icons.Rounded.KeyboardArrowRight, contentDescription = "Navigate Right", tint = TvPalette.TextPrimary, modifier = Modifier.size(36.dp))
+        }
+
+        // OK Center Button with Electric Blue → Violet Glow
+        Box(
+            modifier = Modifier
+                .size(92.dp)
+                .shadow(12.dp, CircleShape, ambientColor = TvPalette.ElectricBlue.copy(alpha = 0.5f))
+                .clip(CircleShape)
+                .background(TvPalette.AccentGradient)
+                .testTag("tv_btn_ok")
+                .clickable {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onCommand(TvCommand.OK)
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "OK",
+                color = Color.White,
+                fontFamily = PoppinsFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 19.sp
+            )
+        }
+    }
+}
+
+@Composable
+private fun RockerPillar(
+    topLabel: String,
+    onUp: () -> Unit,
+    onDown: () -> Unit,
+    upTag: String,
+    downTag: String,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(30.dp),
+        color = TvPalette.KeySurface,
+        border = BorderStroke(1.dp, TvPalette.Border),
+        shadowElevation = 5.dp,
+        modifier = modifier.height(172.dp)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            IconButton(
+                onClick = onUp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .testTag(upTag)
+            ) {
+                Icon(Icons.Rounded.Add, contentDescription = "$topLabel Up", tint = accent, modifier = Modifier.size(28.dp))
+            }
+            Text(
+                text = topLabel,
+                color = TvPalette.TextSecondary,
+                fontFamily = PoppinsFontFamily,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.sp
+            )
+            IconButton(
+                onClick = onDown,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .testTag(downTag)
+            ) {
+                Icon(Icons.Rounded.Remove, contentDescription = "$topLabel Down", tint = accent, modifier = Modifier.size(28.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun NumberKeypadCard(
+    onCommand: (TvCommand) -> Unit,
+    onClose: () -> Unit
+) {
+    val rows = listOf(
+        listOf(TvCommand.NUM_1, TvCommand.NUM_2, TvCommand.NUM_3),
+        listOf(TvCommand.NUM_4, TvCommand.NUM_5, TvCommand.NUM_6),
+        listOf(TvCommand.NUM_7, TvCommand.NUM_8, TvCommand.NUM_9)
+    )
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = TvPalette.Surface,
+        border = BorderStroke(1.dp, TvPalette.Border),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Number Keypad", color = TvPalette.TextPrimary, fontFamily = PoppinsFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                IconButton(onClick = onClose, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Close keypad", tint = TvPalette.TextSecondary)
+                }
+            }
+            rows.forEach { row ->
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    row.forEach { cmd ->
+                        TactileRemoteKey(
+                            onClick = { onCommand(cmd) },
+                            label = cmd.label,
+                            contentDesc = "Digit ${cmd.label}",
+                            testTag = "tv_key_${cmd.label}",
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(50.dp)
+                        )
+                    }
+                }
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                TactileRemoteKey(
+                    onClick = { onCommand(TvCommand.INFO) },
+                    label = "INFO",
+                    contentDesc = "Show TV info",
+                    testTag = "tv_key_info",
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp)
+                )
+                TactileRemoteKey(
+                    onClick = { onCommand(TvCommand.NUM_0) },
+                    label = "0",
+                    contentDesc = "Digit 0",
+                    testTag = "tv_key_0",
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp)
+                )
+                TactileRemoteKey(
+                    onClick = { onCommand(TvCommand.SOURCE) },
+                    label = "INPUT",
+                    contentDesc = "Input source",
+                    testTag = "tv_key_input",
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TouchpadCard(
+    supported: Boolean,
+    onMove: (Float, Float) -> Unit,
+    onClick: () -> Unit,
+    onClose: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = TvPalette.Surface,
+        border = BorderStroke(1.dp, TvPalette.Violet.copy(alpha = 0.45f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Touchpad Pointer", color = TvPalette.TextPrimary, fontFamily = PoppinsFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                IconButton(onClick = onClose, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Close touchpad", tint = TvPalette.TextSecondary)
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(170.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(TvPalette.SurfaceElevated, Color(0xFF14182D))
+                        )
+                    )
+                    .testTag("tv_touchpad_surface")
+                    .pointerInput(Unit) {
+                        detectDragGestures { change, dragAmount ->
+                            change.consume()
+                            onMove(dragAmount.x * 1.4f, dragAmount.y * 1.4f)
+                        }
+                    }
+                    .pointerInput(Unit) {
+                        detectTapGestures { onClick() }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = if (supported) "Drag to move cursor • Tap to click" else "Pointer available on LG webOS & Bluetooth HID TVs",
+                    color = TvPalette.TextSecondary,
+                    fontFamily = PoppinsFontFamily,
+                    fontSize = 12.sp
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun KeyboardInputCard(
+    supported: Boolean,
+    value: String,
+    onValueChange: (String) -> Unit,
+    onSend: () -> Unit,
+    onClose: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = TvPalette.Surface,
+        border = BorderStroke(1.dp, TvPalette.ElectricBlue.copy(alpha = 0.45f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("TV Keyboard & Text", color = TvPalette.TextPrimary, fontFamily = PoppinsFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                IconButton(onClick = onClose, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Close keyboard", tint = TvPalette.TextSecondary)
+                }
+            }
+            if (!supported) {
+                Text(
+                    text = "Text typing works on Roku, Samsung Tizen, LG webOS, and Bluetooth HID TVs.",
+                    color = TvPalette.Warning,
+                    fontFamily = PoppinsFontFamily,
+                    fontSize = 12.sp
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    placeholder = { Text("Type text for TV...", color = TvPalette.TextMuted, fontFamily = PoppinsFontFamily) },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = TvPalette.TextPrimary,
+                        unfocusedTextColor = TvPalette.TextPrimary,
+                        focusedBorderColor = TvPalette.ElectricBlue,
+                        unfocusedBorderColor = TvPalette.Border
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("tv_keyboard_input")
+                )
+                Button(
+                    onClick = onSend,
+                    colors = ButtonDefaults.buttonColors(containerColor = TvPalette.RoyalBlue),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .height(52.dp)
+                        .testTag("tv_keyboard_send")
+                ) {
+                    Icon(Icons.Rounded.Send, contentDescription = "Send text to TV", tint = Color.White, modifier = Modifier.size(20.dp))
+                }
+            }
+        }
+    }
+}
