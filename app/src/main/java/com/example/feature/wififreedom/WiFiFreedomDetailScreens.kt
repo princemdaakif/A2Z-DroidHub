@@ -26,9 +26,12 @@ import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.PublicOff
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.VpnKey
 import androidx.compose.material.icons.rounded.Waves
 import androidx.compose.material.icons.rounded.WifiTethering
 import androidx.compose.material3.AlertDialog
@@ -93,8 +96,8 @@ internal fun RouterLoginScreenContent(
     ) {
         HeroGradientCard(
             title = when {
-                state.isScanningRouter -> "Finding router..."
                 gatewayIp.isNotBlank() -> "Router found"
+                state.isScanningRouter -> "Finding router..."
                 else -> "No router found"
             },
             subtitle = gatewayIp.ifBlank { "Connect to Wi-Fi or tap Change IP" },
@@ -512,17 +515,21 @@ internal fun RouterSettingsScreenContent(
     state: WiFiFreedomUiState,
     tokens: WiFiFreedomVisualTokens,
     isNativeAvailable: (RouterSettingType) -> Boolean,
-    onSettingClick: (RouterSettingType) -> Unit
+    onSettingClick: (RouterSettingType) -> Unit,
+    onExportRouterMap: () -> Unit,
+    onClearRouterMap: () -> Unit
 ) {
     val rows: List<Pair<RouterSettingType, ImageVector>> = listOf(
         RouterSettingType.STATUS to Icons.Rounded.Dns,
         RouterSettingType.WIFI_NAME_PASSWORD to Icons.Rounded.WifiTethering,
         RouterSettingType.BLOCKED_DEVICES to Icons.Rounded.Block,
+        RouterSettingType.URL_FILTER to Icons.Rounded.PublicOff,
         RouterSettingType.PARENTAL_CONTROL to Icons.Rounded.Timer,
         RouterSettingType.SPEED_LIMITS to Icons.Rounded.Speed,
         RouterSettingType.DNS to Icons.Rounded.Dns,
         RouterSettingType.PORT_FORWARDING to Icons.Rounded.SwapHoriz,
         RouterSettingType.FIREWALL to Icons.Rounded.Security,
+        RouterSettingType.ADMIN_PASSWORD to Icons.Rounded.VpnKey,
         RouterSettingType.RESTART_ROUTER to Icons.Rounded.Refresh,
         RouterSettingType.BACKUP_RESTORE to Icons.AutoMirrored.Rounded.MenuBook
     )
@@ -538,13 +545,43 @@ internal fun RouterSettingsScreenContent(
             text = if (state.isReadingWebRouter) {
                 "Reading router menu and forms..."
             } else {
-                "Items your router allows appear here"
+                "Mapped pages open natively; others open the router web page"
             },
             fontFamily = PoppinsFontFamily,
-            fontSize = 13.5.sp,
+            fontSize = 13.sp,
             color = tokens.textSecondary,
             modifier = Modifier.padding(horizontal = 4.dp)
         )
+
+        RoundedRowCard(
+            title = "Export router map",
+            subtitle = if (state.mappedPages.isEmpty()) {
+                "Log in and open menu pages to capture fields"
+            } else {
+                "${state.mappedPages.size} sanitized page(s) ready — secrets removed"
+            },
+            tokens = tokens,
+            leadingIcon = Icons.Rounded.Share,
+            trailingText = if (state.mappedPages.isNotEmpty()) "Share" else null,
+            trailingAccent = state.mappedPages.isNotEmpty(),
+            onClick = { if (state.mappedPages.isNotEmpty()) onExportRouterMap() }
+        )
+
+        if (state.mappedPages.isNotEmpty()) {
+            TextButton(
+                onClick = onClearRouterMap,
+                modifier = Modifier
+                    .align(Alignment.End)
+                    .heightIn(min = 48.dp)
+            ) {
+                Text(
+                    text = "Clear map",
+                    fontFamily = PoppinsFontFamily,
+                    fontSize = 12.5.sp,
+                    color = tokens.textSecondary
+                )
+            }
+        }
 
         rows.forEach { (setting, icon) ->
             val nativeSupported = isNativeAvailable(setting)
@@ -691,6 +728,13 @@ internal fun NativeWifiControlDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
+                    "Warning: Changing Wi-Fi name or password will disconnect this phone until you reconnect.",
+                    fontFamily = PoppinsFontFamily,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 12.5.sp,
+                    color = tokens.warn
+                )
+                Text(
                     "Update Wi-Fi settings on your ${state.authSession.vendorId.displayName}:",
                     fontFamily = PoppinsFontFamily,
                     fontSize = 13.sp
@@ -816,13 +860,48 @@ internal fun RouterActionConfirmDialog(
     val title = when (pending) {
         is PendingRouterConfirmation.UpdateDns -> "Change router DNS?"
         is PendingRouterConfirmation.UpdateWifi -> "Change Wi-Fi settings?"
+        is PendingRouterConfirmation.BlockMac -> "Block device?"
+        is PendingRouterConfirmation.UnblockMac -> "Unblock device?"
+        is PendingRouterConfirmation.AddUrlBlock -> "Block website?"
+        is PendingRouterConfirmation.RemoveUrlBlock -> "Remove website block?"
+        is PendingRouterConfirmation.UpdateAdminPassword -> "Change admin password?"
+        is PendingRouterConfirmation.SubmitMappedForm -> "Apply ${pending.title}?"
         PendingRouterConfirmation.RebootRouter -> "Restart router?"
     }
     val body = when (pending) {
-        is PendingRouterConfirmation.UpdateDns ->
-            "Apply DNS ${listOf(pending.primary, pending.secondary).filter { it.isNotBlank() }.joinToString(", ")} and verify on your router?"
-        is PendingRouterConfirmation.UpdateWifi ->
-            "Update Wi-Fi name to ${pending.ssid}? Connected devices may reconnect briefly."
+        is PendingRouterConfirmation.UpdateDns -> {
+            val next = listOf(pending.primary, pending.secondary).filter { it.isNotBlank() }.joinToString(", ")
+            RouterMapExporter.formatConfirmationChangeRow("DNS", pending.oldSummary, next) +
+                "\n\nApply and re-read from router?"
+        }
+        is PendingRouterConfirmation.UpdateWifi -> {
+            buildString {
+                append(RouterMapExporter.formatConfirmationChangeRow("Wi-Fi name", pending.oldSsid, pending.ssid))
+                append('\n')
+                append(RouterMapExporter.formatConfirmationChangeRow("Password", "", pending.key, isSecret = true))
+                append("\n\nWarning: This phone will disconnect from Wi-Fi and you will need to reconnect.")
+            }
+        }
+        is PendingRouterConfirmation.BlockMac ->
+            "MAC: ${pending.macAddress} (${pending.deviceLabel})\nStatus: Allowed -> Blocked\n\nRe-read router filter list after saving."
+        is PendingRouterConfirmation.UnblockMac ->
+            "MAC: ${pending.entry.value}\nStatus: Blocked -> Allowed"
+        is PendingRouterConfirmation.AddUrlBlock ->
+            "Website: (not listed) -> ${pending.urlOrHost}\n\nRe-read router filter list after saving."
+        is PendingRouterConfirmation.RemoveUrlBlock ->
+            "Website: ${pending.entry.value} -> Removed"
+        is PendingRouterConfirmation.UpdateAdminPassword ->
+            RouterMapExporter.formatConfirmationChangeRow("Admin password", "", pending.newPassword, isSecret = true) +
+                "\n\nAfter the router confirms, your saved login on this phone will be updated."
+        is PendingRouterConfirmation.SubmitMappedForm ->
+            pending.values.entries.joinToString("\n") { (k, v) ->
+                RouterMapExporter.formatConfirmationChangeRow(
+                    label = k,
+                    oldValue = "(current)",
+                    newValue = v,
+                    isSecret = RouterMapSanitizer.isSensitiveName(k)
+                )
+            } + "\n\nApply and re-read page to verify?"
         PendingRouterConfirmation.RebootRouter ->
             "Restarting your router drops Wi-Fi for about a minute."
     }

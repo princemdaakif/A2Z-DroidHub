@@ -1,6 +1,7 @@
 package com.example.feature.wififreedom
 
 import android.Manifest
+import android.content.Intent
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -78,8 +79,21 @@ fun WiFiFreedomScreen(
             isCertificateApproved = viewModel::isCertificateApproved,
             onApproveCertificate = viewModel::approveCertificate,
             onPageLoggedIn = viewModel::onWebPortalLoggedIn,
-            onLoginErrorDetected = viewModel::onWebLoginError
+            onLoginErrorDetected = viewModel::onWebLoginError,
+            onPageInspected = viewModel::onWebPageInspected
         )
+    }
+
+    val shareRouterMap: () -> Unit = {
+        val json = viewModel.buildRouterMapExportJson()
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "A2Z DroidHub Sanitized Router Map")
+            putExtra(Intent.EXTRA_TEXT, json)
+        }
+        runCatching {
+            context.startActivity(Intent.createChooser(intent, "Export router map"))
+        }
     }
 
     androidx.compose.runtime.DisposableEffect(webController) {
@@ -134,14 +148,34 @@ fun WiFiFreedomScreen(
             onRefresh = viewModel::refreshRouterStatus,
             onDismiss = viewModel::dismissNativeControlSheet
         )
-        RouterSettingType.DNS -> NativeDnsControlDialog(
-            state = state,
-            tokens = tokens,
-            onPrimaryChange = viewModel::updatePrimaryDns,
-            onSecondaryChange = viewModel::updateSecondaryDns,
-            onApply = viewModel::requestDnsConfirmation,
-            onDismiss = viewModel::dismissNativeControlSheet
-        )
+        RouterSettingType.DNS -> {
+            val mappedDns = state.dnsForm
+            if (mappedDns != null && state.authSession.protocolUsed == "WebView Portal") {
+                NativeMappedFormDialog(
+                    title = "Router DNS",
+                    subtitle = "Update DNS fields mapped from your router page.",
+                    form = mappedDns,
+                    tokens = tokens,
+                    onRequestSubmit = { vals ->
+                        viewModel.requestMappedFormSubmit(RouterSettingType.DNS, "DNS", mappedDns, vals)
+                    },
+                    onOpenWebPage = {
+                        viewModel.dismissNativeControlSheet()
+                        viewModel.openRouterWebPage(RouterSettingType.DNS)
+                    },
+                    onDismiss = viewModel::dismissNativeControlSheet
+                )
+            } else {
+                NativeDnsControlDialog(
+                    state = state,
+                    tokens = tokens,
+                    onPrimaryChange = viewModel::updatePrimaryDns,
+                    onSecondaryChange = viewModel::updateSecondaryDns,
+                    onApply = viewModel::requestDnsConfirmation,
+                    onDismiss = viewModel::dismissNativeControlSheet
+                )
+            }
+        }
         RouterSettingType.WIFI_NAME_PASSWORD -> NativeWifiControlDialog(
             state = state,
             tokens = tokens,
@@ -150,6 +184,66 @@ fun WiFiFreedomScreen(
             onApply = viewModel::requestWifiConfirmation,
             onDismiss = viewModel::dismissNativeControlSheet
         )
+        RouterSettingType.BLOCKED_DEVICES -> NativeMacFilterDialog(
+            state = state,
+            tokens = tokens,
+            onRequestBlockMac = { mac, label -> viewModel.requestBlockMac(mac, label) },
+            onRequestUnblockEntry = viewModel::requestUnblockMac,
+            onOpenWebPage = {
+                viewModel.dismissNativeControlSheet()
+                viewModel.openRouterWebPage(RouterSettingType.BLOCKED_DEVICES)
+            },
+            onDismiss = viewModel::dismissNativeControlSheet
+        )
+        RouterSettingType.URL_FILTER -> NativeUrlFilterDialog(
+            state = state,
+            tokens = tokens,
+            onRequestAddUrl = viewModel::requestAddUrlBlock,
+            onRequestRemoveUrl = viewModel::requestRemoveUrlBlock,
+            onOpenWebPage = {
+                viewModel.dismissNativeControlSheet()
+                viewModel.openRouterWebPage(RouterSettingType.URL_FILTER)
+            },
+            onDismiss = viewModel::dismissNativeControlSheet
+        )
+        RouterSettingType.ADMIN_PASSWORD -> NativeAdminPasswordDialog(
+            tokens = tokens,
+            hasCurrentPasswordField = state.adminPasswordForm?.currentPasswordField?.isNotBlank() == true,
+            onRequestChange = viewModel::requestAdminPasswordChange,
+            onDismiss = viewModel::dismissNativeControlSheet
+        )
+        RouterSettingType.PARENTAL_CONTROL -> state.parentalControlForm?.let { form ->
+            NativeMappedFormDialog(
+                title = "Parental control",
+                subtitle = "Update parental control fields mapped from your router page.",
+                form = form,
+                tokens = tokens,
+                onRequestSubmit = { vals ->
+                    viewModel.requestMappedFormSubmit(RouterSettingType.PARENTAL_CONTROL, "Parental control", form, vals)
+                },
+                onOpenWebPage = {
+                    viewModel.dismissNativeControlSheet()
+                    viewModel.openRouterWebPage(RouterSettingType.PARENTAL_CONTROL)
+                },
+                onDismiss = viewModel::dismissNativeControlSheet
+            )
+        }
+        RouterSettingType.PORT_FORWARDING -> state.portForwardingForm?.let { form ->
+            NativeMappedFormDialog(
+                title = "Port forwarding",
+                subtitle = "Update port forwarding fields mapped from your router page.",
+                form = form,
+                tokens = tokens,
+                onRequestSubmit = { vals ->
+                    viewModel.requestMappedFormSubmit(RouterSettingType.PORT_FORWARDING, "Port forwarding", form, vals)
+                },
+                onOpenWebPage = {
+                    viewModel.dismissNativeControlSheet()
+                    viewModel.openRouterWebPage(RouterSettingType.PORT_FORWARDING)
+                },
+                onDismiss = viewModel::dismissNativeControlSheet
+            )
+        }
         else -> Unit
     }
 
@@ -308,15 +402,20 @@ fun WiFiFreedomScreen(
                             state = state,
                             tokens = tokens,
                             isNativeAvailable = viewModel::isNativeSettingAvailable,
-                            onSettingClick = viewModel::onRouterSettingClicked
+                            onSettingClick = viewModel::onRouterSettingClicked,
+                            onExportRouterMap = shareRouterMap,
+                            onClearRouterMap = viewModel::clearRouterMap
                         )
                         WiFiFreedomSection.WEB_PORTAL -> RouterWebViewContent(
                             controller = webController,
                             fallbackUrl = state.webViewUrl,
                             savedUsername = state.usernameInput,
                             savedPassword = state.passwordInput,
+                            mappedPageCount = state.mappedPages.size,
                             tokens = tokens,
-                            isCertificateApproved = viewModel::isCertificateApproved
+                            isCertificateApproved = viewModel::isCertificateApproved,
+                            onCapturePage = viewModel::captureCurrentPageForMap,
+                            onExportMap = shareRouterMap
                         )
                     }
                 }

@@ -45,10 +45,12 @@ data class RouterCapabilities(
     val firewall: Boolean = false,
     val parentalControls: Boolean = false,
     val macFilter: Boolean = false,
+    val urlFilter: Boolean = false,
     val qosBandwidth: Boolean = false,
     val portForwarding: Boolean = false,
     val dhcpSettings: Boolean = false,
     val wifiSettings: Boolean = false,
+    val adminPassword: Boolean = false,
     val reboot: Boolean = false,
     val configBackup: Boolean = false
 ) {
@@ -59,10 +61,12 @@ data class RouterCapabilities(
         if (firewall) add("Firewall")
         if (parentalControls) add("Parental control")
         if (macFilter) add("Blocked devices")
+        if (urlFilter) add("Website block")
         if (qosBandwidth) add("Speed limits")
         if (portForwarding) add("Port forwarding")
         if (dhcpSettings) add("DHCP")
         if (wifiSettings) add("Wi-Fi name and password")
+        if (adminPassword) add("Admin password")
         if (reboot) add("Restart router")
         if (configBackup) add("Backup and restore")
     }
@@ -74,18 +78,20 @@ data class RouterCapabilities(
         "Firewall" to firewall,
         "Parental control" to parentalControls,
         "Blocked devices" to macFilter,
+        "Website block" to urlFilter,
         "Speed limits" to qosBandwidth,
         "Port forwarding" to portForwarding,
         "DHCP" to dhcpSettings,
         "Wi-Fi name and password" to wifiSettings,
+        "Admin password" to adminPassword,
         "Restart router" to reboot,
         "Backup and restore" to configBackup
     )
 
     fun hasAnyControl(): Boolean =
         statusReadback || connectedDevices || dnsSettings || firewall || parentalControls ||
-            macFilter || qosBandwidth || portForwarding || dhcpSettings || wifiSettings ||
-            reboot || configBackup
+            macFilter || urlFilter || qosBandwidth || portForwarding || dhcpSettings || wifiSettings ||
+            adminPassword || reboot || configBackup
 }
 
 @Immutable
@@ -342,12 +348,14 @@ data class FixSuggestion(
 enum class RouterSettingType(val title: String, val subtitle: String) {
     STATUS("Router status", "Model, PON & WAN info"),
     WIFI_NAME_PASSWORD("Wi-Fi name and password", "Change your network"),
-    BLOCKED_DEVICES("Blocked devices", "Allow or block"),
+    BLOCKED_DEVICES("Blocked devices", "Allow or block by MAC"),
+    URL_FILTER("Website block", "Block sites or domains"),
     PARENTAL_CONTROL("Parental control", "Internet time limits"),
     SPEED_LIMITS("Speed limits", "QoS"),
     DNS("DNS", "Choose a server"),
     PORT_FORWARDING("Port forwarding", "Advanced"),
     FIREWALL("Firewall", "Advanced"),
+    ADMIN_PASSWORD("Admin password", "Change router login"),
     RESTART_ROUTER("Restart router", "Takes about a minute"),
     BACKUP_RESTORE("Backup and restore", "Router settings")
 }

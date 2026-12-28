@@ -98,6 +98,12 @@ class RouterDiscoveryEngine @Inject constructor(
         return builder.build()
     }
 
+    /**
+     * Fast, non-blocking read of the active Wi-Fi network's LinkProperties so the Login screen
+     * can display the router gateway IP immediately before HTTP/HTTPS/UPnP probes finish.
+     */
+    fun quickInspectActiveWifi(): RouterProbeResult = inspectActiveWifiState(findActiveWifiNetwork())
+
     suspend fun scanCurrentNetwork(overrideGatewayHost: String? = null): RouterProbeResult =
         withContext(Dispatchers.IO) {
             val wifiNetwork = findActiveWifiNetwork()
@@ -438,9 +444,10 @@ class RouterDiscoveryEngine @Inject constructor(
             ?: linkProps?.linkAddresses?.firstOrNull()?.address?.hostAddress
 
         val linkGateway = linkProps?.routes
-            ?.firstOrNull { it.isDefaultRoute && it.gateway is Inet4Address }
+            ?.firstOrNull { (it.isDefaultRoute || it.destination.prefixLength == 0) && it.gateway is Inet4Address }
             ?.gateway?.hostAddress
             ?: linkProps?.routes?.firstOrNull { it.isDefaultRoute && it.gateway != null }?.gateway?.hostAddress
+            ?: linkProps?.routes?.firstOrNull { it.hasGateway() && it.gateway is Inet4Address }?.gateway?.hostAddress
 
         @Suppress("DEPRECATION")
         val dhcpGateway = wm?.dhcpInfo?.gateway?.takeIf { it != 0 }?.let { intToIpv4(it) }

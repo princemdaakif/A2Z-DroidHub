@@ -1,8 +1,16 @@
 package com.example.feature.wififreedom.adapters
 
+import com.example.feature.wififreedom.MappedAdminPasswordForm
+import com.example.feature.wififreedom.MappedButton
+import com.example.feature.wififreedom.MappedFilterEntry
+import com.example.feature.wififreedom.MappedFormField
+import com.example.feature.wififreedom.MappedGenericForm
+import com.example.feature.wififreedom.MappedRouterPage
+import com.example.feature.wififreedom.MappedTableDescriptor
 import com.example.feature.wififreedom.RouterAuthSession
 import com.example.feature.wififreedom.RouterCapabilities
 import com.example.feature.wififreedom.RouterDeviceClient
+import com.example.feature.wififreedom.RouterMapSanitizer
 import com.example.feature.wififreedom.RouterProbeResult
 import com.example.feature.wififreedom.RouterSettingType
 import com.example.feature.wififreedom.RouterStatusEntry
@@ -30,7 +38,16 @@ data class WebDomEvaluationSnapshot(
     val wifiSummary: RouterWifiSummary? = null,
     val rebootControlFound: Boolean = false,
     val rebootDocKey: String = "",
-    val rebootElementSelector: String = ""
+    val rebootElementSelector: String = "",
+    val mappedPages: List<MappedRouterPage> = emptyList(),
+    val macFilterForm: MappedGenericForm? = null,
+    val macFilterEntries: List<MappedFilterEntry> = emptyList(),
+    val urlFilterForm: MappedGenericForm? = null,
+    val urlFilterEntries: List<MappedFilterEntry> = emptyList(),
+    val adminPasswordForm: MappedAdminPasswordForm? = null,
+    val dnsForm: MappedGenericForm? = null,
+    val parentalControlForm: MappedGenericForm? = null,
+    val portForwardingForm: MappedGenericForm? = null
 ) {
     val isLikelyLoggedIn: Boolean
         get() = !hasLoginForm && !hasLoginError && (
@@ -38,7 +55,13 @@ data class WebDomEvaluationSnapshot(
                 menuLinks.size >= 2 ||
                 statusEntries.isNotEmpty() ||
                 wifiSummary != null ||
-                connectedClients.isNotEmpty()
+                connectedClients.isNotEmpty() ||
+                macFilterForm != null ||
+                urlFilterForm != null ||
+                adminPasswordForm != null ||
+                dnsForm != null ||
+                parentalControlForm != null ||
+                portForwardingForm != null
             )
 }
 
@@ -145,8 +168,150 @@ class GponGatewayAdapter @Inject constructor() : RouterAdapter {
                 wifiSummary = wifiSummary,
                 rebootControlFound = obj.optBoolean("rebootFound", false),
                 rebootDocKey = obj.optString("rebootDocKey"),
-                rebootElementSelector = obj.optString("rebootSelector")
+                rebootElementSelector = obj.optString("rebootSelector"),
+                mappedPages = parseMappedPages(obj.optJSONArray("mappedPages")),
+                macFilterForm = parseGenericForm(obj.optJSONObject("macFilterForm")),
+                macFilterEntries = parseFilterEntries(obj.optJSONArray("macFilterEntries")),
+                urlFilterForm = parseGenericForm(obj.optJSONObject("urlFilterForm")),
+                urlFilterEntries = parseFilterEntries(obj.optJSONArray("urlFilterEntries")),
+                adminPasswordForm = parseAdminPasswordForm(obj.optJSONObject("adminPasswordForm")),
+                dnsForm = parseGenericForm(obj.optJSONObject("dnsForm")),
+                parentalControlForm = parseGenericForm(obj.optJSONObject("parentalForm")),
+                portForwardingForm = parseGenericForm(obj.optJSONObject("portForwardForm"))
             )
+        }
+
+        private fun parseMappedPages(arr: JSONArray?): List<MappedRouterPage> {
+            if (arr == null) return emptyList()
+            val out = mutableListOf<MappedRouterPage>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val fields = mutableListOf<MappedFormField>()
+                val fArr = obj.optJSONArray("fields")
+                if (fArr != null) {
+                    for (j in 0 until fArr.length()) {
+                        val fo = fArr.optJSONObject(j) ?: continue
+                        fields += MappedFormField(
+                            name = fo.optString("name"),
+                            id = fo.optString("id"),
+                            type = fo.optString("type", "text"),
+                            label = fo.optString("label"),
+                            formIndex = fo.optInt("formIndex", 0),
+                            isSensitive = fo.optBoolean("sensitive", false)
+                        )
+                    }
+                }
+                val buttons = mutableListOf<MappedButton>()
+                val bArr = obj.optJSONArray("buttons")
+                if (bArr != null) {
+                    for (j in 0 until bArr.length()) {
+                        val bo = bArr.optJSONObject(j) ?: continue
+                        buttons += MappedButton(
+                            label = bo.optString("label"),
+                            name = bo.optString("name"),
+                            id = bo.optString("id"),
+                            type = bo.optString("type", "button"),
+                            formIndex = bo.optInt("formIndex", -1)
+                        )
+                    }
+                }
+                val tables = mutableListOf<MappedTableDescriptor>()
+                val tArr = obj.optJSONArray("tables")
+                if (tArr != null) {
+                    for (j in 0 until tArr.length()) {
+                        val to = tArr.optJSONObject(j) ?: continue
+                        val hArr = to.optJSONArray("headers")
+                        val headers = if (hArr != null) {
+                            (0 until hArr.length()).mapNotNull { hIdx -> hArr.optString(hIdx).takeIf { it.isNotBlank() } }
+                        } else {
+                            emptyList()
+                        }
+                        tables += MappedTableDescriptor(headers = headers, rowCount = to.optInt("rowCount", 0))
+                    }
+                }
+                val sanitized = RouterMapSanitizer.sanitizePage(
+                    MappedRouterPage(
+                        pagePath = obj.optString("path"),
+                        frameKey = obj.optString("frame", "0"),
+                        pageTitle = obj.optString("title"),
+                        fields = fields,
+                        buttons = buttons,
+                        tables = tables,
+                        detectedCategory = obj.optString("category")
+                    )
+                )
+                if (sanitized.fields.isNotEmpty() || sanitized.buttons.isNotEmpty() || sanitized.tables.isNotEmpty()) {
+                    out += sanitized
+                }
+            }
+            return out
+        }
+
+        private fun parseGenericForm(obj: JSONObject?): MappedGenericForm? {
+            if (obj == null) return null
+            val fArr = obj.optJSONArray("fields")
+            val fields = mutableListOf<MappedFormField>()
+            if (fArr != null) {
+                for (i in 0 until fArr.length()) {
+                    val fo = fArr.optJSONObject(i) ?: continue
+                    fields += RouterMapSanitizer.sanitizeField(
+                        MappedFormField(
+                            name = fo.optString("name"),
+                            id = fo.optString("id"),
+                            type = fo.optString("type", "text"),
+                            label = fo.optString("label"),
+                            formIndex = fo.optInt("formIndex", obj.optInt("formIndex", 0)),
+                            isSensitive = fo.optBoolean("sensitive", false)
+                        )
+                    )
+                }
+            }
+            if (fields.isEmpty()) return null
+            return MappedGenericForm(
+                formIndex = obj.optInt("formIndex", 0),
+                docKey = obj.optString("docKey", "0"),
+                pagePath = RouterMapSanitizer.sanitizePath(obj.optString("pagePath")),
+                actionPath = RouterMapSanitizer.sanitizePath(obj.optString("actionPath")),
+                fields = fields,
+                submitLabel = obj.optString("submitLabel"),
+                category = obj.optString("category")
+            )
+        }
+
+        private fun parseAdminPasswordForm(obj: JSONObject?): MappedAdminPasswordForm? {
+            if (obj == null) return null
+            val newField = obj.optString("newPasswordField").trim()
+            if (newField.isBlank()) return null
+            return MappedAdminPasswordForm(
+                formIndex = obj.optInt("formIndex", 0),
+                docKey = obj.optString("docKey", "0"),
+                pagePath = RouterMapSanitizer.sanitizePath(obj.optString("pagePath")),
+                currentPasswordField = obj.optString("currentPasswordField").trim(),
+                newPasswordField = newField,
+                confirmPasswordField = obj.optString("confirmPasswordField").trim(),
+                usernameField = obj.optString("usernameField").trim(),
+                submitLabel = obj.optString("submitLabel").trim()
+            )
+        }
+
+        private fun parseFilterEntries(arr: JSONArray?): List<MappedFilterEntry> {
+            if (arr == null) return emptyList()
+            val out = mutableListOf<MappedFilterEntry>()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val value = o.optString("value").trim()
+                if (value.isBlank()) continue
+                out += MappedFilterEntry(
+                    id = o.optString("id").ifBlank { "${i}_$value" },
+                    value = value,
+                    label = o.optString("label").trim(),
+                    enabled = o.optBoolean("enabled", true),
+                    docKey = o.optString("docKey", "0"),
+                    deleteSelector = o.optString("deleteSelector"),
+                    toggleSelector = o.optString("toggleSelector")
+                )
+            }
+            return out
         }
 
         private fun parseMenuArray(arr: JSONArray?): List<WebMenuDestination> {
@@ -178,9 +343,11 @@ class GponGatewayAdapter @Inject constructor() : RouterAdapter {
             val combined = "$label $url".lowercase()
             return when {
                 combined.contains("reboot") || combined.contains("restart") -> RouterSettingType.RESTART_ROUTER
+                combined.contains("admin password") || combined.contains("account") || combined.contains("user manage") || combined.contains("change password") || combined.contains("login password") -> RouterSettingType.ADMIN_PASSWORD
+                combined.contains("url filter") || combined.contains("website") || combined.contains("domain filter") || combined.contains("web filter") -> RouterSettingType.URL_FILTER
                 combined.contains("wlan") || combined.contains("wi-fi") || combined.contains("wifi") || combined.contains("wireless") || combined.contains("ssid") -> RouterSettingType.WIFI_NAME_PASSWORD
                 combined.contains("mac filter") || combined.contains("access control") || combined.contains("blacklist") || combined.contains("block") -> RouterSettingType.BLOCKED_DEVICES
-                combined.contains("parent") || combined.contains("url filter") || combined.contains("schedule") -> RouterSettingType.PARENTAL_CONTROL
+                combined.contains("parent") || combined.contains("schedule") || combined.contains("time limit") -> RouterSettingType.PARENTAL_CONTROL
                 combined.contains("qos") || combined.contains("bandwidth") || combined.contains("speed") || combined.contains("traffic") -> RouterSettingType.SPEED_LIMITS
                 combined.contains("dns") -> RouterSettingType.DNS
                 combined.contains("port") || combined.contains("virtual server") || combined.contains("nat") || combined.contains("dmz") -> RouterSettingType.PORT_FORWARDING

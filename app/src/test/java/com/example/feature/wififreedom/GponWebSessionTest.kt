@@ -158,4 +158,115 @@ class GponWebSessionTest {
         assertTrue(wifiJs!!.contains("doc.getElementById(nameOrId)"))
         assertFalse(wifiJs.contains(", #' + nameOrId"))
     }
+
+    @Test
+    fun routerMapSanitizer_stripsPasswordsTokensSerialsMacsIpsAndQueryValues() {
+        val rawPage = MappedRouterPage(
+            pagePath = "http://192.168.1.254/cgi-bin/wlan.asp?session=ABCDEF1234567890&token=secret",
+            frameKey = "0.1",
+            pageTitle = "WLAN AA:BB:CC:DD:EE:FF 192.168.1.10 SN:GPON12345678",
+            fields = listOf(
+                MappedFormField(name = "wl_ssid", type = "text", label = "SSID"),
+                MappedFormField(name = "wl_psk", type = "password", label = "Wi-Fi Password"),
+                MappedFormField(name = "csrf_token", type = "hidden", label = "Token")
+            ),
+            buttons = listOf(
+                MappedButton(label = "Apply 192.168.1.254", name = "saveBtn", type = "submit")
+            ),
+            tables = listOf(
+                MappedTableDescriptor(headers = listOf("Name", "MAC", "IP"), rowCount = 4)
+            ),
+            detectedCategory = "wifi"
+        )
+
+        val json = RouterMapExporter.exportToJson(
+            routerLabel = "GPON Home Gateway 192.168.1.254",
+            pages = listOf(rawPage),
+            menuPaths = listOf(
+                WebMenuDestination(label = "URL Filter", url = "http://192.168.1.254/urlfilter.asp?sid=99887766")
+            )
+        )
+
+        assertTrue(json.contains("\"sanitized\": true"))
+        assertTrue(json.contains("\"/cgi-bin/wlan.asp\""))
+        assertTrue(json.contains("\"/urlfilter.asp\""))
+        assertFalse(json.contains("192.168.1.254"))
+        assertFalse(json.contains("192.168.1.10"))
+        assertFalse(json.contains("AA:BB:CC:DD:EE:FF"))
+        assertFalse(json.contains("ABCDEF1234567890"))
+        assertFalse(json.contains("GPON12345678"))
+        assertFalse(json.contains("99887766"))
+    }
+
+    @Test
+    fun isBlockingThisPhone_protectsPhoneByIpAndMac() {
+        val devices = listOf(
+            LocalSubnetDevice(
+                displayName = "This phone",
+                ipAddress = "192.168.1.44",
+                macAddress = "AA:BB:CC:DD:EE:01",
+                isThisPhone = true
+            ),
+            LocalSubnetDevice(
+                displayName = "Other TV",
+                ipAddress = "192.168.1.50",
+                macAddress = "11:22:33:44:55:66"
+            )
+        )
+        assertTrue(RouterMapExporter.isBlockingThisPhone("00:00:00:00:00:01", "192.168.1.44", "192.168.1.44", devices))
+        assertTrue(RouterMapExporter.isBlockingThisPhone("aa:bb:cc:dd:ee:01", null, "192.168.1.44", devices))
+        assertFalse(RouterMapExporter.isBlockingThisPhone("11:22:33:44:55:66", "192.168.1.50", "192.168.1.44", devices))
+    }
+
+    @Test
+    fun formatConfirmationChangeRow_masksSecretsAndShowsOldToNew() {
+        assertEquals(
+            "Wi-Fi name: OldNet -> NewNet",
+            RouterMapExporter.formatConfirmationChangeRow("Wi-Fi name", "OldNet", "NewNet")
+        )
+        assertEquals(
+            "Password: (hidden) -> Changed",
+            RouterMapExporter.formatConfirmationChangeRow("Password", "oldSecret", "newSecret", isSecret = true)
+        )
+        assertEquals(
+            "Password: (hidden) -> Unchanged",
+            RouterMapExporter.formatConfirmationChangeRow("Password", "oldSecret", "", isSecret = true)
+        )
+    }
+
+    @Test
+    fun gponDomParser_extractsUrlFilterMacFilterAndAdminPasswordForms() {
+        val json = """
+            {
+              "url": "http://192.168.1.254/admin.asp",
+              "hasLoginForm": false,
+              "hasLogoutControl": true,
+              "menuLinks": [
+                {"label": "URL Filter", "url": "http://192.168.1.254/urlfilter.asp", "docKey": "0.0", "domId": "m1"},
+                {"label": "Change Password", "url": "http://192.168.1.254/pwd.asp", "docKey": "0.0", "domId": "m2"}
+              ],
+              "macFilterForm": {
+                "formIndex": 0, "docKey": "0.1", "pagePath": "/macfilter.asp", "actionPath": "/boafrm/formMacFilter",
+                "fields": [{"name": "mac", "id": "mac", "type": "text", "label": "MAC Address", "formIndex": 0, "sensitive": true}]
+              },
+              "urlFilterForm": {
+                "formIndex": 0, "docKey": "0.1", "pagePath": "/urlfilter.asp", "actionPath": "/boafrm/formURL",
+                "fields": [{"name": "url", "id": "url", "type": "text", "label": "URL", "formIndex": 0, "sensitive": false}]
+              },
+              "adminPasswordForm": {
+                "formIndex": 0, "docKey": "0.1", "pagePath": "/pwd.asp",
+                "currentPasswordField": "oldpass", "newPasswordField": "newpass", "confirmPasswordField": "confpass"
+              }
+            }
+        """.trimIndent()
+        val snap = GponGatewayAdapter.parseDomSnapshotJson(json)
+        assertNotNull(snap)
+        assertTrue(snap!!.isLikelyLoggedIn)
+        assertEquals(RouterSettingType.URL_FILTER, snap.menuLinks[0].settingType)
+        assertEquals(RouterSettingType.ADMIN_PASSWORD, snap.menuLinks[1].settingType)
+        assertEquals("mac", snap.macFilterForm?.fields?.firstOrNull()?.name)
+        assertEquals("url", snap.urlFilterForm?.fields?.firstOrNull()?.name)
+        assertEquals("newpass", snap.adminPasswordForm?.newPasswordField)
+    }
 }
+

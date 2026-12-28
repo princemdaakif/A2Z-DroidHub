@@ -246,6 +246,22 @@ class AutomaticUpdateReliabilityTest {
         assertTrue(standardReason.isNotBlank())
     }
 
+    @Test
+    fun partFile_neverPassedToPackageManagerAndVersionParsedFromName() {
+        assertEquals(20100040, SelfUpdateVerifier.parsePartFileVersionCode("update-v20100040.apk.part"))
+        assertEquals(null, SelfUpdateVerifier.parsePartFileVersionCode("A2Z-DroidHub-latest.apk"))
+        assertEquals(null, SelfUpdateVerifier.parsePartFileVersionCode("corrupt.part"))
+
+        val partFile = java.io.File(context.cacheDir, "update-v20100040.apk.part").apply {
+            writeBytes(ByteArray(2048) { 0x41 })
+        }
+        try {
+            assertEquals(0, SelfUpdateVerifier.getApkArchiveVersionCode(context, partFile))
+        } finally {
+            partFile.delete()
+        }
+    }
+
     private fun setSelfUpdateState(state: SelfUpdateUiState) {
         val field = SelfUpdateManager::class.java.getDeclaredField("_uiState")
         field.isAccessible = true

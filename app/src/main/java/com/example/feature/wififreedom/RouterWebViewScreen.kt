@@ -15,6 +15,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PublicOff
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -53,8 +55,11 @@ internal fun RouterWebViewContent(
     fallbackUrl: String,
     savedUsername: String,
     savedPassword: String,
+    mappedPageCount: Int,
     tokens: WiFiFreedomVisualTokens,
-    isCertificateApproved: suspend (String, String) -> Boolean
+    isCertificateApproved: suspend (String, String) -> Boolean,
+    onCapturePage: () -> Unit,
+    onExportMap: () -> Unit
 ) {
     val webState by controller.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -181,7 +186,74 @@ internal fun RouterWebViewContent(
             }
         }
 
-        Box(modifier = Modifier.fillMaxSize()) {
+        Surface(
+            color = tokens.card,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 2.dp),
+            shape = RoundedCornerShape(12.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = if (mappedPageCount == 1) "1 page mapped" else "$mappedPageCount pages mapped",
+                    fontFamily = PoppinsFontFamily,
+                    fontSize = 11.5.sp,
+                    color = tokens.textSecondary,
+                    modifier = Modifier.padding(start = 4.dp)
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(
+                        onClick = onCapturePage,
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Visibility,
+                            contentDescription = "Capture current page",
+                            tint = tokens.accent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = " Capture",
+                            fontFamily = PoppinsFontFamily,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = tokens.accent
+                        )
+                    }
+                    TextButton(
+                        onClick = onExportMap,
+                        enabled = mappedPageCount > 0,
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Share,
+                            contentDescription = "Export router map",
+                            tint = if (mappedPageCount > 0) tokens.accent else tokens.textSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = " Export",
+                            fontFamily = PoppinsFontFamily,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (mappedPageCount > 0) tokens.accent else tokens.textSecondary
+                        )
+                    }
+                }
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        ) {
             val webView = remember { controller.getOrCreateWebView() }
             DisposableEffect(webView) {
                 onDispose {
@@ -192,7 +264,14 @@ internal fun RouterWebViewContent(
             AndroidView(
                 factory = {
                     (webView.parent as? android.view.ViewGroup)?.removeView(webView)
+                    webView.layoutParams = android.view.ViewGroup.LayoutParams(
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT
+                    )
                     webView
+                },
+                update = { wv ->
+                    wv.requestLayout()
                 },
                 modifier = Modifier.fillMaxSize()
             )

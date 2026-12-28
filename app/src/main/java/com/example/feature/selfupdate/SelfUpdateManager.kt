@@ -308,11 +308,31 @@ class SelfUpdateManager @Inject constructor(
                 selfUpdatePreferences.clearReadyDownloadedApk()
             }
             val dir = getUpdatesCacheDir()
+            val downloadInFlight = activeDownloadCall != null
             dir.listFiles()?.forEach { file ->
-                if (file.isFile && (file.name.endsWith(".apk", ignoreCase = true) || file.name.endsWith(".part", ignoreCase = true))) {
-                    val archiveCode = SelfUpdateVerifier.getApkArchiveVersionCode(context, file)
-                    if (archiveCode <= 0 || archiveCode <= installedVersionCode) {
-                        runCatching { file.delete() }
+                if (!file.isFile) return@forEach
+                when {
+                    file.name.endsWith(".apk", ignoreCase = true) -> {
+                        val archiveCode = SelfUpdateVerifier.getApkArchiveVersionCode(context, file)
+                        if (archiveCode <= 0 || archiveCode <= installedVersionCode) {
+                            runCatching { file.delete() }
+                        }
+                    }
+                    file.name.endsWith(".part", ignoreCase = true) -> {
+                        if (downloadInFlight) return@forEach
+                        val partVersion = SelfUpdateVerifier.parsePartFileVersionCode(file.name)
+                        val metaFile = File(dir, "${file.name}.meta")
+                        if (partVersion == null || partVersion <= installedVersionCode || !metaFile.isFile) {
+                            runCatching { file.delete() }
+                            runCatching { metaFile.delete() }
+                        }
+                    }
+                    file.name.endsWith(".part.meta", ignoreCase = true) -> {
+                        if (downloadInFlight) return@forEach
+                        val partFile = File(dir, file.name.removeSuffix(".meta"))
+                        if (!partFile.isFile) {
+                            runCatching { file.delete() }
+                        }
                     }
                 }
             }

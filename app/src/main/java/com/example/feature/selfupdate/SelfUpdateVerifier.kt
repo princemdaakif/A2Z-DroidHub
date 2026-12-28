@@ -834,11 +834,23 @@ object SelfUpdateVerifier {
         return if (allHashes.size == 1) allHashes.first() else null
     }
 
+    private val PART_FILE_VERSION_REGEX = Regex("""^update-v(\d+)\.apk\.part$""", RegexOption.IGNORE_CASE)
+
     /**
-     * Reads the archive versionCode of a cached APK file on disk, or 0 if unreadable.
+     * Extracts the versionCode encoded in a self-update partial download filename (`update-v<code >.apk.part`),
+     * avoiding passing incomplete `.part` archives to PackageManager.
+     */
+    fun parsePartFileVersionCode(fileName: String): Int? =
+        PART_FILE_VERSION_REGEX.matchEntire(fileName.trim())?.groupValues?.getOrNull(1)?.toIntOrNull()
+
+    /**
+     * Reads the archive versionCode of a completed cached `.apk` file on disk, or 0 if unreadable.
+     * Never calls PackageManager on `.part` or non-APK files.
      */
     fun getApkArchiveVersionCode(context: Context, apkFile: File): Int {
-        if (!apkFile.exists() || apkFile.length() <= 0L) return 0
+        if (!apkFile.isFile || !apkFile.name.endsWith(".apk", ignoreCase = true) || apkFile.length() <= 1024L) {
+            return 0
+        }
         return runCatching {
             val pm = context.packageManager
             val info: PackageInfo? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
