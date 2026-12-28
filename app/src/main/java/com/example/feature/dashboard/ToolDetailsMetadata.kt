@@ -119,7 +119,6 @@ fun toolMicroTagsFor(tool: ToolRegistryEntry): List<ToolMicroTag> {
         // Customize
         "edge_panel", "widgets", "screen_filters", "quick_shortcuts" -> "No Root"
         "wallpapers_hub" -> "4K · AMOLED"
-        "ott_movies" -> "HD · Live TV"
         "theme_look", "display_look" -> "Instant Apply"
 
         // Utilities

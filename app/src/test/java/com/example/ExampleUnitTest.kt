@@ -17,6 +17,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -170,8 +171,8 @@ class ExampleUnitTest {
         assertEquals(com.example.feature.dashboard.ToolTier.PRO, ToolRegistry.findById("shizuku_debloater")?.tier)
         assertEquals(com.example.feature.dashboard.ToolTier.PRO, ToolRegistry.findById("shizuku_freezer")?.tier)
         assertEquals(com.example.feature.dashboard.ToolTier.PRO, ToolRegistry.findById("shizuku_firewall")?.tier)
-        assertEquals(ToolCategory.MEDIA_DOWNLOADER, ToolRegistry.findById("ott_movies")?.category)
-        assertEquals(20, com.example.data.local.AppDatabaseMigrations.ALL.size)
+        assertNull(ToolRegistry.findById("ott_movies"))
+        assertEquals(21, com.example.data.local.AppDatabaseMigrations.ALL.size)
 
         val defaultSettings = UserSettings()
         assertFalse("Recent history must default to OFF for privacy", defaultSettings.saveRecentHistory)
@@ -1132,4 +1133,21 @@ class ExampleUnitTest {
         assertNotNull(com.example.feature.tools.scanner.PdfToolId.fromKey("pdf_to_excel"))
         assertNotNull(com.example.feature.tools.scanner.PdfToolId.fromKey("resize_jpg"))
     }
+
+    @Test
+    fun storeInstallGuard_releasesImmediatelyForRetryAndMigration21To22Exists() {
+        val guard = com.example.core.network.ActionIdempotencyGuard
+        val key = "store_install_test_retry"
+        guard.clearAll()
+        assertTrue(guard.tryAcquire(key, cooldownMs = 2_000L, nowMs = 1_000L))
+        assertFalse(guard.tryAcquire(key, cooldownMs = 2_000L, nowMs = 1_500L))
+        guard.release(key)
+        assertTrue(guard.tryAcquire(key, cooldownMs = 2_000L, nowMs = 1_500L))
+        guard.release(key)
+
+        val mig = com.example.data.local.AppDatabaseMigrations.MIGRATION_21_22
+        assertEquals(21, mig.startVersion)
+        assertEquals(22, mig.endVersion)
+    }
 }
+

@@ -6,7 +6,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.display.DisplayRefreshInfo
 import com.example.core.display.RefreshRateManager
-import com.example.data.local.OttMoviesDao
 import com.example.data.local.PreferencesRepository
 import com.example.data.local.PriceTrackerDao
 import com.example.data.local.UserSettings
@@ -82,14 +81,6 @@ data class WallpapersDashboardSummary(
 )
 
 @Immutable
-data class OttMoviesDashboardSummary(
-    val watchlistCount: Int = 0,
-    val historyCount: Int = 0,
-    val addonsCount: Int = 0,
-    val playlistsCount: Int = 0
-)
-
-@Immutable
 data class DashboardUiState(
     val snapshot: DeviceDashboardSnapshot = DeviceDashboardSnapshot(),
     val liveRefreshInfo: DisplayRefreshInfo = DisplayRefreshInfo(),
@@ -100,7 +91,6 @@ data class DashboardUiState(
     val expandedCategory: String = "",
     val priceTrackerSummary: PriceTrackerDashboardSummary = PriceTrackerDashboardSummary(),
     val wallpapersSummary: WallpapersDashboardSummary = WallpapersDashboardSummary(),
-    val ottSummary: OttMoviesDashboardSummary = OttMoviesDashboardSummary(),
     val recentTools: List<ToolRegistryEntry> = emptyList(),
     val frequentTools: List<ToolRegistryEntry> = emptyList(),
     val favoriteTools: List<ToolRegistryEntry> = emptyList(),
@@ -117,8 +107,7 @@ class DashboardViewModel @Inject constructor(
     private val storeRepository: StoreRepository,
     private val preferencesRepository: PreferencesRepository,
     private val priceTrackerDao: PriceTrackerDao,
-    private val wallpaperDao: WallpaperDao,
-    private val ottMoviesDao: OttMoviesDao
+    private val wallpaperDao: WallpaperDao
 ) : ViewModel() {
 
     private val bgExceptionHandler = CoroutineExceptionHandler { _, _ -> }
@@ -172,29 +161,13 @@ class DashboardViewModel @Inject constructor(
                 storeRepository.observeSavedApps(),
                 priceTrackerDao.observeProducts()
             ) { cat, saved, products -> Triple(cat, saved, products) },
-            combine(
-                wallpaperDao.observeAllWallpapers(),
-                ottMoviesDao.observeWatchlist(),
-                ottMoviesDao.observeHistory(),
-                ottMoviesDao.observeAddons(),
-                ottMoviesDao.observePlaylists()
-            ) { wallpapers, ottWatchlist, ottHistory, ottAddons, ottPlaylists ->
-                Pair(
-                    wallpapers,
-                    OttMoviesDashboardSummary(
-                        watchlistCount = ottWatchlist.size,
-                        historyCount = ottHistory.size,
-                        addonsCount = ottAddons.count { it.enabled },
-                        playlistsCount = ottPlaylists.count { it.enabled }
-                    )
-                )
-            }
-        ) { tri, wpAndOtt -> Triple(tri, wpAndOtt.first, wpAndOtt.second) },
+            wallpaperDao.observeAllWallpapers()
+        ) { tri, wallpapers -> Pair(tri, wallpapers) },
         preferencesRepository.settingsFlow
-    ) { telemetryTriple, queryAndOptFav, dataTriple, settings ->
+    ) { telemetryTriple, queryAndOptFav, dataPair, settings ->
         val (snap, loaded, liveRefresh) = telemetryTriple
         val (query, q, optimisticFavs) = queryAndOptFav
-        val (catalogSavedAndPrices, wallpapers, ottSummary) = dataTriple
+        val (catalogSavedAndPrices, wallpapers) = dataPair
         val (catalog, savedApps, trackedProducts) = catalogSavedAndPrices
         val visibleCatalog = catalog.filterNot { it.entity.hiddenFromMainList }
         val updatesCount = visibleCatalog.count { it.hasActiveUpdate } + savedApps.count { it.hasActiveUpdate }
@@ -305,7 +278,6 @@ class DashboardViewModel @Inject constructor(
             expandedCategory = settings.lastExpandedToolCategory,
             priceTrackerSummary = priceTrackerSummary,
             wallpapersSummary = wallpapersSummary,
-            ottSummary = ottSummary,
             recentTools = recentTools,
             frequentTools = frequentTools,
             favoriteTools = favoriteTools,

@@ -1,19 +1,16 @@
 # A2Z DroidHub — Crash-Safe Release ProGuard / R8 Rules
 -dontobfuscate
 
-# Keep all app packages so reflective Room/Moshi/Hilt/Shizuku/Window calls never break
--keep class com.example.** { *; }
+# Targeted app keeps so R8 can shrink and optimize unused UI/utility code safely
+-keep class com.example.data.remote.** { *; }
+-keep class com.example.data.local.** { *; }
 
 # Keep Moshi & Kotlin reflective JSON adapters
 -keep class com.squareup.moshi.** { *; }
 -keep class kotlin.reflect.** { *; }
 -dontwarn com.squareup.moshi.**
--keep class com.example.data.remote.** { *; }
 
-# Keep Room entities, DAOs, runtime & Hilt generated components
--keep class com.example.data.** { *; }
--keep class com.example.feature.** { *; }
--keep class com.example.core.** { *; }
+# Keep Room runtime & Hilt generated components
 -keep class androidx.room.** { *; }
 -dontwarn androidx.room.**
 -keep class * extends androidx.room.RoomDatabase { *; }
@@ -46,12 +43,9 @@
 -keep class com.google.mlkit.nl.** { *; }
 -dontwarn com.google.mlkit.**
 
-# Keep Media3 Transformer, Effects & ExoPlayer
+# Keep Media3 Transformer & Effects (used by Storage Video Compressor)
 -keep class androidx.media3.transformer.** { *; }
 -keep class androidx.media3.effect.** { *; }
--keep class androidx.media3.exoplayer.** { *; }
--keep class androidx.media3.ui.** { *; }
--keep class androidx.media3.datasource.okhttp.** { *; }
 -dontwarn androidx.media3.**
 
 # Keep BiometricPrompt
@@ -117,7 +111,7 @@
 -dontwarn java.awt.**
 -dontwarn javax.xml.stream.**
 
-# Keep Retrofit, OkHttp, Gson & Kotlinx Serialization
+# Keep Retrofit, OkHttp & Kotlinx Serialization
 -keepattributes *Annotation*, Signature, InnerClasses, EnclosingMethod
 -keep,allowobfuscation,allowshrinking interface retrofit2.Call
 -keep,allowobfuscation,allowshrinking class retrofit2.Response
@@ -126,12 +120,6 @@
 -keep class okhttp3.** { *; }
 -dontwarn okhttp3.**
 -dontwarn okio.**
--keep class com.google.gson.** { *; }
--keep class * implements com.google.gson.TypeAdapter
--keep class * implements com.google.gson.TypeAdapterFactory
--keep class * implements com.google.gson.JsonSerializer
--keep class * implements com.google.gson.JsonDeserializer
--dontwarn com.google.gson.**
 -keepattributes *Annotation*, InnerClasses
 -dontnote kotlinx.serialization.AnnotationsKt
 -keepclassmembers class kotlinx.serialization.json.** {
@@ -152,9 +140,7 @@
 # Keep Jetpack Compose runtime & Coil image decoders
 -keep class androidx.compose.runtime.** { *; }
 -keep class coil.** { *; }
--keep class coil3.** { *; }
 -dontwarn coil.**
--dontwarn coil3.**
 
 # Keep Self-Updater, Automation, Gaming & Quick Settings Tile components
 -keep class com.example.feature.selfupdate.** { *; }
@@ -162,21 +148,11 @@
 -keep class * extends android.service.quicksettings.TileService { *; }
 -keep class * extends android.service.notification.NotificationListenerService { *; }
 
-# Keep ONNX Runtime, LiteRT/TFLite & MediaPipe
--keep class ai.onnxruntime.** { *; }
--dontwarn ai.onnxruntime.**
--keep class org.tensorflow.lite.** { *; }
--dontwarn org.tensorflow.lite.**
--keep class com.google.mediapipe.** { *; }
--dontwarn com.google.mediapipe.**
-
-# Keep WireGuard Go/Android tunnel & LibSU root shell
--keep class com.wireguard.** { *; }
--dontwarn com.wireguard.**
+# Keep LibSU root shell
 -keep class com.topjohnwu.superuser.** { *; }
 -dontwarn com.topjohnwu.superuser.**
 
-# Keep Tesseract4Android & Leptonica JNI bindings
+# Keep Tesseract4Android & Leptonica JNI bindings (used by Screen Translate OCR)
 -keep class cz.adaptech.tesseract4android.** { *; }
 -keep class com.googlecode.tesseract.android.** { *; }
 -keep class com.googlecode.leptonica.android.** { *; }

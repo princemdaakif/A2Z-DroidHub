@@ -909,22 +909,27 @@ class StoreViewModel @Inject constructor(
     }
 
     fun installSpecificAsset(item: StoreAppItem, asset: CandidateApkAsset) {
-        if (!ActionIdempotencyGuard.tryAcquire("store_asset_${item.entity.id}_${asset.fileName}", cooldownMs = 2_000L)) return
-        if (item.status == AppInstallStatus.SYSTEM_CONFLICT) {
-            snackbarFlow.value = item.systemConflictReason ?: "Cannot be installed next to real Google services"
-            return
+        val guardKey = "store_asset_${item.entity.id}_${asset.fileName}"
+        if (!ActionIdempotencyGuard.tryAcquire(guardKey, cooldownMs = 1_500L)) return
+        try {
+            if (item.status == AppInstallStatus.SYSTEM_CONFLICT) {
+                snackbarFlow.value = item.systemConflictReason ?: "Cannot be installed next to real Google services"
+                return
+            }
+            if (!downloadManager.canRequestPackageInstalls()) {
+                permissionDialogFlow.value = item
+                return
+            }
+            val overrideEntity = item.entity.copy(
+                apkDownloadUrl = asset.downloadUrl,
+                apkFileName = asset.fileName,
+                apkSizeBytes = asset.sizeBytes,
+                expectedSha256 = asset.sha256
+            )
+            downloadManager.startOrResumeDownload(overrideEntity)
+        } finally {
+            ActionIdempotencyGuard.release(guardKey)
         }
-        if (!downloadManager.canRequestPackageInstalls()) {
-            permissionDialogFlow.value = item
-            return
-        }
-        val overrideEntity = item.entity.copy(
-            apkDownloadUrl = asset.downloadUrl,
-            apkFileName = asset.fileName,
-            apkSizeBytes = asset.sizeBytes,
-            expectedSha256 = asset.sha256
-        )
-        downloadManager.startOrResumeDownload(overrideEntity)
     }
 
     fun ignoreCurrentVersion(item: StoreAppItem) {
@@ -1001,34 +1006,50 @@ class StoreViewModel @Inject constructor(
     }
 
     fun installOrUpdate(item: StoreAppItem) {
-        if (!ActionIdempotencyGuard.tryAcquire("store_install_${item.entity.id}", cooldownMs = 2_000L)) return
+        val guardKey = "store_install_${item.entity.id}"
+        if (!ActionIdempotencyGuard.tryAcquire(guardKey, cooldownMs = 1_500L)) return
         if (item.status == AppInstallStatus.SYSTEM_CONFLICT) {
+            ActionIdempotencyGuard.release(guardKey)
             snackbarFlow.value = item.systemConflictReason ?: "Cannot be installed next to real system services"
             return
         }
         if (!downloadManager.canRequestPackageInstalls()) {
+            ActionIdempotencyGuard.release(guardKey)
             permissionDialogFlow.value = item
             return
         }
 
-        if (item.entity.requiresMicroG && !storeRepository.isMicroGInstalled()) {
-            startTwoStepMicroGAndYouTube(item)
+        val needsUrlSync = item.entity.apkDownloadUrl.isNullOrBlank()
+        if (needsUrlSync) {
+            downloadManager.markFetchingMetadata(item.entity)
         }
 
         viewModelScope.launch {
             try {
-                val fresh = if (item.entity.apkDownloadUrl.isNullOrBlank()) {
-                    storeRepository.syncSingleApp(item.entity)
+                if (item.entity.requiresMicroG && !storeRepository.isMicroGInstalled()) {
+                    val queuedTwoStep = startTwoStepMicroGAndYouTube(item)
+                    if (queuedTwoStep) return@launch
+                }
+                val fresh = if (needsUrlSync) {
+                    runCatching { storeRepository.syncSingleApp(item.entity) }
+                        .onFailure {
+                            val msg = "${item.entity.name}: Failed to fetch release info"
+                            downloadManager.markFetchError(item.entity, msg)
+                            snackbarFlow.value = msg
+                        }
+                        .getOrNull() ?: return@launch
                 } else {
                     item.entity
                 }
                 if (fresh.apkDownloadUrl.isNullOrBlank()) {
-                    snackbarFlow.value = "${fresh.name}: Source unavailable"
+                    val msg = "${fresh.name}: Source unavailable"
+                    downloadManager.markFetchError(fresh, msg)
+                    snackbarFlow.value = msg
                     return@launch
                 }
                 downloadManager.startOrResumeDownload(fresh)
             } finally {
-                ActionIdempotencyGuard.release("store_install_${item.entity.id}")
+                ActionIdempotencyGuard.release(guardKey)
             }
         }
     }
@@ -1038,27 +1059,36 @@ class StoreViewModel @Inject constructor(
     }
 
     private fun installOnlineAppDirect(result: OnlineSearchAppResult) {
-        if (!ActionIdempotencyGuard.tryAcquire("store_online_${result.id}", cooldownMs = 2_000L)) return
-        if (!downloadManager.canRequestPackageInstalls()) {
-            pendingOnlinePermFlow.value = result
-            return
+        val guardKey = "store_online_${result.id}"
+        if (!ActionIdempotencyGuard.tryAcquire(guardKey, cooldownMs = 1_500L)) return
+        try {
+            if (!downloadManager.canRequestPackageInstalls()) {
+                pendingOnlinePermFlow.value = result
+                return
+            }
+            if (result.apkDownloadUrl.isBlank()) {
+                snackbarFlow.value = "${result.name}: Source unavailable"
+                return
+            }
+            val syntheticEntity = CatalogAppEntity(
+                id = result.id,
+                name = result.name,
+                packageName = result.packageName,
+                githubRepo = result.repoOrPkg,
+                category = "Tools & Utilities",
+                group = "ONLINE",
+                description = result.description,
+                iconCode = result.name.take(2).uppercase(),
+                latestVersion = result.latestVersion,
+                apkDownloadUrl = result.apkDownloadUrl,
+                apkFileName = result.apkFileName,
+                apkSizeBytes = result.apkSizeBytes,
+                expectedSha256 = result.expectedSha256
+            )
+            downloadManager.startOrResumeDownload(syntheticEntity)
+        } finally {
+            ActionIdempotencyGuard.release(guardKey)
         }
-        val syntheticEntity = CatalogAppEntity(
-            id = result.id,
-            name = result.name,
-            packageName = result.packageName,
-            githubRepo = result.repoOrPkg,
-            category = "Tools & Utilities",
-            group = "ONLINE",
-            description = result.description,
-            iconCode = result.name.take(2).uppercase(),
-            latestVersion = result.latestVersion,
-            apkDownloadUrl = result.apkDownloadUrl,
-            apkFileName = result.apkFileName,
-            apkSizeBytes = result.apkSizeBytes,
-            expectedSha256 = result.expectedSha256
-        )
-        downloadManager.startOrResumeDownload(syntheticEntity)
     }
 
     fun installSavedApp(item: SavedUserAppItem) {
@@ -1113,28 +1143,35 @@ class StoreViewModel @Inject constructor(
         }
     }
 
-    private fun startTwoStepMicroGAndYouTube(youtubeItem: StoreAppItem) {
-        viewModelScope.launch {
-            val combined = uiState.value.combinedMicroG
-            val preferredMicroGId = if (combined.selectionMode == "MANUAL") {
-                combined.selectedId
-            } else {
-                youtubeItem.entity.microGId ?: combined.selectedId
-            }
-            val microGEntity = storeRepository.getById(preferredMicroGId)
-                ?: storeRepository.getById(MicroGSelector.VANCEDTO_MICROG_ID)
-            if (microGEntity == null) return@launch
-
-            val syncedMicroG = if (microGEntity.apkDownloadUrl.isNullOrBlank()) {
-                storeRepository.syncSingleApp(microGEntity)
-            } else {
-                microGEntity
-            }
-            if (syncedMicroG.apkDownloadUrl.isNullOrBlank()) return@launch
-
-            snackbarFlow.value = "MicroG required — queuing ${syncedMicroG.name} alongside ${youtubeItem.entity.name}"
-            downloadManager.startOrResumeDownload(syncedMicroG)
+    private suspend fun startTwoStepMicroGAndYouTube(youtubeItem: StoreAppItem): Boolean {
+        val combined = uiState.value.combinedMicroG
+        val preferredMicroGId = if (combined.selectionMode == "MANUAL") {
+            combined.selectedId
+        } else {
+            youtubeItem.entity.microGId ?: combined.selectedId
         }
+        val microGEntity = storeRepository.getById(preferredMicroGId)
+            ?: storeRepository.getById(MicroGSelector.VANCEDTO_MICROG_ID)
+            ?: return false
+
+        val syncedMicroG = if (microGEntity.apkDownloadUrl.isNullOrBlank()) {
+            runCatching { storeRepository.syncSingleApp(microGEntity) }.getOrNull() ?: return false
+        } else {
+            microGEntity
+        }
+        if (syncedMicroG.apkDownloadUrl.isNullOrBlank()) return false
+
+        val flow = TwoStepInstallFlow(
+            microGApp = syncedMicroG,
+            targetYouTubeApp = youtubeItem,
+            step = 1,
+            label = "Step 1 of 2: Installing ${syncedMicroG.name} for ${youtubeItem.entity.name}"
+        )
+        twoStepFlowState.value = flow
+        snackbarFlow.value = "MicroG required — installing ${syncedMicroG.name} first"
+        downloadManager.startOrResumeDownload(syncedMicroG)
+        watchForMicroGCompletion(flow)
+        return true
     }
 
     private fun watchForMicroGCompletion(flow: TwoStepInstallFlow) {
@@ -1353,20 +1390,25 @@ class StoreViewModel @Inject constructor(
     }
 
     fun installRollbackOption(app: StoreAppItem, option: RollbackReleaseOption) {
-        if (!ActionIdempotencyGuard.tryAcquire("store_rb_${app.entity.id}_${option.tag}", cooldownMs = 2_000L)) return
-        if (!downloadManager.canRequestPackageInstalls()) {
-            permissionDialogFlow.value = app
-            return
+        val guardKey = "store_rb_${app.entity.id}_${option.tag}"
+        if (!ActionIdempotencyGuard.tryAcquire(guardKey, cooldownMs = 1_500L)) return
+        try {
+            if (!downloadManager.canRequestPackageInstalls()) {
+                permissionDialogFlow.value = app
+                return
+            }
+            rollbackStateFlow.value = Triple(null, emptyList(), false)
+            val overrideEntity = app.entity.copy(
+                latestVersion = option.tag,
+                apkDownloadUrl = option.downloadUrl,
+                apkFileName = option.fileName,
+                apkSizeBytes = option.sizeBytes,
+                expectedSha256 = option.sha256
+            )
+            downloadManager.startOrResumeDownload(overrideEntity)
+        } finally {
+            ActionIdempotencyGuard.release(guardKey)
         }
-        rollbackStateFlow.value = Triple(null, emptyList(), false)
-        val overrideEntity = app.entity.copy(
-            latestVersion = option.tag,
-            apkDownloadUrl = option.downloadUrl,
-            apkFileName = option.fileName,
-            apkSizeBytes = option.sizeBytes,
-            expectedSha256 = option.sha256
-        )
-        downloadManager.startOrResumeDownload(overrideEntity)
     }
 
     fun dismissRollback() {

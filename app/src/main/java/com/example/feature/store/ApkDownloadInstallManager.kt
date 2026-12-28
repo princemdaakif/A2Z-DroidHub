@@ -238,6 +238,37 @@ class ApkDownloadInstallManager @Inject constructor(
         return base
     }
 
+    fun markFetchingMetadata(app: CatalogAppEntity) {
+        activeApps[app.id] = app
+        updateState(app.id, allowProgressReset = true) {
+            it.copy(
+                appName = app.name,
+                packageName = app.packageName,
+                phase = DownloadPhase.DOWNLOADING,
+                isConnecting = true,
+                speedBytesPerSec = 0L,
+                failureType = InstallFailureType.NONE,
+                confirmIntent = null,
+                message = "Finding latest release..."
+            )
+        }
+    }
+
+    fun markFetchError(app: CatalogAppEntity, message: String) {
+        activeApps[app.id] = app
+        updateState(app.id, allowProgressReset = true) {
+            it.copy(
+                appName = app.name,
+                packageName = app.packageName,
+                phase = DownloadPhase.ERROR,
+                isConnecting = false,
+                speedBytesPerSec = 0L,
+                failureType = InstallFailureType.GENERIC,
+                message = message
+            )
+        }
+    }
+
     fun startOrResumeDownload(
         app: CatalogAppEntity,
         attempt: Int = 0,
@@ -1187,13 +1218,17 @@ class ApkDownloadInstallManager @Inject constructor(
                             message = "Confirm installation when prompted..."
                         )
                     }
-                    // Start confirmation UI immediately; if BAL blocks receiver launch, emit to foreground Activity
-                    val launched = runCatching {
-                        context.startActivity(confirmIntent)
-                        true
-                    }.getOrDefault(false)
-                    if (!launched) {
+                    // Deliver to active foreground Activity collector first (avoids Android 14/15+ BAL blocks on BroadcastReceiver)
+                    val sentToForeground = _pendingActivityIntents.subscriptionCount.value > 0 &&
                         _pendingActivityIntents.tryEmit(confirmIntent)
+                    if (!sentToForeground) {
+                        val launched = runCatching {
+                            context.startActivity(confirmIntent)
+                            true
+                        }.getOrDefault(false)
+                        if (!launched) {
+                            _pendingActivityIntents.tryEmit(confirmIntent)
+                        }
                     }
                 } else {
                     sessionToAppId.remove(sessionId)

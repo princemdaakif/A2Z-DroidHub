@@ -685,6 +685,15 @@ object AppDatabaseMigrations {
         }
     }
 
+    val MIGRATION_21_22 = object : Migration(21, 22) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("DROP TABLE IF EXISTS `ott_watchlist`")
+            db.execSQL("DROP TABLE IF EXISTS `ott_watch_history`")
+            db.execSQL("DROP TABLE IF EXISTS `ott_addons`")
+            db.execSQL("DROP TABLE IF EXISTS `ott_playlists`")
+        }
+    }
+
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_11,
         MIGRATION_2_11,
@@ -705,6 +714,7 @@ object AppDatabaseMigrations {
         MIGRATION_17_18,
         MIGRATION_18_19,
         MIGRATION_19_20,
-        MIGRATION_20_21
+        MIGRATION_20_21,
+        MIGRATION_21_22
     )
 }

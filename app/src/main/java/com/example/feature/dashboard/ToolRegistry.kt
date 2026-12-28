@@ -37,7 +37,6 @@ import androidx.compose.material.icons.rounded.Lan
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Memory
-import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.NearMe
 import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.Palette
@@ -585,13 +584,6 @@ object ToolRegistry {
             Icons.Rounded.Download, ToolCategory.MEDIA_DOWNLOADER, "Download & Edit",
             route = "downloader", isPopular = true, shortHint = "Save videos",
             keywords = "download video youtube instagram reels mp3 audio saver ytdlp"
-        ),
-        ToolRegistryEntry(
-            "ott_movies", "OTT & Movies",
-            "Discover movies, series, anime, open films, Stremio addons & M3U live TV",
-            Icons.Rounded.Movie, ToolCategory.MEDIA_DOWNLOADER, "Download & Edit",
-            isPopular = true, shortHint = "Watch OTT",
-            keywords = "ott movies series anime live tv iptv m3u stremio player cinema streaming"
         ),
         ToolRegistryEntry(
             "gif_video_trimmer", "GIF & Video Trimmer",

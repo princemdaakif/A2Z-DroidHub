@@ -155,7 +155,15 @@ fun AppDetailScreen(
     }
 
     val triggerDirectInstall: (StoreAppItem) -> Unit = { target ->
-        if (target.status != AppInstallStatus.INSTALLED &&
+        viewModel.onPrimaryAction(target)
+    }
+
+    val isDownloadingAny = remember(state.downloads) {
+        state.downloads.values.any { it.phase == DownloadPhase.DOWNLOADING }
+    }
+    LaunchedEffect(isDownloadingAny, state.showInstallPermissionDialog) {
+        if (isDownloadingAny &&
+            !state.showInstallPermissionDialog &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             !hasNotifPerm &&
             !hasPromptedNotifPermOnDownload
@@ -163,7 +171,6 @@ fun AppDetailScreen(
             hasPromptedNotifPermOnDownload = true
             runCatching { notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
         }
-        viewModel.onPrimaryAction(target)
     }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -296,6 +303,37 @@ fun AppDetailScreen(
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = PlayStoreColors.Background)
             )
+        },
+        snackbarHost = {
+            state.snackbarMessage?.let { msg ->
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = PlayStoreColors.SurfaceElevated,
+                    shadowElevation = 4.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .testTag("detail_snackbar_banner")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = msg,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = PlayStoreColors.TextPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = viewModel::dismissSnackbar) {
+                            Text("Dismiss", color = PlayStoreColors.PrimaryBlue)
+                        }
+                    }
+                }
+            }
         }
     ) { innerPadding ->
         if (item == null) {

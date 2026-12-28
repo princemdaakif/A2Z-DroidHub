@@ -46,13 +46,9 @@ import androidx.room.RoomDatabase
         FavoriteContact::class,
         ClipItem::class,
         Note::class,
-        DownloadTaskEntity::class,
-        OttWatchlistEntity::class,
-        OttWatchHistoryEntity::class,
-        OttAddonEntity::class,
-        OttPlaylistEntity::class
+        DownloadTaskEntity::class
     ],
-    version = 21,
+    version = 22,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -92,5 +88,4 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun wallpaperDao(): WallpaperDao
     abstract fun edgePanelDao(): EdgePanelDao
     abstract fun downloadTaskDao(): DownloadTaskDao
-    abstract fun ottMoviesDao(): OttMoviesDao
 }

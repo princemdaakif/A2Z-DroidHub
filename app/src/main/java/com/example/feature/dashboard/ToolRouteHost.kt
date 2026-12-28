@@ -216,20 +216,6 @@ fun ToolRouteHost(
         }
         return
     }
-    if (baseToolId == "ott_movies") {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(com.example.core.ui.droidHubTokens().background),
-            contentAlignment = Alignment.TopCenter
-        ) {
-            com.example.feature.tools.ottmovies.OttMoviesScreen(
-                onBack = onBack,
-                modifier = Modifier.widthIn(max = 760.dp).fillMaxSize()
-            )
-        }
-        return
-    }
     if (baseToolId == "video_downloader") {
         Box(
             modifier = Modifier
@@ -260,7 +246,6 @@ fun ToolRouteHost(
             "scanner_pdf", "ocr_scanner", "document_scanner" -> "PDF Toolkit"
             "price_tracker" -> "Price Tracker"
             "wallpapers_hub" -> "Wallpaper Studio"
-            "ott_movies" -> "OTT & Movies"
             "edge_panel" -> "Edge Panel"
             else -> "Tool"
         }

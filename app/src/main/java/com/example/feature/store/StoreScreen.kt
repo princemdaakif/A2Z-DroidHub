@@ -106,6 +106,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -308,9 +309,22 @@ fun StoreScreen(
         viewModel.onReturnedFromInstallPermissionSettings()
     }
 
-    // Request POST_NOTIFICATIONS cleanly once on Android 13+ the first time a download starts (never blocking download)
+    // Never launch POST_NOTIFICATIONS simultaneously with install actions — it pauses the Activity
+    // and can swallow the unknown-sources dialog or PackageInstaller confirmation prompt.
     val startDirectInstall: (StoreAppItem) -> Unit = { item ->
-        if (item.status != AppInstallStatus.INSTALLED &&
+        viewModel.onPrimaryAction(item)
+    }
+
+    val startOnlineDirectInstall: (OnlineSearchAppResult) -> Unit = { onlineApp ->
+        viewModel.installOnlineApp(onlineApp)
+    }
+
+    val hasActiveDownload = remember(state.downloads) {
+        state.downloads.values.any { it.phase == DownloadPhase.DOWNLOADING }
+    }
+    LaunchedEffect(hasActiveDownload, state.showInstallPermissionDialog) {
+        if (hasActiveDownload &&
+            !state.showInstallPermissionDialog &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             !hasNotifPerm &&
             !hasPromptedNotifPermOnDownload
@@ -318,18 +332,6 @@ fun StoreScreen(
             hasPromptedNotifPermOnDownload = true
             runCatching { notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
         }
-        viewModel.onPrimaryAction(item)
-    }
-
-    val startOnlineDirectInstall: (OnlineSearchAppResult) -> Unit = { onlineApp ->
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            !hasNotifPerm &&
-            !hasPromptedNotifPermOnDownload
-        ) {
-            hasPromptedNotifPermOnDownload = true
-            runCatching { notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
-        }
-        viewModel.installOnlineApp(onlineApp)
     }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -371,6 +373,71 @@ fun StoreScreen(
         }
     }
 
+    val filteredCatalog = remember(unifiedApps, selectedDownloaderCategory) {
+        if (selectedDownloaderCategory == AppDownloaderCategory.ALL) emptyList()
+        else unifiedApps.filter { matchesAppDownloaderCategory(it, selectedDownloaderCategory) }
+    }
+    val filteredOnline = remember(state.fossDiscoveryApps, selectedDownloaderCategory) {
+        if (selectedDownloaderCategory == AppDownloaderCategory.ALL) emptyList()
+        else state.fossDiscoveryApps.filter { matchesOnlineAppDownloaderCategory(it, selectedDownloaderCategory) }
+    }
+    val vancedToApps = remember(unifiedApps) {
+        val vancedToOrder = listOf(
+            "vancedto-manager-plus",
+            "morphe-youtube",
+            "morphe-youtube-music",
+            "vancedto-microg-re"
+        )
+        unifiedApps
+            .filter { it.entity.githubRepo.equals("vancedto/vanced.to", ignoreCase = true) }
+            .sortedBy { item ->
+                val idx = vancedToOrder.indexOf(item.entity.id)
+                if (idx >= 0) idx else 99
+            }
+    }
+    val openSourceApps = remember(unifiedApps) {
+        unifiedApps.filterNot { it.entity.githubRepo.equals("vancedto/vanced.to", ignoreCase = true) }
+    }
+    val essentialShelf = remember(openSourceApps) {
+        val priorityIds = listOf(
+            "brave", "bitwarden", "aegis", "droidify", "obtainium",
+            "newpipe", "vlc", "seal", "termux", "fdroid", "libretube", "telegram-foss"
+        )
+        val pickedEssentials = priorityIds.mapNotNull { id -> openSourceApps.firstOrNull { it.entity.id == id } }
+        (pickedEssentials + openSourceApps).distinctBy { it.entity.id }.take(12)
+    }
+    val browsersPrivacyShelf = remember(openSourceApps) {
+        openSourceApps.filter {
+            val cat = resolvePlayStoreCategory(it)
+            cat == "Browsers" || cat == "Privacy & Security" || cat == "Messaging"
+        }
+    }
+    val mediaShelf = remember(openSourceApps) {
+        openSourceApps.filter {
+            val cat = resolvePlayStoreCategory(it)
+            cat == "Media & Video" || cat == "Music & Audio"
+        }
+    }
+    val toolsShelf = remember(openSourceApps) {
+        openSourceApps.filter {
+            val cat = resolvePlayStoreCategory(it)
+            cat == "Tools & Utilities" || cat == "System & Core"
+        }
+    }
+    val rankedList = remember(unifiedApps, topChartsFilter) {
+        when (topChartsFilter) {
+            "Trending" -> unifiedApps.sortedByDescending { it.entity.releasePublishedAt.orEmpty() }
+            "Installed" -> unifiedApps.filter {
+                it.installedVersion != null && it.status != AppInstallStatus.SYSTEM_CONFLICT
+            }
+            else -> unifiedApps.sortedWith(
+                compareByDescending<StoreAppItem> { it.entity.featured }
+                    .thenByDescending { it.installedVersion != null }
+                    .thenBy { it.entity.name.lowercase() }
+            )
+        }
+    }
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = PlayStoreColors.Background,
@@ -399,6 +466,37 @@ fun StoreScreen(
                     viewModel.selectFilter(if (tab == PlayStoreMainTab.UPDATES) "Updates" else "All")
                 }
             )
+        },
+        snackbarHost = {
+            state.snackbarMessage?.let { msg ->
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = PlayStoreColors.SurfaceElevated,
+                    shadowElevation = 4.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .testTag("store_snackbar_banner")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = msg,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = PlayStoreColors.TextPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = viewModel::dismissSnackbar) {
+                            Text("Dismiss", color = PlayStoreColors.PrimaryBlue)
+                        }
+                    }
+                }
+            }
         }
     ) { innerPadding ->
         RememberAdaptiveLayoutSpec { layoutSpec ->
@@ -420,34 +518,6 @@ fun StoreScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // Non-blocking snackbar / status banner
-            state.snackbarMessage?.let { msg ->
-                item(key = "apps_banner") {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = PlayStoreColors.Surface,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = msg,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = PlayStoreColors.TextPrimary,
-                                modifier = Modifier.weight(1f)
-                            )
-                            TextButton(onClick = viewModel::dismissSnackbar) {
-                                Text("Dismiss", color = PlayStoreColors.PrimaryBlue)
-                            }
-                        }
-                    }
-                }
-            }
 
             // If user is typing a search query, show unified catalog matches + live GitHub/F-Droid results
             if (isSearchActive) {
@@ -600,16 +670,7 @@ fun StoreScreen(
                                             )
                                         }
                                         Button(
-                                            onClick = {
-                                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                                                    !hasNotifPerm &&
-                                                    !hasPromptedNotifPermOnDownload
-                                                ) {
-                                                    hasPromptedNotifPermOnDownload = true
-                                                    runCatching { notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
-                                                }
-                                                viewModel.updateAll()
-                                            },
+                                            onClick = { viewModel.updateAll() },
                                             shape = CircleShape,
                                             colors = ButtonDefaults.buttonColors(
                                                 containerColor = PlayStoreColors.PrimaryBlue,
@@ -617,6 +678,7 @@ fun StoreScreen(
                                             ),
                                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                                             modifier = Modifier
+                                                .minimumInteractiveComponentSize()
                                                 .height(34.dp)
                                                 .testTag("apps_update_all_btn")
                                         ) {
@@ -646,12 +708,6 @@ fun StoreScreen(
                         }
 
                         if (selectedDownloaderCategory != AppDownloaderCategory.ALL) {
-                            val filteredCatalog = unifiedApps.filter {
-                                matchesAppDownloaderCategory(it, selectedDownloaderCategory)
-                            }
-                            val filteredOnline = state.fossDiscoveryApps.filter {
-                                matchesOnlineAppDownloaderCategory(it, selectedDownloaderCategory)
-                            }
                             item(key = "filtered_category_header_${selectedDownloaderCategory.id}") {
                                 PlayStoreSectionHeader(
                                     title = when (selectedDownloaderCategory) {
@@ -735,19 +791,6 @@ fun StoreScreen(
                                 }
                             }
                         } else {
-                        // Dedicated vanced.to Spotlight (ReVanced Manager Plus, YouTube, YouTube Music, MicroG-RE)
-                        val vancedToOrder = listOf(
-                            "vancedto-manager-plus",
-                            "morphe-youtube",
-                            "morphe-youtube-music",
-                            "vancedto-microg-re"
-                        )
-                        val vancedToApps = unifiedApps
-                            .filter { it.entity.githubRepo.equals("vancedto/vanced.to", ignoreCase = true) }
-                            .sortedBy { item ->
-                                val idx = vancedToOrder.indexOf(item.entity.id)
-                                if (idx >= 0) idx else 99
-                            }
                         if (vancedToApps.isNotEmpty()) {
                             item(key = "vancedto_spotlight_header") {
                                 PlayStoreSectionHeader(
@@ -835,17 +878,6 @@ fun StoreScreen(
                             }
                         }
 
-                        // Remaining open-source (FOSS) apps only — cleanly separated from vanced.to YouTube/MicroG
-                        val openSourceApps = unifiedApps.filterNot {
-                            it.entity.githubRepo.equals("vancedto/vanced.to", ignoreCase = true)
-                        }
-
-                        val priorityIds = listOf(
-                            "brave", "bitwarden", "aegis", "droidify", "obtainium",
-                            "newpipe", "vlc", "seal", "termux", "fdroid", "libretube", "telegram-foss"
-                        )
-                        val pickedEssentials = priorityIds.mapNotNull { id -> openSourceApps.firstOrNull { it.entity.id == id } }
-                        val essentialShelf = (pickedEssentials + openSourceApps).distinctBy { it.entity.id }.take(12)
                         if (essentialShelf.isNotEmpty()) {
                             item(key = "shelf_essentials_header") {
                                 PlayStoreSectionHeader(
@@ -876,10 +908,6 @@ fun StoreScreen(
                             }
                         }
 
-                        val browsersPrivacyShelf = openSourceApps.filter {
-                            val cat = resolvePlayStoreCategory(it)
-                            cat == "Browsers" || cat == "Privacy & Security" || cat == "Messaging"
-                        }
                         if (browsersPrivacyShelf.isNotEmpty()) {
                             item(key = "shelf_browsers_header") {
                                 PlayStoreSectionHeader(
@@ -912,10 +940,6 @@ fun StoreScreen(
                             }
                         }
 
-                        val mediaShelf = openSourceApps.filter {
-                            val cat = resolvePlayStoreCategory(it)
-                            cat == "Media & Video" || cat == "Music & Audio"
-                        }
                         if (mediaShelf.isNotEmpty()) {
                             item(key = "shelf_media_header") {
                                 PlayStoreSectionHeader(
@@ -948,10 +972,6 @@ fun StoreScreen(
                             }
                         }
 
-                        val toolsShelf = openSourceApps.filter {
-                            val cat = resolvePlayStoreCategory(it)
-                            cat == "Tools & Utilities" || cat == "System & Core"
-                        }
                         if (toolsShelf.isNotEmpty()) {
                             item(key = "shelf_tools_header") {
                                 PlayStoreSectionHeader(
@@ -1113,18 +1133,6 @@ fun StoreScreen(
                                 }
                             }
                         } else {
-                            val rankedList = when (topChartsFilter) {
-                                "Trending" -> unifiedApps.sortedByDescending { it.entity.releasePublishedAt.orEmpty() }
-                                "Installed" -> unifiedApps.filter {
-                                    it.installedVersion != null && it.status != AppInstallStatus.SYSTEM_CONFLICT
-                                }
-                                else -> unifiedApps.sortedWith(
-                                    compareByDescending<StoreAppItem> { it.entity.featured }
-                                        .thenByDescending { it.installedVersion != null }
-                                        .thenBy { it.entity.name.lowercase() }
-                                )
-                            }
-
                             if (rankedList.isEmpty()) {
                                 item(key = "top_charts_empty") {
                                     DsEmptyState(
@@ -2694,7 +2702,8 @@ private fun PlayStoreRowActionControls(
                     border = BorderStroke(1.dp, PlayStoreColors.Track),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
                     modifier = Modifier
-                        .height(34.dp)
+                        .minimumInteractiveComponentSize()
+                        .height(36.dp)
                         .testTag(actionTestTag)
                 ) {
                     Text(
@@ -2726,7 +2735,8 @@ private fun PlayStoreRowActionControls(
                     border = BorderStroke(1.dp, PlayStoreColors.PrimaryBlue.copy(alpha = 0.6f)),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
                     modifier = Modifier
-                        .height(34.dp)
+                        .minimumInteractiveComponentSize()
+                        .height(36.dp)
                         .testTag(actionTestTag)
                 ) {
                     Text(
@@ -2749,7 +2759,8 @@ private fun PlayStoreRowActionControls(
                     ),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
                     modifier = Modifier
-                        .height(34.dp)
+                        .minimumInteractiveComponentSize()
+                        .height(36.dp)
                         .testTag(actionTestTag)
                 ) {
                     Text("Confirm", style = MaterialTheme.typography.labelMedium)
@@ -2762,7 +2773,8 @@ private fun PlayStoreRowActionControls(
                     border = BorderStroke(1.dp, PlayStoreColors.Track),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
                     modifier = Modifier
-                        .height(34.dp)
+                        .minimumInteractiveComponentSize()
+                        .height(36.dp)
                         .testTag(actionTestTag)
                 ) {
                     Text(
@@ -2783,7 +2795,8 @@ private fun PlayStoreRowActionControls(
                         shape = CircleShape,
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
                         modifier = Modifier
-                            .height(34.dp)
+                            .minimumInteractiveComponentSize()
+                            .height(36.dp)
                             .testTag(actionTestTag)
                     ) {
                         Text("Install", style = MaterialTheme.typography.labelMedium)
@@ -2800,7 +2813,8 @@ private fun PlayStoreRowActionControls(
                             ),
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
                             modifier = Modifier
-                                .height(34.dp)
+                                .minimumInteractiveComponentSize()
+                                .height(36.dp)
                                 .testTag(actionTestTag)
                         ) {
                             Text(
@@ -2816,7 +2830,8 @@ private fun PlayStoreRowActionControls(
                             border = BorderStroke(1.dp, PlayStoreColors.Track),
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
                             modifier = Modifier
-                                .height(34.dp)
+                                .minimumInteractiveComponentSize()
+                                .height(36.dp)
                                 .testTag(actionTestTag)
                         ) {
                             Text(
@@ -2837,7 +2852,8 @@ private fun PlayStoreRowActionControls(
                         ),
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
                         modifier = Modifier
-                            .height(34.dp)
+                            .minimumInteractiveComponentSize()
+                            .height(36.dp)
                             .testTag(actionTestTag)
                     ) {
                         Text(
@@ -2854,7 +2870,8 @@ private fun PlayStoreRowActionControls(
                         border = BorderStroke(1.dp, PlayStoreColors.Track),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
                         modifier = Modifier
-                            .height(34.dp)
+                            .minimumInteractiveComponentSize()
+                            .height(36.dp)
                             .testTag(actionTestTag)
                     ) {
                         Text(
@@ -2874,7 +2891,8 @@ private fun PlayStoreRowActionControls(
                         ),
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
                         modifier = Modifier
-                            .height(34.dp)
+                            .minimumInteractiveComponentSize()
+                            .height(36.dp)
                             .testTag(actionTestTag)
                     ) {
                         Text(
@@ -3091,7 +3109,9 @@ private fun FeaturedAppCard(
                         }
                     ),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                    modifier = Modifier.height(34.dp)
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .height(36.dp)
                 ) {
                     Text(ctaLabel, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                 }
