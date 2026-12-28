@@ -230,6 +230,13 @@ object ToolRegistry {
             keywords = "pc keyboard mouse touchpad trackpad bluetooth hid remote media windows mac linux ctrl alt win"
         ),
         ToolRegistryEntry(
+            "pc_monitor", "PC Monitor",
+            "View live Windows PC CPU, RAM, disk, network speed and available temp over an encrypted LAN helper",
+            Icons.Rounded.ScreenshotMonitor, ToolCategory.TRANSFER_SHARE, "PC & Diagnostics",
+            isPopular = true, shortHint = "PC stats",
+            keywords = "pc monitor cpu ram temp temperature disk network windows helper pairing encrypted stats"
+        ),
+        ToolRegistryEntry(
             "apk_lan_share", "APK Share over Wi-Fi",
             "Share any installed app to another phone using a QR code or link",
             Icons.Rounded.Share, ToolCategory.TRANSFER_SHARE, "PC & Diagnostics",
@@ -1033,6 +1040,13 @@ object ToolRegistry {
             Icons.Rounded.Terminal, ToolCategory.UTILITIES, "Everyday Tools",
             isPopular = true, shortHint = "USB OTG UART",
             keywords = "serial terminal otg usb uart ch340 cp210x ftdi cdc esp32 arduino baud console log"
+        ),
+        ToolRegistryEntry(
+            "esp32_flasher", "ESP32 Flasher",
+            "Detect ESP32 boards over OTG, check .bin fit and flash firmware with verification",
+            Icons.Rounded.Memory, ToolCategory.UTILITIES, "Everyday Tools",
+            isPopular = true, shortHint = "Flash ESP32",
+            keywords = "esp32 esp8266 esp32-s3 esp32-c3 flasher firmware bin bootloader esptool otg usb"
         ),
 
         // =========================================================================

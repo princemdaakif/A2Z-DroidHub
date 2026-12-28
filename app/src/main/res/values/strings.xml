@@ -163,4 +163,6 @@
     <string name="title_pc_keyboard_mouse">PC keyboard and mouse</string>
     <string name="cd_paired_pc">Paired computer</string>
     <string name="title_serial_terminal">Serial terminal</string>
+    <string name="title_esp32_flasher">ESP32 flasher</string>
+    <string name="title_pc_monitor">PC monitor</string>
 </resources>

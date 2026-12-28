@@ -949,6 +949,12 @@
             android:exported="false"
             android:foregroundServiceType="connectedDevice|dataSync" />
 
+        <!-- ESP32 Flasher OTG Foreground Service -->
+        <service
+            android:name=".feature.tools.espflash.EspFlasherForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice|dataSync" />
+
         <!-- Ensure merged AndroidX RemoteViewsCompatService explicitly declares android:exported -->
         <service
             android:name="androidx.core.widget.RemoteViewsCompatService"

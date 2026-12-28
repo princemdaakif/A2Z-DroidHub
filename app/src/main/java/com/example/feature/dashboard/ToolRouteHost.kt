@@ -267,6 +267,20 @@ fun ToolRouteHost(
         )
         return
     }
+    if (baseToolId == "esp32_flasher") {
+        com.example.feature.tools.espflash.Esp32FlasherScreen(
+            onBack = onBack,
+            modifier = modifier
+        )
+        return
+    }
+    if (baseToolId == "pc_monitor") {
+        com.example.feature.tools.pcmonitor.PcMonitorScreen(
+            onBack = onBack,
+            modifier = modifier
+        )
+        return
+    }
     val entry = remember(baseToolId) { ToolRegistry.findById(baseToolId) }
     val resolvedTitle = remember(baseToolId, entry) {
         entry?.name ?: when (baseToolId) {

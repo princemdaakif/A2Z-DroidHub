@@ -31,6 +31,9 @@ class UsbSerialPortSession private constructor(
     val maxReadPacketSize: Int
         get() = bulkIn.maxPacketSize.coerceAtLeast(64)
 
+    val chipFamily: SerialChipFamily
+        get() = chip
+
     fun configure(baudRate: Int) {
         if (closed) throw IOException("USB serial port is closed")
         when (chip) {
@@ -38,6 +41,40 @@ class UsbSerialPortSession private constructor(
             SerialChipFamily.CP210X -> configureCp210x(baudRate)
             SerialChipFamily.FTDI -> configureFtdi(baudRate)
             SerialChipFamily.CH340 -> configureCh340(baudRate)
+        }
+    }
+
+    fun setDtrRts(dtr: Boolean, rts: Boolean) {
+        if (closed) return
+        when (chip) {
+            SerialChipFamily.CDC_ACM -> {
+                val bits = (if (dtr) 0x01 else 0x00) or (if (rts) 0x02 else 0x00)
+                connection.controlTransfer(0x21, 0x22, bits, controlInterfaceIndex, null, 0, CONTROL_TIMEOUT_MS)
+            }
+            SerialChipFamily.CP210X -> {
+                val mask = 0x0300 or (if (dtr) 0x0001 else 0x0000) or (if (rts) 0x0002 else 0x0000)
+                connection.controlTransfer(0x41, 0x07, mask, controlInterfaceIndex, null, 0, CONTROL_TIMEOUT_MS)
+            }
+            SerialChipFamily.FTDI -> {
+                val portIndex = controlInterfaceIndex + 1
+                // Bits 0/1 = DTR/RTS level, bits 8/9 = DTR/RTS write enable
+                val value = 0x0300 or (if (dtr) 0x0001 else 0x0000) or (if (rts) 0x0002 else 0x0000)
+                connection.controlTransfer(0x40, 0x01, value, portIndex, null, 0, CONTROL_TIMEOUT_MS)
+            }
+            SerialChipFamily.CH340 -> {
+                // CH340 DTR (bit 5) and RTS (bit 6) are active-low in register 0xA4
+                val activeBits = (if (dtr) 0x20 else 0x00) or (if (rts) 0x40 else 0x00)
+                val value = activeBits.inv() and 0xFF
+                connection.controlTransfer(0x40, 0xA4, value, 0, null, 0, CONTROL_TIMEOUT_MS)
+            }
+        }
+    }
+
+    fun drainInput(maxRounds: Int = 8) {
+        val scratch = ByteArray(1024)
+        for (i in 0 until maxRounds) {
+            val n = read(scratch, timeoutMs = 15)
+            if (n <= 0) break
         }
     }
 
