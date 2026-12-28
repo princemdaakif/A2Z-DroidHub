@@ -121,9 +121,25 @@ fun PcKeyboardMouseScreen(
     }
 
     val activeSub = state.activeSubScreen
+    val showingSwarm = activeSub == PcHidSubScreen.SWARM || (!state.isConnected && state.swarmOpenStandalone)
 
-    BackHandler(enabled = state.isConnected) {
-        if (!viewModel.navigateSubScreenBack()) {
+    val sharePcLauncherScript: () -> Unit = {
+        val shareIntent = PcReceiverScript.buildShareIntent(context)
+        if (shareIntent != null) {
+            runCatching {
+                context.startActivity(Intent.createChooser(shareIntent, "Send PC Receiver file"))
+            }.onFailure {
+                viewModel.showInfo("Couldn't open Share menu.")
+            }
+        } else {
+            viewModel.showInfo("Couldn't prepare Start_DroidHub_PC.cmd.")
+        }
+    }
+
+    BackHandler(enabled = state.isConnected || state.swarmOpenStandalone) {
+        if (!state.isConnected && state.swarmOpenStandalone) {
+            viewModel.closeSwarmStandalone()
+        } else if (!viewModel.navigateSubScreenBack()) {
             viewModel.disconnect()
         }
     }
@@ -137,6 +153,17 @@ fun PcKeyboardMouseScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             when {
+                showingSwarm -> PcHidSubScreenHeader(
+                    title = PcHidSubScreen.SWARM.title,
+                    colors = colors,
+                    onBack = {
+                        if (!state.isConnected && state.swarmOpenStandalone) {
+                            viewModel.closeSwarmStandalone()
+                        } else {
+                            viewModel.navigateSubScreenBack()
+                        }
+                    }
+                )
                 !state.isConnected -> PcHidConnectHeader(
                     colors = colors,
                     onBack = {
@@ -150,13 +177,21 @@ fun PcKeyboardMouseScreen(
                     colors = colors,
                     onBack = { viewModel.navigateSubScreenBack() }
                 )
-                else -> PcHidConnectedHeader(
-                    computerName = state.connectedName ?: stringResource(R.string.title_pc_keyboard_mouse),
-                    colors = colors,
-                    onBack = { viewModel.disconnect() },
-                    onDisconnect = { viewModel.disconnect() },
-                    onOpenMore = { viewModel.openSubScreen(PcHidSubScreen.MORE_OPTIONS) }
-                )
+                else -> {
+                    val statusText = when (state.connectedTransport) {
+                        PcConnectionMode.WIFI -> state.lanLatencyMs?.let { "Wi-Fi Ultra · $it ms" } ?: "Wi-Fi Ultra"
+                        PcConnectionMode.BLUETOOTH -> "Bluetooth"
+                        null -> "Connected"
+                    }
+                    PcHidConnectedHeader(
+                        computerName = state.connectedName ?: stringResource(R.string.title_pc_keyboard_mouse),
+                        colors = colors,
+                        statusLabel = statusText,
+                        onBack = { viewModel.disconnect() },
+                        onDisconnect = { viewModel.disconnect() },
+                        onOpenMore = { viewModel.openSubScreen(PcHidSubScreen.MORE_OPTIONS) }
+                    )
+                }
             }
         }
     ) { innerPadding ->
@@ -174,7 +209,7 @@ fun PcKeyboardMouseScreen(
             }
 
             AnimatedContent(
-                targetState = Triple(state.isConnected, activeSub, state.activeTab),
+                targetState = Triple(state.isConnected, if (showingSwarm) PcHidSubScreen.SWARM else activeSub, state.activeTab),
                 transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(110)) },
                 label = "pc_hid_screen_router",
                 modifier = Modifier
@@ -182,9 +217,37 @@ fun PcKeyboardMouseScreen(
                     .fillMaxSize()
             ) { (connected, sub, tab) ->
                 when {
+                    sub == PcHidSubScreen.SWARM -> PcSwarmControllerScreen(
+                        state = state,
+                        colors = colors,
+                        onRefreshSwarm = viewModel::refreshSwarm,
+                        onTogglePauseAll = viewModel::toggleSwarmPauseAll,
+                        onToggleDevicePause = viewModel::toggleSwarmDevicePause,
+                        onKickDevice = viewModel::kickSwarmDevice,
+                        onSyncAction = viewModel::sendSwarmSyncAction,
+                        onSyncPulse = { viewModel.sendSwarmSyncPulseOnly("Sync ping") },
+                        onGoToWifiConnect = {
+                            viewModel.closeSwarmStandalone()
+                            viewModel.selectConnectionMode(PcConnectionMode.WIFI)
+                            if (connected) {
+                                viewModel.navigateSubScreenBack()
+                            }
+                        },
+                        onSharePcScript = sharePcLauncherScript
+                    )
+
                     !connected -> PcConnectScreenContent(
                         state = state,
                         colors = colors,
+                        onSelectConnectionMode = viewModel::selectConnectionMode,
+                        onSharePcScript = sharePcLauncherScript,
+                        onToggleLanSetupSteps = viewModel::toggleLanSetupSteps,
+                        onScanLanPcs = viewModel::scanLanPcs,
+                        onSelectLanPc = viewModel::selectLanPc,
+                        onRemoveSavedLanPc = viewModel::removeSavedLanPc,
+                        onLanHostChange = viewModel::updateLanHost,
+                        onLanPinChange = viewModel::updateLanPin,
+                        onConnectLan = { viewModel.connectLan() },
                         onRequestPermission = {
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                                 btPermissionLauncher.launch(
@@ -223,7 +286,8 @@ fun PcKeyboardMouseScreen(
                         },
                         onToggleOtherDevices = viewModel::toggleOtherDevices,
                         onToggleRepairHelp = viewModel::toggleRepairHelp,
-                        onConnectPc = viewModel::connectTo
+                        onConnectPc = viewModel::connectTo,
+                        onOpenSwarm = viewModel::openSwarmStandalone
                     )
 
                     sub == PcHidSubScreen.MORE_OPTIONS -> MoreOptionsScreen(

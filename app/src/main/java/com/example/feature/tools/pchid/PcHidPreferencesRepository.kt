@@ -53,6 +53,32 @@ class PcHidPreferencesRepository(context: Context) {
         prefs.edit().putString(KEY_CUSTOM_BUTTONS, serializeButtonsJson(buttons)).apply()
     }
 
+    fun loadConnectionMode(): PcConnectionMode {
+        val raw = prefs.getString(KEY_CONNECTION_MODE, null)
+        return runCatching { if (raw != null) PcConnectionMode.valueOf(raw) else PcConnectionMode.WIFI }
+            .getOrDefault(PcConnectionMode.WIFI)
+    }
+
+    fun saveConnectionMode(mode: PcConnectionMode) {
+        prefs.edit().putString(KEY_CONNECTION_MODE, mode.name).apply()
+    }
+
+    fun loadSavedLanPcs(): List<LanPcInfo> {
+        val raw = prefs.getString(KEY_SAVED_LAN_PCS, null) ?: return emptyList()
+        return parseLanPcsJson(raw)
+    }
+
+    fun saveLanPc(pc: LanPcInfo) {
+        val existing = loadSavedLanPcs().filterNot { it.host == pc.host }
+        val updated = (listOf(pc.copy(isSaved = true)) + existing).take(5)
+        prefs.edit().putString(KEY_SAVED_LAN_PCS, serializeLanPcsJson(updated)).apply()
+    }
+
+    fun removeSavedLanPc(host: String) {
+        val updated = loadSavedLanPcs().filterNot { it.host == host }
+        prefs.edit().putString(KEY_SAVED_LAN_PCS, serializeLanPcsJson(updated)).apply()
+    }
+
     companion object {
         private const val PREFS_NAME = "a2z_pc_hid_prefs"
         private const val KEY_POINTER_SPEED = "pointer_speed"
@@ -65,6 +91,8 @@ class PcHidPreferencesRepository(context: Context) {
         private const val KEY_PRESS_ENTER = "press_enter_after_sending"
         private const val KEY_LAST_PC_ADDR = "last_connected_address"
         private const val KEY_CUSTOM_BUTTONS = "custom_buttons_json"
+        private const val KEY_CONNECTION_MODE = "connection_mode"
+        private const val KEY_SAVED_LAN_PCS = "saved_lan_pcs_json"
 
         fun defaultButtons(): List<CustomHidButton> = listOf(
             CustomHidButton(
@@ -140,5 +168,33 @@ class PcHidPreferencesRepository(context: Context) {
             }
             list
         }.getOrNull()
+
+        fun serializeLanPcsJson(pcs: List<LanPcInfo>): String {
+            val arr = JSONArray()
+            pcs.forEach { pc ->
+                arr.put(JSONObject().apply {
+                    put("name", pc.name)
+                    put("host", pc.host)
+                    put("tcpPort", pc.tcpPort)
+                    put("udpPort", pc.udpPort)
+                })
+            }
+            return arr.toString()
+        }
+
+        fun parseLanPcsJson(raw: String): List<LanPcInfo> = runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val host = obj.optString("host").trim()
+                    if (!LanProtocol.isAllowedPrivateHost(host)) continue
+                    val name = obj.optString("name").trim().ifBlank { host }
+                    val tcp = obj.optInt("tcpPort", LanProtocol.DEFAULT_TCP_PORT).coerceIn(1024, 65535)
+                    val udp = obj.optInt("udpPort", LanProtocol.DEFAULT_UDP_PORT).coerceIn(1024, 65535)
+                    add(LanPcInfo(name = name, host = host, tcpPort = tcp, udpPort = udp, isSaved = true))
+                }
+            }
+        }.getOrDefault(emptyList())
     }
 }

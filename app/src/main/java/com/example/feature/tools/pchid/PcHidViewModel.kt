@@ -16,12 +16,16 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.concurrent.Executors
 import javax.inject.Inject
 import kotlin.math.roundToInt
 
 /**
- * ViewModel for the Bluetooth PC Keyboard & Mouse tool.
- * Privacy guarantee: never logs, stores, or inspects typed characters or text.
+ * Unified ViewModel for PC Keyboard & Mouse supporting BOTH:
+ * - Wi-Fi Ultra (TCP_NODELAY + UDP low-latency, 5+ phones at once, works on Wi-Fi/Hotspot/USB)
+ * - Bluetooth HID (direct, no PC software)
+ *
+ * Privacy guarantee: never logs, stores, or inspects typed characters, text, or PINs.
  * Safety guarantee: releases every held key, modifier, and mouse button on leave or disconnect.
  */
 @HiltViewModel
@@ -34,8 +38,15 @@ class PcHidViewModel @Inject constructor(
         (context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager)
             ?.getDefaultSensor(Sensor.TYPE_GYROSCOPE) != null
 
+    // Offload Bluetooth HID sendReport calls off the UI thread so trackpad drags stay buttery smooth.
+    private val btInputExecutor = Executors.newSingleThreadExecutor()
+
+    private val initialSavedLan = prefsRepo.loadSavedLanPcs()
     private val _uiState = MutableStateFlow(
         PcHidUiState(
+            connectionMode = prefsRepo.loadConnectionMode(),
+            lanSavedPcs = initialSavedLan,
+            lanHostInput = initialSavedLan.firstOrNull()?.host.orEmpty(),
             hasGyroscope = hasGyroscope,
             settings = prefsRepo.loadSettings(),
             customButtons = prefsRepo.loadCustomButtons()
@@ -44,17 +55,85 @@ class PcHidViewModel @Inject constructor(
     val uiState: StateFlow<PcHidUiState> = _uiState.asStateFlow()
 
     private var autoConnectAttempted = false
+    private var autoScanDone = false
     private var startedOnce = false
 
-    private val controller: BluetoothHidController = BluetoothHidController(
+    private val lanTransport: LanInputTransport = LanInputTransport(
+        onConnected = { pc ->
+            prefsRepo.saveLanPc(pc)
+            _uiState.update { prev ->
+                prev.copy(
+                    lanConnecting = false,
+                    lanHostInput = pc.host,
+                    lanSavedPcs = prefsRepo.loadSavedLanPcs(),
+                    connectedTransport = PcConnectionMode.WIFI,
+                    connectedAddress = pc.host,
+                    connectedName = pc.name,
+                    swarmOpenStandalone = false,
+                    activeModifiers = 0,
+                    numLockState = null,
+                    subScreenStack = emptyList(),
+                    errorMessage = null,
+                    infoMessage = null
+                )
+            }
+            lanTransport.requestSwarmList()
+        },
+        onDisconnected = { reason ->
+            textSendJob?.cancel()
+            timerJob?.cancel()
+            swarmPollJob?.cancel()
+            clearInputTracking()
+            _uiState.update { prev ->
+                if (prev.connectedTransport != PcConnectionMode.WIFI) {
+                    prev.copy(lanConnecting = false, lanLatencyMs = null)
+                } else {
+                    prev.copy(
+                        lanConnecting = false,
+                        lanLatencyMs = null,
+                        swarmDevices = emptyList(),
+                        swarmLastSyncEvent = null,
+                        connectedTransport = null,
+                        connectedAddress = null,
+                        connectedName = null,
+                        activeModifiers = 0,
+                        subScreenStack = emptyList(),
+                        isSendingText = false,
+                        presentationTimerRunning = false,
+                        errorMessage = reason
+                    )
+                }
+            }
+        },
+        onLatencyMs = { ms ->
+            _uiState.update { it.copy(lanLatencyMs = ms) }
+        },
+        onSwarmUpdated = { maxSlots, devices ->
+            _uiState.update { prev ->
+                prev.copy(
+                    swarmMaxSlots = maxSlots,
+                    swarmDevices = devices
+                )
+            }
+        },
+        onSyncEvent = { event ->
+            _uiState.update { prev -> prev.copy(swarmLastSyncEvent = event) }
+        }
+    )
+
+    private val btController: BluetoothHidController = BluetoothHidController(
         context = context,
         onNumLockChanged = { numLock ->
-            _uiState.update { it.copy(numLockState = numLock) }
+            if (_uiState.value.connectedTransport != PcConnectionMode.WIFI) {
+                _uiState.update { it.copy(numLockState = numLock) }
+            }
         },
         onStateChanged = { status, detail, computers, otherDevices, connected, suggestRepairHelp ->
             var shouldTryAutoConnectAddress: String? = null
             _uiState.update { prev ->
-                val disconnectedNow = prev.connectedAddress != null && connected == null
+                val lanActive = prev.connectedTransport == PcConnectionMode.WIFI
+                val disconnectedBt = prev.connectedTransport == PcConnectionMode.BLUETOOTH && connected == null
+
                 val updatedSettings = if (connected != null && prev.settings.lastConnectedAddress != connected.address) {
                     val nextSettings = prev.settings.copy(lastConnectedAddress = connected.address)
                     prefsRepo.saveSettings(nextSettings)
@@ -64,8 +143,10 @@ class PcHidViewModel @Inject constructor(
                 }
 
                 if (!autoConnectAttempted &&
+                    prev.connectionMode == PcConnectionMode.BLUETOOTH &&
                     status == HidSupportStatus.SUPPORTED &&
                     connected == null &&
+                    !lanActive &&
                     updatedSettings.autoConnect &&
                     updatedSettings.lastConnectedAddress.isNotBlank()
                 ) {
@@ -78,7 +159,7 @@ class PcHidViewModel @Inject constructor(
                     }
                 }
 
-                if (disconnectedNow) {
+                if (disconnectedBt) {
                     clearInputTracking()
                 }
 
@@ -87,28 +168,44 @@ class PcHidViewModel @Inject constructor(
                     statusDetail = detail,
                     pairedComputers = computers,
                     otherPairedDevices = otherDevices,
-                    connectedAddress = connected?.address,
-                    connectedName = connected?.name,
-                    activeModifiers = if (disconnectedNow) 0 else prev.activeModifiers,
-                    numLockState = if (connected == null) null else prev.numLockState,
-                    subScreenStack = if (disconnectedNow) emptyList() else prev.subScreenStack,
-                    isSendingText = if (disconnectedNow) false else prev.isSendingText,
-                    presentationTimerRunning = if (disconnectedNow) false else prev.presentationTimerRunning,
+                    localDeviceName = localPhoneNameSafe(),
+                    connectedTransport = when {
+                        lanActive -> PcConnectionMode.WIFI
+                        connected != null -> PcConnectionMode.BLUETOOTH
+                        else -> null
+                    },
+                    connectedAddress = when {
+                        lanActive -> prev.connectedAddress
+                        else -> connected?.address
+                    },
+                    connectedName = when {
+                        lanActive -> prev.connectedName
+                        else -> connected?.name
+                    },
+                    activeModifiers = if (disconnectedBt) 0 else prev.activeModifiers,
+                    numLockState = if (lanActive || connected == null) prev.numLockState else prev.numLockState,
+                    subScreenStack = if (disconnectedBt) emptyList() else prev.subScreenStack,
+                    isSendingText = if (disconnectedBt) false else prev.isSendingText,
+                    presentationTimerRunning = if (disconnectedBt) false else prev.presentationTimerRunning,
                     settings = updatedSettings,
-                    localDeviceName = controller.localPhoneName(),
+                    btLastFailed = if (connected != null) false else (prev.btLastFailed || suggestRepairHelp),
                     showRepairHelp = if (connected != null) false else (prev.showRepairHelp || suggestRepairHelp),
-                    errorMessage = if (suggestRepairHelp && detail.isNotBlank()) detail else prev.errorMessage
+                    errorMessage = if (!lanActive && suggestRepairHelp && detail.isNotBlank()) detail else prev.errorMessage
                 )
             }
-            if (disconnectedNowCleanupNeeded(connected)) {
-                textSendJob?.cancel()
-                timerJob?.cancel()
+            if (connected == null && _uiState.value.connectedTransport == null) {
+                if (textSendJob?.isActive == true || timerJob?.isActive == true) {
+                    textSendJob?.cancel()
+                    timerJob?.cancel()
+                }
             }
             shouldTryAutoConnectAddress?.let { addr ->
-                controller.connect(addr)
+                btController.connect(addr)
             }
         }
     )
+
+    private fun localPhoneNameSafe(): String = runCatching { btController.localPhoneName() }.getOrDefault("This phone")
 
     private val heldKeys = linkedSetOf<Int>()
     private var heldModifierBits = 0
@@ -121,9 +218,8 @@ class PcHidViewModel @Inject constructor(
 
     private var textSendJob: Job? = null
     private var timerJob: Job? = null
-
-    private fun disconnectedNowCleanupNeeded(connected: PairedPcInfo?): Boolean =
-        connected == null && (textSendJob?.isActive == true || timerJob?.isActive == true)
+    private var scanJob: Job? = null
+    private var swarmPollJob: Job? = null
 
     private fun clearInputTracking() {
         heldKeys.clear()
@@ -135,22 +231,254 @@ class PcHidViewModel @Inject constructor(
         scrollRemainder = 0f
     }
 
+    private fun dispatchKeyboard(modifiers: Int, keyUsages: Collection<Int>) {
+        when (_uiState.value.connectedTransport) {
+            PcConnectionMode.WIFI -> lanTransport.sendKeyboardReport(modifiers, keyUsages)
+            PcConnectionMode.BLUETOOTH -> {
+                val snapshot = keyUsages.toList()
+                btInputExecutor.execute { btController.sendKeyboardReport(modifiers, snapshot) }
+            }
+            null -> Unit
+        }
+    }
+
+    private fun dispatchMouse(buttons: Int, dx: Int, dy: Int, wheel: Int = 0) {
+        when (_uiState.value.connectedTransport) {
+            PcConnectionMode.WIFI -> lanTransport.sendMouseReport(buttons, dx, dy, wheel)
+            PcConnectionMode.BLUETOOTH -> btInputExecutor.execute { btController.sendMouseReport(buttons, dx, dy, wheel) }
+            null -> Unit
+        }
+    }
+
+    private fun dispatchConsumer(usageCode: Int) {
+        when (_uiState.value.connectedTransport) {
+            PcConnectionMode.WIFI -> lanTransport.sendConsumerReport(usageCode)
+            PcConnectionMode.BLUETOOTH -> btInputExecutor.execute { btController.sendConsumerReport(usageCode) }
+            null -> Unit
+        }
+    }
+
     fun ensureStarted() {
         if (!startedOnce) {
             startedOnce = true
         }
-        _uiState.update { it.copy(localDeviceName = controller.localPhoneName()) }
-        controller.start()
+        _uiState.update { it.copy(localDeviceName = localPhoneNameSafe()) }
+        btController.start()
+        if (!autoScanDone && _uiState.value.connectionMode == PcConnectionMode.WIFI && !_uiState.value.isConnected) {
+            autoScanDone = true
+            scanLanPcs()
+        }
     }
 
-    fun hasConnectPermission(): Boolean = controller.hasConnectPermission()
-    fun hasAdvertisePermission(): Boolean = controller.hasAdvertisePermission()
+    fun hasConnectPermission(): Boolean = btController.hasConnectPermission()
+    fun hasAdvertisePermission(): Boolean = btController.hasAdvertisePermission()
 
     fun refreshDevices() {
-        _uiState.update { it.copy(localDeviceName = controller.localPhoneName()) }
-        controller.start()
-        controller.refreshPairedComputers()
+        _uiState.update { it.copy(localDeviceName = localPhoneNameSafe()) }
+        btController.start()
+        btController.refreshPairedComputers()
+        if (_uiState.value.connectionMode == PcConnectionMode.WIFI && !_uiState.value.isConnected) {
+            scanLanPcs()
+        }
     }
+
+    // -------------------------------------------------------------------------
+    // Dual-mode connection controls (Wi-Fi Ultra + Bluetooth HID)
+    // -------------------------------------------------------------------------
+
+    fun selectConnectionMode(mode: PcConnectionMode) {
+        prefsRepo.saveConnectionMode(mode)
+        _uiState.update { it.copy(connectionMode = mode) }
+        if (mode == PcConnectionMode.WIFI && !_uiState.value.isConnected && _uiState.value.lanDiscoveredPcs.isEmpty()) {
+            scanLanPcs()
+        }
+    }
+
+    fun updateLanHost(host: String) {
+        _uiState.update { it.copy(lanHostInput = host) }
+    }
+
+    fun updateLanPin(pin: String) {
+        val digitsOnly = pin.filter { it.isDigit() }.take(6)
+        _uiState.update { it.copy(lanPinInput = digitsOnly) }
+    }
+
+    fun toggleLanSetupSteps() {
+        _uiState.update { it.copy(lanShowSetupSteps = !it.lanShowSetupSteps) }
+    }
+
+    fun scanLanPcs() {
+        scanJob?.cancel()
+        scanJob = viewModelScope.launch {
+            _uiState.update { it.copy(lanSearching = true) }
+            val found = lanTransport.discoverPcs()
+            _uiState.update { prev ->
+                val suggestedHost = prev.lanHostInput.ifBlank { found.firstOrNull()?.host.orEmpty() }
+                prev.copy(
+                    lanSearching = false,
+                    lanDiscoveredPcs = found,
+                    lanHostInput = suggestedHost
+                )
+            }
+        }
+    }
+
+    fun selectLanPc(pc: LanPcInfo) {
+        _uiState.update { it.copy(lanHostInput = pc.host) }
+    }
+
+    fun removeSavedLanPc(host: String) {
+        prefsRepo.removeSavedLanPc(host)
+        _uiState.update { it.copy(lanSavedPcs = prefsRepo.loadSavedLanPcs()) }
+    }
+
+    fun connectLan(
+        hostOverride: String? = null,
+        tcpPort: Int = LanProtocol.DEFAULT_TCP_PORT,
+        udpPort: Int = LanProtocol.DEFAULT_UDP_PORT
+    ) {
+        val targetHost = (hostOverride ?: _uiState.value.lanHostInput).trim()
+        val pin = _uiState.value.lanPinInput.trim()
+        _uiState.update { it.copy(lanConnecting = true, lanHostInput = targetHost, errorMessage = null) }
+        lanTransport.connect(
+            host = targetHost,
+            pin = pin,
+            phoneName = _uiState.value.localDeviceName.ifBlank { localPhoneNameSafe() },
+            tcpPort = tcpPort,
+            udpPort = udpPort,
+            onError = { msg ->
+                _uiState.update { it.copy(lanConnecting = false, errorMessage = msg) }
+            }
+        )
+    }
+
+    fun connectTo(pc: PairedPcInfo) {
+        if (!_uiState.value.isHidReady) {
+            _uiState.update {
+                it.copy(
+                    btLastFailed = true,
+                    errorMessage = _uiState.value.statusDetail.ifBlank { "Bluetooth HID is not ready. Try Wi-Fi Ultra." }
+                )
+            }
+            return
+        }
+        autoConnectAttempted = true
+        val started = btController.connect(pc.address)
+        if (!started) {
+            _uiState.update {
+                it.copy(
+                    btLastFailed = true,
+                    showRepairHelp = true,
+                    errorMessage = "Couldn't connect to ${pc.name}. Try Wi-Fi Ultra."
+                )
+            }
+        }
+    }
+
+    fun disconnect() {
+        autoConnectAttempted = true
+        releaseAllInputs()
+        stopPresentationTimer()
+        stopSwarmPolling()
+        val active = _uiState.value.connectedTransport
+        _uiState.update {
+            it.copy(
+                subScreenStack = emptyList(),
+                swarmOpenStandalone = false,
+                swarmDevices = emptyList(),
+                swarmLastSyncEvent = null,
+                connectedTransport = null,
+                connectedAddress = null,
+                connectedName = null,
+                lanLatencyMs = null
+            )
+        }
+        if (active == PcConnectionMode.WIFI) {
+            lanTransport.disconnect(notify = false)
+        } else {
+            btController.disconnect()
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Multi-device Swarm controller (up to 5 phones synced simultaneously)
+    // -------------------------------------------------------------------------
+
+    fun openSwarmStandalone() {
+        _uiState.update { it.copy(swarmOpenStandalone = true) }
+        if (_uiState.value.connectedTransport == PcConnectionMode.WIFI) {
+            startSwarmPolling()
+        }
+    }
+
+    fun closeSwarmStandalone() {
+        _uiState.update { it.copy(swarmOpenStandalone = false) }
+        if (_uiState.value.activeSubScreen != PcHidSubScreen.SWARM) {
+            stopSwarmPolling()
+        }
+    }
+
+    fun refreshSwarm() {
+        if (_uiState.value.connectedTransport == PcConnectionMode.WIFI) {
+            lanTransport.requestSwarmList()
+        }
+    }
+
+    fun startSwarmPolling() {
+        swarmPollJob?.cancel()
+        if (_uiState.value.connectedTransport != PcConnectionMode.WIFI) return
+        swarmPollJob = viewModelScope.launch {
+            while (isActive && _uiState.value.connectedTransport == PcConnectionMode.WIFI) {
+                lanTransport.requestSwarmList()
+                delay(1_500L)
+            }
+        }
+    }
+
+    fun stopSwarmPolling() {
+        swarmPollJob?.cancel()
+        swarmPollJob = null
+    }
+
+    fun toggleSwarmDevicePause(id: String, pause: Boolean) {
+        if (_uiState.value.connectedTransport != PcConnectionMode.WIFI) return
+        lanTransport.setSwarmDevicePaused(id, pause)
+    }
+
+    fun toggleSwarmPauseAll() {
+        if (_uiState.value.connectedTransport != PcConnectionMode.WIFI) return
+        val nextPaused = !_uiState.value.swarmAllPaused
+        lanTransport.setSwarmAllPaused(nextPaused)
+        lanTransport.sendSwarmSyncPulse(if (nextPaused) "Swarm paused" else "Swarm resumed")
+    }
+
+    fun kickSwarmDevice(id: String) {
+        if (_uiState.value.connectedTransport != PcConnectionMode.WIFI) return
+        lanTransport.kickSwarmDevice(id)
+    }
+
+    fun sendSwarmSyncAction(
+        label: String,
+        modifiers: Int = 0,
+        keyUsage: Int = 0,
+        consumerUsage: Int = 0
+    ) {
+        if (_uiState.value.connectedTransport != PcConnectionMode.WIFI) return
+        when {
+            consumerUsage != 0 -> tapMedia(consumerUsage)
+            keyUsage != 0 -> tapShortcut(modifiers, keyUsage)
+        }
+        lanTransport.sendSwarmSyncPulse(label)
+    }
+
+    fun sendSwarmSyncPulseOnly(label: String = "Sync check") {
+        if (_uiState.value.connectedTransport != PcConnectionMode.WIFI) return
+        lanTransport.sendSwarmSyncPulse(label)
+    }
+
+    // -------------------------------------------------------------------------
+    // Navigation & UI toggles
+    // -------------------------------------------------------------------------
 
     fun selectTab(tab: HidControlTab) {
         releaseAllInputs()
@@ -161,19 +489,22 @@ class PcHidViewModel @Inject constructor(
         if (screen == PcHidSubScreen.AIR_MOUSE && !hasGyroscope) return
         releaseAllInputs()
         _uiState.update { state ->
-            if (state.subScreenStack.lastOrNull() == screen) {
-                state
-            } else {
-                state.copy(subScreenStack = state.subScreenStack + screen)
-            }
+            if (state.subScreenStack.lastOrNull() == screen) state
+            else state.copy(subScreenStack = state.subScreenStack + screen)
+        }
+        if (screen == PcHidSubScreen.SWARM) {
+            startSwarmPolling()
         }
     }
 
     fun navigateSubScreenBack(): Boolean {
-        val current = _uiState.value.subScreenStack
-        if (current.isEmpty()) return false
+        if (_uiState.value.subScreenStack.isEmpty()) return false
+        val closing = _uiState.value.subScreenStack.lastOrNull()
         releaseAllInputs()
         _uiState.update { it.copy(subScreenStack = it.subScreenStack.dropLast(1)) }
+        if (closing == PcHidSubScreen.SWARM && !_uiState.value.swarmOpenStandalone) {
+            stopSwarmPolling()
+        }
         return true
     }
 
@@ -193,31 +524,6 @@ class PcHidViewModel @Inject constructor(
         _uiState.update { it.copy(infoMessage = message) }
     }
 
-    fun connectTo(pc: PairedPcInfo) {
-        if (!_uiState.value.isHidReady) {
-            _uiState.update { it.copy(errorMessage = _uiState.value.statusDetail.ifBlank { "Bluetooth HID is not ready." }) }
-            return
-        }
-        autoConnectAttempted = true
-        val started = controller.connect(pc.address)
-        if (!started) {
-            _uiState.update {
-                it.copy(
-                    showRepairHelp = true,
-                    errorMessage = "Couldn't connect to ${pc.name}. Tap Pair new PC if needed."
-                )
-            }
-        }
-    }
-
-    fun disconnect() {
-        autoConnectAttempted = true
-        releaseAllInputs()
-        stopPresentationTimer()
-        _uiState.update { it.copy(subScreenStack = emptyList()) }
-        controller.disconnect()
-    }
-
     // -------------------------------------------------------------------------
     // Keyboard & multi-touch modifier controls
     // -------------------------------------------------------------------------
@@ -227,26 +533,21 @@ class PcHidViewModel @Inject constructor(
         latchedModifierBits = latchedModifierBits xor mask
         val combined = heldModifierBits or latchedModifierBits
         _uiState.update { it.copy(activeModifiers = combined) }
-        controller.sendKeyboardReport(combined, heldKeys)
+        dispatchKeyboard(combined, heldKeys)
     }
 
     fun setHeldModifier(mask: Int, pressed: Boolean) {
         if (!_uiState.value.isConnected) return
-        heldModifierBits = if (pressed) {
-            heldModifierBits or mask
-        } else {
-            heldModifierBits and mask.inv()
-        }
+        heldModifierBits = if (pressed) heldModifierBits or mask else heldModifierBits and mask.inv()
         val combined = heldModifierBits or latchedModifierBits
         _uiState.update { it.copy(activeModifiers = combined) }
-        controller.sendKeyboardReport(combined, heldKeys)
+        dispatchKeyboard(combined, heldKeys)
     }
 
     fun pressKey(usageCode: Int) {
         if (!_uiState.value.isConnected || usageCode !in 1..0x65) return
         heldKeys.add(usageCode)
-        val combined = heldModifierBits or latchedModifierBits
-        controller.sendKeyboardReport(combined, heldKeys)
+        dispatchKeyboard(heldModifierBits or latchedModifierBits, heldKeys)
     }
 
     fun releaseKey(usageCode: Int) {
@@ -256,7 +557,7 @@ class PcHidViewModel @Inject constructor(
             latchedModifierBits = 0
             _uiState.update { it.copy(activeModifiers = heldModifierBits) }
         }
-        controller.sendKeyboardReport(heldModifierBits or latchedModifierBits, heldKeys)
+        dispatchKeyboard(heldModifierBits or latchedModifierBits, heldKeys)
     }
 
     fun tapKey(usageCode: Int, extraModifier: Int = 0) {
@@ -266,10 +567,11 @@ class PcHidViewModel @Inject constructor(
             latchedModifierBits = 0
             _uiState.update { it.copy(activeModifiers = heldModifierBits) }
         }
+        val keySnapshot = heldKeys.toList() + usageCode
         viewModelScope.launch(Dispatchers.IO) {
-            controller.sendKeyboardReport(mods, heldKeys + usageCode)
+            dispatchKeyboard(mods, keySnapshot)
             delay(KEY_TAP_MS)
-            controller.sendKeyboardReport(heldModifierBits or latchedModifierBits, heldKeys)
+            dispatchKeyboard(heldModifierBits or latchedModifierBits, heldKeys.toList())
         }
     }
 
@@ -278,9 +580,9 @@ class PcHidViewModel @Inject constructor(
         latchedModifierBits = 0
         _uiState.update { it.copy(activeModifiers = heldModifierBits) }
         viewModelScope.launch(Dispatchers.IO) {
-            controller.sendKeyboardReport(modifiers, listOf(usageCode))
+            dispatchKeyboard(modifiers, listOf(usageCode))
             delay(SHORTCUT_HOLD_MS)
-            controller.sendKeyboardReport(heldModifierBits, heldKeys)
+            dispatchKeyboard(heldModifierBits, heldKeys.toList())
         }
     }
 
@@ -288,20 +590,17 @@ class PcHidViewModel @Inject constructor(
     fun triggerSleepSequence() {
         if (!_uiState.value.isConnected) return
         viewModelScope.launch(Dispatchers.IO) {
-            controller.sendKeyboardReport(
-                HidReportDescriptor.MOD_LEFT_GUI,
-                listOf(HidReportDescriptor.usageForLetter('X'))
-            )
+            dispatchKeyboard(HidReportDescriptor.MOD_LEFT_GUI, listOf(HidReportDescriptor.usageForLetter('X')))
             delay(65L)
-            controller.sendKeyboardReport(0, emptyList())
+            dispatchKeyboard(0, emptyList())
             delay(260L)
-            controller.sendKeyboardReport(0, listOf(HidReportDescriptor.usageForLetter('U')))
+            dispatchKeyboard(0, listOf(HidReportDescriptor.usageForLetter('U')))
             delay(45L)
-            controller.sendKeyboardReport(0, emptyList())
+            dispatchKeyboard(0, emptyList())
             delay(180L)
-            controller.sendKeyboardReport(0, listOf(HidReportDescriptor.usageForLetter('S')))
+            dispatchKeyboard(0, listOf(HidReportDescriptor.usageForLetter('S')))
             delay(45L)
-            controller.sendKeyboardReport(0, emptyList())
+            dispatchKeyboard(0, emptyList())
         }
     }
 
@@ -313,6 +612,9 @@ class PcHidViewModel @Inject constructor(
         if (!_uiState.value.isConnected || text.isEmpty()) return
         textSendJob?.cancel()
         val appendEnter = _uiState.value.settings.pressEnterAfterSending
+        val isWifi = _uiState.value.connectedTransport == PcConnectionMode.WIFI
+        val downMs = if (isWifi) 6L else TEXT_KEY_DOWN_MS
+        val gapMs = if (isWifi) 5L else TEXT_KEY_GAP_MS
         textSendJob = viewModelScope.launch(Dispatchers.IO) {
             _uiState.update { it.copy(isSendingText = true) }
             var sentCount = 0
@@ -327,26 +629,24 @@ class PcHidViewModel @Inject constructor(
                         continue
                     }
                     val (mod, usage) = mapped
-                    controller.sendKeyboardReport(mod, listOf(usage))
-                    delay(TEXT_KEY_DOWN_MS)
-                    controller.sendKeyboardReport(0, emptyList())
-                    delay(TEXT_KEY_GAP_MS)
+                    dispatchKeyboard(mod, listOf(usage))
+                    delay(downMs)
+                    dispatchKeyboard(0, emptyList())
+                    delay(gapMs)
                     sentCount++
                 }
                 if (isActive && _uiState.value.isConnected && appendEnter && (sentCount > 0 || skippedCount > 0)) {
-                    controller.sendKeyboardReport(0, listOf(HidReportDescriptor.KEY_ENTER))
-                    delay(TEXT_KEY_DOWN_MS)
-                    controller.sendKeyboardReport(0, emptyList())
+                    dispatchKeyboard(0, listOf(HidReportDescriptor.KEY_ENTER))
+                    delay(downMs)
+                    dispatchKeyboard(0, emptyList())
                 }
                 if (isActive && skippedCount > 0) {
                     _uiState.update {
-                        it.copy(
-                            infoMessage = "Typed $sentCount characters. Skipped $skippedCount non-US character(s)."
-                        )
+                        it.copy(infoMessage = "Typed $sentCount characters. Skipped $skippedCount non-US character(s).")
                     }
                 }
             } finally {
-                controller.sendKeyboardReport(0, emptyList())
+                dispatchKeyboard(0, emptyList())
                 _uiState.update { it.copy(isSendingText = false) }
             }
         }
@@ -355,7 +655,7 @@ class PcHidViewModel @Inject constructor(
     fun cancelSendingText() {
         textSendJob?.cancel()
         textSendJob = null
-        controller.sendKeyboardReport(0, emptyList())
+        dispatchKeyboard(0, emptyList())
         _uiState.update { it.copy(isSendingText = false) }
     }
 
@@ -373,14 +673,13 @@ class PcHidViewModel @Inject constructor(
         mouseRemainderX = (totalX - dx).coerceIn(-1f, 1f)
         mouseRemainderY = (totalY - dy).coerceIn(-1f, 1f)
         if (dx != 0 || dy != 0) {
-            controller.sendMouseReport(heldMouseButtons, dx, dy, 0)
+            dispatchMouse(heldMouseButtons, dx, dy, 0)
         }
     }
 
     fun moveMouse(dx: Int, dy: Int) {
-        if (!_uiState.value.isConnected) return
-        if (dx == 0 && dy == 0) return
-        controller.sendMouseReport(heldMouseButtons, dx, dy, 0)
+        if (!_uiState.value.isConnected || (dx == 0 && dy == 0)) return
+        dispatchMouse(heldMouseButtons, dx, dy, 0)
     }
 
     fun resetMotionAccumulators() {
@@ -397,43 +696,39 @@ class PcHidViewModel @Inject constructor(
         val wheel = scaled.roundToInt().coerceIn(-127, 127)
         scrollRemainder = (scaled - wheel).coerceIn(-1f, 1f)
         if (wheel != 0) {
-            controller.sendMouseReport(heldMouseButtons, 0, 0, wheel)
+            dispatchMouse(heldMouseButtons, 0, 0, wheel)
         }
     }
 
     fun scrollMouse(wheelDelta: Int) {
         if (!_uiState.value.isConnected || wheelDelta == 0) return
-        controller.sendMouseReport(heldMouseButtons, 0, 0, wheelDelta)
+        dispatchMouse(heldMouseButtons, 0, 0, wheelDelta)
     }
 
     fun zoomWheel(wheelStep: Int) {
         if (!_uiState.value.isConnected || wheelStep == 0) return
         viewModelScope.launch(Dispatchers.IO) {
-            controller.sendKeyboardReport(HidReportDescriptor.MOD_LEFT_CTRL, emptyList())
+            dispatchKeyboard(HidReportDescriptor.MOD_LEFT_CTRL, emptyList())
             delay(8L)
-            controller.sendMouseReport(heldMouseButtons, 0, 0, wheelStep)
+            dispatchMouse(heldMouseButtons, 0, 0, wheelStep)
             delay(18L)
-            controller.sendKeyboardReport(heldModifierBits or latchedModifierBits, heldKeys)
+            dispatchKeyboard(heldModifierBits or latchedModifierBits, heldKeys.toList())
         }
     }
 
     fun clickMouse(buttonMask: Int) {
         if (!_uiState.value.isConnected) return
         viewModelScope.launch(Dispatchers.IO) {
-            controller.sendMouseReport(heldMouseButtons or buttonMask, 0, 0, 0)
+            dispatchMouse(heldMouseButtons or buttonMask, 0, 0, 0)
             delay(MOUSE_CLICK_MS)
-            controller.sendMouseReport(heldMouseButtons, 0, 0, 0)
+            dispatchMouse(heldMouseButtons, 0, 0, 0)
         }
     }
 
     fun setMouseButton(buttonMask: Int, pressed: Boolean) {
         if (!_uiState.value.isConnected) return
-        heldMouseButtons = if (pressed) {
-            heldMouseButtons or buttonMask
-        } else {
-            heldMouseButtons and buttonMask.inv()
-        }
-        controller.sendMouseReport(heldMouseButtons, 0, 0, 0)
+        heldMouseButtons = if (pressed) heldMouseButtons or buttonMask else heldMouseButtons and buttonMask.inv()
+        dispatchMouse(heldMouseButtons, 0, 0, 0)
     }
 
     // -------------------------------------------------------------------------
@@ -443,9 +738,9 @@ class PcHidViewModel @Inject constructor(
     fun tapMedia(usageCode: Int) {
         if (!_uiState.value.isConnected) return
         viewModelScope.launch(Dispatchers.IO) {
-            controller.sendConsumerReport(usageCode)
+            dispatchConsumer(usageCode)
             delay(MEDIA_TAP_MS)
-            controller.sendConsumerReport(0)
+            dispatchConsumer(0)
         }
     }
 
@@ -505,11 +800,8 @@ class PcHidViewModel @Inject constructor(
 
     fun triggerCustomButton(button: CustomHidButton) {
         if (!_uiState.value.isConnected) return
-        if (button.consumerUsage != 0) {
-            tapMedia(button.consumerUsage)
-        } else if (button.keyUsage != 0) {
-            tapShortcut(button.modifiers, button.keyUsage)
-        }
+        if (button.consumerUsage != 0) tapMedia(button.consumerUsage)
+        else if (button.keyUsage != 0) tapShortcut(button.modifiers, button.keyUsage)
     }
 
     fun updateSettings(transform: (PcHidSettings) -> PcHidSettings) {
@@ -526,13 +818,18 @@ class PcHidViewModel @Inject constructor(
         textSendJob = null
         clearInputTracking()
         _uiState.update { it.copy(activeModifiers = 0, isSendingText = false) }
-        controller.releaseAllInputs()
+        lanTransport.releaseAllInputs()
+        btInputExecutor.execute { btController.releaseAllInputs() }
     }
 
     override fun onCleared() {
+        scanJob?.cancel()
+        stopSwarmPolling()
         stopPresentationTimer()
         releaseAllInputs()
-        controller.shutdown()
+        lanTransport.shutdown()
+        btController.shutdown()
+        btInputExecutor.shutdownNow()
         super.onCleared()
     }
 

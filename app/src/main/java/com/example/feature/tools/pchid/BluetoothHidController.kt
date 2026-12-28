@@ -52,6 +52,8 @@ class BluetoothHidController(
     private var lastStatus = HidSupportStatus.CHECKING
     private var lastDetail = ""
     private var timeoutRunnable: Runnable? = null
+    private var retryTimeoutRunnable: Runnable? = null
+    private var retryActionRunnable: Runnable? = null
     private var pollRunnable: Runnable? = null
     private var autoRetriedAddress: String? = null
 
@@ -266,8 +268,8 @@ class BluetoothHidController(
                     autoRetriedAddress = null
                     emit(
                         HidSupportStatus.SUPPORTED,
-                        "PC didn't accept keyboard/mouse mode. Tap Pair new PC to re-pair.",
-                        suggestRepairHelp = false
+                        "PC refused Bluetooth input. Try Wi-Fi Ultra or re-pair.",
+                        suggestRepairHelp = true
                     )
                     return
                 }
@@ -328,13 +330,46 @@ class BluetoothHidController(
                     // Try one fast reconnect automatically before giving up
                     if (autoRetriedAddress != addr && appRegistered) {
                         autoRetriedAddress = addr
+                        runCatching { bluetoothAdapter?.cancelDiscovery() }
                         runCatching { hid.disconnect(device) }
-                        mainHandler.postDelayed({
+                        val retryAction = Runnable {
                             if (connectingAddress == addr && currentConnected?.address != addr) {
+                                runCatching { bluetoothAdapter?.cancelDiscovery() }
                                 runCatching { hid.connect(device) }
                             }
-                        }, 350L)
-                        mainHandler.postDelayed(timeoutRunnable ?: return@Runnable, RETRY_TIMEOUT_MS)
+                        }
+                        retryActionRunnable = retryAction
+                        mainHandler.postDelayed(retryAction, 350L)
+
+                        val retryTimeout = Runnable {
+                            if (connectingAddress == addr && currentConnected?.address != addr) {
+                                val retryHid = hidDevice
+                                if (retryHid != null && hasConnectPermission()) {
+                                    val retryState = runCatching { retryHid.getConnectionState(device) }
+                                        .getOrDefault(BluetoothProfile.STATE_DISCONNECTED)
+                                    if (retryState == BluetoothProfile.STATE_CONNECTED) {
+                                        cancelConnectTimeout()
+                                        currentConnected = device
+                                        connectingAddress = null
+                                        autoRetriedAddress = null
+                                        emit(HidSupportStatus.SUPPORTED, "Connected")
+                                        return@Runnable
+                                    }
+                                    runCatching { retryHid.disconnect(device) }
+                                }
+                                cancelConnectTimeout()
+                                connectingAddress = null
+                                autoRetriedAddress = null
+                                val pcName = if (hasConnectPermission()) device.name?.takeIf { it.isNotBlank() } ?: "PC" else "PC"
+                                emit(
+                                    HidSupportStatus.SUPPORTED,
+                                    "$pcName didn't accept Bluetooth input. Try Wi-Fi Ultra.",
+                                    suggestRepairHelp = true
+                                )
+                            }
+                        }
+                        retryTimeoutRunnable = retryTimeout
+                        mainHandler.postDelayed(retryTimeout, RETRY_TIMEOUT_MS)
                         emit(HidSupportStatus.SUPPORTED, "Retrying...")
                         return@Runnable
                     }
@@ -346,7 +381,7 @@ class BluetoothHidController(
                 val pcName = if (hasConnectPermission()) device.name?.takeIf { it.isNotBlank() } ?: "PC" else "PC"
                 emit(
                     HidSupportStatus.SUPPORTED,
-                    "$pcName is busy or paired as Phone only. Tap Fix & re-pair.",
+                    "$pcName didn't accept Bluetooth input. Try Wi-Fi Ultra.",
                     suggestRepairHelp = true
                 )
             }
@@ -358,6 +393,10 @@ class BluetoothHidController(
     private fun cancelConnectTimeout() {
         timeoutRunnable?.let { mainHandler.removeCallbacks(it) }
         timeoutRunnable = null
+        retryTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+        retryTimeoutRunnable = null
+        retryActionRunnable?.let { mainHandler.removeCallbacks(it) }
+        retryActionRunnable = null
         pollRunnable?.let { mainHandler.removeCallbacks(it) }
         pollRunnable = null
     }
@@ -506,6 +545,10 @@ class BluetoothHidController(
                 }
             }
 
+            // Always stop active BT inquiry scan before opening L2CAP HID channels (fixes Vivo/MediaTek drops).
+            runCatching {
+                if (adapter.isDiscovering) adapter.cancelDiscovery()
+            }
             autoRetriedAddress = null
             connectingAddress = address
             scheduleConnectTimeout(device)

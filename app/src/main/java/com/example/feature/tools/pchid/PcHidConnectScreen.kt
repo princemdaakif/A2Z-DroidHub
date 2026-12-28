@@ -27,7 +27,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.BluetoothDisabled
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Smartphone
@@ -46,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -59,13 +62,181 @@ import com.example.ui.theme.SemanticWarn
 import com.example.ui.theme.SemanticWarnDark
 
 /**
- * Screen 1 — Simple Connect screen designed for fast 1-tap pairing
- * and smooth simultaneous control across up to 5 Android phones via Bluetooth HID.
+ * Screen 1 — Dual-mode Connect screen:
+ * - Wi-Fi Ultra (TCP_NODELAY + UDP, < 5 ms latency, 5+ phones at once, works on Wi-Fi/Hotspot/USB)
+ * - Bluetooth HID (direct, no PC software)
  */
 @Composable
 fun PcConnectScreenContent(
     state: PcHidUiState,
     colors: PcHidVisualTokens,
+    onSelectConnectionMode: (PcConnectionMode) -> Unit,
+    onSharePcScript: () -> Unit,
+    onToggleLanSetupSteps: () -> Unit,
+    onScanLanPcs: () -> Unit,
+    onSelectLanPc: (LanPcInfo) -> Unit,
+    onRemoveSavedLanPc: (String) -> Unit,
+    onLanHostChange: (String) -> Unit,
+    onLanPinChange: (String) -> Unit,
+    onConnectLan: () -> Unit,
+    onRequestPermission: () -> Unit,
+    onMakeVisible: () -> Unit,
+    onEnableBluetooth: () -> Unit,
+    onOpenBluetoothSettings: () -> Unit,
+    onToggleOtherDevices: () -> Unit,
+    onToggleRepairHelp: () -> Unit,
+    onConnectPc: (PairedPcInfo) -> Unit,
+    onOpenSwarm: () -> Unit
+) {
+    val palette = LocalDroidHubColors.current
+    val warnColor = if (palette.isDark) SemanticWarnDark else SemanticWarn
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        // Sleek Wi-Fi Ultra / Bluetooth mode switch
+        Surface(
+            shape = RoundedCornerShape(26.dp),
+            color = colors.cardBg,
+            border = BorderStroke(1.dp, colors.cardBorder),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(4.dp)
+            ) {
+                PcConnectionMode.entries.forEach { mode ->
+                    val selected = state.connectionMode == mode
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(if (selected) colors.primary else Color.Transparent)
+                            .clickable { onSelectConnectionMode(mode) }
+                            .testTag("pc_mode_${mode.name.lowercase()}")
+                    ) {
+                        Icon(
+                            imageVector = if (mode == PcConnectionMode.WIFI) Icons.Rounded.Bolt else Icons.Rounded.Bluetooth,
+                            contentDescription = null,
+                            tint = if (selected) colors.onPrimary else colors.textSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = mode.label,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = if (selected) colors.onPrimary else colors.textPrimary,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+
+        if (state.connectionMode == PcConnectionMode.WIFI) {
+            PcWifiConnectSection(
+                state = state,
+                colors = colors,
+                onSharePcScript = onSharePcScript,
+                onToggleSetupSteps = onToggleLanSetupSteps,
+                onScanPcs = onScanLanPcs,
+                onSelectPc = onSelectLanPc,
+                onRemoveSavedPc = onRemoveSavedLanPc,
+                onHostChange = onLanHostChange,
+                onPinChange = onLanPinChange,
+                onConnect = onConnectLan
+            )
+        } else {
+            BluetoothConnectSection(
+                state = state,
+                colors = colors,
+                warnColor = warnColor,
+                onSwitchToWifi = { onSelectConnectionMode(PcConnectionMode.WIFI) },
+                onRequestPermission = onRequestPermission,
+                onMakeVisible = onMakeVisible,
+                onEnableBluetooth = onEnableBluetooth,
+                onOpenBluetoothSettings = onOpenBluetoothSettings,
+                onToggleOtherDevices = onToggleOtherDevices,
+                onToggleRepairHelp = onToggleRepairHelp,
+                onConnectPc = onConnectPc
+            )
+        }
+
+        // Quick entry to the dedicated 5-phone Swarm Controller
+        Surface(
+            onClick = onOpenSwarm,
+            shape = RoundedCornerShape(18.dp),
+            color = colors.cardBg,
+            border = BorderStroke(1.dp, colors.cardBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("pc_open_swarm_card")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.primarySoftBg),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Devices,
+                        contentDescription = null,
+                        tint = colors.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Swarm controller",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = colors.textPrimary
+                    )
+                    Text(
+                        text = "Manage & sync up to ${state.swarmMaxSlots} phones live",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary
+                    )
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = colors.primarySoftBg
+                ) {
+                    Text(
+                        text = "${state.swarmDevices.size}/${state.swarmMaxSlots}",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = colors.primary,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+    }
+}
+
+@Composable
+private fun BluetoothConnectSection(
+    state: PcHidUiState,
+    colors: PcHidVisualTokens,
+    warnColor: Color,
+    onSwitchToWifi: () -> Unit,
     onRequestPermission: () -> Unit,
     onMakeVisible: () -> Unit,
     onEnableBluetooth: () -> Unit,
@@ -74,18 +245,10 @@ fun PcConnectScreenContent(
     onToggleRepairHelp: () -> Unit,
     onConnectPc: (PairedPcInfo) -> Unit
 ) {
-    val palette = LocalDroidHubColors.current
-    val warnColor = if (palette.isDark) SemanticWarnDark else SemanticWarn
     val controlsEnabled = state.isHidReady
     val phoneLabel = state.localDeviceName.ifBlank { "This phone" }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         if (state.supportStatus != HidSupportStatus.SUPPORTED && state.supportStatus != HidSupportStatus.CHECKING) {
             Surface(
                 shape = RoundedCornerShape(18.dp),
@@ -117,7 +280,46 @@ fun PcConnectScreenContent(
             }
         }
 
-        // Calm, compact hero card showing the exact phone name for effortless multi-phone setup
+        // Calm fallback pill if Bluetooth HID was rejected by Windows/OEM stack
+        if (state.btLastFailed) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = colors.primarySoftBg,
+                border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("pc_bt_fallback_wifi_card")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Bolt,
+                        contentDescription = null,
+                        tint = colors.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = "Bluetooth refused by PC? Use Wi-Fi Ultra.",
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.textPrimary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        onClick = onSwitchToWifi,
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                    ) {
+                        Text("Switch", color = colors.primary, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        // Hero card
         Surface(
             shape = RoundedCornerShape(24.dp),
             color = colors.cardBg,
@@ -127,7 +329,7 @@ fun PcConnectScreenContent(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 22.dp),
+                    .padding(horizontal = 20.dp, vertical = 20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Row(
@@ -177,7 +379,7 @@ fun PcConnectScreenContent(
                         )
                     }
                 }
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(12.dp))
                 Text(
                     text = if (state.isConnectingAny) "Connecting..." else "Ready for PC",
                     style = MaterialTheme.typography.titleMedium.copy(
@@ -195,7 +397,7 @@ fun PcConnectScreenContent(
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center
                 )
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(10.dp))
                 Surface(
                     shape = CircleShape,
                     color = colors.primarySoftBg
@@ -212,7 +414,7 @@ fun PcConnectScreenContent(
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
-                            text = "Multi-phone ready · Up to 5 phones",
+                            text = "No PC software · Up to 5 phones",
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                             color = colors.primary
                         )
@@ -221,7 +423,6 @@ fun PcConnectScreenContent(
             }
         }
 
-        // Primary 1-tap pairing button
         val primaryLabel = when (state.supportStatus) {
             HidSupportStatus.PERMISSION_REQUIRED -> "Allow Bluetooth"
             HidSupportStatus.BLUETOOTH_DISABLED -> "Turn on Bluetooth"
@@ -258,7 +459,6 @@ fun PcConnectScreenContent(
             )
         }
 
-        // Your paired PCs
         Text(
             text = "Your PCs",
             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
@@ -296,7 +496,6 @@ fun PcConnectScreenContent(
             }
         }
 
-        // Compact Fix & re-pair toggle (clean card only shown when needed)
         Box(
             modifier = Modifier.fillMaxWidth(),
             contentAlignment = Alignment.Center
@@ -408,7 +607,6 @@ fun PcConnectScreenContent(
                 }
             }
         }
-        Spacer(Modifier.height(12.dp))
     }
 }
 

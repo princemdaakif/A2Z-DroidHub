@@ -1,5 +1,10 @@
 package com.example.feature.tools.pchid
 
+enum class PcConnectionMode(val label: String) {
+    WIFI("Wi-Fi Ultra"),
+    BLUETOOTH("Bluetooth")
+}
+
 enum class HidControlTab(val label: String) {
     MOUSE("Mouse"),
     KEYBOARD("Keyboard"),
@@ -7,6 +12,7 @@ enum class HidControlTab(val label: String) {
 }
 
 enum class PcHidSubScreen(val title: String) {
+    SWARM("Swarm controller"),
     MORE_OPTIONS("More options"),
     NUMBER_PAD("Number pad"),
     SEND_TEXT("Send text"),
@@ -32,6 +38,31 @@ data class PairedPcInfo(
     val isConnected: Boolean = false,
     val isConnecting: Boolean = false,
     val isComputerClass: Boolean = true
+)
+
+data class LanPcInfo(
+    val name: String,
+    val host: String,
+    val tcpPort: Int = LanProtocol.DEFAULT_TCP_PORT,
+    val udpPort: Int = LanProtocol.DEFAULT_UDP_PORT,
+    val isSaved: Boolean = false
+)
+
+data class SwarmDeviceInfo(
+    val id: String,
+    val name: String,
+    val ip: String,
+    val isPaused: Boolean = false,
+    val eventCount: Long = 0L,
+    val latencyMs: Int? = null,
+    val connectedSeconds: Long = 0L,
+    val isSelf: Boolean = false
+)
+
+data class SwarmSyncEvent(
+    val label: String,
+    val fromDevice: String,
+    val timestampMs: Long
 )
 
 data class PcHidSettings(
@@ -64,12 +95,27 @@ data class CustomHidButton(
 )
 
 data class PcHidUiState(
+    val connectionMode: PcConnectionMode = PcConnectionMode.WIFI,
     val supportStatus: HidSupportStatus = HidSupportStatus.CHECKING,
     val statusDetail: String = "",
     val pairedComputers: List<PairedPcInfo> = emptyList(),
     val otherPairedDevices: List<PairedPcInfo> = emptyList(),
     val showOtherDevices: Boolean = false,
     val showRepairHelp: Boolean = false,
+    val btLastFailed: Boolean = false,
+    val lanSearching: Boolean = false,
+    val lanConnecting: Boolean = false,
+    val lanHostInput: String = "",
+    val lanPinInput: String = "",
+    val lanDiscoveredPcs: List<LanPcInfo> = emptyList(),
+    val lanSavedPcs: List<LanPcInfo> = emptyList(),
+    val lanLatencyMs: Int? = null,
+    val lanShowSetupSteps: Boolean = false,
+    val swarmMaxSlots: Int = LanProtocol.MAX_SWARM_DEVICES,
+    val swarmDevices: List<SwarmDeviceInfo> = emptyList(),
+    val swarmLastSyncEvent: SwarmSyncEvent? = null,
+    val swarmOpenStandalone: Boolean = false,
+    val connectedTransport: PcConnectionMode? = null,
     val connectedAddress: String? = null,
     val connectedName: String? = null,
     val activeTab: HidControlTab = HidControlTab.MOUSE,
@@ -90,13 +136,21 @@ data class PcHidUiState(
         get() = connectedAddress != null
 
     val isConnectingAny: Boolean
-        get() = pairedComputers.any { it.isConnecting } || otherPairedDevices.any { it.isConnecting }
+        get() = lanConnecting ||
+            pairedComputers.any { it.isConnecting } ||
+            otherPairedDevices.any { it.isConnecting }
 
     val isHidReady: Boolean
         get() = supportStatus == HidSupportStatus.SUPPORTED
 
     val activeSubScreen: PcHidSubScreen?
         get() = subScreenStack.lastOrNull()
+
+    val swarmAllPaused: Boolean
+        get() = swarmDevices.isNotEmpty() && swarmDevices.all { it.isPaused }
+
+    val swarmActiveCount: Int
+        get() = swarmDevices.count { !it.isPaused }
 
     fun hasModifier(mask: Int): Boolean = (activeModifiers and mask) != 0
 }

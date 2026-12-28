@@ -244,6 +244,7 @@ fun RaisedKeyCap(
 fun PcHidConnectedHeader(
     computerName: String,
     colors: PcHidVisualTokens,
+    statusLabel: String = "Connected",
     onBack: () -> Unit,
     onDisconnect: () -> Unit,
     onOpenMore: () -> Unit
@@ -287,9 +288,11 @@ fun PcHidConnectedHeader(
                         .background(colors.connectedGreen)
                 )
                 Text(
-                    text = "Connected",
+                    text = statusLabel,
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = colors.connectedGreen
+                    color = colors.connectedGreen,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }

@@ -34,6 +34,7 @@ import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Dialpad
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Lock
@@ -96,6 +97,14 @@ fun MoreOptionsScreen(
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        MoreOptionRow(
+            icon = Icons.Rounded.Devices,
+            title = "Swarm controller",
+            subtitle = "Manage up to 5 phones synced",
+            colors = colors,
+            testTag = "more_swarm_controller",
+            onClick = { onOpenSubScreen(PcHidSubScreen.SWARM) }
+        )
         MoreOptionRow(
             icon = Icons.AutoMirrored.Rounded.Send,
             title = "Send text",
