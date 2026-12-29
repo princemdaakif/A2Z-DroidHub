@@ -12,10 +12,17 @@ import com.example.data.local.UserSettings
 import com.example.data.local.WallpaperDao
 import com.example.feature.home.DeviceDashboardSnapshot
 import com.example.feature.home.DeviceStatsCollector
+import com.example.feature.pclink.PcLinkController
+import com.example.feature.pclink.PcLinkState
 import com.example.feature.store.StoreAppItem
 import com.example.feature.store.StoreRepository
 import com.example.feature.tools.ToolCategory
 import com.example.feature.tools.pricetracker.PriceParsingAndAlertRules
+import com.example.feature.vpn.VpnConnectionStage
+import com.example.feature.vpn.VpnController
+import com.example.feature.vpn.VpnCountryUtils
+import com.example.feature.vpn.VpnServer
+import com.example.feature.vpn.VpnTrafficStats
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -97,7 +104,11 @@ data class DashboardUiState(
     val favoriteToolIds: Set<String> = emptySet(),
     val matchedTools: List<ToolRegistryEntry> = emptyList(),
     val matchedApps: List<StoreAppItem> = emptyList(),
-    val matchedSettings: List<SettingSearchItem> = emptyList()
+    val matchedSettings: List<SettingSearchItem> = emptyList(),
+    val vpnStage: VpnConnectionStage = VpnConnectionStage.DISCONNECTED,
+    val vpnServer: VpnServer? = null,
+    val vpnTraffic: VpnTrafficStats = VpnTrafficStats(),
+    val pcLinkState: PcLinkState = PcLinkState()
 )
 
 @HiltViewModel
@@ -107,7 +118,8 @@ class DashboardViewModel @Inject constructor(
     private val storeRepository: StoreRepository,
     private val preferencesRepository: PreferencesRepository,
     private val priceTrackerDao: PriceTrackerDao,
-    private val wallpaperDao: WallpaperDao
+    private val wallpaperDao: WallpaperDao,
+    private val vpnController: VpnController
 ) : ViewModel() {
 
     private val bgExceptionHandler = CoroutineExceptionHandler { _, _ -> }
@@ -119,7 +131,7 @@ class DashboardViewModel @Inject constructor(
     @OptIn(FlowPreview::class)
     private val debouncedQueryFlow: StateFlow<String> = searchQueryFlow
         .map { it.trim().lowercase() }
-        .debounce { if (it.isEmpty()) 0L else 400L }
+        .debounce { if (it.isEmpty()) 0L else 60L }
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.Eagerly, "")
     private val optimisticFavoriteTogglesFlow = MutableStateFlow<Map<String, Boolean>>(emptyMap())
@@ -148,6 +160,15 @@ class DashboardViewModel @Inject constructor(
         SettingSearchItem("about_community", "About & Community", "Check for App Updates, licenses and developer profile", route = "settings?category=ABOUT_COMMUNITY")
     )
 
+    private val liveStatusBundleFlow = combine(
+        vpnController.stage,
+        vpnController.activeServer,
+        vpnController.traffic,
+        PcLinkController.state
+    ) { vStage, vServer, vTraffic, pcState ->
+        LiveConnectionStatusBundle(vStage, vServer, vTraffic, pcState)
+    }
+
     val uiState: StateFlow<DashboardUiState> = combine(
         combine(snapshotFlow, loadedFlow, liveRefreshFlow) { snap, loaded, refresh ->
             Triple(snap, loaded, refresh)
@@ -163,8 +184,9 @@ class DashboardViewModel @Inject constructor(
             ) { cat, saved, products -> Triple(cat, saved, products) },
             wallpaperDao.observeAllWallpapers()
         ) { tri, wallpapers -> Pair(tri, wallpapers) },
-        preferencesRepository.settingsFlow
-    ) { telemetryTriple, queryAndOptFav, dataPair, settings ->
+        preferencesRepository.settingsFlow,
+        liveStatusBundleFlow
+    ) { telemetryTriple, queryAndOptFav, dataPair, settings, liveBundle ->
         val (snap, loaded, liveRefresh) = telemetryTriple
         val (query, q, optimisticFavs) = queryAndOptFav
         val (catalogSavedAndPrices, wallpapers) = dataPair
@@ -284,7 +306,11 @@ class DashboardViewModel @Inject constructor(
             favoriteToolIds = resolvedFavorites,
             matchedTools = matchedTools,
             matchedApps = matchedApps,
-            matchedSettings = matchedSettings
+            matchedSettings = matchedSettings,
+            vpnStage = liveBundle.vpnStage,
+            vpnServer = liveBundle.vpnServer,
+            vpnTraffic = liveBundle.vpnTraffic,
+            pcLinkState = liveBundle.pcState
         )
     }.flowOn(Dispatchers.Default)
         .catch { emit(DashboardUiState()) }
@@ -294,6 +320,13 @@ class DashboardViewModel @Inject constructor(
             initialValue = DashboardUiState()
         )
 
+    private data class LiveConnectionStatusBundle(
+        val vpnStage: VpnConnectionStage,
+        val vpnServer: VpnServer?,
+        val vpnTraffic: VpnTrafficStats,
+        val pcState: PcLinkState
+    )
+
     val userSettings: StateFlow<UserSettings> = preferencesRepository.settingsFlow
         .catch { emit(UserSettings()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UserSettings())
@@ -301,7 +334,10 @@ class DashboardViewModel @Inject constructor(
     init {
         // Defer non-critical catalog seeding & telemetry polling past first frame for instant open
         viewModelScope.launch(Dispatchers.IO + bgExceptionHandler) {
-            delay(800L)
+            delay(400L)
+            runCatching { PcLinkController.ensureLoaded(context) }
+            runCatching { vpnController.bindIfServiceRunning() }
+            delay(400L)
             runCatching { storeRepository.ensureCatalogSeeded() }
         }
         viewModelScope.launch(Dispatchers.IO + bgExceptionHandler) {
@@ -329,6 +365,16 @@ class DashboardViewModel @Inject constructor(
 
     fun onSearchQueryChange(query: String) {
         searchQueryFlow.value = query
+    }
+
+    fun connectQuickVpn() {
+        viewModelScope.launch(Dispatchers.IO + bgExceptionHandler) {
+            vpnController.connectQuickFromBackground()
+        }
+    }
+
+    fun disconnectVpn() {
+        vpnController.disconnect(userInitiated = true)
     }
 
     fun toggleCategory(category: ToolCategory) {

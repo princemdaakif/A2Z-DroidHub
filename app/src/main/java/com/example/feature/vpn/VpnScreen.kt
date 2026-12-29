@@ -73,7 +73,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -93,6 +95,7 @@ fun GlobalVpnScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var expandedCountryCode by rememberSaveable { mutableStateOf<String?>(null) }
+    var showSplitTunnelSheet by remember { mutableStateOf(false) }
 
     val vpnPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -158,11 +161,12 @@ fun GlobalVpnScreen(
                 )
             }
 
-            // 2. Notification Bar Toggle & Quick Tile Controls
+            // 2. Notification Bar Toggle, Auto-Failover & Auto-Reconnect
             item(key = "vpn_quick_controls_card") {
                 VpnQuickControlsCard(
                     notificationToggleEnabled = state.notificationToggleEnabled,
                     autoFailoverEnabled = state.autoFailoverEnabled,
+                    autoReconnectEnabled = state.autoReconnectEnabled,
                     onToggleNotification = { wantOn ->
                         if (wantOn && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                             val granted = ContextCompat.checkSelfPermission(
@@ -177,10 +181,23 @@ fun GlobalVpnScreen(
                         viewModel.setNotificationToggleEnabled(wantOn)
                     },
                     onToggleAutoFailover = viewModel::setAutoFailoverEnabled,
+                    onToggleAutoReconnect = viewModel::setAutoReconnectEnabled,
                     onAddQuickTile = {
                         VpnQuickTileService.requestAddTileToQuickSettings(context) { msg ->
                             viewModel.postBanner(msg)
                         }
+                    }
+                )
+            }
+
+            // 2b. Per-App Split Tunneling
+            item(key = "vpn_split_tunnel_card") {
+                VpnSplitTunnelCard(
+                    mode = state.splitTunnelMode,
+                    selectedCount = state.splitTunnelPackages.size,
+                    onConfigureClick = {
+                        viewModel.loadInstalledAppsIfNeeded()
+                        showSplitTunnelSheet = true
                     }
                 )
             }
@@ -250,20 +267,9 @@ fun GlobalVpnScreen(
                         )
                     }
 
-                    OutlinedTextField(
-                        value = state.searchQuery,
-                        onValueChange = viewModel::onSearchQueryChange,
-                        placeholder = { Text("Search country, flag code, IP, operator") },
-                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                        trailingIcon = {
-                            if (state.searchQuery.isNotEmpty()) {
-                                IconButton(onClick = { viewModel.onSearchQueryChange("") }) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "Clear search")
-                                }
-                            }
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(16.dp),
+                    VpnCountrySearchField(
+                        query = state.searchQuery,
+                        onQueryChange = viewModel::onSearchQueryChange,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("vpn_search_input")
@@ -380,6 +386,73 @@ fun GlobalVpnScreen(
             }
         }
     }
+
+    if (showSplitTunnelSheet) {
+        VpnSplitTunnelModalSheet(
+            currentMode = state.splitTunnelMode,
+            currentPackages = state.splitTunnelPackages,
+            installedApps = state.installedApps,
+            isLoadingApps = state.isLoadingApps,
+            onDismiss = { showSplitTunnelSheet = false },
+            onSave = { mode, packages ->
+                viewModel.updateSplitTunneling(mode, packages)
+                showSplitTunnelSheet = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun VpnCountrySearchField(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var tfv by remember { mutableStateOf(TextFieldValue(query, TextRange(query.length))) }
+    val pending = remember { ArrayDeque<String>() }
+    var lastObserved by remember { mutableStateOf(query) }
+
+    if (query != lastObserved) {
+        lastObserved = query
+        val idx = pending.indexOf(query)
+        if (idx >= 0) {
+            repeat(idx + 1) { pending.removeFirst() }
+        } else if (query != tfv.text) {
+            pending.clear()
+            tfv = TextFieldValue(query, TextRange(query.length))
+        }
+    }
+
+    OutlinedTextField(
+        value = tfv,
+        onValueChange = { next ->
+            val changed = next.text != tfv.text
+            tfv = next
+            if (changed) {
+                pending.addLast(next.text)
+                while (pending.size > 32) pending.removeFirst()
+                onQueryChange(next.text)
+            }
+        },
+        placeholder = { Text("Search country, flag code, IP, operator") },
+        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+        trailingIcon = {
+            if (tfv.text.isNotEmpty()) {
+                IconButton(
+                    onClick = {
+                        pending.clear()
+                        tfv = TextFieldValue("")
+                        onQueryChange("")
+                    }
+                ) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Clear search")
+                }
+            }
+        },
+        singleLine = true,
+        shape = RoundedCornerShape(16.dp),
+        modifier = modifier
+    )
 }
 
 @Composable

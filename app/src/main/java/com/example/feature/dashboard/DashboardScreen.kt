@@ -1,8 +1,12 @@
 package com.example.feature.dashboard
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.net.VpnService
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
@@ -43,6 +47,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Download
@@ -56,6 +61,7 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.ShoppingBag
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.SystemUpdate
@@ -174,6 +180,14 @@ fun DashboardScreen(
     val reduceAnimations = settings.reduceAnimations
     var showEditQuickAccess by remember { mutableStateOf(false) }
     var infoSheetToolId by remember { mutableStateOf<String?>(null) }
+
+    val vpnPrepareLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { res ->
+        if (res.resultCode == Activity.RESULT_OK) {
+            viewModel.connectQuickVpn()
+        }
+    }
 
     DisposableEffect(lifecycleOwner, isTabActive) {
         viewModel.setDashboardActive(
@@ -554,6 +568,41 @@ fun DashboardScreen(
                         reduceAnimations = reduceAnimations,
                         onOpenDeviceInfo = onOpenDeviceInfo,
                         onOpenAppsUpdates = { onOpenApps(true) }
+                    )
+                }
+
+                // 2a) Live VPN & PC Quick Status Pills
+                item(key = "home_live_vpn_pc_pills") {
+                    LiveVpnAndPcStatusPillsRow(
+                        vpnStage = state.vpnStage,
+                        vpnServer = state.vpnServer,
+                        vpnTraffic = state.vpnTraffic,
+                        pcLinkState = state.pcLinkState,
+                        reduceAnimations = reduceAnimations,
+                        onOpenVpn = {
+                            ToolRegistry.findById("vpn")?.let {
+                                viewModel.recordToolOpened(it.id)
+                                onOpenTool(it)
+                            }
+                        },
+                        onQuickToggleVpn = {
+                            if (state.vpnStage.isActiveOrTransitioning) {
+                                viewModel.disconnectVpn()
+                            } else {
+                                val prepIntent = VpnService.prepare(context)
+                                if (prepIntent == null) {
+                                    viewModel.connectQuickVpn()
+                                } else {
+                                    vpnPrepareLauncher.launch(prepIntent)
+                                }
+                            }
+                        },
+                        onOpenPc = { toolId ->
+                            ToolRegistry.findById(toolId)?.let {
+                                viewModel.recordToolOpened(it.id)
+                                onOpenTool(it)
+                            }
+                        }
                     )
                 }
 
@@ -1029,6 +1078,249 @@ private fun HeroPhoneMetric(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
+    }
+}
+
+@Composable
+private fun LiveVpnAndPcStatusPillsRow(
+    vpnStage: com.example.feature.vpn.VpnConnectionStage,
+    vpnServer: com.example.feature.vpn.VpnServer?,
+    vpnTraffic: com.example.feature.vpn.VpnTrafficStats,
+    pcLinkState: com.example.feature.pclink.PcLinkState,
+    reduceAnimations: Boolean,
+    onOpenVpn: () -> Unit,
+    onQuickToggleVpn: () -> Unit,
+    onOpenPc: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val pinnedPc = remember(pcLinkState.isRunning) { findPinnedPcTarget(context) }
+
+    val vpnConnected = vpnStage == com.example.feature.vpn.VpnConnectionStage.CONNECTED
+    val vpnConnecting = vpnStage == com.example.feature.vpn.VpnConnectionStage.CONNECTING ||
+        vpnStage == com.example.feature.vpn.VpnConnectionStage.PREPARING
+    val vpnAccent = when {
+        vpnConnected -> Color(0xFF10B981)
+        vpnConnecting -> Color(0xFF38BDF8)
+        vpnStage == com.example.feature.vpn.VpnConnectionStage.ERROR -> Color(0xFFEF4444)
+        else -> ObsidianPalette.CatNetwork
+    }
+
+    val pcRunning = pcLinkState.isRunning
+    val pcAccent = if (pcRunning) Color(0xFF10B981) else ObsidianPalette.CatTransfer
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        // Live VPN Status Pill + 1-Tap Connect/Stop chip
+        val (vpnInteraction, vpnScale) = rememberSpringPressInteraction(
+            reduceAnimations = reduceAnimations,
+            pressedScale = 0.97f
+        )
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = ObsidianPalette.Surface,
+            modifier = Modifier
+                .weight(1f)
+                .scale(vpnScale)
+                .clip(RoundedCornerShape(18.dp))
+                .clickable(
+                    interactionSource = vpnInteraction,
+                    indication = androidx.compose.material3.ripple(),
+                    role = Role.Button,
+                    onClick = onOpenVpn
+                )
+                .testTag("dashboard_vpn_status_pill")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(vpnAccent.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (vpnServer != null && (vpnConnected || vpnConnecting)) {
+                        Text(text = vpnServer.flagEmoji, fontSize = 16.sp)
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Shield,
+                            contentDescription = "VPN status",
+                            tint = vpnAccent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(vpnAccent)
+                        )
+                        Text(
+                            text = when {
+                                vpnConnected -> "VPN On"
+                                vpnConnecting -> "Linking…"
+                                vpnStage == com.example.feature.vpn.VpnConnectionStage.ERROR -> "VPN Retry"
+                                else -> "VPN Off"
+                            },
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.5.sp
+                            ),
+                            color = ObsidianPalette.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    val vpnSub = when {
+                        vpnConnected && vpnTraffic.rxBytesPerSec > 0L ->
+                            "↓${com.example.feature.vpn.VpnCountryUtils.formatSpeed(vpnTraffic.rxBytesPerSec)}"
+                        vpnConnected && vpnServer != null -> vpnServer.countryShort
+                        vpnConnecting -> vpnServer?.displayCountry ?: "Handshaking"
+                        vpnServer != null -> "${vpnServer.flagEmoji} ${vpnServer.countryShort}"
+                        else -> "Global OpenVPN"
+                    }
+                    Text(
+                        text = vpnSub,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                        color = ObsidianPalette.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Surface(
+                    shape = CircleShape,
+                    color = vpnAccent.copy(alpha = 0.16f),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(CircleShape)
+                        .clickable(onClick = onQuickToggleVpn)
+                        .testTag("dashboard_vpn_quick_toggle_btn")
+                ) {
+                    Text(
+                        text = if (vpnConnected || vpnConnecting) "Stop" else "On",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp
+                        ),
+                        color = vpnAccent,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+            }
+        }
+
+        // Live PC Status Pill
+        val (pcInteraction, pcScale) = rememberSpringPressInteraction(
+            reduceAnimations = reduceAnimations,
+            pressedScale = 0.97f
+        )
+        val pcToolId = if (!pcRunning && pinnedPc != null) "pc_keyboard_mouse" else "pc_link"
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = ObsidianPalette.Surface,
+            modifier = Modifier
+                .weight(1f)
+                .scale(pcScale)
+                .clip(RoundedCornerShape(18.dp))
+                .clickable(
+                    interactionSource = pcInteraction,
+                    indication = androidx.compose.material3.ripple(),
+                    role = Role.Button,
+                    onClick = { onOpenPc(pcToolId) }
+                )
+                .testTag("dashboard_pc_status_pill")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(pcAccent.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (pcRunning) Icons.Rounded.Lan else Icons.Rounded.Computer,
+                        contentDescription = "PC status",
+                        tint = pcAccent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(if (pcRunning) Color(0xFF10B981) else ObsidianPalette.TextMuted)
+                        )
+                        Text(
+                            text = when {
+                                pcRunning -> "PC Link On"
+                                pinnedPc != null -> pinnedPc.displayName
+                                else -> "PC Off"
+                            },
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.5.sp
+                            ),
+                            color = ObsidianPalette.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    val pcSub = when {
+                        pcRunning -> pcLinkState.hostIp.ifBlank { "HTTP · FTP live" }
+                        pinnedPc != null -> "${pinnedPc.transportLabel} · Connect"
+                        else -> "Tap to link PC"
+                    }
+                    Text(
+                        text = pcSub,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                        color = ObsidianPalette.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = "Open PC Link",
+                    tint = ObsidianPalette.TextMuted,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
     }
 }
 

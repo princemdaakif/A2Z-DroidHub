@@ -1460,6 +1460,31 @@ internal fun ToolsDirectorySearchBar(
     placeholder: String,
     modifier: Modifier = Modifier
 ) {
+    var textFieldValue by remember {
+        mutableStateOf(
+            androidx.compose.ui.text.input.TextFieldValue(
+                text = query,
+                selection = androidx.compose.ui.text.TextRange(query.length)
+            )
+        )
+    }
+    val pendingDispatched = remember { ArrayDeque<String>() }
+    var lastObservedExternal by remember { mutableStateOf(query) }
+
+    if (query != lastObservedExternal) {
+        lastObservedExternal = query
+        val matchIdx = pendingDispatched.indexOf(query)
+        if (matchIdx >= 0) {
+            repeat(matchIdx + 1) { pendingDispatched.removeFirst() }
+        } else if (query != textFieldValue.text) {
+            pendingDispatched.clear()
+            textFieldValue = androidx.compose.ui.text.input.TextFieldValue(
+                text = query,
+                selection = androidx.compose.ui.text.TextRange(query.length)
+            )
+        }
+    }
+
     Surface(
         modifier = modifier
             .fillMaxWidth()
@@ -1487,7 +1512,7 @@ internal fun ToolsDirectorySearchBar(
                 modifier = Modifier.weight(1f),
                 contentAlignment = Alignment.CenterStart
             ) {
-                if (query.isEmpty()) {
+                if (textFieldValue.text.isEmpty()) {
                     Text(
                         text = placeholder,
                         style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp),
@@ -1497,8 +1522,18 @@ internal fun ToolsDirectorySearchBar(
                     )
                 }
                 BasicTextField(
-                    value = query,
-                    onValueChange = onQueryChange,
+                    value = textFieldValue,
+                    onValueChange = { next ->
+                        val textChanged = next.text != textFieldValue.text
+                        textFieldValue = next
+                        if (textChanged) {
+                            pendingDispatched.addLast(next.text)
+                            while (pendingDispatched.size > 32) {
+                                pendingDispatched.removeFirst()
+                            }
+                            onQueryChange(next.text)
+                        }
+                    },
                     singleLine = true,
                     textStyle = MaterialTheme.typography.bodyMedium.copy(
                         color = ObsidianPalette.TextPrimary,
@@ -1508,9 +1543,13 @@ internal fun ToolsDirectorySearchBar(
                     modifier = Modifier.fillMaxWidth()
                 )
             }
-            if (query.isNotEmpty()) {
+            if (textFieldValue.text.isNotEmpty()) {
                 IconButton(
-                    onClick = { onQueryChange("") },
+                    onClick = {
+                        pendingDispatched.clear()
+                        textFieldValue = androidx.compose.ui.text.input.TextFieldValue("")
+                        onQueryChange("")
+                    },
                     modifier = Modifier.testTag("search_clear_btn")
                 ) {
                     Icon(

@@ -1,6 +1,7 @@
 package com.example.feature.vpn
 
 import android.content.Context
+import androidx.test.core.app.ApplicationProvider
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -8,8 +9,13 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.io.File
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
 class VpnRepositoryAndParserTest {
 
     @Test
@@ -57,7 +63,7 @@ class VpnRepositoryAndParserTest {
         assertFalse(sanitized.contains("update-resolv-conf"))
         assertFalse(sanitized.contains("persist-key"))
         assertFalse(sanitized.contains("\r"))
-        assertTrue(sanitized.contains("resolv-retry 15"))
+        assertTrue(sanitized.contains("resolv-retry 10"))
         assertTrue(sanitized.contains("dhcp-option DNS 1.1.1.1"))
         assertTrue(sanitized.contains("<ca>"))
         assertTrue(sanitized.contains("MIIFakeCertBody=="))
@@ -165,6 +171,93 @@ class VpnRepositoryAndParserTest {
         )
         assertEquals(1, favOnly.size)
         assertEquals("🇩🇪", favOnly.single().flagEmoji)
+    }
+
+    @Test
+    fun sanitizeForOpenVpn3_injectsLegacyCbcFallbackBeforeInlineCerts() {
+        val raw = """
+            client
+            dev tun
+            proto tcp
+            remote 198.51.100.77 443
+            cipher AES-128-CBC
+            auth SHA1
+            <ca>
+            CERTBODY
+            </ca>
+        """.trimIndent()
+
+        val sanitized = VpnConfigSanitizer.sanitizeForOpenVpn3(raw)
+        val dataCiphersLine = sanitized.lineSequence().firstOrNull { it.startsWith("data-ciphers ") }
+        val fallbackLine = sanitized.lineSequence().firstOrNull { it.startsWith("data-ciphers-fallback ") }
+        assertNotNull(dataCiphersLine)
+        assertTrue(dataCiphersLine!!.contains("AES-128-CBC"))
+        assertEquals("data-ciphers-fallback AES-128-CBC", fallbackLine)
+        assertTrue(sanitized.indexOf("data-ciphers ") < sanitized.indexOf("<ca>"))
+    }
+
+    @Test
+    fun parseVpnGateCsv_preservesDifferentPortAndProtoOnSameIp() {
+        val tcpB64 = VpnConfigSanitizer.encodeConfigToBase64(
+            "client\ndev tun\nproto tcp\nremote 192.0.2.55 443\n<ca>\nX\n</ca>"
+        )
+        val udpB64 = VpnConfigSanitizer.encodeConfigToBase64(
+            "client\ndev tun\nproto udp\nremote 192.0.2.55 1194\n<ca>\nX\n</ca>"
+        )
+        val csv = """
+            *vpn_servers
+            vpn-a,192.0.2.55,1000,15,100000000,Singapore,SG,10,1000,10,100,2weeks,OpA,,$tcpB64
+            vpn-b,192.0.2.55,2000,18,120000000,Singapore,SG,12,1000,10,100,2weeks,OpA,,$udpB64
+            *
+        """.trimIndent()
+
+        val parsed = VpnServerRepository.parseVpnGateCsv(csv)
+        assertEquals(2, parsed.size)
+        assertTrue(parsed.any { it.port == 443 && it.proto == "TCP" })
+        assertTrue(parsed.any { it.port == 1194 && it.proto == "UDP" })
+    }
+
+    @Test
+    fun vpnRoutePlanner_subtractsRemoteAndLanSubnetsFromDefaultRoute() {
+        val planner = VpnRoutePlanner().apply {
+            addInclude("0.0.0.0", 0)
+            addExclude("192.168.0.0", 16)
+            addExclude("203.0.113.10", 32)
+        }
+        val cidrs = planner.resolveRoutes()
+        assertTrue(cidrs.isNotEmpty())
+
+        // Verify none of the emitted CIDR blocks contain excluded IPs 192.168.1.5 or 203.0.113.10
+        val lanIp = VpnRoutePlanner.ipv4ToLong("192.168.1.5")!!
+        val vpnServerIp = VpnRoutePlanner.ipv4ToLong("203.0.113.10")!!
+        val publicIp = VpnRoutePlanner.ipv4ToLong("8.8.8.8")!!
+
+        var publicCovered = false
+        for ((cidrIp, prefix) in cidrs) {
+            val base = VpnRoutePlanner.ipv4ToLong(cidrIp)!!
+            val mask = if (prefix == 0) 0L else (0xFFFFFFFFL shl (32 - prefix)) and 0xFFFFFFFFL
+            assertFalse((lanIp and mask) == base)
+            assertFalse((vpnServerIp and mask) == base)
+            if ((publicIp and mask) == base) publicCovered = true
+        }
+        assertTrue(publicCovered)
+    }
+
+    @Test
+    fun vpnPrefsStore_persistsAutoReconnectAndSplitTunneling() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val store = VpnPrefsStore(ctx)
+        assertTrue(store.isAutoReconnectEnabled())
+        assertEquals(VpnSplitTunnelMode.ALL_APPS, store.getSplitTunnelMode())
+        assertTrue(store.getSplitTunnelPackages().isEmpty())
+
+        store.setAutoReconnectEnabled(false)
+        store.setSplitTunnelMode(VpnSplitTunnelMode.BYPASS_SELECTED)
+        store.setSplitTunnelPackages(setOf("com.example.banking", "com.example.game"))
+
+        assertFalse(store.isAutoReconnectEnabled())
+        assertEquals(VpnSplitTunnelMode.BYPASS_SELECTED, store.getSplitTunnelMode())
+        assertEquals(setOf("com.example.banking", "com.example.game"), store.getSplitTunnelPackages())
     }
 
     private fun sampleServer(

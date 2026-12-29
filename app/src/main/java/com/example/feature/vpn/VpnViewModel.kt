@@ -1,6 +1,8 @@
 package com.example.feature.vpn
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
@@ -40,6 +42,11 @@ data class VpnUiState(
     val isCheckingIp: Boolean = false,
     val notificationToggleEnabled: Boolean = true,
     val autoFailoverEnabled: Boolean = true,
+    val autoReconnectEnabled: Boolean = true,
+    val splitTunnelMode: VpnSplitTunnelMode = VpnSplitTunnelMode.ALL_APPS,
+    val splitTunnelPackages: Set<String> = emptySet(),
+    val installedApps: List<InstalledAppChoice> = emptyList(),
+    val isLoadingApps: Boolean = false,
     val pendingConnectAfterPermission: VpnServer? = null,
     val statusMessage: String? = null
 )
@@ -66,6 +73,8 @@ class VpnViewModel @Inject constructor(
     private val isCheckingIp = MutableStateFlow(false)
     private val pendingServerAfterPermission = MutableStateFlow<VpnServer?>(null)
     private val localBanner = MutableStateFlow<String?>(null)
+    private val installedApps = MutableStateFlow<List<InstalledAppChoice>>(emptyList())
+    private val isLoadingApps = MutableStateFlow(false)
 
     private val filterGroupState = combine(
         rawServers,
@@ -80,6 +89,27 @@ class VpnViewModel @Inject constructor(
         FilterDerived(groups, servers.size, countriesTotal, fastest, q, mode, region, favs)
     }
 
+    private val settingsAndProSlice = combine(
+        controller.standbyNotificationEnabled,
+        controller.autoFailoverEnabled,
+        controller.autoReconnectEnabled,
+        controller.splitTunnelMode,
+        controller.splitTunnelPackages,
+        installedApps,
+        isLoadingApps
+    ) { arr ->
+        @Suppress("UNCHECKED_CAST")
+        ProSettingsSlice(
+            notifOn = arr[0] as Boolean,
+            autoFailover = arr[1] as Boolean,
+            autoReconnect = arr[2] as Boolean,
+            splitMode = arr[3] as VpnSplitTunnelMode,
+            splitPackages = arr[4] as Set<String>,
+            apps = arr[5] as List<InstalledAppChoice>,
+            loadingApps = arr[6] as Boolean
+        )
+    }
+
     private val statusSlice = combine(
         isLoading,
         isRefreshing,
@@ -91,7 +121,6 @@ class VpnViewModel @Inject constructor(
         localBanner,
         controller.statusBanner
     ) { arr ->
-        @Suppress("UNCHECKED_CAST")
         StatusSlice(
             isLoading = arr[0] as Boolean,
             isRefreshing = arr[1] as Boolean,
@@ -109,8 +138,7 @@ class VpnViewModel @Inject constructor(
         controller.activeServer,
         controller.traffic,
         elapsedMs,
-        controller.standbyNotificationEnabled,
-        controller.autoFailoverEnabled,
+        settingsAndProSlice,
         filterGroupState,
         statusSlice
     ) { arr ->
@@ -118,10 +146,9 @@ class VpnViewModel @Inject constructor(
         val active = arr[1] as VpnServer?
         val traffic = arr[2] as VpnTrafficStats
         val elapsed = arr[3] as Long
-        val notifOn = arr[4] as Boolean
-        val autoFailover = arr[5] as Boolean
-        val derived = arr[6] as FilterDerived
-        val slice = arr[7] as StatusSlice
+        val pro = arr[4] as ProSettingsSlice
+        val derived = arr[5] as FilterDerived
+        val slice = arr[6] as StatusSlice
 
         VpnUiState(
             stage = stage,
@@ -142,8 +169,13 @@ class VpnViewModel @Inject constructor(
             lastSyncedMs = slice.lastSyncedMs,
             publicIpInfo = slice.publicIpInfo,
             isCheckingIp = slice.isCheckingIp,
-            notificationToggleEnabled = notifOn,
-            autoFailoverEnabled = autoFailover,
+            notificationToggleEnabled = pro.notifOn,
+            autoFailoverEnabled = pro.autoFailover,
+            autoReconnectEnabled = pro.autoReconnect,
+            splitTunnelMode = pro.splitMode,
+            splitTunnelPackages = pro.splitPackages,
+            installedApps = pro.apps,
+            isLoadingApps = pro.loadingApps,
             pendingConnectAfterPermission = slice.pendingServer,
             statusMessage = slice.banner
         )
@@ -192,7 +224,7 @@ class VpnViewModel @Inject constructor(
                 }
 
                 if (st == VpnConnectionStage.CONNECTED && previousStage != VpnConnectionStage.CONNECTED) {
-                    delay(1_200L)
+                    delay(1_000L)
                     checkPublicIp()
                 } else if (st == VpnConnectionStage.DISCONNECTED && previousStage == VpnConnectionStage.CONNECTED) {
                     publicIpInfo.value = null
@@ -236,6 +268,36 @@ class VpnViewModel @Inject constructor(
             val probed = repository.probeLatencies(current)
             rawServers.value = probed
             isProbingPing.value = false
+        }
+    }
+
+    fun loadInstalledAppsIfNeeded() {
+        if (installedApps.value.isNotEmpty() || isLoadingApps.value) return
+        viewModelScope.launch {
+            isLoadingApps.value = true
+            val list = withContext(Dispatchers.IO) {
+                val pm = context.packageManager
+                val selfPkg = context.packageName
+                pm.getInstalledApplications(PackageManager.GET_META_DATA)
+                    .asSequence()
+                    .filter { it.packageName != selfPkg }
+                    .map { app ->
+                        val isSys = (app.flags and ApplicationInfo.FLAG_SYSTEM) != 0 &&
+                            (app.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0
+                        val label = runCatching { pm.getApplicationLabel(app).toString() }
+                            .getOrDefault(app.packageName)
+                            .ifBlank { app.packageName }
+                        InstalledAppChoice(
+                            packageName = app.packageName,
+                            appName = label,
+                            isSystemApp = isSys
+                        )
+                    }
+                    .sortedWith(compareBy<InstalledAppChoice>({ it.isSystemApp }, { it.appName.lowercase() }))
+                    .toList()
+            }
+            installedApps.value = list
+            isLoadingApps.value = false
         }
     }
 
@@ -318,6 +380,14 @@ class VpnViewModel @Inject constructor(
         controller.setAutoFailoverEnabled(enabled)
     }
 
+    fun setAutoReconnectEnabled(enabled: Boolean) {
+        controller.setAutoReconnectEnabled(enabled)
+    }
+
+    fun updateSplitTunneling(mode: VpnSplitTunnelMode, packages: Set<String>) {
+        controller.updateSplitTunneling(mode, packages)
+    }
+
     fun checkPublicIp() {
         if (isCheckingIp.value) return
         viewModelScope.launch {
@@ -346,7 +416,7 @@ class VpnViewModel @Inject constructor(
             prefsStore.addCustomServer(imported)
             rawServers.value = listOf(imported) + rawServers.value.filterNot { it.id == imported.id }
             filterMode.value = VpnFilterMode.CUSTOM
-            localBanner.value = "Imported ${imported.hostName}. Tap Connect to start."
+            localBanner.value = "Imported ${imported.hostName}. Connecting…"
             requestConnect(imported)
         }
     }
@@ -374,6 +444,16 @@ class VpnViewModel @Inject constructor(
         val mode: VpnFilterMode,
         val region: VpnRegion,
         val favorites: Set<String>
+    )
+
+    private data class ProSettingsSlice(
+        val notifOn: Boolean,
+        val autoFailover: Boolean,
+        val autoReconnect: Boolean,
+        val splitMode: VpnSplitTunnelMode,
+        val splitPackages: Set<String>,
+        val apps: List<InstalledAppChoice>,
+        val loadingApps: Boolean
     )
 
     private data class StatusSlice(

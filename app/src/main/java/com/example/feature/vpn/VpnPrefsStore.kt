@@ -65,6 +65,39 @@ class VpnPrefsStore @Inject constructor(
         updateSettings { put("autoFailover", enabled) }
     }
 
+    fun isAutoReconnectEnabled(): Boolean {
+        return readSettingsJson().optBoolean("autoReconnect", true)
+    }
+
+    fun setAutoReconnectEnabled(enabled: Boolean) {
+        updateSettings { put("autoReconnect", enabled) }
+    }
+
+    fun getSplitTunnelMode(): VpnSplitTunnelMode {
+        val raw = readSettingsJson().optString("splitTunnelMode", VpnSplitTunnelMode.ALL_APPS.name)
+        return VpnSplitTunnelMode.entries.firstOrNull { it.name == raw } ?: VpnSplitTunnelMode.ALL_APPS
+    }
+
+    fun setSplitTunnelMode(mode: VpnSplitTunnelMode) {
+        updateSettings { put("splitTunnelMode", mode.name) }
+    }
+
+    fun getSplitTunnelPackages(): Set<String> {
+        val arr = readSettingsJson().optJSONArray("splitTunnelPackages") ?: return emptySet()
+        return buildSet(arr.length()) {
+            for (i in 0 until arr.length()) {
+                val pkg = arr.optString(i)
+                if (pkg.isNotBlank()) add(pkg)
+            }
+        }
+    }
+
+    fun setSplitTunnelPackages(packages: Set<String>) {
+        updateSettings {
+            put("splitTunnelPackages", JSONArray(packages.sorted()))
+        }
+    }
+
     fun getSelectedServerId(): String? {
         return readSettingsJson().optString("selectedServerId", "").takeIf { it.isNotBlank() }
     }

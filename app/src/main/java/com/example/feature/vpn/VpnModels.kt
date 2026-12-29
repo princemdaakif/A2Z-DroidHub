@@ -31,6 +31,19 @@ enum class VpnRegion(val label: String) {
     MIDDLE_EAST_AFRICA("Middle East & Africa")
 }
 
+enum class VpnSplitTunnelMode(val label: String, val subtitle: String) {
+    ALL_APPS("All Apps", "Route every app on this device through the VPN tunnel"),
+    BYPASS_SELECTED("Bypass Selected", "Let selected apps use direct internet while everything else uses VPN"),
+    ONLY_SELECTED("Only Selected", "Route only chosen apps through VPN; all other apps bypass")
+}
+
+@Immutable
+data class InstalledAppChoice(
+    val packageName: String,
+    val appName: String,
+    val isSystemApp: Boolean
+)
+
 @Immutable
 data class VpnServer(
     val id: String,

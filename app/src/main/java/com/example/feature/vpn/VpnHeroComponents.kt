@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Autorenew
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DashboardCustomize
@@ -396,8 +397,10 @@ private fun TelemetryStat(label: String, value: String) {
 fun VpnQuickControlsCard(
     notificationToggleEnabled: Boolean,
     autoFailoverEnabled: Boolean,
+    autoReconnectEnabled: Boolean,
     onToggleNotification: (Boolean) -> Unit,
     onToggleAutoFailover: (Boolean) -> Unit,
+    onToggleAutoReconnect: (Boolean) -> Unit,
     onAddQuickTile: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -504,6 +507,38 @@ fun VpnQuickControlsCard(
                 checked = autoFailoverEnabled,
                 onCheckedChange = onToggleAutoFailover,
                 modifier = Modifier.testTag("vpn_auto_failover_switch")
+            )
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Autorenew,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.tertiary,
+                modifier = Modifier.size(20.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Auto-Reconnect on Switch",
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Keep tunnel alive across Wi-Fi ↔ mobile drops",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Switch(
+                checked = autoReconnectEnabled,
+                onCheckedChange = onToggleAutoReconnect,
+                modifier = Modifier.testTag("vpn_auto_reconnect_switch")
             )
         }
     }

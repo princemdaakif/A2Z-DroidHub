@@ -2,22 +2,17 @@ package com.example.feature.vpn
 
 import android.Manifest
 import android.app.NotificationManager
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.VpnService
 import android.os.Build
-import android.os.IBinder
 import androidx.core.content.ContextCompat
 import com.example.feature.tools.network.LocalAdBlockVpnService
-import com.tim.basevpn.IConnectionStateListener
-import com.tim.basevpn.IVPNService
-import com.tim.basevpn.singleProcess.ProtocolsVpnService
-import com.tim.basevpn.state.ConnectionState
-import com.tim.openvpn.configuration.OpenVPNConfig
-import com.tim.openvpn.service.OpenVPNService
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -61,80 +56,92 @@ class VpnController @Inject constructor(
     private val _autoFailoverEnabled = MutableStateFlow(prefsStore.isAutoFailoverEnabled())
     val autoFailoverEnabled: StateFlow<Boolean> = _autoFailoverEnabled.asStateFlow()
 
-    @Volatile
-    private var vpnServiceBinder: IVPNService? = null
-    @Volatile
-    private var isBound = false
-    @Volatile
-    private var connectedSinceMs = 0L
-    @Volatile
-    private var lastMetaNotifUpdateMs = 0L
+    private val _autoReconnectEnabled = MutableStateFlow(prefsStore.isAutoReconnectEnabled())
+    val autoReconnectEnabled: StateFlow<Boolean> = _autoReconnectEnabled.asStateFlow()
+
+    private val _splitTunnelMode = MutableStateFlow(prefsStore.getSplitTunnelMode())
+    val splitTunnelMode: StateFlow<VpnSplitTunnelMode> = _splitTunnelMode.asStateFlow()
+
+    private val _splitTunnelPackages = MutableStateFlow(prefsStore.getSplitTunnelPackages())
+    val splitTunnelPackages: StateFlow<Set<String>> = _splitTunnelPackages.asStateFlow()
+
     @Volatile
     private var userRequestedStop = false
+    @Volatile
+    private var reconnectAttemptCount = 0
+    @Volatile
+    private var lastFailoverPool: List<VpnServer> = emptyList()
+    @Volatile
+    private var networkCallbackRegistered = false
+    @Volatile
+    private var lastPhysicalNetHash = 0
+
     private var watchdogJob: Job? = null
     private var connectJob: Job? = null
+    private var autoReconnectJob: Job? = null
 
-    private val stateListener = object : IConnectionStateListener.Stub() {
-        override fun stateChanged(state: ConnectionState?) {
-            val mapped = when (state) {
-                ConnectionState.CONNECTING -> VpnConnectionStage.CONNECTING
-                ConnectionState.CONNECTED -> VpnConnectionStage.CONNECTED
-                ConnectionState.DISCONNECTING -> VpnConnectionStage.DISCONNECTING
-                ConnectionState.DISCONNECTED -> VpnConnectionStage.DISCONNECTED
-                ConnectionState.PERMISSION_NOT_GRANTED -> VpnConnectionStage.ERROR
-                ConnectionState.IDLE, ConnectionState.READYFORCONNECT, null -> VpnConnectionStage.DISCONNECTED
-            }
-            handleRemoteStage(mapped)
-        }
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            val hash = network.hashCode()
+            val changed = lastPhysicalNetHash != 0 && lastPhysicalNetHash != hash
+            lastPhysicalNetHash = hash
+            if (!changed) return
 
-        override fun trafficUpdate(rxBytes: Long, txBytes: Long, rxSpeed: Long, txSpeed: Long) {
-            val current = _traffic.value
-            val updated = current.copy(
-                rxBytes = rxBytes.coerceAtLeast(0L),
-                txBytes = txBytes.coerceAtLeast(0L),
-                rxBytesPerSec = rxSpeed.coerceAtLeast(0L),
-                txBytesPerSec = txSpeed.coerceAtLeast(0L),
-                connectedSinceMs = connectedSinceMs
-            )
-            _traffic.value = updated
-
-            val now = System.currentTimeMillis()
-            if (_stage.value == VpnConnectionStage.CONNECTED && now - lastMetaNotifUpdateMs >= 2_500L) {
-                lastMetaNotifUpdateMs = now
-                updateActiveNotificationOverlay(updated)
-            }
-        }
-    }
-
-    private val serviceConnection = object : ServiceConnection {
-        override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
-            val stub = IVPNService.Stub.asInterface(service)
-            vpnServiceBinder = stub
-            isBound = true
-            runCatching {
-                stub?.registerCallback(stateListener)
-                when (stub?.state) {
-                    ConnectionState.CONNECTED -> handleRemoteStage(VpnConnectionStage.CONNECTED)
-                    ConnectionState.CONNECTING -> handleRemoteStage(VpnConnectionStage.CONNECTING)
-                    ConnectionState.DISCONNECTING -> handleRemoteStage(VpnConnectionStage.DISCONNECTING)
-                    else -> Unit
+            if (_stage.value == VpnConnectionStage.CONNECTED && _autoReconnectEnabled.value && !userRequestedStop) {
+                VpnEngineBridge.notifyNetworkChanged()
+            } else if (_stage.value == VpnConnectionStage.ERROR && _autoReconnectEnabled.value && !userRequestedStop) {
+                val target = _activeServer.value
+                if (target != null && VpnService.prepare(context) == null) {
+                    scheduleAutoReconnect(target, lastFailoverPool, delayMs = 800L)
                 }
-            }
-        }
-
-        override fun onServiceDisconnected(name: ComponentName?) {
-            vpnServiceBinder = null
-            isBound = false
-            if (!userRequestedStop && _stage.value == VpnConnectionStage.CONNECTING) {
-                handleRemoteStage(VpnConnectionStage.ERROR, "Tunnel closed during handshake. Try another server or country.")
-            } else {
-                handleRemoteStage(VpnConnectionStage.DISCONNECTED)
             }
         }
     }
 
     init {
         restoreLastSelectedOrMeta()
+        observeEngineBridge()
+    }
+
+    private fun observeEngineBridge() {
+        scope.launch {
+            VpnEngineBridge.stage.collect { engineStage ->
+                handleEngineStage(engineStage)
+            }
+        }
+        scope.launch {
+            VpnEngineBridge.traffic.collect { stats ->
+                _traffic.value = stats
+            }
+        }
+        scope.launch {
+            VpnEngineBridge.errors.collect { errMsg ->
+                if (!userRequestedStop) {
+                    _statusBanner.value = errMsg
+                }
+            }
+        }
+        scope.launch {
+            VpnEngineBridge.revokedBySystem.collect {
+                userRequestedStop = true
+                autoReconnectJob?.cancel()
+                watchdogJob?.cancel()
+                unregisterNetworkMonitor()
+                _statusBanner.value = "VPN permission revoked by system"
+            }
+        }
+        scope.launch {
+            VpnEngineBridge.unexpectedDrop.collect { reason ->
+                if (userRequestedStop) return@collect
+                val srv = _activeServer.value
+                if (_autoReconnectEnabled.value && srv != null && VpnService.prepare(context) == null) {
+                    scheduleAutoReconnect(srv, lastFailoverPool, delayMs = 1_200L, reason = reason)
+                } else {
+                    _statusBanner.value = reason ?: "VPN tunnel dropped"
+                    handleEngineStage(VpnConnectionStage.ERROR)
+                }
+            }
+        }
     }
 
     private fun restoreLastSelectedOrMeta() {
@@ -151,11 +158,9 @@ class VpnController @Inject constructor(
     }
 
     fun bindIfServiceRunning() {
-        runCatching {
-            if (!isBound) {
-                val bindIntent = Intent(context, OpenVPNService::class.java)
-                context.bindService(bindIntent, serviceConnection, 0)
-            }
+        val bridgeStage = VpnEngineBridge.stage.value
+        if (VpnEngineBridge.isServiceRunning() && bridgeStage != _stage.value) {
+            handleEngineStage(bridgeStage)
         }
     }
 
@@ -172,7 +177,11 @@ class VpnController @Inject constructor(
         VpnQuickTileService.requestTileRefresh(context)
     }
 
-    fun connect(server: VpnServer, candidatesForFailover: List<VpnServer> = emptyList()) {
+    fun connect(
+        server: VpnServer,
+        candidatesForFailover: List<VpnServer> = emptyList(),
+        skipFastRace: Boolean = false
+    ) {
         if (VpnService.prepare(context) != null) {
             _statusBanner.value = "Approve Android VPN permission first"
             return
@@ -180,58 +189,73 @@ class VpnController @Inject constructor(
 
         connectJob?.cancel()
         watchdogJob?.cancel()
+        autoReconnectJob?.cancel()
         userRequestedStop = false
+        reconnectAttemptCount = 0
 
         connectJob = scope.launch {
-            // Ensure mutual exclusion with A2Z's Local AdBlocker VpnService
+            val pool = candidatesForFailover.ifEmpty { repository.loadCachedCatalog().servers }
+            lastFailoverPool = pool
+
             if (LocalAdBlockVpnService.isRunning.value) {
                 LocalAdBlockVpnService.stop(context)
-                delay(280L)
+                delay(220L)
             }
 
-            // If switching servers while connected/connecting, stop previous instance cleanly first
-            if (_stage.value.isActiveOrTransitioning) {
+            if (_stage.value.isActiveOrTransitioning || VpnEngineBridge.isServiceRunning()) {
                 runCatching {
-                    vpnServiceBinder?.stopVPN()
                     context.startService(
-                        Intent(context, OpenVPNService::class.java).apply {
-                            putExtra(ProtocolsVpnService.ACTION_KEY, ProtocolsVpnService.ACTION_STOP_KEY)
+                        Intent(context, DroidHubOpenVpnService::class.java).apply {
+                            action = DroidHubOpenVpnService.ACTION_STOP
                         }
                     )
                 }
-                delay(320L)
+                delay(250L)
             }
 
-            val rawOvpn = VpnConfigSanitizer.decodeBase64Config(server.ovpnConfigBase64)
+            _stage.value = VpnConnectionStage.PREPARING
+            _activeServer.value = server
+            cancelStandbyNotification()
+            VpnQuickTileService.requestTileRefresh(context)
+
+            // Fast <850ms TCP/UDP pre-check race so dead VPNGate IPs are skipped automatically
+            val rankedCandidates = if (skipFastRace || server.isCustom) {
+                listOf(server)
+            } else {
+                repository.selectFastestReachableOrder(
+                    primary = server,
+                    pool = pool,
+                    allowCrossCountry = _autoFailoverEnabled.value,
+                    maxCandidates = 8
+                )
+            }
+
+            val chosen = rankedCandidates.firstOrNull() ?: server
+            val remainingBackups = rankedCandidates.drop(1) +
+                pool.filter { p -> rankedCandidates.none { it.id == p.id } }
+
+            val rawOvpn = VpnConfigSanitizer.decodeBase64Config(chosen.ovpnConfigBase64)
             if (rawOvpn.isNullOrBlank()) {
                 _stage.value = VpnConnectionStage.ERROR
-                _statusBanner.value = "Invalid OpenVPN profile for ${server.displayCountry}"
+                _statusBanner.value = "Invalid OpenVPN profile for ${chosen.displayCountry}"
                 return@launch
             }
 
             val sanitizedOvpn = VpnConfigSanitizer.sanitizeForOpenVpn3(rawOvpn)
-            _activeServer.value = server
-            prefsStore.setSelectedServerId(server.id)
-            _stage.value = VpnConnectionStage.PREPARING
+            _activeServer.value = chosen
+            prefsStore.setSelectedServerId(chosen.id)
             _traffic.value = VpnTrafficStats()
-            connectedSinceMs = 0L
+            persistMeta(chosen, VpnConnectionStage.CONNECTING, _traffic.value)
+            registerNetworkMonitor()
 
-            persistMeta(server, VpnConnectionStage.CONNECTING, _traffic.value)
-            cancelStandbyNotification()
-            VpnQuickTileService.requestTileRefresh(context)
-
-            val ovpnConfig = OpenVPNConfig(
-                name = "${server.flagEmoji} ${server.displayCountry}",
-                host = server.ip,
-                port = server.port,
-                type = server.proto,
-                configuration = sanitizedOvpn
-            )
-
-            val startIntent = Intent(context, OpenVPNService::class.java).apply {
-                putExtra(ProtocolsVpnService.ACTION_KEY, ProtocolsVpnService.ACTION_START_KEY)
-                putExtra(OpenVPNService.CONFIGURATION_KEY, ovpnConfig)
-                putExtra(ProtocolsVpnService.NOTIFICATION_CLASS_KEY, DroidHubOpenVpnNotification::class.java.name)
+            val startIntent = Intent(context, DroidHubOpenVpnService::class.java).apply {
+                action = DroidHubOpenVpnService.ACTION_START
+                putExtra(DroidHubOpenVpnService.EXTRA_OVPN_CONFIG, sanitizedOvpn)
+                putExtra(DroidHubOpenVpnService.EXTRA_SPLIT_MODE, _splitTunnelMode.value.name)
+                putStringArrayListExtra(
+                    DroidHubOpenVpnService.EXTRA_SPLIT_PACKAGES,
+                    ArrayList(_splitTunnelPackages.value)
+                )
             }
 
             runCatching {
@@ -245,39 +269,68 @@ class VpnController @Inject constructor(
             }
 
             _stage.value = VpnConnectionStage.CONNECTING
-            delay(150L)
-            bindIfServiceRunning()
-
-            startHandshakeWatchdog(server, candidatesForFailover)
+            VpnQuickTileService.requestTileRefresh(context)
+            startHandshakeWatchdog(chosen, remainingBackups)
         }
     }
 
-    private fun startHandshakeWatchdog(current: VpnServer, failoverList: List<VpnServer>) {
+    private fun startHandshakeWatchdog(current: VpnServer, backups: List<VpnServer>) {
         watchdogJob?.cancel()
         watchdogJob = scope.launch {
-            delay(20_000L)
+            delay(10_500L)
             if (!isActive || userRequestedStop) return@launch
-            if (_stage.value == VpnConnectionStage.CONNECTING || _stage.value == VpnConnectionStage.PREPARING) {
+            val curStage = _stage.value
+            if (curStage == VpnConnectionStage.CONNECTING || curStage == VpnConnectionStage.PREPARING) {
                 val backup = if (_autoFailoverEnabled.value) {
-                    val pool = failoverList.ifEmpty { repository.loadCachedCatalog().servers }
-                    pool.firstOrNull {
+                    backups.firstOrNull {
                         it.id != current.id &&
                             it.countryShort.equals(current.countryShort, ignoreCase = true) &&
                             it.isReachable != false
-                    } ?: pool.firstOrNull { it.id != current.id && it.isReachable != false }
+                    } ?: backups.firstOrNull { it.id != current.id && it.isReachable != false }
                 } else {
                     null
                 }
 
                 if (backup != null && backup.id != current.id) {
-                    _statusBanner.value = "${current.displayCountry} node timed out — switching to ${backup.ip}"
-                    connect(backup, failoverList.filterNot { it.id == current.id })
+                    _statusBanner.value = "${current.displayCountry} relay slow — switching to ${backup.ip}"
+                    connect(backup, backups.filterNot { it.id == current.id }, skipFastRace = true)
                 } else {
                     disconnect(userInitiated = false)
                     _stage.value = VpnConnectionStage.ERROR
-                    _statusBanner.value = "Connection timed out for ${current.displayCountry}. Try another node or Fastest."
+                    _statusBanner.value = "Connection timed out for ${current.displayCountry}. Try Fastest or another country."
                 }
             }
+        }
+    }
+
+    private fun scheduleAutoReconnect(
+        server: VpnServer,
+        pool: List<VpnServer>,
+        delayMs: Long,
+        reason: String? = null
+    ) {
+        if (reconnectAttemptCount >= MAX_AUTO_RECONNECT_ATTEMPTS) {
+            _stage.value = VpnConnectionStage.ERROR
+            _statusBanner.value = reason ?: "VPN disconnected. Tap Connect Now to retry."
+            restoreStandbyIfEnabled()
+            return
+        }
+        reconnectAttemptCount++
+        val attemptNum = reconnectAttemptCount
+        autoReconnectJob?.cancel()
+        autoReconnectJob = scope.launch {
+            _stage.value = VpnConnectionStage.PREPARING
+            _statusBanner.value = "Reconnecting VPN (attempt $attemptNum/$MAX_AUTO_RECONNECT_ATTEMPTS)…"
+            delay(delayMs * attemptNum)
+            if (!isActive || userRequestedStop) return@launch
+            val nextTarget = if (attemptNum == 1) server else {
+                pool.firstOrNull {
+                    it.id != server.id &&
+                        it.countryShort.equals(server.countryShort, ignoreCase = true) &&
+                        it.isReachable != false
+                } ?: server
+            }
+            connect(nextTarget, pool)
         }
     }
 
@@ -285,7 +338,10 @@ class VpnController @Inject constructor(
         userRequestedStop = userInitiated
         connectJob?.cancel()
         watchdogJob?.cancel()
-        if (_stage.value == VpnConnectionStage.DISCONNECTED) {
+        autoReconnectJob?.cancel()
+        unregisterNetworkMonitor()
+
+        if (_stage.value == VpnConnectionStage.DISCONNECTED && !VpnEngineBridge.isServiceRunning()) {
             restoreStandbyIfEnabled()
             VpnQuickTileService.requestTileRefresh(context)
             return
@@ -293,34 +349,30 @@ class VpnController @Inject constructor(
 
         _stage.value = VpnConnectionStage.DISCONNECTING
         scope.launch {
-            runCatching { vpnServiceBinder?.stopVPN() }
             runCatching {
                 context.startService(
-                    Intent(context, OpenVPNService::class.java).apply {
-                        putExtra(ProtocolsVpnService.ACTION_KEY, ProtocolsVpnService.ACTION_STOP_KEY)
+                    Intent(context, DroidHubOpenVpnService::class.java).apply {
+                        action = DroidHubOpenVpnService.ACTION_STOP
                     }
                 )
             }
-            delay(300L)
+            delay(250L)
             if (_stage.value == VpnConnectionStage.DISCONNECTING) {
-                handleRemoteStage(VpnConnectionStage.DISCONNECTED)
+                handleEngineStage(VpnConnectionStage.DISCONNECTED)
             }
         }
     }
 
-    /**
-     * Connects without launching MainActivity (called from Quick Settings Tile or Notification Toggle).
-     * Returns `false` if OS VPN permission dialog is required first.
-     */
     suspend fun connectQuickFromBackground(): Boolean {
         if (VpnService.prepare(context) != null) {
             return false
         }
-        val target = resolveBestReadyServer() ?: run {
+        val all = ensureServersLoaded()
+        val target = resolveBestReadyServer(all) ?: run {
             _statusBanner.value = "No VPN servers available right now"
             return true
         }
-        connect(target)
+        connect(target, all)
         return true
     }
 
@@ -353,7 +405,7 @@ class VpnController @Inject constructor(
     suspend fun cycleReadyCountryFromBackground() {
         val all = ensureServersLoaded()
         if (all.isEmpty()) return
-        val current = _activeServer.value ?: resolveBestReadyServer()
+        val current = _activeServer.value ?: resolveBestReadyServer(all)
         val byCountry = all.groupBy { it.countryShort }
             .values
             .mapNotNull { list -> list.firstOrNull { it.isReachable != false } ?: list.firstOrNull() }
@@ -371,7 +423,8 @@ class VpnController @Inject constructor(
         if (enabled) {
             if (_stage.value == VpnConnectionStage.DISCONNECTED || _stage.value == VpnConnectionStage.ERROR) {
                 scope.launch {
-                    val server = _activeServer.value ?: resolveBestReadyServer()
+                    val all = ensureServersLoaded()
+                    val server = _activeServer.value ?: resolveBestReadyServer(all)
                     postStandbyNotification(server)
                 }
             }
@@ -387,7 +440,8 @@ class VpnController @Inject constructor(
         }
         if (_stage.value == VpnConnectionStage.DISCONNECTED || _stage.value == VpnConnectionStage.ERROR) {
             scope.launch {
-                val server = _activeServer.value ?: resolveBestReadyServer()
+                val all = ensureServersLoaded()
+                val server = _activeServer.value ?: resolveBestReadyServer(all)
                 postStandbyNotification(server)
             }
         }
@@ -398,30 +452,49 @@ class VpnController @Inject constructor(
         _autoFailoverEnabled.value = enabled
     }
 
+    fun setAutoReconnectEnabled(enabled: Boolean) {
+        prefsStore.setAutoReconnectEnabled(enabled)
+        _autoReconnectEnabled.value = enabled
+    }
+
+    fun updateSplitTunneling(mode: VpnSplitTunnelMode, packages: Set<String>) {
+        prefsStore.setSplitTunnelMode(mode)
+        prefsStore.setSplitTunnelPackages(packages)
+        _splitTunnelMode.value = mode
+        _splitTunnelPackages.value = packages
+
+        val current = _activeServer.value
+        if (mode != VpnSplitTunnelMode.ALL_APPS && _stage.value == VpnConnectionStage.CONNECTED && current != null) {
+            _statusBanner.value = "Re-applying split tunnel rules on ${current.displayCountry}…"
+            connect(current, lastFailoverPool, skipFastRace = true)
+        } else if (_stage.value == VpnConnectionStage.CONNECTED && current != null) {
+            _statusBanner.value = "Restoring full-device VPN tunnel…"
+            connect(current, lastFailoverPool, skipFastRace = true)
+        }
+    }
+
     fun clearBanner() {
         _statusBanner.value = null
     }
 
     fun onServiceStoppedBroadcast() {
         if (_stage.value != VpnConnectionStage.DISCONNECTED) {
-            handleRemoteStage(VpnConnectionStage.DISCONNECTED)
+            handleEngineStage(VpnConnectionStage.DISCONNECTED)
         } else {
             restoreStandbyIfEnabled()
             VpnQuickTileService.requestTileRefresh(context)
         }
     }
 
-    private fun handleRemoteStage(newStage: VpnConnectionStage, customError: String? = null) {
+    private fun handleEngineStage(newStage: VpnConnectionStage) {
         _stage.value = newStage
         val server = _activeServer.value
         when (newStage) {
             VpnConnectionStage.CONNECTED -> {
                 watchdogJob?.cancel()
-                if (connectedSinceMs == 0L) connectedSinceMs = System.currentTimeMillis()
-                _traffic.value = _traffic.value.copy(connectedSinceMs = connectedSinceMs)
+                reconnectAttemptCount = 0
                 if (server != null) persistMeta(server, newStage, _traffic.value)
                 cancelStandbyNotification()
-                updateActiveNotificationOverlay(_traffic.value)
             }
 
             VpnConnectionStage.CONNECTING, VpnConnectionStage.PREPARING -> {
@@ -431,7 +504,7 @@ class VpnController @Inject constructor(
 
             VpnConnectionStage.DISCONNECTED -> {
                 watchdogJob?.cancel()
-                connectedSinceMs = 0L
+                unregisterNetworkMonitor()
                 _traffic.value = VpnTrafficStats()
                 if (server != null) persistMeta(server, newStage, _traffic.value)
                 restoreStandbyIfEnabled()
@@ -439,9 +512,8 @@ class VpnController @Inject constructor(
 
             VpnConnectionStage.ERROR -> {
                 watchdogJob?.cancel()
-                connectedSinceMs = 0L
+                unregisterNetworkMonitor()
                 _traffic.value = VpnTrafficStats()
-                if (customError != null) _statusBanner.value = customError
                 if (server != null) persistMeta(server, newStage, _traffic.value)
                 restoreStandbyIfEnabled()
             }
@@ -453,19 +525,41 @@ class VpnController @Inject constructor(
         VpnQuickTileService.requestTileRefresh(context)
     }
 
+    private fun registerNetworkMonitor() {
+        if (networkCallbackRegistered) return
+        runCatching {
+            val cm = context.getSystemService(ConnectivityManager::class.java) ?: return
+            val req = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                .build()
+            cm.registerNetworkCallback(req, networkCallback)
+            networkCallbackRegistered = true
+        }
+    }
+
+    private fun unregisterNetworkMonitor() {
+        if (!networkCallbackRegistered) return
+        runCatching {
+            val cm = context.getSystemService(ConnectivityManager::class.java) ?: return
+            cm.unregisterNetworkCallback(networkCallback)
+        }
+        networkCallbackRegistered = false
+        lastPhysicalNetHash = 0
+    }
+
     private suspend fun ensureServersLoaded(): List<VpnServer> {
         val cached = repository.loadCachedCatalog().servers
         if (cached.isNotEmpty()) return cached
         return repository.refreshFromNetwork().servers
     }
 
-    private suspend fun resolveBestReadyServer(): VpnServer? {
-        val all = ensureServersLoaded()
-        if (all.isEmpty()) return null
+    private suspend fun resolveBestReadyServer(pool: List<VpnServer>): VpnServer? {
+        if (pool.isEmpty()) return null
         val savedId = prefsStore.getSelectedServerId()
-        return all.firstOrNull { it.id == savedId }
-            ?: all.firstOrNull { it.isReachable != false }
-            ?: all.firstOrNull()
+        return pool.firstOrNull { it.id == savedId }
+            ?: pool.firstOrNull { it.isReachable != false }
+            ?: pool.firstOrNull()
     }
 
     private fun persistMeta(server: VpnServer, stage: VpnConnectionStage, stats: VpnTrafficStats) {
@@ -486,19 +580,6 @@ class VpnController @Inject constructor(
                 txBytesPerSec = stats.txBytesPerSec
             )
         )
-    }
-
-    private fun updateActiveNotificationOverlay(stats: VpnTrafficStats) {
-        val server = _activeServer.value ?: return
-        if (!hasNotificationPermission()) return
-        persistMeta(server, _stage.value, stats)
-        val nm = context.getSystemService(NotificationManager::class.java) ?: return
-        val notif = DroidHubOpenVpnNotification.buildActiveNotification(
-            context = context,
-            meta = prefsStore.readActiveMeta(),
-            isConnected = _stage.value == VpnConnectionStage.CONNECTED
-        )
-        runCatching { nm.notify(DroidHubOpenVpnNotification.NOTIFICATION_ID_ACTIVE, notif) }
     }
 
     private fun restoreStandbyIfEnabled() {
@@ -527,5 +608,9 @@ class VpnController @Inject constructor(
             context,
             Manifest.permission.POST_NOTIFICATIONS
         ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    companion object {
+        private const val MAX_AUTO_RECONNECT_ATTEMPTS = 4
     }
 }

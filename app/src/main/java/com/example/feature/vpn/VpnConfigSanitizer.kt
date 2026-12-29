@@ -68,6 +68,9 @@ object VpnConfigSanitizer {
         var hasDevTun = false
         var hasDnsOption = false
         var hasAuthUserPass = false
+        var hasDataCiphers = false
+        var hasDataCiphersFallback = false
+        var legacyCipherAlg: String? = null
 
         for (line in normalized.lineSequence()) {
             val trimmed = line.trim()
@@ -115,10 +118,13 @@ object VpnConfigSanitizer {
                 "status",
                 "log",
                 "log-append",
-                "daemon" -> continue
+                "daemon",
+                "sndbuf",
+                "rcvbuf",
+                "fast-io" -> continue
 
                 "resolv-retry" -> {
-                    out.add("resolv-retry 15")
+                    out.add("resolv-retry 10")
                     continue
                 }
 
@@ -134,6 +140,14 @@ object VpnConfigSanitizer {
                 "client" -> hasClient = true
                 "dev" -> if (lower.contains("tun")) hasDevTun = true
                 "dhcp-option" -> if (lower.contains("dns")) hasDnsOption = true
+                "data-ciphers", "ncp-ciphers" -> hasDataCiphers = true
+                "data-ciphers-fallback" -> hasDataCiphersFallback = true
+                "cipher" -> {
+                    val parts = trimmed.split(Regex("\\s+"), limit = 2)
+                    if (parts.size >= 2 && parts[1].isNotBlank()) {
+                        legacyCipherAlg = parts[1].trim().uppercase(Locale.US)
+                    }
+                }
             }
 
             out.add(trimmed)
@@ -146,11 +160,33 @@ object VpnConfigSanitizer {
             prefix.add("dhcp-option DNS 1.1.1.1")
             prefix.add("dhcp-option DNS 1.0.0.1")
         }
+        val cipherSuffix = mutableListOf<String>()
+        if (!hasDataCiphers) {
+            val baseList = buildList {
+                if (legacyCipherAlg != null) add(legacyCipherAlg!!)
+                add("AES-256-GCM")
+                add("AES-128-GCM")
+                add("CHACHA20-POLY1305")
+                add("AES-128-CBC")
+                add("AES-256-CBC")
+            }.distinct().joinToString(":")
+            cipherSuffix.add("data-ciphers $baseList")
+        }
+        if (!hasDataCiphersFallback) {
+            cipherSuffix.add("data-ciphers-fallback ${legacyCipherAlg ?: "AES-128-CBC"}")
+        }
         if (hasAuthUserPass && normalized.contains("<auth-user-pass>")) {
             // Keep inline block untouched
         }
 
-        return (prefix + out).joinToString("\n")
+        val headerOnly = prefix + cipherSuffix
+        // Insert directives BEFORE inline blocks like <ca>
+        val firstBlockIdx = out.indexOfFirst { it.startsWith("<") }
+        return if (firstBlockIdx >= 0) {
+            (out.subList(0, firstBlockIdx) + headerOnly + out.subList(firstBlockIdx, out.size)).joinToString("\n")
+        } else {
+            (headerOnly + out).joinToString("\n")
+        }
     }
 
     fun buildCustomServerFromOvpn(

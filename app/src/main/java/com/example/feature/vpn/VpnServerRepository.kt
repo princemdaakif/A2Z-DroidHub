@@ -14,6 +14,7 @@ import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.net.ConnectException
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.concurrent.TimeUnit
@@ -38,9 +39,9 @@ class VpnServerRepository @Inject constructor(
 
     private val fastHttpClient: OkHttpClient by lazy {
         okHttpClient.newBuilder()
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
-            .callTimeout(25, TimeUnit.SECONDS)
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
+            .callTimeout(15, TimeUnit.SECONDS)
             .build()
     }
 
@@ -58,33 +59,37 @@ class VpnServerRepository @Inject constructor(
     suspend fun refreshFromNetwork(): VpnCatalogLoadResult = withContext(Dispatchers.IO) {
         val custom = prefsStore.getCustomServers()
         var lastError: Throwable? = null
-        for (url in FEED_ENDPOINTS) {
-            val attempt = runCatching {
-                val request = Request.Builder()
-                    .url(url)
-                    .header("User-Agent", "A2Z-DroidHub-VPN/1.0")
-                    .header("Accept", "text/plain,text/csv,*/*")
-                    .build()
-                fastHttpClient.newCall(request).execute().use { resp ->
-                    if (!resp.isSuccessful) error("HTTP ${resp.code}")
-                    resp.body?.string().orEmpty()
+
+        val fetchedLists = coroutineScope {
+            FEED_ENDPOINTS.map { url ->
+                async {
+                    runCatching {
+                        val request = Request.Builder()
+                            .url(url)
+                            .header("User-Agent", "A2Z-DroidHub-VPN/1.0")
+                            .header("Accept", "text/plain,text/csv,*/*")
+                            .build()
+                        fastHttpClient.newCall(request).execute().use { resp ->
+                            if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                            val body = resp.body?.string().orEmpty()
+                            if (body.isBlank()) emptyList() else parseVpnGateCsv(body)
+                        }
+                    }.onFailure { err ->
+                        lastError = err
+                    }.getOrDefault(emptyList())
                 }
-            }
-            val body = attempt.getOrNull()
-            if (!body.isNullOrBlank()) {
-                val parsed = parseVpnGateCsv(body)
-                if (parsed.isNotEmpty()) {
-                    val now = System.currentTimeMillis()
-                    writeDiskCache(parsed, now)
-                    return@withContext VpnCatalogLoadResult(
-                        servers = mergeCustomAndDirectory(custom, parsed),
-                        fetchedAtMs = now,
-                        fromCache = false
-                    )
-                }
-            } else {
-                lastError = attempt.exceptionOrNull()
-            }
+            }.awaitAll()
+        }
+
+        val merged = mergeFeedResults(fetchedLists)
+        if (merged.isNotEmpty()) {
+            val now = System.currentTimeMillis()
+            writeDiskCache(merged, now)
+            return@withContext VpnCatalogLoadResult(
+                servers = mergeCustomAndDirectory(custom, merged),
+                fetchedAtMs = now,
+                fromCache = false
+            )
         }
 
         val fallback = readDiskCache()
@@ -97,12 +102,12 @@ class VpnServerRepository @Inject constructor(
     }
 
     /**
-     * Probes top candidate servers per country using lightweight TCP socket connect
+     * Probes top candidate servers per country using lightweight socket connect + RTT
      * to identify real on-device latency & reachability quickly.
      */
     suspend fun probeLatencies(
         servers: List<VpnServer>,
-        maxServersToProbe: Int = 36
+        maxServersToProbe: Int = 64
     ): List<VpnServer> = withContext(Dispatchers.IO) {
         if (servers.isEmpty()) return@withContext servers
 
@@ -122,12 +127,12 @@ class VpnServerRepository @Inject constructor(
             round++
         }
 
-        val semaphore = Semaphore(12)
+        val semaphore = Semaphore(16)
         val measured = coroutineScope {
             candidates.map { server ->
                 async {
                     semaphore.withPermit {
-                        val ms = tcpConnectPingMs(server.ip, server.port, timeoutMs = 1100)
+                        val ms = probeServerPingMs(server, timeoutMs = 900)
                         server.id to ms
                     }
                 }
@@ -150,6 +155,60 @@ class VpnServerRepository @Inject constructor(
                 { -it.score }
             )
         )
+    }
+
+    /**
+     * Pre-connect 850ms latency race across up to [maxCandidates] relays so dead nodes are
+     * bypassed immediately instead of stalling the OpenVPN handshake.
+     */
+    suspend fun selectFastestReachableOrder(
+        primary: VpnServer,
+        pool: List<VpnServer>,
+        allowCrossCountry: Boolean,
+        maxCandidates: Int = 8
+    ): List<VpnServer> = withContext(Dispatchers.IO) {
+        if (primary.isCustom) return@withContext listOf(primary)
+
+        val sameCountry = pool.filter {
+            it.id != primary.id && it.countryShort.equals(primary.countryShort, ignoreCase = true)
+        }
+        val crossCountry = if (allowCrossCountry) {
+            pool.filter {
+                it.id != primary.id && !it.countryShort.equals(primary.countryShort, ignoreCase = true)
+            }
+        } else {
+            emptyList()
+        }
+
+        val raceList = buildList {
+            add(primary)
+            addAll(sameCountry)
+            addAll(crossCountry)
+        }.distinctBy { it.id }.take(maxCandidates)
+
+        val measured = coroutineScope {
+            raceList.map { srv ->
+                async {
+                    val ms = probeServerPingMs(srv, timeoutMs = 850)
+                    srv to ms
+                }
+            }.awaitAll()
+        }
+
+        val reachable = measured
+            .filter { it.second >= 0 }
+            .sortedWith(
+                compareBy<Pair<VpnServer, Int>>(
+                    // Prefer user's chosen country first if allowCrossCountry is also enabled
+                    { !it.first.countryShort.equals(primary.countryShort, ignoreCase = true) },
+                    // Prefer TCP servers slightly if similar ping (faster immediate handshake)
+                    { if (it.first.proto.equals("TCP", ignoreCase = true)) 0 else 1 },
+                    { it.second }
+                )
+            )
+            .map { (srv, ms) -> srv.copy(livePingMs = ms, isReachable = true) }
+
+        if (reachable.isNotEmpty()) reachable else raceList
     }
 
     suspend fun fetchPublicIpInfo(): Result<VpnPublicIpInfo> = withContext(Dispatchers.IO) {
@@ -253,6 +312,21 @@ class VpnServerRepository @Inject constructor(
         }
     }
 
+    private fun mergeFeedResults(lists: List<List<VpnServer>>): List<VpnServer> {
+        val byEndpoint = LinkedHashMap<String, VpnServer>()
+        for (list in lists) {
+            for (srv in list) {
+                val prev = byEndpoint[srv.id]
+                if (prev == null || srv.score > prev.score) {
+                    byEndpoint[srv.id] = srv
+                }
+            }
+        }
+        return byEndpoint.values.sortedWith(
+            compareBy<VpnServer>({ it.effectivePingMs }, { -it.speedBps }, { -it.score })
+        )
+    }
+
     private fun mergeCustomAndDirectory(custom: List<VpnServer>, directory: List<VpnServer>): List<VpnServer> {
         if (custom.isEmpty()) return directory
         val seenIds = HashSet<String>(custom.size + directory.size)
@@ -262,15 +336,23 @@ class VpnServerRepository @Inject constructor(
         }
     }
 
-    private fun tcpConnectPingMs(ip: String, port: Int, timeoutMs: Int): Int {
+    private fun probeServerPingMs(server: VpnServer, timeoutMs: Int): Int {
+        val ip = server.ip
+        val port = server.port
         if (ip.isBlank() || port !in 1..65535) return -1
-        return runCatching {
-            val start = System.nanoTime()
+        val isUdp = server.proto.equals("UDP", ignoreCase = true)
+        val start = System.nanoTime()
+        return try {
             Socket().use { socket ->
                 socket.connect(InetSocketAddress(ip, port), timeoutMs)
             }
             ((System.nanoTime() - start) / 1_000_000L).toInt().coerceAtLeast(1)
-        }.getOrDefault(-1)
+        } catch (_: ConnectException) {
+            // For UDP OpenVPN ports, an immediate TCP RST confirms the host IP is reachable!
+            if (isUdp) ((System.nanoTime() - start) / 1_000_000L).toInt().coerceAtLeast(1) else -1
+        } catch (_: Throwable) {
+            -1
+        }
     }
 
     private fun readDiskCache(): Pair<List<VpnServer>, Long>? {
@@ -309,18 +391,17 @@ class VpnServerRepository @Inject constructor(
         private const val CACHE_FILE_NAME = "vpn_catalog_cache.json"
         private val FEED_ENDPOINTS = listOf(
             "https://www.vpngate.net/api/iphone/",
-            "http://www.vpngate.net/api/iphone/"
+            "http://www.vpngate.net/api/iphone/",
+            "https://cdn.jsdelivr.net/gh/GeorgeXie2333/vpngate-list-mirror@latest/data/vpngate.csv",
+            "https://raw.githubusercontent.com/GeorgeXie2333/vpngate-list-mirror/main/data/vpngate.csv"
         )
 
         /**
          * Pure parser for VPNGate `/api/iphone/` CSV format.
-         * Columns:
-         * 0:HostName, 1:IP, 2:Score, 3:Ping, 4:Speed, 5:CountryLong, 6:CountryShort,
-         * 7:NumVpnSessions, 8:Uptime, 9:TotalUsers, 10:TotalTraffic,
-         * 11:LogType, 12:Operator, 13:Message, 14:OpenVPN_ConfigData_Base64
+         * Deduplicates by endpoint (`ip_port_proto`) so multi-port/multi-proto relays stay available.
          */
         fun parseVpnGateCsv(csvRaw: String): List<VpnServer> {
-            val byIp = LinkedHashMap<String, VpnServer>()
+            val byEndpoint = LinkedHashMap<String, VpnServer>()
             val lines = csvRaw.lineSequence()
             for (rawLine in lines) {
                 val line = rawLine.trim()
@@ -350,8 +431,9 @@ class VpnServerRepository @Inject constructor(
                 val operator = cols[12].trim()
                 val message = cols[13].trim()
 
+                val serverId = "${ip}_${endpoint.port}_${endpoint.proto}"
                 val server = VpnServer(
-                    id = "${ip}_${endpoint.port}_${endpoint.proto}",
+                    id = serverId,
                     hostName = hostName.ifBlank { ip },
                     ip = ip,
                     score = score,
@@ -371,13 +453,13 @@ class VpnServerRepository @Inject constructor(
                     port = endpoint.port
                 )
 
-                val existing = byIp[ip]
+                val existing = byEndpoint[serverId]
                 if (existing == null || server.score > existing.score) {
-                    byIp[ip] = server
+                    byEndpoint[serverId] = server
                 }
             }
 
-            return byIp.values.sortedWith(
+            return byEndpoint.values.sortedWith(
                 compareBy<VpnServer>({ it.effectivePingMs }, { -it.speedBps }, { -it.score })
             )
         }
