@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -78,6 +80,11 @@ fun RemoteMainTab(
     onVoiceClick: () -> Unit,
     onPointerDelta: (Float, Float) -> Unit,
     onPointerClick: () -> Unit,
+    onLaunchApp: (TvQuickApp) -> Unit,
+    onToggleDeepLink: (Boolean) -> Unit,
+    onSelectDeepLinkApp: (TvQuickApp) -> Unit,
+    onDeepLinkInputChange: (String) -> Unit,
+    onLaunchDeepLink: () -> Unit,
     onGoScan: () -> Unit
 ) {
     Column(
@@ -333,6 +340,25 @@ fun RemoteMainTab(
             )
         }
 
+        // Quick-Launch Apps Row (YouTube, Netflix, Prime, Disney+, Spotify, etc.) + optional Deep Link drawer
+        QuickLaunchAppsRow(
+            supported = state.activeProfile?.protocol?.supportsAppLaunch == true,
+            showDeepLink = state.showDeepLinkPanel,
+            onLaunchApp = onLaunchApp,
+            onToggleDeepLink = { onToggleDeepLink(!state.showDeepLinkPanel) }
+        )
+
+        if (state.showDeepLinkPanel && state.activeProfile?.protocol?.supportsAppLaunch == true) {
+            DeepLinkLaunchCard(
+                selectedApp = state.deepLinkApp,
+                input = state.deepLinkInput,
+                onSelectApp = onSelectDeepLinkApp,
+                onInputChange = onDeepLinkInputChange,
+                onLaunch = onLaunchDeepLink,
+                onClose = { onToggleDeepLink(false) }
+            )
+        }
+
         // Expandable Number Keypad
         if (state.showKeypadSheet) {
             NumberKeypadCard(
@@ -363,6 +389,201 @@ fun RemoteMainTab(
         }
 
         Spacer(Modifier.height(10.dp))
+    }
+}
+
+@Composable
+private fun QuickLaunchAppsRow(
+    supported: Boolean,
+    showDeepLink: Boolean,
+    onLaunchApp: (TvQuickApp) -> Unit,
+    onToggleDeepLink: () -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Quick-Launch Apps",
+                color = TvPalette.TextSecondary,
+                fontFamily = PoppinsFontFamily,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            if (supported) {
+                Text(
+                    text = if (showDeepLink) "Hide Link" else "Deep Link ▾",
+                    color = TvPalette.ElectricBlue,
+                    fontFamily = PoppinsFontFamily,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .testTag("tv_toggle_deep_link")
+                        .clickable(onClick = onToggleDeepLink)
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            } else {
+                Text(
+                    text = "Wi-Fi Smart TVs",
+                    color = TvPalette.TextMuted,
+                    fontFamily = PoppinsFontFamily,
+                    fontSize = 10.sp
+                )
+            }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            TvQuickApp.entries.forEach { app ->
+                val accent = Color(app.accentHex)
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = TvPalette.SurfaceElevated,
+                    border = BorderStroke(1.dp, accent.copy(alpha = if (supported) 0.55f else 0.25f)),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("tv_app_${app.name.lowercase()}")
+                        .clickable { onLaunchApp(app) }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(accent)
+                        )
+                        Text(
+                            text = app.displayName,
+                            color = if (supported) TvPalette.TextPrimary else TvPalette.TextSecondary,
+                            fontFamily = PoppinsFontFamily,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeepLinkLaunchCard(
+    selectedApp: TvQuickApp,
+    input: String,
+    onSelectApp: (TvQuickApp) -> Unit,
+    onInputChange: (String) -> Unit,
+    onLaunch: () -> Unit,
+    onClose: () -> Unit
+) {
+    val deepApps = listOf(TvQuickApp.YOUTUBE, TvQuickApp.NETFLIX, TvQuickApp.PRIME_VIDEO, TvQuickApp.BROWSER)
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = TvPalette.Surface,
+        border = BorderStroke(1.dp, TvPalette.ElectricBlue.copy(alpha = 0.45f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("tv_deep_link_card")
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Direct App Deep Link",
+                    color = TvPalette.TextPrimary,
+                    fontFamily = PoppinsFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp
+                )
+                IconButton(onClick = onClose, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Close deep link panel", tint = TvPalette.TextSecondary)
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                deepApps.forEach { app ->
+                    val selected = app == selectedApp
+                    val accent = Color(app.accentHex)
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (selected) accent.copy(alpha = 0.22f) else TvPalette.SurfaceElevated,
+                        border = BorderStroke(1.dp, if (selected) accent else TvPalette.Border),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("tv_dl_app_${app.name.lowercase()}")
+                            .clickable { onSelectApp(app) }
+                    ) {
+                        Box(modifier = Modifier.padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+                            Text(
+                                text = app.displayName,
+                                color = if (selected) TvPalette.TextPrimary else TvPalette.TextSecondary,
+                                fontFamily = PoppinsFontFamily,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = onInputChange,
+                    placeholder = {
+                        val hint = when (selectedApp) {
+                            TvQuickApp.YOUTUBE -> "Video URL, ID, or search..."
+                            TvQuickApp.NETFLIX -> "Title ID, URL, or search..."
+                            TvQuickApp.PRIME_VIDEO -> "Prime URL, ID, or search..."
+                            else -> "https:// URL or search..."
+                        }
+                        Text(hint, color = TvPalette.TextMuted, fontFamily = PoppinsFontFamily, fontSize = 12.sp)
+                    },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = TvPalette.TextPrimary,
+                        unfocusedTextColor = TvPalette.TextPrimary,
+                        focusedBorderColor = TvPalette.ElectricBlue,
+                        unfocusedBorderColor = TvPalette.Border
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("tv_deep_link_input")
+                )
+                Button(
+                    onClick = onLaunch,
+                    colors = ButtonDefaults.buttonColors(containerColor = TvPalette.RoyalBlue),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .height(50.dp)
+                        .testTag("tv_deep_link_launch")
+                ) {
+                    Text("Open", color = Color.White, fontFamily = PoppinsFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                }
+            }
+        }
     }
 }
 

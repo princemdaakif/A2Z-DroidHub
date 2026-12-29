@@ -12,6 +12,7 @@ import com.example.features.widgetstudio.model.WsWidgetKind
 import com.example.features.widgetstudio.model.WsWidgetSize
 import com.example.features.widgetstudio.provider.WsWidgetUpdater
 import com.example.features.widgetstudio.render.WidgetCanvasRenderer
+import kotlinx.coroutines.flow.firstOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -119,5 +120,103 @@ class WidgetStudioTest {
         assertEquals("512 MB", WidgetDataCollector.formatBytesCompact(512L * 1024 * 1024))
         assertEquals("2h 15m", WidgetDataCollector.formatMinutes(135))
         assertEquals("Clear", WidgetDataCollector.wmoSummary(0))
+    }
+
+    @Test
+    fun actionBarFieldsRoundTripAndLegacyJsonDefaultsGracefully() {
+        val customActions = setOf(
+            com.example.features.widgetstudio.model.WsWidgetAction.REFRESH,
+            com.example.features.widgetstudio.model.WsWidgetAction.TORCH,
+            com.example.features.widgetstudio.model.WsWidgetAction.WIFI
+        )
+        val cfg = WsWidgetConfig(
+            id = "action_cfg_1",
+            title = "Glass Quick Bar",
+            kind = WsWidgetKind.DASHBOARD,
+            style = WsDesignStyle.COLOR_OS,
+            showActionBar = true,
+            enabledActions = customActions
+        )
+        val json = WidgetStudioStore.encodeConfig(cfg)
+        val decoded = WidgetStudioStore.decodeConfig(json)
+        assertTrue(decoded.showActionBar)
+        assertEquals(customActions, decoded.enabledActions)
+
+        // Legacy v1 JSON without showActionBar / enabledActions
+        val legacyJson = org.json.JSONObject().apply {
+            put("id", "legacy_1")
+            put("title", "Legacy Clock")
+            put("kind", WsWidgetKind.CLOCK.name)
+            put("style", WsDesignStyle.OXYGEN_OS.name)
+        }
+        val legacyDecoded = WidgetStudioStore.decodeConfig(legacyJson)
+        assertTrue(legacyDecoded.showActionBar)
+        assertEquals(com.example.features.widgetstudio.model.WsWidgetAction.ALL_DEFAULT, legacyDecoded.enabledActions)
+    }
+
+    @Test
+    fun everyWidgetActionMapsToDistinctReceiverIntentAction() {
+        val actions = com.example.features.widgetstudio.model.WsWidgetAction.entries
+        assertEquals(6, actions.size)
+        val mapped = actions.map { com.example.features.widgetstudio.provider.WsWidgetActionReceiver.intentActionFor(it) }
+        assertEquals(actions.size, mapped.toSet().size)
+    }
+
+    @Test
+    fun unlimitedLocalPresetsPersistRenameAndDuplicate() = kotlinx.coroutines.runBlocking {
+        val ctx = RuntimeEnvironment.getApplication()
+        val store = WidgetStudioStore(ctx)
+        val before = store.savedTemplatesFlow
+        // Insert 50 distinct presets to verify the old 40-slot cap is removed
+        val ids = (1..50).map { "unlimited_slot_$it" }
+        ids.forEach { id ->
+            store.upsertTemplate(
+                WsWidgetConfig(
+                    id = id,
+                    title = "Preset $id",
+                    kind = WsWidgetKind.DASHBOARD,
+                    style = if (id.endsWith("2")) WsDesignStyle.OXYGEN_OS else WsDesignStyle.COLOR_OS
+                )
+            )
+        }
+        var current = before.firstOrNull().orEmpty()
+        assertTrue("Expected at least 50 saved presets, got ${current.size}", current.size >= 50)
+
+        store.renameTemplate("unlimited_slot_1", "My Aurora Deck")
+        current = before.firstOrNull().orEmpty()
+        val renamed = current.first { it.id == "unlimited_slot_1" }
+        assertEquals("My Aurora Deck", renamed.title)
+
+        val copy = store.duplicateTemplate(renamed)
+        current = before.firstOrNull().orEmpty()
+        assertTrue(current.any { it.id == copy.id && it.title.contains("Copy") })
+
+        // Clean up test entries
+        (ids + copy.id).forEach { store.deleteTemplate(it) }
+    }
+
+    @Test
+    fun colorOsAndOxygenOsGlassStylesRenderValidBitmaps() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val snap = WsLiveSnapshot(
+            timeText = "09:30",
+            dateText = "Mon, Dec 28",
+            batteryPercent = 88,
+            isCharging = false,
+            batteryTempC = 31.2f,
+            ramUsedBytes = 3L * 1024 * 1024 * 1024,
+            ramTotalBytes = 8L * 1024 * 1024 * 1024,
+            internetConnected = true,
+            networkType = "Wi-Fi"
+        )
+        listOf(WsDesignStyle.COLOR_OS, WsDesignStyle.OXYGEN_OS, WsDesignStyle.GLASSMORPHISM).forEach { style ->
+            val cfg = WsWidgetConfig(id = "glass_${style.name}", title = style.displayName, kind = WsWidgetKind.DASHBOARD, style = style)
+            val bmp = WidgetCanvasRenderer.render(ctx, cfg, snap, 640, 480)
+            assertEquals(640, bmp.width)
+            assertEquals(480, bmp.height)
+            assertTrue(!bmp.isRecycled)
+            val pal = WidgetCanvasRenderer.resolvePalette(ctx, cfg)
+            assertTrue(pal.bgTop != 0 && pal.bgBottom != 0 && pal.accent != 0)
+        }
     }
 }

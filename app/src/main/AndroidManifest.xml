@@ -1106,6 +1106,19 @@
             </intent-filter>
         </receiver>
 
+        <receiver
+            android:name=".features.widgetstudio.provider.WsWidgetActionReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.example.features.widgetstudio.ACTION_REFRESH" />
+                <action android:name="com.example.features.widgetstudio.ACTION_TOGGLE_TORCH" />
+                <action android:name="com.example.features.widgetstudio.ACTION_OPEN_WIFI" />
+                <action android:name="com.example.features.widgetstudio.ACTION_MEDIA_PREV" />
+                <action android:name="com.example.features.widgetstudio.ACTION_MEDIA_PLAY_PAUSE" />
+                <action android:name="com.example.features.widgetstudio.ACTION_MEDIA_NEXT" />
+            </intent-filter>
+        </receiver>
+
     </application>
 
 </manifest>

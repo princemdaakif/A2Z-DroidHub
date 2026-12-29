@@ -7,6 +7,8 @@ import com.example.feature.tvremote.ir.IrCodeLibrary
 import com.example.feature.tvremote.ir.IrRemoteEngine
 import com.example.feature.tvremote.wifi.TvDiscoveryEngine
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -26,6 +28,8 @@ class TvRemoteViewModel @Inject constructor(
 
     private val _uiState = MutableStateFlow(TvRemoteUiState())
     val uiState: StateFlow<TvRemoteUiState> = _uiState.asStateFlow()
+
+    private var irCycleJob: Job? = null
 
     init {
         refreshHardwareStatus()
@@ -417,13 +421,360 @@ class TvRemoteViewModel @Inject constructor(
         _uiState.update { it.copy(showKeyboardSheet = show, showKeypadSheet = false, showTouchpadSheet = false) }
     }
 
+    fun toggleDeepLinkPanel(show: Boolean) {
+        _uiState.update { it.copy(showDeepLinkPanel = show) }
+    }
+
+    fun selectDeepLinkApp(app: TvQuickApp) {
+        _uiState.update { it.copy(deepLinkApp = app) }
+    }
+
+    fun updateDeepLinkInput(text: String) {
+        _uiState.update { it.copy(deepLinkInput = text) }
+    }
+
+    fun launchDeepLink() {
+        val profile = _uiState.value.activeProfile
+        if (profile == null) {
+            _uiState.update {
+                it.copy(
+                    activeTab = TvRemoteTab.SCAN,
+                    lastCommandFeedback = "Connect to a Smart TV first to open deep links.",
+                    lastCommandOk = false
+                )
+            }
+            return
+        }
+        val req = TvDeepLinkRequest(
+            app = _uiState.value.deepLinkApp,
+            contentTarget = _uiState.value.deepLinkInput.trim()
+        )
+        viewModelScope.launch {
+            val result = coordinator.launchDeepLink(profile, req)
+            _uiState.update {
+                it.copy(
+                    lastCommandFeedback = result.message,
+                    lastCommandOk = result.success,
+                    lastLatencyMs = result.latencyMs.takeIf { ms -> ms > 0L },
+                    deepLinkInput = if (result.success) "" else it.deepLinkInput
+                )
+            }
+        }
+    }
+
+    fun launchQuickApp(app: TvQuickApp) {
+        val profile = _uiState.value.activeProfile
+        if (profile == null) {
+            _uiState.update {
+                it.copy(
+                    activeTab = TvRemoteTab.SCAN,
+                    lastCommandFeedback = "Connect to a Smart TV first to launch ${app.displayName}.",
+                    lastCommandOk = false
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            val result = coordinator.launchApp(profile, app)
+            _uiState.update {
+                it.copy(
+                    lastCommandFeedback = result.message,
+                    lastCommandOk = result.success,
+                    lastLatencyMs = result.latencyMs.takeIf { ms -> ms > 0L }
+                )
+            }
+        }
+    }
+
+    fun updatePairingPin(pin: String) {
+        val sanitized = pin.uppercase().filter { it in '0'..'9' || it in 'A'..'F' }.take(6)
+        _uiState.update { it.copy(pairingPinInput = sanitized) }
+    }
+
+    fun submitPairingPin() {
+        val pin = _uiState.value.pairingPinInput.trim()
+        if (pin.length != 6) {
+            _uiState.update {
+                it.copy(lastCommandFeedback = "Enter all 6 characters shown on your TV.", lastCommandOk = false)
+            }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSendingCommand = true) }
+            val result = coordinator.submitPairingPin(pin)
+            val fullFp = coordinator.getVerifiedCertFingerprint()
+            val shortFp = fullFp?.let { com.example.feature.tvremote.wifi.AndroidTvProtoCrypto.shortFingerprint(it) }
+            _uiState.update { st ->
+                st.copy(
+                    isSendingCommand = false,
+                    needsPairingPin = if (result.success) false else result.requiresPairing,
+                    pairingPinInput = if (result.success) "" else st.pairingPinInput,
+                    connectionState = if (result.success) TvConnectionState.CONNECTED else st.connectionState,
+                    certFingerprintShort = shortFp ?: st.certFingerprintShort,
+                    isCertVerified = if (result.success) !fullFp.isNullOrBlank() else st.isCertVerified,
+                    lastCommandFeedback = result.message,
+                    lastCommandOk = result.success,
+                    lastLatencyMs = result.latencyMs.takeIf { ms -> ms > 0L }
+                )
+            }
+        }
+    }
+
+    fun setIrCycleBrandFilter(brand: TvBrand?) {
+        _uiState.update { it.copy(irCycleBrandFilter = brand) }
+    }
+
+    fun setIrCyclePace(pace: IrCyclePace) {
+        _uiState.update { it.copy(irCyclePace = pace) }
+    }
+
+    fun setIrCycleCommand(command: TvCommand) {
+        if (command == TvCommand.POWER || command == TvCommand.VOLUME_UP || command == TvCommand.MUTE) {
+            _uiState.update { it.copy(irCycleCommand = command) }
+        }
+    }
+
+    fun startIrAutoCycle(startIndex: Int = 0) {
+        irCycleJob?.cancel()
+        irCycleJob = null
+        val hw = irEngine.inspectHardware()
+        if (!hw.hasBuiltInIr) {
+            _uiState.update {
+                it.copy(
+                    irHardware = hw,
+                    lastCommandFeedback = "No built-in IR blaster on this phone. Auto-cycle requires IR hardware.",
+                    lastCommandOk = false
+                )
+            }
+            return
+        }
+        val profiles = IrCodeLibrary.profilesForBrand(_uiState.value.irCycleBrandFilter)
+        if (profiles.isEmpty()) return
+        val safeStart = startIndex.coerceIn(0, profiles.lastIndex)
+        _uiState.update {
+            it.copy(
+                irWizardStep = IrWizardStep.CYCLING,
+                isIrCycling = true,
+                irCyclePaused = false,
+                irCycleTotal = profiles.size,
+                irCycleIndex = safeStart + 1,
+                irWizardVerifyResults = emptyMap()
+            )
+        }
+        launchIrCycleLoop(profiles, safeStart)
+    }
+
+    private fun launchIrCycleLoop(profiles: List<IrCodeLibrary.IrProfileChoice>, startIndex: Int) {
+        irCycleJob?.cancel()
+        irCycleJob = viewModelScope.launch {
+            var idx = startIndex.coerceIn(0, profiles.lastIndex)
+            while (idx < profiles.size) {
+                if (_uiState.value.irCyclePaused) {
+                    delay(180L)
+                    continue
+                }
+                val choice = profiles[idx]
+                val testCmd = _uiState.value.irCycleCommand
+                _uiState.update {
+                    it.copy(
+                        irCycleIndex = idx + 1,
+                        irCycleLabel = choice.label,
+                        selectedIrBrand = choice.brand,
+                        selectedIrCodeSet = choice.codeSetIndex,
+                        statusMessage = "Testing ${choice.label} (${idx + 1}/${profiles.size})..."
+                    )
+                }
+                val res = irEngine.transmit(choice.brand, testCmd, choice.codeSetIndex)
+                _uiState.update {
+                    it.copy(lastCommandFeedback = "${choice.label}: ${res.message}", lastCommandOk = res.success)
+                }
+                val waitMs = _uiState.value.irCyclePace.intervalMs
+                var waited = 0L
+                while (waited < waitMs) {
+                    if (_uiState.value.irCyclePaused) break
+                    delay(120L)
+                    waited += 120L
+                }
+                if (!_uiState.value.irCyclePaused) {
+                    idx++
+                }
+            }
+            if (!_uiState.value.irCyclePaused) {
+                _uiState.update {
+                    it.copy(
+                        isIrCycling = false,
+                        irCyclePaused = false,
+                        irWizardStep = IrWizardStep.CONFIGURE,
+                        statusMessage = "Finished cycling ${profiles.size} IR code sets. Filter by brand or retry at slower speed."
+                    )
+                }
+            }
+        }
+    }
+
+    fun toggleIrCyclePause() {
+        val pausedNow = !_uiState.value.irCyclePaused
+        _uiState.update {
+            it.copy(
+                irCyclePaused = pausedNow,
+                statusMessage = if (pausedNow) "Paused on ${it.irCycleLabel}. Use arrows or Re-send." else "Resuming IR auto-cycle..."
+            )
+        }
+    }
+
+    fun stepIrAutoCycle(delta: Int) {
+        val profiles = IrCodeLibrary.profilesForBrand(_uiState.value.irCycleBrandFilter)
+        if (profiles.isEmpty()) return
+        val currentZero = (_uiState.value.irCycleIndex - 1).coerceIn(0, profiles.lastIndex)
+        val nextZero = (currentZero + delta).coerceIn(0, profiles.lastIndex)
+        val choice = profiles[nextZero]
+        irCycleJob?.cancel()
+        _uiState.update {
+            it.copy(
+                irCyclePaused = true,
+                irCycleIndex = nextZero + 1,
+                irCycleLabel = choice.label,
+                selectedIrBrand = choice.brand,
+                selectedIrCodeSet = choice.codeSetIndex,
+                statusMessage = "Paused on ${choice.label} (${nextZero + 1}/${profiles.size})."
+            )
+        }
+        viewModelScope.launch {
+            val res = irEngine.transmit(choice.brand, _uiState.value.irCycleCommand, choice.codeSetIndex)
+            _uiState.update {
+                it.copy(lastCommandFeedback = "${choice.label}: ${res.message}", lastCommandOk = res.success)
+            }
+        }
+    }
+
+    fun resendCurrentIrCode() {
+        val brand = _uiState.value.selectedIrBrand
+        val codeSet = _uiState.value.selectedIrCodeSet
+        val cmd = _uiState.value.irCycleCommand
+        viewModelScope.launch {
+            val res = irEngine.transmit(brand, cmd, codeSet)
+            _uiState.update {
+                it.copy(lastCommandFeedback = "Re-sent ${cmd.label}: ${res.message}", lastCommandOk = res.success)
+            }
+        }
+    }
+
+    fun stopIrAutoCycle() {
+        irCycleJob?.cancel()
+        irCycleJob = null
+        _uiState.update {
+            it.copy(
+                isIrCycling = false,
+                irCyclePaused = false,
+                irWizardStep = IrWizardStep.CONFIGURE
+            )
+        }
+    }
+
+    fun confirmIrAutoCycleMatch() {
+        irCycleJob?.cancel()
+        irCycleJob = null
+        val brand = _uiState.value.selectedIrBrand
+        val label = _uiState.value.irCycleLabel.ifBlank { "${brand.displayName} TV" }
+        _uiState.update {
+            it.copy(
+                isIrCycling = false,
+                irCyclePaused = false,
+                irWizardStep = IrWizardStep.VERIFY,
+                irWizardVerifyResults = mapOf(it.irCycleCommand to true),
+                irWizardCustomName = "${brand.displayName} TV",
+                statusMessage = "Confirm $label keys below, then save your remote."
+            )
+        }
+    }
+
+    fun verifyIrWizardCommand(command: TvCommand) {
+        val brand = _uiState.value.selectedIrBrand
+        val codeSet = _uiState.value.selectedIrCodeSet
+        viewModelScope.launch {
+            val res = irEngine.transmit(brand, command, codeSet)
+            _uiState.update { st ->
+                st.copy(
+                    irWizardVerifyResults = st.irWizardVerifyResults + (command to res.success),
+                    lastCommandFeedback = "${command.label}: ${res.message}",
+                    lastCommandOk = res.success
+                )
+            }
+        }
+    }
+
+    fun updateIrWizardCustomName(name: String) {
+        _uiState.update { it.copy(irWizardCustomName = name.take(40)) }
+    }
+
+    fun resumeIrWizardFromNext() {
+        val profiles = IrCodeLibrary.profilesForBrand(_uiState.value.irCycleBrandFilter)
+        if (profiles.isEmpty()) {
+            stopIrAutoCycle()
+            return
+        }
+        val nextStart = _uiState.value.irCycleIndex.coerceIn(0, profiles.lastIndex)
+        startIrAutoCycle(startIndex = if (nextStart >= profiles.size) 0 else nextStart)
+    }
+
+    fun saveIrWizardMatch() {
+        val brand = _uiState.value.selectedIrBrand
+        val codeSet = _uiState.value.selectedIrCodeSet
+        val codeSetName = IrCodeLibrary.codeSetsFor(brand).getOrNull(codeSet)?.name ?: "IR Set ${codeSet + 1}"
+        val customName = _uiState.value.irWizardCustomName.trim().ifBlank { "${brand.displayName} TV" }
+        val profile = SavedTvProfile(
+            id = "ir_${brand.name}_$codeSet",
+            name = customName,
+            brand = brand,
+            transport = TvTransport.IR,
+            protocol = brand.irProtocol,
+            codeSetIndex = codeSet,
+            lastConnectedMs = System.currentTimeMillis(),
+            supportsText = false,
+            supportsTouchpad = false,
+            modelHint = codeSetName
+        )
+        viewModelScope.launch {
+            vault.upsertProfile(profile)
+            _uiState.update {
+                it.copy(
+                    activeProfile = profile,
+                    capabilities = coordinator.capabilitiesFor(profile),
+                    connectionState = if (it.irHardware.hasBuiltInIr) TvConnectionState.READY_IR else TvConnectionState.UNSUPPORTED,
+                    irWizardStep = IrWizardStep.CONFIGURE,
+                    irWizardVerifyResults = emptyMap(),
+                    activeTab = TvRemoteTab.REMOTE,
+                    lastCommandFeedback = "Saved $customName ($codeSetName)",
+                    lastCommandOk = true
+                )
+            }
+        }
+    }
+
     private suspend fun connectProfileInternal(profile: SavedTvProfile, switchToRemote: Boolean) {
         val token = vault.getPairingToken(profile.id)
         val result = coordinator.connect(
             profile = profile,
             savedToken = token,
             onStateChanged = { state, message ->
-                _uiState.update { it.copy(connectionState = state, statusMessage = message) }
+                val showPin = state == TvConnectionState.PAIRING && profile.protocol == TvProtocol.WIFI_ANDROID_TV
+                val fullFp = coordinator.getVerifiedCertFingerprint()
+                val shortFp = fullFp?.let { com.example.feature.tvremote.wifi.AndroidTvProtoCrypto.shortFingerprint(it) }
+                val reconnecting = if (state == TvConnectionState.CONNECTING && message.contains("Reconnecting", ignoreCase = true)) {
+                    message
+                } else {
+                    null
+                }
+                _uiState.update {
+                    it.copy(
+                        connectionState = state,
+                        statusMessage = message,
+                        needsPairingPin = showPin,
+                        certFingerprintShort = shortFp,
+                        isCertVerified = state == TvConnectionState.CONNECTED && !fullFp.isNullOrBlank(),
+                        autoReconnectStatus = reconnecting
+                    )
+                }
             },
             onTokenIssued = { newToken ->
                 viewModelScope.launch {
@@ -432,10 +783,16 @@ class TvRemoteViewModel @Inject constructor(
                 }
             }
         )
+        val fullFp = coordinator.getVerifiedCertFingerprint()
+        val shortFp = fullFp?.let { com.example.feature.tvremote.wifi.AndroidTvProtoCrypto.shortFingerprint(it) }
         _uiState.update { st ->
             st.copy(
                 lastCommandFeedback = result.message,
                 lastCommandOk = result.success,
+                needsPairingPin = if (result.success) false else (result.requiresPairing && profile.protocol == TvProtocol.WIFI_ANDROID_TV),
+                certFingerprintShort = shortFp ?: st.certFingerprintShort,
+                isCertVerified = result.success && !fullFp.isNullOrBlank(),
+                autoReconnectStatus = if (result.success) null else st.autoReconnectStatus,
                 lastLatencyMs = result.latencyMs.takeIf { it > 0L },
                 activeTab = if (switchToRemote) TvRemoteTab.REMOTE else st.activeTab
             )
@@ -444,6 +801,7 @@ class TvRemoteViewModel @Inject constructor(
 
     override fun onCleared() {
         super.onCleared()
+        stopIrAutoCycle()
         coordinator.disconnectAll()
     }
 }

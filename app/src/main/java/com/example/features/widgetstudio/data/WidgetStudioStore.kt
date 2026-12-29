@@ -3,6 +3,7 @@ package com.example.features.widgetstudio.data
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -12,6 +13,7 @@ import com.example.features.widgetstudio.model.WsField
 import com.example.features.widgetstudio.model.WsFontChoice
 import com.example.features.widgetstudio.model.WsIconStyle
 import com.example.features.widgetstudio.model.WsThemeMode
+import com.example.features.widgetstudio.model.WsWidgetAction
 import com.example.features.widgetstudio.model.WsWidgetConfig
 import com.example.features.widgetstudio.model.WsWidgetKind
 import com.example.features.widgetstudio.model.WsWidgetSize
@@ -37,6 +39,7 @@ class WidgetStudioStore(private val context: Context) {
     private val keySavedTemplates = stringPreferencesKey("ws_saved_templates_v1")
     private val keyLastWeatherJson = stringPreferencesKey("ws_last_weather_v1")
     private val keyLastSteps = intPreferencesKey("ws_last_steps_v1")
+    private val keyTorchOn = booleanPreferencesKey("ws_torch_on_v1")
 
     val savedTemplatesFlow: Flow<List<WsWidgetConfig>> = context.wsDataStore.data.map { prefs ->
         decodeConfigList(prefs[keySavedTemplates].orEmpty())
@@ -44,6 +47,10 @@ class WidgetStudioStore(private val context: Context) {
 
     val boundWidgetsFlow: Flow<Map<Int, WsWidgetConfig>> = context.wsDataStore.data.map { prefs ->
         decodeBoundMap(prefs[keyWidgetConfigs].orEmpty())
+    }
+
+    val torchOnFlow: Flow<Boolean> = context.wsDataStore.data.map { prefs ->
+        prefs[keyTorchOn] ?: false
     }
 
     suspend fun getWidgetConfig(appWidgetId: Int): WsWidgetConfig? {
@@ -77,8 +84,30 @@ class WidgetStudioStore(private val context: Context) {
             val list = decodeConfigList(prefs[keySavedTemplates].orEmpty()).toMutableList()
             val idx = list.indexOfFirst { it.id == config.id }
             if (idx >= 0) list[idx] = config else list.add(0, config)
-            prefs[keySavedTemplates] = encodeConfigList(list.take(40))
+            // Unlimited local preset slots inside Widget Studio
+            prefs[keySavedTemplates] = encodeConfigList(list)
         }
+    }
+
+    suspend fun renameTemplate(id: String, newTitle: String) {
+        val clean = newTitle.trim().take(60)
+        if (clean.isEmpty()) return
+        context.wsDataStore.edit { prefs ->
+            val updated = decodeConfigList(prefs[keySavedTemplates].orEmpty()).map { cfg ->
+                if (cfg.id == id) cfg.copy(title = clean) else cfg
+            }
+            prefs[keySavedTemplates] = encodeConfigList(updated)
+        }
+    }
+
+    suspend fun duplicateTemplate(source: WsWidgetConfig): WsWidgetConfig {
+        val copy = source.copy(
+            id = "ws_tpl_${System.currentTimeMillis()}_${(100..999).random()}",
+            title = "${source.title.take(48)} Copy",
+            createdAtMs = System.currentTimeMillis()
+        )
+        upsertTemplate(copy)
+        return copy
     }
 
     suspend fun deleteTemplate(id: String) {
@@ -96,6 +125,14 @@ class WidgetStudioStore(private val context: Context) {
             prefs[keySavedTemplates] = encodeConfigList(updated)
         }
     }
+
+    suspend fun saveTorchOn(enabled: Boolean) {
+        context.wsDataStore.edit { prefs -> prefs[keyTorchOn] = enabled }
+    }
+
+    suspend fun loadTorchOn(): Boolean = runCatching {
+        context.wsDataStore.data.first()[keyTorchOn] ?: false
+    }.getOrDefault(false)
 
     suspend fun saveLastSteps(steps: Int) {
         context.wsDataStore.edit { prefs -> prefs[keyLastSteps] = steps }
@@ -144,6 +181,8 @@ class WidgetStudioStore(private val context: Context) {
             put("enabledFields", JSONArray(c.enabledFields.map { it.name }))
             put("useAnalogClock", c.useAnalogClock)
             put("enableWeatherLookup", c.enableWeatherLookup)
+            put("showActionBar", c.showActionBar)
+            put("enabledActions", JSONArray(c.enabledActions.map { it.name }))
             put("tapRoute", c.tapRoute)
             put("isFavorite", c.isFavorite)
             put("createdAtMs", c.createdAtMs)
@@ -151,7 +190,7 @@ class WidgetStudioStore(private val context: Context) {
 
         fun decodeConfig(o: JSONObject): WsWidgetConfig {
             val kind = enumOrDefault(o.optString("kind"), WsWidgetKind.DASHBOARD)
-            val style = enumOrDefault(o.optString("style"), WsDesignStyle.NOTHING_OS)
+            val style = enumOrDefault(o.optString("style"), WsDesignStyle.COLOR_OS)
             val fieldsArr = o.optJSONArray("enabledFields")
             val fields = if (fieldsArr != null) {
                 buildSet {
@@ -162,6 +201,17 @@ class WidgetStudioStore(private val context: Context) {
             } else {
                 kind.defaultFields
             }
+            val actionsArr = o.optJSONArray("enabledActions")
+            val actions = if (actionsArr != null) {
+                buildSet {
+                    for (i in 0 until actionsArr.length()) {
+                        runCatching { WsWidgetAction.valueOf(actionsArr.optString(i)) }.getOrNull()?.let(::add)
+                    }
+                }
+            } else {
+                WsWidgetAction.ALL_DEFAULT
+            }
+            val defaultShowBar = WsWidgetAction.defaultBarEnabledFor(kind)
             return WsWidgetConfig(
                 id = o.optString("id", "ws_${System.currentTimeMillis()}"),
                 title = o.optString("title", kind.title),
@@ -172,7 +222,7 @@ class WidgetStudioStore(private val context: Context) {
                 font = enumOrDefault(o.optString("font"), style.defaultFont),
                 fontSizeScale = o.optDouble("fontSizeScale", 1.0).toFloat().coerceIn(0.75f, 1.4f),
                 iconStyle = enumOrDefault(o.optString("iconStyle"), WsIconStyle.ROUNDED),
-                alphaPercent = o.optInt("alphaPercent", 96).coerceIn(25, 100),
+                alphaPercent = o.optInt("alphaPercent", 94).coerceIn(25, 100),
                 cornerRadiusDp = o.optInt("cornerRadiusDp", style.defaultCornerDp).coerceIn(0, 40),
                 spacingDp = o.optInt("spacingDp", 12).coerceIn(4, 24),
                 useCustomColors = o.optBoolean("useCustomColors", false),
@@ -183,6 +233,8 @@ class WidgetStudioStore(private val context: Context) {
                 enabledFields = fields,
                 useAnalogClock = o.optBoolean("useAnalogClock", false),
                 enableWeatherLookup = o.optBoolean("enableWeatherLookup", false),
+                showActionBar = if (o.has("showActionBar")) o.optBoolean("showActionBar", defaultShowBar) else defaultShowBar,
+                enabledActions = actions,
                 tapRoute = o.optString("tapRoute", kind.defaultRoute),
                 isFavorite = o.optBoolean("isFavorite", false),
                 createdAtMs = o.optLong("createdAtMs", System.currentTimeMillis())

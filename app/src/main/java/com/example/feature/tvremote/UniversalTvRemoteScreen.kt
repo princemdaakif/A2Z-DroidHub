@@ -174,6 +174,21 @@ fun UniversalTvRemoteScreen(
                                 fontWeight = FontWeight.Medium
                             )
                         }
+                        if (state.isCertVerified && !state.certFingerprintShort.isNullOrBlank()) {
+                            Icon(
+                                imageVector = Icons.Rounded.VerifiedUser,
+                                contentDescription = "TLS certificate verified",
+                                tint = TvPalette.Connected,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "TLS Pinned",
+                                color = TvPalette.Connected,
+                                fontFamily = PoppinsFontFamily,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
                 }
 
@@ -236,6 +251,52 @@ fun UniversalTvRemoteScreen(
                 Spacer(Modifier.height(6.dp))
             }
 
+            // Minimal inline Android TV v2 pairing PIN entry (no modal dialog)
+            if (state.needsPairingPin) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = TvPalette.SurfaceElevated,
+                    border = BorderStroke(1.dp, TvPalette.ElectricBlue.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .testTag("tv_inline_pin_bar")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        androidx.compose.material3.OutlinedTextField(
+                            value = state.pairingPinInput,
+                            onValueChange = viewModel::updatePairingPin,
+                            placeholder = { Text("6-char TV code", color = TvPalette.TextMuted, fontFamily = PoppinsFontFamily, fontSize = 12.sp) },
+                            singleLine = true,
+                            colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = TvPalette.TextPrimary,
+                                unfocusedTextColor = TvPalette.TextPrimary,
+                                focusedBorderColor = TvPalette.ElectricBlue,
+                                unfocusedBorderColor = TvPalette.Border
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("tv_pairing_pin_input")
+                        )
+                        androidx.compose.material3.Button(
+                            onClick = viewModel::submitPairingPin,
+                            colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = TvPalette.RoyalBlue),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("tv_pairing_pin_submit")
+                        ) {
+                            Text("Pair", color = Color.White, fontFamily = PoppinsFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+            }
+
             // Scrollable Tab Content
             Box(
                 modifier = Modifier
@@ -261,6 +322,11 @@ fun UniversalTvRemoteScreen(
                             onVoiceClick = launchVoice,
                             onPointerDelta = viewModel::sendPointerDelta,
                             onPointerClick = viewModel::sendPointerClick,
+                            onLaunchApp = viewModel::launchQuickApp,
+                            onToggleDeepLink = viewModel::toggleDeepLinkPanel,
+                            onSelectDeepLinkApp = viewModel::selectDeepLinkApp,
+                            onDeepLinkInputChange = viewModel::updateDeepLinkInput,
+                            onLaunchDeepLink = viewModel::launchDeepLink,
                             onGoScan = { viewModel.selectTab(TvRemoteTab.SCAN) }
                         )
 
@@ -273,7 +339,21 @@ fun UniversalTvRemoteScreen(
                             onSonyPskChange = viewModel::updateSonyPsk,
                             onProbeManualIp = viewModel::probeManualIp,
                             onSelectIrBrand = viewModel::selectIrBrand,
-                            onTestIrBrand = viewModel::prepareIrBrandForTest
+                            onTestIrBrand = viewModel::prepareIrBrandForTest,
+                            onIrCycleBrandFilterChange = viewModel::setIrCycleBrandFilter,
+                            onIrCycleCommandChange = viewModel::setIrCycleCommand,
+                            onIrCyclePaceChange = viewModel::setIrCyclePace,
+                            onStartIrAutoCycle = { viewModel.startIrAutoCycle() },
+                            onToggleIrPause = viewModel::toggleIrCyclePause,
+                            onStepIrPrev = { viewModel.stepIrAutoCycle(-1) },
+                            onStepIrNext = { viewModel.stepIrAutoCycle(1) },
+                            onResendIr = viewModel::resendCurrentIrCode,
+                            onStopIrAutoCycle = viewModel::stopIrAutoCycle,
+                            onConfirmIrMatch = viewModel::confirmIrAutoCycleMatch,
+                            onVerifyIrCommand = viewModel::verifyIrWizardCommand,
+                            onIrCustomNameChange = viewModel::updateIrWizardCustomName,
+                            onSaveIrMatch = viewModel::saveIrWizardMatch,
+                            onResumeIrNext = viewModel::resumeIrWizardFromNext
                         )
 
                         TvRemoteTab.TEST -> TestProfileTab(

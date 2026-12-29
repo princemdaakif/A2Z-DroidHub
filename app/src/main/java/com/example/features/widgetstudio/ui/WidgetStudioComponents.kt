@@ -18,8 +18,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.FlashlightOn
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -31,8 +41,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -45,6 +57,7 @@ import com.example.features.widgetstudio.model.WsFontChoice
 import com.example.features.widgetstudio.model.WsIconStyle
 import com.example.features.widgetstudio.model.WsLiveSnapshot
 import com.example.features.widgetstudio.model.WsThemeMode
+import com.example.features.widgetstudio.model.WsWidgetAction
 import com.example.features.widgetstudio.model.WsWidgetConfig
 import com.example.features.widgetstudio.model.WsWidgetKind
 import com.example.features.widgetstudio.model.WsWidgetSize
@@ -52,18 +65,30 @@ import com.example.features.widgetstudio.render.WidgetCanvasRenderer
 import com.example.ui.theme.PoppinsFontFamily
 
 object WsPalette {
-    val Background = Color(0xFF0A0D16)
-    val Surface = Color(0xFF131826)
-    val SurfaceElevated = Color(0xFF1B2235)
-    val Border = Color(0xFF28324D)
-    val Accent = Color(0xFF3B82F6)
-    val AccentBright = Color(0xFF60A5FA)
+    val Background = Color(0xFF070B14)
+    val AuroraEmerald = Color(0xFF2EE6A6)
+    val AuroraIndigo = Color(0xFF6366F1)
+    val AuroraCrimson = Color(0xFFFF2442)
+    val AuroraCyan = Color(0xFF38BDF8)
+    val Surface = Color(0xB8141B2D)
+    val SurfaceElevated = Color(0xCC1E2842)
+    val Border = Color(0x36FFFFFF)
+    val BorderSoft = Color(0x22FFFFFF)
+    val Accent = Color(0xFF2EE6A6)
+    val AccentBright = Color(0xFF7DD3FC)
     val Success = Color(0xFF22C55E)
     val Warning = Color(0xFFF59E0B)
     val Danger = Color(0xFFEF4444)
-    val TextPrimary = Color(0xFFF1F5F9)
-    val TextSecondary = Color(0xFF94A3B8)
-    val TextMuted = Color(0xFF64748B)
+    val TextPrimary = Color(0xFFF8FAFC)
+    val TextSecondary = Color(0xFFCBD5E1)
+    val TextMuted = Color(0xFF94A3B8)
+
+    val GlassActionBrush = Brush.horizontalGradient(
+        listOf(Color(0xFF2EE6A6), Color(0xFF38BDF8), Color(0xFF818CF8))
+    )
+    val ActionBarBrush = Brush.linearGradient(
+        listOf(Color(0xD8161C34), Color(0xD8152336), Color(0xD8241328))
+    )
 }
 
 @Composable
@@ -71,7 +96,8 @@ fun WsLiveWidgetPreview(
     config: WsWidgetConfig,
     snapshot: WsLiveSnapshot,
     modifier: Modifier = Modifier,
-    compact: Boolean = false
+    compact: Boolean = false,
+    torchOn: Boolean = false
 ) {
     val context = LocalContext.current
     val aspect = (config.size.widthDp.toFloat() / config.size.heightDp.toFloat()).coerceIn(0.85f, 3.2f)
@@ -87,18 +113,20 @@ fun WsLiveWidgetPreview(
             omitLiveClockText = false
         ).asImageBitmap()
     }
+    val showBar = config.showActionBar && config.enabledActions.isNotEmpty() && config.size != WsWidgetSize.S_1X1
 
     Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = Color(0xFF0E1320),
+        shape = RoundedCornerShape(24.dp),
+        color = Color(0x990D1426),
         border = BorderStroke(1.dp, WsPalette.Border),
         modifier = modifier.fillMaxWidth()
     ) {
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(if (compact) 10.dp else 16.dp),
-            contentAlignment = Alignment.Center
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Image(
                 bitmap = bitmap,
@@ -109,8 +137,50 @@ fun WsLiveWidgetPreview(
                     .aspectRatio(aspect)
                     .clip(RoundedCornerShape(config.cornerRadiusDp.dp.coerceAtMost(32.dp)))
             )
+            if (showBar) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth(if (aspect < 1.3f && !compact) 0.68f else 1f)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(WsPalette.ActionBarBrush)
+                        .border(1.dp, WsPalette.Border, RoundedCornerShape(18.dp))
+                        .padding(horizontal = 6.dp, vertical = if (compact) 5.dp else 8.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    WsWidgetAction.entries.filter { it in config.enabledActions }.forEach { action ->
+                        val isTorchActive = action == WsWidgetAction.TORCH && torchOn
+                        Box(
+                            modifier = Modifier
+                                .size(if (compact) 26.dp else 32.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (isTorchActive) WsPalette.GlassActionBrush
+                                    else Brush.linearGradient(listOf(Color(0x28FFFFFF), Color(0x14FFFFFF)))
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = actionIcon(action),
+                                contentDescription = action.label,
+                                tint = if (isTorchActive) Color(0xFF07111A) else Color.White,
+                                modifier = Modifier.size(if (compact) 14.dp else 17.dp)
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
+}
+
+private fun actionIcon(action: WsWidgetAction): ImageVector = when (action) {
+    WsWidgetAction.REFRESH -> Icons.Rounded.Refresh
+    WsWidgetAction.TORCH -> Icons.Rounded.FlashlightOn
+    WsWidgetAction.WIFI -> Icons.Rounded.Wifi
+    WsWidgetAction.MEDIA_PREV -> Icons.Rounded.SkipPrevious
+    WsWidgetAction.MEDIA_PLAY_PAUSE -> Icons.Rounded.PlayArrow
+    WsWidgetAction.MEDIA_NEXT -> Icons.Rounded.SkipNext
 }
 
 @Composable
@@ -132,6 +202,90 @@ fun WsEditorControls(
     )
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        // Preset Name (unlimited local slots)
+        EditorSection("Preset Slot Name") {
+            OutlinedTextField(
+                value = config.title,
+                onValueChange = { next ->
+                    onConfigChange(config.copy(title = next.take(60)))
+                },
+                singleLine = true,
+                placeholder = { Text("Name this preset slot", color = WsPalette.TextMuted, fontFamily = PoppinsFontFamily, fontSize = 13.sp) },
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = WsPalette.AccentBright,
+                    unfocusedBorderColor = WsPalette.Border,
+                    focusedTextColor = WsPalette.TextPrimary,
+                    unfocusedTextColor = WsPalette.TextPrimary,
+                    cursorColor = WsPalette.Accent
+                ),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("ws_preset_title_input")
+            )
+            Text(
+                text = "Unlimited local preset slots are saved privately on this device.",
+                color = WsPalette.TextMuted,
+                fontFamily = PoppinsFontFamily,
+                fontSize = 10.sp
+            )
+        }
+
+        // Interactive Home-Screen Quick Buttons
+        EditorSection("Interactive Home-Screen Buttons") {
+            ToggleRow(
+                title = "Show Quick Action Bar",
+                subtitle = "Tap Refresh, Torch, Wi-Fi, or Media right from your home screen",
+                checked = config.showActionBar
+            ) { enabled ->
+                onConfigChange(config.copy(showActionBar = enabled))
+            }
+            if (config.showActionBar) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    WsWidgetAction.entries.forEach { action ->
+                        val active = action in config.enabledActions
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (active) WsPalette.Accent.copy(alpha = 0.22f) else WsPalette.SurfaceElevated,
+                            border = BorderStroke(1.dp, if (active) WsPalette.Accent else WsPalette.BorderSoft),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("ws_action_chip_${action.name}")
+                                .clickable {
+                                    val next = if (active) config.enabledActions - action else config.enabledActions + action
+                                    onConfigChange(config.copy(enabledActions = next))
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = actionIcon(action),
+                                    contentDescription = action.label,
+                                    tint = if (active) WsPalette.Accent else WsPalette.TextSecondary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = action.label,
+                                    color = if (active) WsPalette.TextPrimary else WsPalette.TextSecondary,
+                                    fontFamily = PoppinsFontFamily,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Widget Kind
         EditorSection("Widget Type") {
             ChipRow(
@@ -146,6 +300,7 @@ fun WsEditorControls(
                             title = kind.title,
                             size = kind.defaultSize,
                             enabledFields = kind.defaultFields,
+                            showActionBar = WsWidgetAction.defaultBarEnabledFor(kind),
                             tapRoute = kind.defaultRoute
                         )
                     )

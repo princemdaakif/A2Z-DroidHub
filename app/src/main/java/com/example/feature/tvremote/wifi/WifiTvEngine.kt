@@ -4,7 +4,9 @@ import com.example.feature.tvremote.SavedTvProfile
 import com.example.feature.tvremote.TvCommand
 import com.example.feature.tvremote.TvCommandResult
 import com.example.feature.tvremote.TvConnectionState
+import com.example.feature.tvremote.TvDeepLinkRequest
 import com.example.feature.tvremote.TvProtocol
+import com.example.feature.tvremote.TvQuickApp
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
@@ -12,7 +14,7 @@ import javax.inject.Singleton
 
 /**
  * Priority 2 Wi-Fi Smart TV engine coordinating active protocol adapter lifecycle,
- * Wi-Fi network binding, reconnect, and clean teardown.
+ * Wi-Fi network binding, reconnect, app launch, pairing PIN, and clean teardown.
  */
 @Singleton
 class WifiTvEngine @Inject constructor(
@@ -48,12 +50,33 @@ class WifiTvEngine @Inject constructor(
             TvProtocol.WIFI_LG_WEBOS -> LgWebOsAdapter(client, profile, savedToken)
             TvProtocol.WIFI_SONY_BRAVIA -> SonyBraviaAdapter(client, profile, savedToken)
             TvProtocol.WIFI_XIAOMI_MITV -> XiaomiMiTvAdapter(client, profile)
+            TvProtocol.WIFI_ANDROID_TV -> AndroidTvRemoteV2Adapter(profile, savedToken, wifiNet?.socketFactory)
             else -> UnverifiedSmartTvAdapter(profile)
         }
         activeAdapter = adapter
         activeProfileId = profile.id
         return adapter.connect(onStateChanged, onTokenIssued)
     }
+
+    suspend fun submitPairingPin(pin: String): TvCommandResult {
+        val adapter = activeAdapter
+            ?: return TvCommandResult(false, "Start pairing first by tapping Reconnect.")
+        return adapter.submitPairingPin(pin)
+    }
+
+    suspend fun launchApp(app: TvQuickApp): TvCommandResult {
+        val adapter = activeAdapter
+            ?: return TvCommandResult(false, "Connect to your Smart TV first.", requiresPairing = true)
+        return adapter.launchApp(app)
+    }
+
+    suspend fun launchDeepLink(request: TvDeepLinkRequest): TvCommandResult {
+        val adapter = activeAdapter
+            ?: return TvCommandResult(false, "Connect to your Smart TV first.", requiresPairing = true)
+        return adapter.launchDeepLink(request)
+    }
+
+    fun getVerifiedCertFingerprint(): String? = activeAdapter?.getVerifiedCertFingerprint()
 
     suspend fun sendCommand(command: TvCommand): TvCommandResult {
         val adapter = activeAdapter

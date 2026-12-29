@@ -31,26 +31,35 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AddToHomeScreen
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Widgets
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -82,13 +91,80 @@ fun WidgetStudioScreen(
         }
     }
 
+    var renameTarget by remember { mutableStateOf<WsWidgetConfig?>(null) }
+    var renameDraft by remember { mutableStateOf("") }
+
+    renameTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { renameTarget = null },
+            containerColor = Color(0xFF131B30),
+            title = { Text("Rename preset slot", color = WsPalette.TextPrimary, fontFamily = PoppinsFontFamily, fontWeight = FontWeight.SemiBold) },
+            text = {
+                OutlinedTextField(
+                    value = renameDraft,
+                    onValueChange = { renameDraft = it.take(60) },
+                    singleLine = true,
+                    label = { Text("Preset name", fontFamily = PoppinsFontFamily) },
+                    modifier = Modifier.fillMaxWidth().testTag("ws_rename_input")
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.renameTemplate(target.id, renameDraft)
+                        renameTarget = null
+                    }
+                ) {
+                    Text("Save", color = WsPalette.Accent, fontFamily = PoppinsFontFamily, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { renameTarget = null }) {
+                    Text("Cancel", color = WsPalette.TextSecondary, fontFamily = PoppinsFontFamily)
+                }
+            }
+        )
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(WsPalette.Background)
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(
+                        Color(0xFF0A1026),
+                        Color(0xFF091B24),
+                        Color(0xFF1A0E22)
+                    )
+                )
+            )
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
+        // Subtle ambient ColorOS emerald & OxygenOS crimson glass glows
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(WsPalette.AuroraIndigo.copy(alpha = 0.24f), Color.Transparent),
+                        radius = 780f
+                    )
+                )
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            WsPalette.AuroraEmerald.copy(alpha = 0.08f),
+                            Color.Transparent,
+                            WsPalette.AuroraCrimson.copy(alpha = 0.10f)
+                        )
+                    )
+                )
+        )
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -192,6 +268,11 @@ fun WidgetStudioScreen(
                             onEdit = viewModel::editExistingConfig,
                             onPin = viewModel::pinSavedWidget,
                             onToggleFav = viewModel::toggleFavorite,
+                            onRename = { cfg ->
+                                renameTarget = cfg
+                                renameDraft = cfg.title
+                            },
+                            onDuplicate = viewModel::duplicateTemplate,
                             onDelete = viewModel::deleteTemplate,
                             onRefreshAll = viewModel::refreshAllHomeWidgets
                         )
@@ -199,7 +280,12 @@ fun WidgetStudioScreen(
                             state = state,
                             onEdit = viewModel::editExistingConfig,
                             onPin = viewModel::pinSavedWidget,
-                            onToggleFav = viewModel::toggleFavorite
+                            onToggleFav = viewModel::toggleFavorite,
+                            onRename = { cfg ->
+                                renameTarget = cfg
+                                renameDraft = cfg.title
+                            },
+                            onDuplicate = viewModel::duplicateTemplate
                         )
                     }
                 }
@@ -258,18 +344,18 @@ private fun GalleryTab(
             }
         }
 
-        // Featured 12 Style Previews
+        // Featured 12 Style Previews (leading with ColorOS & OxygenOS glass gradients)
         val featuredStyles = listOf(
-            WsDesignStyle.NOTHING_OS,
-            WsDesignStyle.ONE_UI,
             WsDesignStyle.COLOR_OS,
             WsDesignStyle.OXYGEN_OS,
+            WsDesignStyle.GLASSMORPHISM,
+            WsDesignStyle.NOTHING_OS,
+            WsDesignStyle.ONE_UI,
             WsDesignStyle.PIXEL_UI,
             WsDesignStyle.HYPER_OS,
             WsDesignStyle.IOS_INSPIRED,
             WsDesignStyle.CYBERPUNK,
             WsDesignStyle.AMOLED_BLACK,
-            WsDesignStyle.GLASSMORPHISM,
             WsDesignStyle.MINIMAL,
             WsDesignStyle.CLASSIC
         )
@@ -306,7 +392,7 @@ private fun GalleryTab(
                         }
                         Text("Customize →", color = WsPalette.AccentBright, fontFamily = PoppinsFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                     }
-                    WsLiveWidgetPreview(config = previewCfg, snapshot = state.liveSnapshot, compact = true)
+                    WsLiveWidgetPreview(config = previewCfg, snapshot = state.liveSnapshot, compact = true, torchOn = state.torchOn)
                 }
             }
         }
@@ -338,21 +424,23 @@ private fun EditorTab(
     onPin: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        WsLiveWidgetPreview(config = state.editorConfig, snapshot = state.liveSnapshot)
+        WsLiveWidgetPreview(config = state.editorConfig, snapshot = state.liveSnapshot, torchOn = state.torchOn)
 
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button(
-                onClick = onPin,
-                colors = ButtonDefaults.buttonColors(containerColor = WsPalette.Accent),
-                shape = RoundedCornerShape(16.dp),
+            Box(
                 modifier = Modifier
                     .weight(1.4f)
                     .height(52.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(WsPalette.GlassActionBrush)
                     .testTag("ws_add_home_button")
+                    .clickable(onClick = onPin),
+                contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Rounded.AddToHomeScreen, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Add to Home", color = Color.White, fontFamily = PoppinsFontFamily, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Rounded.AddToHomeScreen, contentDescription = null, tint = Color(0xFF06131C), modifier = Modifier.size(18.dp))
+                    Text("Add to Home", color = Color(0xFF06131C), fontFamily = PoppinsFontFamily, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                }
             }
             OutlinedButton(
                 onClick = onSave,
@@ -395,12 +483,14 @@ private fun MyWidgetsTab(
     onEdit: (WsWidgetConfig) -> Unit,
     onPin: (WsWidgetConfig) -> Unit,
     onToggleFav: (String) -> Unit,
+    onRename: (WsWidgetConfig) -> Unit,
+    onDuplicate: (WsWidgetConfig) -> Unit,
     onDelete: (String) -> Unit,
     onRefreshAll: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Surface(
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(20.dp),
             color = WsPalette.Surface,
             border = BorderStroke(1.dp, WsPalette.Border),
             modifier = Modifier.fillMaxWidth()
@@ -412,7 +502,7 @@ private fun MyWidgetsTab(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Pinned on Home Screen: ${state.pinnedWidgetIds.size}", color = WsPalette.TextPrimary, fontFamily = PoppinsFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                    Text("Saved designs: ${state.savedDesigns.size} • Auto-updates via WorkManager & power broadcasts", color = WsPalette.TextMuted, fontFamily = PoppinsFontFamily, fontSize = 11.sp)
+                    Text("Preset slots saved: ${state.savedDesigns.size} (Unlimited local slots)", color = WsPalette.TextMuted, fontFamily = PoppinsFontFamily, fontSize = 11.sp)
                 }
                 OutlinedButton(onClick = onRefreshAll, shape = RoundedCornerShape(12.dp)) {
                     Text("Refresh", color = WsPalette.AccentBright, fontFamily = PoppinsFontFamily, fontSize = 12.sp)
@@ -422,7 +512,7 @@ private fun MyWidgetsTab(
 
         if (state.savedDesigns.isEmpty()) {
             Text(
-                text = "No saved custom designs yet. Customize any widget and tap Save or Add to Home.",
+                text = "No saved preset slots yet. Customize any widget and tap Save or Add to Home to store unlimited local presets.",
                 color = WsPalette.TextSecondary,
                 fontFamily = PoppinsFontFamily,
                 fontSize = 13.sp,
@@ -436,6 +526,8 @@ private fun MyWidgetsTab(
                     onEdit = { onEdit(cfg) },
                     onPin = { onPin(cfg) },
                     onToggleFav = { onToggleFav(cfg.id) },
+                    onRename = { onRename(cfg) },
+                    onDuplicate = { onDuplicate(cfg) },
                     onDelete = { onDelete(cfg.id) }
                 )
             }
@@ -448,7 +540,9 @@ private fun FavoritesTab(
     state: WsStudioUiState,
     onEdit: (WsWidgetConfig) -> Unit,
     onPin: (WsWidgetConfig) -> Unit,
-    onToggleFav: (String) -> Unit
+    onToggleFav: (String) -> Unit,
+    onRename: (WsWidgetConfig) -> Unit,
+    onDuplicate: (WsWidgetConfig) -> Unit
 ) {
     val favs = state.savedDesigns.filter { it.isFavorite }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -468,6 +562,8 @@ private fun FavoritesTab(
                     onEdit = { onEdit(cfg) },
                     onPin = { onPin(cfg) },
                     onToggleFav = { onToggleFav(cfg.id) },
+                    onRename = { onRename(cfg) },
+                    onDuplicate = { onDuplicate(cfg) },
                     onDelete = null
                 )
             }
@@ -482,19 +578,28 @@ private fun SavedDesignCard(
     onEdit: () -> Unit,
     onPin: () -> Unit,
     onToggleFav: () -> Unit,
+    onRename: () -> Unit,
+    onDuplicate: () -> Unit,
     onDelete: (() -> Unit)?
 ) {
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(22.dp),
         color = WsPalette.Surface,
         border = BorderStroke(1.dp, WsPalette.Border),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(cfg.title, color = WsPalette.TextPrimary, fontFamily = PoppinsFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("${cfg.style.displayName} • ${cfg.size.label} • ${cfg.refreshMinutes}m", color = WsPalette.TextMuted, fontFamily = PoppinsFontFamily, fontSize = 11.sp)
+                    val actionSummary = if (cfg.showActionBar) "${cfg.enabledActions.size} quick btns" else "No bar"
+                    Text("${cfg.style.displayName} • ${cfg.size.label} • $actionSummary", color = WsPalette.TextMuted, fontFamily = PoppinsFontFamily, fontSize = 11.sp)
+                }
+                IconButton(onClick = onRename, modifier = Modifier.size(48.dp).testTag("ws_rename_btn_${cfg.id}")) {
+                    Icon(Icons.Rounded.Edit, contentDescription = "Rename preset", tint = WsPalette.TextSecondary, modifier = Modifier.size(18.dp))
+                }
+                IconButton(onClick = onDuplicate, modifier = Modifier.size(48.dp).testTag("ws_duplicate_btn_${cfg.id}")) {
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Duplicate preset", tint = WsPalette.TextSecondary, modifier = Modifier.size(18.dp))
                 }
                 IconButton(onClick = onToggleFav, modifier = Modifier.size(48.dp)) {
                     Icon(
@@ -509,13 +614,13 @@ private fun SavedDesignCard(
                     }
                 }
             }
-            WsLiveWidgetPreview(config = cfg, snapshot = state.liveSnapshot, compact = true)
+            WsLiveWidgetPreview(config = cfg, snapshot = state.liveSnapshot, compact = true, torchOn = state.torchOn)
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = onEdit, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f).height(48.dp)) {
                     Text("Edit", color = WsPalette.TextPrimary, fontFamily = PoppinsFontFamily)
                 }
                 Button(onClick = onPin, colors = ButtonDefaults.buttonColors(containerColor = WsPalette.Accent), shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f).height(48.dp)) {
-                    Text("Add to Home", color = Color.White, fontFamily = PoppinsFontFamily, fontWeight = FontWeight.SemiBold)
+                    Text("Add to Home", color = Color(0xFF06131C), fontFamily = PoppinsFontFamily, fontWeight = FontWeight.Bold)
                 }
             }
         }

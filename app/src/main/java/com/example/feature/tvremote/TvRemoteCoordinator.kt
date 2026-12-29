@@ -85,6 +85,25 @@ class TvRemoteCoordinator @Inject constructor(
             TvTransport.BLUETOOTH -> bluetoothEngine.sendPointerClick()
         }
 
+    suspend fun launchApp(profile: SavedTvProfile, app: TvQuickApp): TvCommandResult =
+        when (profile.transport) {
+            TvTransport.WIFI -> wifiEngine.launchApp(app)
+            TvTransport.IR -> TvCommandResult(false, "App shortcuts require a Wi-Fi Smart TV connection.", isUnsupported = true)
+            TvTransport.BLUETOOTH -> TvCommandResult(false, "App shortcuts work over Wi-Fi (Roku, Samsung, LG, Sony, Android TV).", isUnsupported = true)
+        }
+
+    suspend fun launchDeepLink(profile: SavedTvProfile, request: TvDeepLinkRequest): TvCommandResult =
+        when (profile.transport) {
+            TvTransport.WIFI -> wifiEngine.launchDeepLink(request)
+            TvTransport.IR -> TvCommandResult(false, "Deep linking requires a Wi-Fi Smart TV connection.", isUnsupported = true)
+            TvTransport.BLUETOOTH -> TvCommandResult(false, "Deep linking works over Wi-Fi (Samsung, LG, Roku, Sony, Android TV).", isUnsupported = true)
+        }
+
+    fun getVerifiedCertFingerprint(): String? = wifiEngine.getVerifiedCertFingerprint()
+
+    suspend fun submitPairingPin(pin: String): TvCommandResult =
+        wifiEngine.submitPairingPin(pin)
+
     fun capabilitiesFor(profile: SavedTvProfile?): TvCapabilities {
         if (profile == null) return TvCapabilities()
         return TvCapabilities(

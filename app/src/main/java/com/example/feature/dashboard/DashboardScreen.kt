@@ -557,6 +557,15 @@ fun DashboardScreen(
                     )
                 }
 
+                // 2b) Quick-Connect Pinned PC Card (only shown when a real paired/saved PC exists)
+                item(key = "home_pinned_pc_quick_connect") {
+                    PinnedPcQuickConnectSection(
+                        onConnectClick = {
+                            ToolRegistry.findById("pc_keyboard_mouse")?.let(onOpenTool)
+                        }
+                    )
+                }
+
                 // 3) Useful tools (3-column grid + Edit button)
                 item(key = "home_quick_start") {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {

@@ -123,31 +123,31 @@ enum class WsDesignStyle(
     ),
     COLOR_OS(
         displayName = "Vibrant Fluid",
-        tagline = "Bold gradients & glass sheen",
-        bgTopHex = 0xFF1E1B4B,
-        bgBottomHex = 0xFF0F766E,
-        surfaceHex = 0x33FFFFFF,
-        accentHex = 0xFF34D399,
-        accentSecondaryHex = 0xFFA78BFA,
+        tagline = "ColorOS aurora glass gradients",
+        bgTopHex = 0xFF1A1F5C,
+        bgBottomHex = 0xFF0A6B6A,
+        surfaceHex = 0x38FFFFFF,
+        accentHex = 0xFF2EE6A6,
+        accentSecondaryHex = 0xFF9F7AEA,
         textPrimaryHex = 0xFFFFFFFF,
         textSecondaryHex = 0xFFD1FAE5,
-        borderHex = 0x44FFFFFF,
+        borderHex = 0x55FFFFFF,
         defaultFont = WsFontChoice.DEFAULT,
-        defaultCornerDp = 24
+        defaultCornerDp = 26
     ),
     OXYGEN_OS(
         displayName = "Clean Slate",
-        tagline = "Crisp minimal premium geometry",
-        bgTopHex = 0xFF121316,
-        bgBottomHex = 0xFF1B1D22,
-        surfaceHex = 0xFF23262E,
-        accentHex = 0xFFEB0028,
-        accentSecondaryHex = 0xFFF1F5F9,
+        tagline = "OxygenOS dark crystal glass",
+        bgTopHex = 0xFF141824,
+        bgBottomHex = 0xFF261321,
+        surfaceHex = 0x30FFFFFF,
+        accentHex = 0xFFFF2442,
+        accentSecondaryHex = 0xFF38BDF8,
         textPrimaryHex = 0xFFFFFFFF,
-        textSecondaryHex = 0xFFA1A1AA,
-        borderHex = 0xFF323640,
+        textSecondaryHex = 0xFFE2E8F0,
+        borderHex = 0x48FFFFFF,
         defaultFont = WsFontChoice.CONDENSED,
-        defaultCornerDp = 20
+        defaultCornerDp = 22
     ),
     PIXEL_UI(
         displayName = "Material Dynamic",
@@ -318,18 +318,38 @@ enum class WsField(val label: String, val requiresNote: String = "") {
     CALENDAR_NEXT("Next Event", "Needs Calendar permission")
 }
 
+enum class WsWidgetAction(val label: String) {
+    REFRESH("Refresh"),
+    TORCH("Torch"),
+    WIFI("Wi-Fi"),
+    MEDIA_PREV("Prev"),
+    MEDIA_PLAY_PAUSE("Play/Pause"),
+    MEDIA_NEXT("Next");
+
+    companion object {
+        val ALL_DEFAULT: Set<WsWidgetAction> = entries.toSet()
+
+        fun defaultBarEnabledFor(kind: WsWidgetKind): Boolean = kind in setOf(
+            WsWidgetKind.DASHBOARD,
+            WsWidgetKind.NETWORK,
+            WsWidgetKind.BATTERY,
+            WsWidgetKind.CLOCK
+        )
+    }
+}
+
 @Immutable
 data class WsWidgetConfig(
     val id: String,
     val title: String,
     val kind: WsWidgetKind,
-    val style: WsDesignStyle = WsDesignStyle.NOTHING_OS,
+    val style: WsDesignStyle = WsDesignStyle.COLOR_OS,
     val size: WsWidgetSize = kind.defaultSize,
     val themeMode: WsThemeMode = WsThemeMode.DARK,
     val font: WsFontChoice = style.defaultFont,
     val fontSizeScale: Float = 1.0f,
     val iconStyle: WsIconStyle = WsIconStyle.ROUNDED,
-    val alphaPercent: Int = 96,
+    val alphaPercent: Int = 94,
     val cornerRadiusDp: Int = style.defaultCornerDp,
     val spacingDp: Int = 12,
     val useCustomColors: Boolean = false,
@@ -340,6 +360,8 @@ data class WsWidgetConfig(
     val enabledFields: Set<WsField> = kind.defaultFields,
     val useAnalogClock: Boolean = false,
     val enableWeatherLookup: Boolean = false,
+    val showActionBar: Boolean = WsWidgetAction.defaultBarEnabledFor(kind),
+    val enabledActions: Set<WsWidgetAction> = WsWidgetAction.ALL_DEFAULT,
     val tapRoute: String = kind.defaultRoute,
     val isFavorite: Boolean = false,
     val createdAtMs: Long = System.currentTimeMillis()
@@ -390,13 +412,14 @@ data class WsStudioUiState(
         id = "draft_default",
         title = "My Dashboard",
         kind = WsWidgetKind.DASHBOARD,
-        style = WsDesignStyle.NOTHING_OS
+        style = WsDesignStyle.COLOR_OS
     ),
     val savedDesigns: List<WsWidgetConfig> = emptyList(),
     val pinnedWidgetIds: Map<Int, WsWidgetConfig> = emptyMap(),
     val liveSnapshot: WsLiveSnapshot = WsLiveSnapshot(),
     val activeTab: Int = 0, // 0 = Gallery, 1 = Editor, 2 = My Widgets, 3 = Favorites
     val isRefreshing: Boolean = false,
+    val torchOn: Boolean = false,
     val feedbackMessage: String? = null,
     val pinSupported: Boolean = true
 )

@@ -57,6 +57,45 @@ object IrCodeLibrary {
         TvBrand.VIDEOCON, TvBrand.GENERIC_NEC -> listOf(GENERIC_NEC_00FF, LG_NEC_20DF)
     }
 
+    data class IrProfileChoice(
+        val brand: TvBrand,
+        val codeSetIndex: Int,
+        val label: String,
+        val protocolSummary: String = ""
+    )
+
+    /** Ordered list of distinct verified IR brand/code-set profiles for Auto-Cycle Finder Wizard. */
+    fun allCodeProfiles(): List<IrProfileChoice> = listOf(
+        IrProfileChoice(TvBrand.SAMSUNG, 0, "Samsung Set 1", "Samsung32 • 38 kHz"),
+        IrProfileChoice(TvBrand.SAMSUNG, 1, "Samsung Set 2 (NEC)", "NEC • 38 kHz"),
+        IrProfileChoice(TvBrand.LG, 0, "LG (0x20DF)", "NEC • 38 kHz"),
+        IrProfileChoice(TvBrand.SONY, 0, "Sony SIRC", "SIRC 12-bit • 40 kHz"),
+        IrProfileChoice(TvBrand.TCL, 0, "TCL / Roku TV", "NEC 0x57E3 • 38 kHz"),
+        IrProfileChoice(TvBrand.HISENSE, 0, "Hisense Primary", "NEC 0x00BF • 38 kHz"),
+        IrProfileChoice(TvBrand.HISENSE, 1, "Hisense Alt", "NEC 0x20DF • 38 kHz"),
+        IrProfileChoice(TvBrand.XIAOMI, 0, "Xiaomi Mi TV", "NEC 0x00FF • 38 kHz"),
+        IrProfileChoice(TvBrand.XIAOMI, 1, "Xiaomi Box / TV", "NEC 0x807F • 38 kHz"),
+        IrProfileChoice(TvBrand.PANASONIC, 0, "Panasonic / Universal", "NEC 0x00FF • 38 kHz"),
+        IrProfileChoice(TvBrand.SHARP, 0, "Sharp / Universal", "NEC 0x00FF • 38 kHz"),
+        IrProfileChoice(TvBrand.TOSHIBA, 0, "Toshiba", "NEC 0x02FD • 38 kHz"),
+        IrProfileChoice(TvBrand.VIZIO, 0, "Vizio", "NEC 0x04FB • 38 kHz"),
+        IrProfileChoice(TvBrand.PHILIPS, 0, "Philips RC5", "RC5 • 36 kHz"),
+        IrProfileChoice(TvBrand.GENERIC_NEC, 0, "Generic NEC", "NEC 0x00FF • 38 kHz")
+    )
+
+    fun profilesForBrand(brandFilter: TvBrand?): List<IrProfileChoice> {
+        if (brandFilter == null) return allCodeProfiles()
+        val sets = codeSetsFor(brandFilter)
+        return sets.mapIndexed { idx, set ->
+            IrProfileChoice(
+                brand = brandFilter,
+                codeSetIndex = idx,
+                label = "${brandFilter.displayName} Set ${idx + 1}",
+                protocolSummary = "${set.name} • ${set.frequencyHz / 1000} kHz"
+            )
+        }
+    }
+
     fun encode(brand: TvBrand, command: TvCommand, codeSetIndex: Int = 0): IrPulsePacket? {
         val sets = codeSetsFor(brand)
         val set = sets.getOrElse(codeSetIndex.coerceIn(0, sets.lastIndex)) { sets.first() }

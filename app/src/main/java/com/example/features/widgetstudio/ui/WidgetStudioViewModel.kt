@@ -48,6 +48,11 @@ class WidgetStudioViewModel(app: Application) : AndroidViewModel(app) {
                 _uiState.update { it.copy(pinnedWidgetIds = bound) }
             }
         }
+        viewModelScope.launch {
+            store.torchOnFlow.collect { torch ->
+                _uiState.update { it.copy(torchOn = torch) }
+            }
+        }
     }
 
     fun selectTab(tab: Int) {
@@ -58,7 +63,7 @@ class WidgetStudioViewModel(app: Application) : AndroidViewModel(app) {
         _uiState.update { it.copy(selectedCategory = kind) }
     }
 
-    fun openInEditor(kind: WsWidgetKind, style: WsDesignStyle = WsDesignStyle.NOTHING_OS) {
+    fun openInEditor(kind: WsWidgetKind, style: WsDesignStyle = WsDesignStyle.COLOR_OS) {
         _uiState.update {
             it.copy(
                 editorConfig = WsWidgetConfig(
@@ -117,6 +122,27 @@ class WidgetStudioViewModel(app: Application) : AndroidViewModel(app) {
 
     fun toggleFavorite(id: String) {
         viewModelScope.launch { store.toggleFavoriteTemplate(id) }
+    }
+
+    fun renameTemplate(id: String, newTitle: String) {
+        val clean = newTitle.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            store.renameTemplate(id, clean)
+            _uiState.update { state ->
+                state.copy(
+                    editorConfig = if (state.editorConfig.id == id) state.editorConfig.copy(title = clean) else state.editorConfig,
+                    feedbackMessage = "Renamed preset to \"$clean\"."
+                )
+            }
+        }
+    }
+
+    fun duplicateTemplate(source: WsWidgetConfig) {
+        viewModelScope.launch {
+            val copy = store.duplicateTemplate(source)
+            _uiState.update { it.copy(feedbackMessage = "Duplicated as \"${copy.title}\".") }
+        }
     }
 
     fun deleteTemplate(id: String) {

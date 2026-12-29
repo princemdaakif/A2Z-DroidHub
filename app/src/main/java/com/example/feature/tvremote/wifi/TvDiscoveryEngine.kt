@@ -400,25 +400,30 @@ class TvDiscoveryEngine @Inject constructor(
                     port = 36669,
                     modelHint = modelName.ifBlank { "VIDAA Remote" },
                     isVerifiedInteractive = false,
-                    note = "VIDAA TLS pairing is required. Use Bluetooth HID or IR blaster for immediate control."
+                    note = "VIDAA uses encrypted MQTT pairing. Use IR Brand picker (Hisense) or TV Settings → Connection → Bluetooth."
                 )
             )
         }
 
         if (6466 in openPorts) {
             val brandGuess = inferBrand(meta)
+            val isFire = meta.contains("fire")
             out.add(
                 TvDeviceCandidate(
                     id = "wifi_atv_$ip",
-                    name = hintName.ifBlank { "Android / Google TV ($ip)" },
+                    name = hintName.ifBlank { if (isFire) "Amazon Fire TV ($ip)" else "Android / Google TV ($ip)" },
                     brand = brandGuess,
                     transport = TvTransport.WIFI,
-                    protocol = if (meta.contains("fire")) TvProtocol.WIFI_FIRE_TV else TvProtocol.WIFI_ANDROID_TV,
+                    protocol = if (isFire) TvProtocol.WIFI_FIRE_TV else TvProtocol.WIFI_ANDROID_TV,
                     hostIp = ip,
                     port = 6466,
-                    modelHint = modelName.ifBlank { "Android TV Remote v2" },
-                    isVerifiedInteractive = false,
-                    note = "Detected Android TV Remote v2 port (TLS cert pairing). Pair via Bluetooth tab for instant full remote, touchpad & keyboard."
+                    modelHint = modelName.ifBlank { if (isFire) "Fire TV" else "Android TV Remote v2" },
+                    isVerifiedInteractive = !isFire,
+                    note = if (isFire) {
+                        "Fire TV: open Settings → Controllers & Bluetooth → Add Bluetooth Devices, then connect via Bluetooth."
+                    } else {
+                        "Supports Wi-Fi TLS Remote v2 pairing (6-character TV code) & quick-launch apps."
+                    }
                 )
             )
         }
@@ -435,7 +440,7 @@ class TvDiscoveryEngine @Inject constructor(
                     port = 8009,
                     modelHint = "Fire TV",
                     isVerifiedInteractive = false,
-                    note = "Fire TV requires ADB or Bluetooth pairing. Use the Bluetooth tab to connect directly."
+                    note = "Fire TV: open Settings → Controllers & Bluetooth → Add Bluetooth Devices, then pair this phone."
                 )
             )
         }

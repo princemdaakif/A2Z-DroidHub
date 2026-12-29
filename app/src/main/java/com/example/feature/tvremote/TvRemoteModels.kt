@@ -25,12 +25,119 @@ enum class TvProtocol(
     WIFI_LG_WEBOS("LG webOS SSAP", TvTransport.WIFI, supportsText = true, supportsTouchpad = true, supportsPowerOn = false),
     WIFI_SONY_BRAVIA("Sony Bravia IRCC", TvTransport.WIFI, supportsText = false, supportsPowerOn = true),
     WIFI_XIAOMI_MITV("Xiaomi Mi TV HTTP", TvTransport.WIFI, supportsText = false, supportsPowerOn = false),
-    WIFI_ANDROID_TV("Android / Google TV", TvTransport.WIFI, supportsText = false, supportsPowerOn = false),
+    WIFI_ANDROID_TV("Android / Google TV v2", TvTransport.WIFI, supportsText = false, supportsPowerOn = true),
     WIFI_HISENSE_VIDAA("Hisense / VIDAA", TvTransport.WIFI, supportsText = false, supportsPowerOn = false),
     WIFI_FIRE_TV("Amazon Fire TV", TvTransport.WIFI, supportsText = false, supportsPowerOn = false),
     WIFI_UNKNOWN("Smart TV (Unverified)", TvTransport.WIFI, supportsText = false, supportsPowerOn = false),
-    BT_HID("Bluetooth HID Remote", TvTransport.BLUETOOTH, supportsText = true, supportsTouchpad = true, supportsPowerOn = false)
+    BT_HID("Bluetooth HID Remote", TvTransport.BLUETOOTH, supportsText = true, supportsTouchpad = true, supportsPowerOn = false);
+
+    val supportsAppLaunch: Boolean
+        get() = this == WIFI_ROKU_ECP ||
+            this == WIFI_SAMSUNG_TIZEN ||
+            this == WIFI_LG_WEBOS ||
+            this == WIFI_SONY_BRAVIA ||
+            this == WIFI_ANDROID_TV
 }
+
+enum class TvQuickApp(
+    val displayName: String,
+    val accentHex: Long,
+    val rokuId: String,
+    val samsungId: String,
+    val lgId: String,
+    val sonyUri: String,
+    val androidTvUri: String
+) {
+    YOUTUBE(
+        displayName = "YouTube",
+        accentHex = 0xFFFF0033,
+        rokuId = "837",
+        samsungId = "111299001912",
+        lgId = "youtube.leanback.v4",
+        sonyUri = "com.sony.dtv.com.google.android.youtube.tv.com.google.android.apps.youtube.tv.activity.ShellActivity",
+        androidTvUri = "https://www.youtube.com"
+    ),
+    NETFLIX(
+        displayName = "Netflix",
+        accentHex = 0xFFE50914,
+        rokuId = "12",
+        samsungId = "3201907018807",
+        lgId = "netflix",
+        sonyUri = "com.sony.dtv.com.netflix.ninja.com.netflix.ninja.MainActivity",
+        androidTvUri = "https://www.netflix.com/title"
+    ),
+    PRIME_VIDEO(
+        displayName = "Prime",
+        accentHex = 0xFF00A8E1,
+        rokuId = "13",
+        samsungId = "3201910019365",
+        lgId = "amazon",
+        sonyUri = "com.sony.dtv.com.amazon.amazonvideo.livingroom.com.amazon.ignition.IgnitionActivity",
+        androidTvUri = "https://app.primevideo.com"
+    ),
+    DISNEY_PLUS(
+        displayName = "Disney+",
+        accentHex = 0xFF1E40AF,
+        rokuId = "291097",
+        samsungId = "3201901017640",
+        lgId = "com.disney.disneyplus-prod",
+        sonyUri = "com.sony.dtv.com.disney.disneyplus.com.bamtechmedia.dominguez.main.MainActivity",
+        androidTvUri = "https://www.disneyplus.com"
+    ),
+    SPOTIFY(
+        displayName = "Spotify",
+        accentHex = 0xFF1DB954,
+        rokuId = "22297",
+        samsungId = "3201606009684",
+        lgId = "spotify-beehive",
+        sonyUri = "com.sony.dtv.com.spotify.tv.android.com.spotify.tv.android.SpotifyTVActivity",
+        androidTvUri = "https://open.spotify.com"
+    ),
+    APPLE_TV(
+        displayName = "Apple TV",
+        accentHex = 0xFF9CA3AF,
+        rokuId = "551012",
+        samsungId = "3201807016597",
+        lgId = "com.apple.appletv",
+        sonyUri = "com.sony.dtv.com.apple.atve.sony.appletv.MainActivity",
+        androidTvUri = "https://tv.apple.com"
+    ),
+    PLEX(
+        displayName = "Plex",
+        accentHex = 0xFFE5A00D,
+        rokuId = "13535",
+        samsungId = "3201512006963",
+        lgId = "cdp-30",
+        sonyUri = "com.sony.dtv.com.plexapp.android.com.plexapp.plex.activities.SplashActivity",
+        androidTvUri = "plex://"
+    ),
+    BROWSER(
+        displayName = "Browser",
+        accentHex = 0xFF38BDF8,
+        rokuId = "",
+        samsungId = "org.tizen.browser",
+        lgId = "com.webos.app.browser",
+        sonyUri = "com.sony.dtv.com.opera.sdk.example.com.opera.sdk.example.OperaBrowserActivity",
+        androidTvUri = "https://www.google.com"
+    )
+}
+
+enum class IrWizardStep {
+    CONFIGURE,
+    CYCLING,
+    VERIFY
+}
+
+enum class IrCyclePace(val label: String, val intervalMs: Long) {
+    FAST("Fast", 1200L),
+    NORMAL("Normal", 1900L),
+    SLOW("Slow", 2800L)
+}
+
+data class TvDeepLinkRequest(
+    val app: TvQuickApp,
+    val contentTarget: String = ""
+)
 
 enum class TvBrand(val displayName: String, val irProtocol: TvProtocol) {
     SAMSUNG("Samsung", TvProtocol.IR_SAMSUNG),
@@ -201,5 +308,24 @@ data class TvRemoteUiState(
     val isBluetoothAvailable: Boolean = false,
     val isBluetoothPermissionMissing: Boolean = false,
     val isSendingCommand: Boolean = false,
-    val testResults: Map<TvCommand, Boolean> = emptyMap()
+    val testResults: Map<TvCommand, Boolean> = emptyMap(),
+    val needsPairingPin: Boolean = false,
+    val pairingPinInput: String = "",
+    val certFingerprintShort: String? = null,
+    val isCertVerified: Boolean = false,
+    val autoReconnectStatus: String? = null,
+    val showDeepLinkPanel: Boolean = false,
+    val deepLinkApp: TvQuickApp = TvQuickApp.YOUTUBE,
+    val deepLinkInput: String = "",
+    val isIrCycling: Boolean = false,
+    val irWizardStep: IrWizardStep = IrWizardStep.CONFIGURE,
+    val irCyclePaused: Boolean = false,
+    val irCyclePace: IrCyclePace = IrCyclePace.NORMAL,
+    val irCycleBrandFilter: TvBrand? = null,
+    val irCycleIndex: Int = 0,
+    val irCycleTotal: Int = 0,
+    val irCycleLabel: String = "",
+    val irCycleCommand: TvCommand = TvCommand.VOLUME_UP,
+    val irWizardVerifyResults: Map<TvCommand, Boolean> = emptyMap(),
+    val irWizardCustomName: String = ""
 )

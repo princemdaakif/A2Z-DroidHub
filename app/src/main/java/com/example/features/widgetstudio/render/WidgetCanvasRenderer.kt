@@ -8,6 +8,7 @@ import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
@@ -156,7 +157,9 @@ object WidgetCanvasRenderer {
         when (config.style) {
             WsDesignStyle.NOTHING_OS -> drawDotMatrixOverlay(canvas, w, h, pal.textSecondary)
             WsDesignStyle.CYBERPUNK -> drawCyberGridOverlay(canvas, w, h, pal.accent, pal.accentSecondary)
-            WsDesignStyle.GLASSMORPHISM, WsDesignStyle.COLOR_OS -> drawGlassSheen(canvas, w, h)
+            WsDesignStyle.COLOR_OS -> drawColorOsAuroraGlass(canvas, w, h, pal.accent, pal.accentSecondary)
+            WsDesignStyle.OXYGEN_OS -> drawOxygenCrystalGlass(canvas, w, h, pal.accent, pal.accentSecondary)
+            WsDesignStyle.GLASSMORPHISM -> drawGlassSheen(canvas, w, h)
             else -> {}
         }
 
@@ -184,11 +187,25 @@ object WidgetCanvasRenderer {
         }
         canvas.restore()
 
-        // Crisp border stroke
+        // Crisp border stroke with specular gradient on glass styles
+        val isGlass = config.style in setOf(WsDesignStyle.COLOR_OS, WsDesignStyle.OXYGEN_OS, WsDesignStyle.GLASSMORPHISM)
         val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = if (config.style == WsDesignStyle.CYBERPUNK) 3.5f else 2f
-            color = if (config.style == WsDesignStyle.CYBERPUNK) applyAlpha(pal.accent, 0.85f) else applyAlpha(pal.border, 0.72f)
+            strokeWidth = when (config.style) {
+                WsDesignStyle.CYBERPUNK -> 3.5f
+                WsDesignStyle.COLOR_OS, WsDesignStyle.OXYGEN_OS, WsDesignStyle.GLASSMORPHISM -> 2.4f
+                else -> 2f
+            }
+            if (isGlass) {
+                shader = LinearGradient(
+                    0f, 0f, w.toFloat(), h.toFloat(),
+                    Color.argb(145, 255, 255, 255),
+                    applyAlpha(pal.border, 0.55f),
+                    Shader.TileMode.CLAMP
+                )
+            } else {
+                color = if (config.style == WsDesignStyle.CYBERPUNK) applyAlpha(pal.accent, 0.85f) else applyAlpha(pal.border, 0.72f)
+            }
         }
         val inset = borderPaint.strokeWidth / 2f
         canvas.drawRoundRect(RectF(inset, inset, w - inset, h - inset), cornerPx, cornerPx, borderPaint)
@@ -573,6 +590,7 @@ object WidgetCanvasRenderer {
         val tileW = (r.width() - gap * (cols - 1)) / cols
         val tileH = (availH - gap * (rows - 1)) / rows
 
+        val isGlass = config.style in setOf(WsDesignStyle.COLOR_OS, WsDesignStyle.OXYGEN_OS, WsDesignStyle.GLASSMORPHISM)
         tiles.forEachIndexed { idx, tile ->
             val col = idx % cols
             val row = idx / cols
@@ -580,6 +598,34 @@ object WidgetCanvasRenderer {
             val top = gridTop + row * (tileH + gap)
             val tileRect = RectF(left, top, left + tileW, top + tileH)
             canvas.drawRoundRect(tileRect, 18f, 18f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pal.surface })
+            if (isGlass) {
+                canvas.drawRoundRect(
+                    tileRect, 18f, 18f,
+                    Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.STROKE
+                        strokeWidth = 1.4f
+                        color = Color.argb(66, 255, 255, 255)
+                    }
+                )
+            }
+
+            // Subtle progress accent bar along tile bottom edge
+            val barY = top + tileH - 6f
+            val barTrack = RectF(left + 12f, barY, left + tileW - 12f, barY + 3.5f)
+            canvas.drawRoundRect(barTrack, 2f, 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(42, 255, 255, 255) })
+            val fillW = (barTrack.width() * tile.progress.coerceIn(0f, 1f)).coerceAtLeast(if (tile.progress > 0f) 6f else 0f)
+            if (fillW > 0f) {
+                val fillRect = RectF(barTrack.left, barY, barTrack.left + fillW, barY + 3.5f)
+                canvas.drawRoundRect(
+                    fillRect, 2f, 2f,
+                    Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = LinearGradient(
+                            fillRect.left, barY, fillRect.right, barY,
+                            pal.accent, pal.accentSecondary, Shader.TileMode.CLAMP
+                        )
+                    }
+                )
+            }
 
             val lPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = pal.accent
@@ -597,8 +643,8 @@ object WidgetCanvasRenderer {
                 typeface = tf
             }
             canvas.drawText(tile.label, left + 12f, top + lPaint.textSize + 8f, lPaint)
-            canvas.drawText(ellipsize(tile.value, tileW - 24f, vPaint), left + 12f, top + tileH * 0.63f, vPaint)
-            canvas.drawText(ellipsize(tile.sub, tileW - 24f, sPaint), left + 12f, top + tileH - 12f, sPaint)
+            canvas.drawText(ellipsize(tile.value, tileW - 24f, vPaint), left + 12f, top + tileH * 0.61f, vPaint)
+            canvas.drawText(ellipsize(tile.sub, tileW - 24f, sPaint), left + 12f, top + tileH - 13f, sPaint)
         }
     }
 
@@ -723,9 +769,59 @@ object WidgetCanvasRenderer {
 
     private fun drawGlassSheen(canvas: Canvas, w: Int, h: Int) {
         val sheen = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(0f, 0f, w * 0.8f, h * 0.7f, Color.argb(42, 255, 255, 255), Color.argb(0, 255, 255, 255), Shader.TileMode.CLAMP)
+            shader = LinearGradient(
+                0f, 0f, w * 0.85f, h * 0.72f,
+                intArrayOf(Color.argb(62, 255, 255, 255), Color.argb(18, 255, 255, 255), Color.argb(0, 255, 255, 255)),
+                floatArrayOf(0f, 0.45f, 1f),
+                Shader.TileMode.CLAMP
+            )
         }
-        canvas.drawRect(0f, 0f, w.toFloat(), h * 0.55f, sheen)
+        canvas.drawRect(0f, 0f, w.toFloat(), h * 0.62f, sheen)
+        // Top specular edge highlight
+        canvas.drawLine(0f, 2f, w.toFloat(), 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(95, 255, 255, 255)
+            strokeWidth = 2.5f
+        })
+    }
+
+    private fun drawColorOsAuroraGlass(canvas: Canvas, w: Int, h: Int, accent1: Int, accent2: Int) {
+        val r1 = min(w, h).coerceAtLeast(120) * 0.95f
+        val orb1 = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                w * 0.14f, h * 0.12f, r1,
+                applyAlpha(accent2, 0.48f), Color.TRANSPARENT, Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawCircle(w * 0.14f, h * 0.12f, r1, orb1)
+
+        val orb2 = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                w * 0.88f, h * 0.88f, r1 * 0.9f,
+                applyAlpha(accent1, 0.42f), Color.TRANSPARENT, Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawCircle(w * 0.88f, h * 0.88f, r1 * 0.9f, orb2)
+        drawGlassSheen(canvas, w, h)
+    }
+
+    private fun drawOxygenCrystalGlass(canvas: Canvas, w: Int, h: Int, accent1: Int, accent2: Int) {
+        val r1 = min(w, h).coerceAtLeast(120) * 0.9f
+        val crimsonGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                w * 0.92f, h * 0.16f, r1,
+                applyAlpha(accent1, 0.36f), Color.TRANSPARENT, Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawCircle(w * 0.92f, h * 0.16f, r1, crimsonGlow)
+
+        val coolGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                w * 0.10f, h * 0.90f, r1 * 0.85f,
+                applyAlpha(accent2, 0.28f), Color.TRANSPARENT, Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawCircle(w * 0.10f, h * 0.90f, r1 * 0.85f, coolGlow)
+        drawGlassSheen(canvas, w, h)
     }
 
     private fun resolveTypeface(font: WsFontChoice): Typeface = when (font) {

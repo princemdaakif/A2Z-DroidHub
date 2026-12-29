@@ -55,6 +55,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.feature.tvremote.ir.IrCodeFinderWizardCard
 import com.example.feature.tvremote.ir.IrCodeLibrary
 import com.example.ui.theme.PoppinsFontFamily
 
@@ -68,7 +69,21 @@ fun ScanAndAddTab(
     onSonyPskChange: (String) -> Unit,
     onProbeManualIp: () -> Unit,
     onSelectIrBrand: (TvBrand) -> Unit,
-    onTestIrBrand: (TvBrand, Int) -> Unit
+    onTestIrBrand: (TvBrand, Int) -> Unit,
+    onIrCycleBrandFilterChange: (TvBrand?) -> Unit,
+    onIrCycleCommandChange: (TvCommand) -> Unit,
+    onIrCyclePaceChange: (IrCyclePace) -> Unit,
+    onStartIrAutoCycle: () -> Unit,
+    onToggleIrPause: () -> Unit,
+    onStepIrPrev: () -> Unit,
+    onStepIrNext: () -> Unit,
+    onResendIr: () -> Unit,
+    onStopIrAutoCycle: () -> Unit,
+    onConfirmIrMatch: () -> Unit,
+    onVerifyIrCommand: (TvCommand) -> Unit,
+    onIrCustomNameChange: (String) -> Unit,
+    onSaveIrMatch: () -> Unit,
+    onResumeIrNext: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -342,6 +357,25 @@ fun ScanAndAddTab(
                 }
             }
         }
+
+        // Interactive 3-Step IR Auto-Cycle Code Finder Wizard
+        IrCodeFinderWizardCard(
+            state = state,
+            onBrandFilterChange = onIrCycleBrandFilterChange,
+            onCommandChange = onIrCycleCommandChange,
+            onPaceChange = onIrCyclePaceChange,
+            onStart = onStartIrAutoCycle,
+            onTogglePause = onToggleIrPause,
+            onStepPrev = onStepIrPrev,
+            onStepNext = onStepIrNext,
+            onResend = onResendIr,
+            onStop = onStopIrAutoCycle,
+            onConfirmMatch = onConfirmIrMatch,
+            onVerifyCommand = onVerifyIrCommand,
+            onCustomNameChange = onIrCustomNameChange,
+            onSaveMatch = onSaveIrMatch,
+            onKeepSearching = onResumeIrNext
+        )
 
         Spacer(Modifier.height(10.dp))
     }

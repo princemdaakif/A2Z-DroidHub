@@ -5,7 +5,9 @@ import com.example.feature.tvremote.SavedTvProfile
 import com.example.feature.tvremote.TvCommand
 import com.example.feature.tvremote.TvCommandResult
 import com.example.feature.tvremote.TvConnectionState
+import com.example.feature.tvremote.TvDeepLinkRequest
 import com.example.feature.tvremote.TvProtocol
+import com.example.feature.tvremote.TvQuickApp
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -34,7 +36,151 @@ interface WifiTvAdapter {
     suspend fun sendText(text: String): TvCommandResult
     suspend fun sendPointerMove(dx: Float, dy: Float): TvCommandResult
     suspend fun sendPointerClick(): TvCommandResult
+    suspend fun launchApp(app: TvQuickApp): TvCommandResult =
+        TvCommandResult(false, "Quick-launch apps are not supported on this TV protocol.", isUnsupported = true)
+    suspend fun launchDeepLink(request: TvDeepLinkRequest): TvCommandResult =
+        launchApp(request.app)
+    suspend fun submitPairingPin(pin: String): TvCommandResult =
+        TvCommandResult(false, "This TV does not use a pairing PIN.", isUnsupported = true)
+    fun getVerifiedCertFingerprint(): String? = null
     fun disconnect()
+}
+
+/**
+ * Validates and builds safe platform-specific deep-link targets for YouTube, Netflix,
+ * Prime Video, and other supported apps. Never permits arbitrary non-https external schemes
+ * other than the app's own verified TV scheme.
+ */
+object TvDeepLinkResolver {
+
+    fun extractYouTubeVideoId(raw: String): String? {
+        val t = raw.trim()
+        if (t.matches(Regex("^[A-Za-z0-9_-]{11}$"))) return t
+        val watchMatch = Regex("[?&]v=([A-Za-z0-9_-]{11})").find(t)
+        if (watchMatch != null) return watchMatch.groupValues[1]
+        val shortMatch = Regex("youtu\\.be/([A-Za-z0-9_-]{11})").find(t)
+        if (shortMatch != null) return shortMatch.groupValues[1]
+        val shortsMatch = Regex("youtube\\.com/shorts/([A-Za-z0-9_-]{11})").find(t)
+        return shortsMatch?.groupValues?.get(1)
+    }
+
+    fun extractNetflixTitleId(raw: String): String? {
+        val t = raw.trim()
+        if (t.matches(Regex("^\\d{6,12}$"))) return t
+        return Regex("netflix\\.com/(?:title|watch)/(\\d{6,12})").find(t)?.groupValues?.get(1)
+    }
+
+    fun extractPrimeVideoId(raw: String): String? {
+        val t = raw.trim()
+        if (t.matches(Regex("^[A-Z0-9]{10}$"))) return t
+        return Regex("(?:/dp/|/detail/|gti=)([A-Za-z0-9._-]{8,40})").find(t)?.groupValues?.get(1)
+    }
+
+    fun samsungMetaTag(app: TvQuickApp, rawTarget: String): String? {
+        val clean = rawTarget.trim()
+        if (clean.isEmpty()) return null
+        return when (app) {
+            TvQuickApp.YOUTUBE -> {
+                val vid = extractYouTubeVideoId(clean)
+                if (vid != null) "https://www.youtube.com/tv?v=$vid"
+                else if (clean.startsWith("https://")) clean
+                else "https://www.youtube.com/tv?q=${URLEncoder.encode(clean, "UTF-8")}"
+            }
+            TvQuickApp.NETFLIX -> {
+                val titleId = extractNetflixTitleId(clean)
+                if (titleId != null) "https://www.netflix.com/watch/$titleId"
+                else if (clean.startsWith("https://")) clean
+                else "https://www.netflix.com/search?q=${URLEncoder.encode(clean, "UTF-8")}"
+            }
+            TvQuickApp.PRIME_VIDEO -> {
+                val id = extractPrimeVideoId(clean)
+                if (id != null) "https://app.primevideo.com/detail?gti=$id"
+                else if (clean.startsWith("https://")) clean
+                else "https://app.primevideo.com/search?phrase=${URLEncoder.encode(clean, "UTF-8")}"
+            }
+            TvQuickApp.BROWSER -> {
+                if (clean.startsWith("https://") || clean.startsWith("http://")) clean
+                else "https://www.google.com/search?q=${URLEncoder.encode(clean, "UTF-8")}"
+            }
+            else -> clean.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+        }
+    }
+
+    fun lgContentIdAndParams(app: TvQuickApp, rawTarget: String): Pair<String?, JSONObject?> {
+        val clean = rawTarget.trim()
+        if (clean.isEmpty()) return null to null
+        return when (app) {
+            TvQuickApp.YOUTUBE -> {
+                val vid = extractYouTubeVideoId(clean)
+                if (vid != null) {
+                    "https://www.youtube.com/tv?v=$vid" to JSONObject().put("contentTarget", "https://www.youtube.com/tv?v=$vid")
+                } else {
+                    val q = URLEncoder.encode(clean, "UTF-8")
+                    val url = if (clean.startsWith("https://")) clean else "https://www.youtube.com/tv?q=$q"
+                    url to JSONObject().put("contentTarget", url)
+                }
+            }
+            TvQuickApp.NETFLIX -> {
+                val titleId = extractNetflixTitleId(clean)
+                if (titleId != null) {
+                    "m=https://www.netflix.com/title/$titleId" to JSONObject().put("contentId", "m=https://www.netflix.com/title/$titleId")
+                } else if (clean.startsWith("https://")) {
+                    "m=$clean" to JSONObject().put("contentId", "m=$clean")
+                } else {
+                    val q = URLEncoder.encode(clean, "UTF-8")
+                    "m=https://www.netflix.com/search?q=$q" to JSONObject().put("contentId", "m=https://www.netflix.com/search?q=$q")
+                }
+            }
+            TvQuickApp.PRIME_VIDEO -> {
+                val id = extractPrimeVideoId(clean)
+                if (id != null) {
+                    id to JSONObject().put("contentId", id)
+                } else if (clean.startsWith("https://")) {
+                    clean to JSONObject().put("target", clean)
+                } else {
+                    val url = "https://app.primevideo.com/search?phrase=${URLEncoder.encode(clean, "UTF-8")}"
+                    url to JSONObject().put("target", url)
+                }
+            }
+            TvQuickApp.BROWSER -> {
+                val url = if (clean.startsWith("https://") || clean.startsWith("http://")) clean
+                else "https://www.google.com/search?q=${URLEncoder.encode(clean, "UTF-8")}"
+                null to JSONObject().put("target", url)
+            }
+            else -> {
+                if (clean.startsWith("https://") || clean.startsWith("http://")) {
+                    clean to JSONObject().put("target", clean)
+                } else {
+                    clean to null
+                }
+            }
+        }
+    }
+
+    fun androidTvDeepUri(app: TvQuickApp, rawTarget: String): String {
+        val clean = rawTarget.trim()
+        if (clean.isEmpty()) return app.androidTvUri
+        if (clean.startsWith("https://") || clean.startsWith("http://")) return clean
+        return when (app) {
+            TvQuickApp.YOUTUBE -> {
+                val vid = extractYouTubeVideoId(clean)
+                if (vid != null) "https://www.youtube.com/watch?v=$vid"
+                else "https://www.youtube.com/results?search_query=${URLEncoder.encode(clean, "UTF-8")}"
+            }
+            TvQuickApp.NETFLIX -> {
+                val id = extractNetflixTitleId(clean)
+                if (id != null) "https://www.netflix.com/watch/$id"
+                else "https://www.netflix.com/search?q=${URLEncoder.encode(clean, "UTF-8")}"
+            }
+            TvQuickApp.PRIME_VIDEO -> {
+                val id = extractPrimeVideoId(clean)
+                if (id != null) "https://app.primevideo.com/detail?gti=$id"
+                else "https://app.primevideo.com/search?phrase=${URLEncoder.encode(clean, "UTF-8")}"
+            }
+            TvQuickApp.BROWSER -> "https://www.google.com/search?q=${URLEncoder.encode(clean, "UTF-8")}"
+            else -> app.androidTvUri
+        }
+    }
 }
 
 /**
@@ -111,6 +257,44 @@ class RokuEcpAdapter(
         TvCommandResult(false, "Touchpad pointer is not supported on Roku ECP.", isUnsupported = true)
 
     override suspend fun sendPointerClick(): TvCommandResult = sendCommand(TvCommand.OK)
+
+    override suspend fun launchApp(app: TvQuickApp): TvCommandResult =
+        launchDeepLink(TvDeepLinkRequest(app))
+
+    override suspend fun launchDeepLink(request: TvDeepLinkRequest): TvCommandResult = withContext(Dispatchers.IO) {
+        val app = request.app
+        if (app.rokuId.isBlank()) {
+            return@withContext TvCommandResult(false, "${app.displayName} is not available on Roku ECP.", isUnsupported = true)
+        }
+        val query = if (request.contentTarget.isNotBlank()) {
+            val id = when (app) {
+                TvQuickApp.YOUTUBE -> TvDeepLinkResolver.extractYouTubeVideoId(request.contentTarget) ?: request.contentTarget.trim()
+                TvQuickApp.NETFLIX -> TvDeepLinkResolver.extractNetflixTitleId(request.contentTarget) ?: request.contentTarget.trim()
+                else -> request.contentTarget.trim()
+            }
+            "?contentId=${URLEncoder.encode(id, "UTF-8")}"
+        } else {
+            ""
+        }
+        val start = System.currentTimeMillis()
+        val req = Request.Builder()
+            .url("$baseUrl/launch/${app.rokuId}$query")
+            .post("".toRequestBody(null))
+            .build()
+        runCatching {
+            client.newCall(req).execute().use { resp ->
+                val elapsed = (System.currentTimeMillis() - start).coerceAtLeast(1L)
+                if (resp.isSuccessful) {
+                    val detail = if (query.isNotEmpty()) " (deep link)" else ""
+                    TvCommandResult(true, "Opening ${app.displayName}$detail", latencyMs = elapsed)
+                } else {
+                    TvCommandResult(false, "${app.displayName} not installed or rejected (HTTP ${resp.code})", latencyMs = elapsed)
+                }
+            }
+        }.getOrElse { err ->
+            TvCommandResult(false, "App launch failed: ${err.message ?: "network error"}")
+        }
+    }
 
     override fun disconnect() {}
 
@@ -265,6 +449,69 @@ class SamsungTizenAdapter(
 
     override suspend fun sendPointerClick(): TvCommandResult = sendCommand(TvCommand.OK)
 
+    override suspend fun launchApp(app: TvQuickApp): TvCommandResult =
+        launchDeepLink(TvDeepLinkRequest(app))
+
+    override suspend fun launchDeepLink(request: TvDeepLinkRequest): TvCommandResult = withContext(Dispatchers.IO) {
+        val app = request.app
+        val port = if (profile.port > 0) profile.port else 8001
+        val metaTag = TvDeepLinkResolver.samsungMetaTag(app, request.contentTarget)
+        val start = System.currentTimeMillis()
+        val socket = ws
+        if (connected && socket != null) {
+            val payload = AndroidTvProtoCrypto.samsungAppLaunchPayload(app.samsungId, metaTag)
+            val sent = socket.send(payload)
+            if (sent) {
+                val suffix = if (!metaTag.isNullOrBlank()) " (deep link)" else ""
+                return@withContext TvCommandResult(
+                    true,
+                    "Launching ${app.displayName}$suffix on Samsung TV",
+                    latencyMs = (System.currentTimeMillis() - start).coerceAtLeast(1L)
+                )
+            }
+        }
+        // Fallback: Samsung REST v2 application launcher (supports POST with optional JSON metaTag)
+        val body = if (!metaTag.isNullOrBlank()) {
+            JSONObject().put("id", app.samsungId).put("metaTag", metaTag).toString()
+                .toRequestBody("application/json".toMediaType())
+        } else {
+            "".toRequestBody(null)
+        }
+        val req = Request.Builder()
+            .url("http://${profile.hostIp}:$port/api/v2/applications/${app.samsungId}")
+            .post(body)
+            .build()
+        runCatching {
+            client.newCall(req).execute().use { resp ->
+                val elapsed = (System.currentTimeMillis() - start).coerceAtLeast(1L)
+                if (resp.isSuccessful) {
+                    val suffix = if (!metaTag.isNullOrBlank()) " (deep link)" else ""
+                    TvCommandResult(true, "Launching ${app.displayName}$suffix", latencyMs = elapsed)
+                } else {
+                    TvCommandResult(false, "Samsung rejected ${app.displayName} (HTTP ${resp.code})", latencyMs = elapsed)
+                }
+            }
+        }.getOrElse { err ->
+            TvCommandResult(false, "Launch failed: ${err.message ?: "network error"}")
+        }
+    }
+
+    /** Optional helper to verify whether a Tizen app is installed/running via REST API. */
+    suspend fun queryAppRunning(app: TvQuickApp): Boolean = withContext(Dispatchers.IO) {
+        val port = if (profile.port > 0) profile.port else 8001
+        val req = Request.Builder()
+            .url("http://${profile.hostIp}:$port/api/v2/applications/${app.samsungId}")
+            .get()
+            .build()
+        runCatching {
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use false
+                val json = JSONObject(resp.body?.string().orEmpty())
+                json.optBoolean("running", false)
+            }
+        }.getOrDefault(false)
+    }
+
     override fun disconnect() {
         connected = false
         runCatching { ws?.close(1000, "closed") }
@@ -336,6 +583,10 @@ class LgWebOsAdapter(
     private val msgCounter = AtomicInteger(1)
     @Volatile
     private var connected: Boolean = false
+    @Volatile
+    private var muteToggleState: Boolean = false
+    @Volatile
+    private var installedAppIds: Set<String> = emptySet()
 
     override suspend fun connect(
         onStateChanged: (TvConnectionState, String) -> Unit,
@@ -365,6 +616,7 @@ class LgWebOsAdapter(
                         connected = true
                         onStateChanged(TvConnectionState.CONNECTED, "Connected to ${profile.name}")
                         requestPointerSocket(webSocket)
+                        webSocket.send(AndroidTvProtoCrypto.lgListLaunchPointsPayload("launch_pts"))
                         if (!deferred.isCompleted) {
                             deferred.complete(
                                 TvCommandResult(true, "Connected to LG webOS", latencyMs = (System.currentTimeMillis() - start).coerceAtLeast(1L))
@@ -374,6 +626,16 @@ class LgWebOsAdapter(
                         val sockPath = obj.optJSONObject("payload")?.optString("socketPath").orEmpty()
                         if (sockPath.startsWith("ws://") || sockPath.startsWith("wss://")) {
                             connectPointerSocket(sockPath)
+                        }
+                    } else if (id == "launch_pts" && type == "response") {
+                        val arr = obj.optJSONObject("payload")?.optJSONArray("launchPoints")
+                        if (arr != null) {
+                            val ids = mutableSetOf<String>()
+                            for (i in 0 until arr.length()) {
+                                val appId = arr.optJSONObject(i)?.optString("id").orEmpty()
+                                if (appId.isNotBlank()) ids.add(appId)
+                            }
+                            installedAppIds = ids
                         }
                     } else if (type == "error" && !deferred.isCompleted) {
                         val errMsg = obj.optString("error", "LG TV rejected pairing")
@@ -427,6 +689,10 @@ class LgWebOsAdapter(
             put("id", "cmd_${msgCounter.incrementAndGet()}")
             put("type", "request")
             put("uri", uri)
+            if (command == TvCommand.MUTE) {
+                muteToggleState = !muteToggleState
+                put("payload", JSONObject().put("mute", muteToggleState))
+            }
         }.toString()
         val ok = socket.send(req)
         return TvCommandResult(ok, if (ok) "Sent ${command.label}" else "Failed to send ${command.label}")
@@ -460,6 +726,28 @@ class LgWebOsAdapter(
         val ptr = pointerWs ?: return sendCommand(TvCommand.OK)
         val ok = ptr.send("type:click\n\n")
         return TvCommandResult(ok, if (ok) "Clicked" else "Click failed")
+    }
+
+    override suspend fun launchApp(app: TvQuickApp): TvCommandResult =
+        launchDeepLink(TvDeepLinkRequest(app))
+
+    override suspend fun launchDeepLink(request: TvDeepLinkRequest): TvCommandResult {
+        val app = request.app
+        val socket = mainWs
+        if (!connected || socket == null) return TvCommandResult(false, "LG TV is not connected.", requiresPairing = true)
+        if (installedAppIds.isNotEmpty() && app.lgId !in installedAppIds && app != TvQuickApp.BROWSER) {
+            return TvCommandResult(false, "${app.displayName} does not appear to be installed on this LG TV.")
+        }
+        val (contentId, params) = TvDeepLinkResolver.lgContentIdAndParams(app, request.contentTarget)
+        val payload = AndroidTvProtoCrypto.lgLaunchPayload(
+            id = "app_${msgCounter.incrementAndGet()}",
+            appId = app.lgId,
+            contentId = contentId,
+            params = params
+        )
+        val ok = socket.send(payload)
+        val detail = if (!contentId.isNullOrBlank() || params != null) " (deep link)" else ""
+        return TvCommandResult(ok, if (ok) "Opening ${app.displayName}$detail" else "Failed to open ${app.displayName}")
     }
 
     override fun disconnect() {
@@ -498,6 +786,9 @@ class LgWebOsAdapter(
                                         "CONTROL_INPUT_TV",
                                         "CONTROL_MOUSE_AND_KEYBOARD",
                                         "CONTROL_POWER",
+                                        "LAUNCH",
+                                        "LAUNCH_WEBAPP",
+                                        "READ_INSTALLED_APPS",
                                         "READ_RUNNING_APPS"
                                     )
                                 )
@@ -635,6 +926,35 @@ class SonyBraviaAdapter(
         TvCommandResult(false, "Touchpad is not supported over Sony IRCC.", isUnsupported = true)
 
     override suspend fun sendPointerClick(): TvCommandResult = sendCommand(TvCommand.OK)
+
+    override suspend fun launchApp(app: TvQuickApp): TvCommandResult =
+        launchDeepLink(TvDeepLinkRequest(app))
+
+    override suspend fun launchDeepLink(request: TvDeepLinkRequest): TvCommandResult = withContext(Dispatchers.IO) {
+        val app = request.app
+        val targetUri = if (request.contentTarget.isNotBlank() && request.contentTarget.startsWith("https://")) {
+            request.contentTarget.trim()
+        } else {
+            app.sonyUri
+        }
+        val body = AndroidTvProtoCrypto.sonyLaunchJson(targetUri).toRequestBody(jsonMedia)
+        val req = Request.Builder()
+            .url("http://${profile.hostIp}/sony/appControl")
+            .apply { if (!preSharedKey.isNullOrBlank()) header("X-Auth-PSK", preSharedKey) }
+            .post(body)
+            .build()
+        val start = System.currentTimeMillis()
+        runCatching {
+            client.newCall(req).execute().use { resp ->
+                val elapsed = (System.currentTimeMillis() - start).coerceAtLeast(1L)
+                if (resp.isSuccessful) TvCommandResult(true, "Opening ${app.displayName}", latencyMs = elapsed)
+                else TvCommandResult(false, "Sony rejected ${app.displayName} (HTTP ${resp.code})", latencyMs = elapsed, requiresPairing = resp.code == 403)
+            }
+        }.getOrElse { err ->
+            TvCommandResult(false, "Sony app launch failed: ${err.message ?: "network error"}")
+        }
+    }
+
     override fun disconnect() {}
 
     companion object {
@@ -746,13 +1066,11 @@ class UnverifiedSmartTvAdapter(
     private val profile: SavedTvProfile
 ) : WifiTvAdapter {
     private val guidance: String = when (profile.protocol) {
-        TvProtocol.WIFI_ANDROID_TV ->
-            "Android TV / Google TV was detected on ${profile.hostIp}, which requires TLS certificate pairing. Pair your TV under the Bluetooth tab for instant full remote, touchpad, and keyboard control."
         TvProtocol.WIFI_FIRE_TV ->
-            "Amazon Fire TV requires ADB or Bluetooth pairing. Pair your Fire TV under Bluetooth for direct remote control."
+            "Amazon Fire TV blocks unauthenticated Wi-Fi remote calls. Open Fire TV → Settings → Controllers & Bluetooth Devices → Other Bluetooth Devices → Add Bluetooth Devices, pair this phone, then select it from Scan (Bluetooth HID gives full D-pad, media, keyboard & touchpad)."
         TvProtocol.WIFI_HISENSE_VIDAA ->
-            "Hisense / VIDAA requires encrypted MQTT pairing. Use IR blaster or Bluetooth HID for direct control."
-        else -> "This TV protocol is not yet supported directly over Wi-Fi."
+            "Hisense / VIDAA uses mutual-TLS MQTT (port 36669). For instant control, select Hisense in the IR Brand picker (if your phone has an IR blaster) or pair via TV Settings → Connection → Bluetooth."
+        else -> "This TV protocol is not supported directly over Wi-Fi."
     }
 
     override suspend fun connect(
