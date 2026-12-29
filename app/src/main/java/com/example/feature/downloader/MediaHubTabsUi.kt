@@ -49,6 +49,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LayersClear
@@ -58,6 +59,7 @@ import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
@@ -1113,6 +1115,8 @@ internal fun MediaHubSettingsSheet(
     activeCount: Int,
     waitingOrPausedCount: Int,
     onUpdateSettings: (quality: String, audioFmt: String, folder: String, parallel: Int, wifiOnly: Boolean, includeSubs: Boolean, ultraSpeed: Boolean) -> Unit,
+    onToggleAskQuality: (Boolean) -> Unit = {},
+    onShowQuickDownloadGuide: () -> Unit = {},
     onRequestNotificationPermission: () -> Unit,
     onOpenStudioTool: (StudioSubTool) -> Unit,
     onUpdateEngine: () -> Unit,
@@ -1199,6 +1203,27 @@ internal fun MediaHubSettingsSheet(
                     }
                 }
                 Spacer(Modifier.height(10.dp))
+                var askQuality by remember(state.askQualityBeforeDownload) {
+                    mutableStateOf(state.askQualityBeforeDownload)
+                }
+                DroidHubSwitchRow(
+                    title = "Ask quality before download",
+                    subtitle = "Choose resolution, audio format & size for every link",
+                    checked = askQuality,
+                    onCheckedChange = {
+                        askQuality = it
+                        onToggleAskQuality(it)
+                    },
+                    icon = Icons.Rounded.HighQuality,
+                    iconTint = Color(0xFF10B981)
+                )
+                DroidHubListRow(
+                    title = "Floating Quick Download",
+                    subtitle = "Share from any app → Quick Download (Floating) without exiting",
+                    icon = Icons.Rounded.PictureInPictureAlt,
+                    iconTint = Color(0xFF10B981),
+                    onClick = onShowQuickDownloadGuide
+                )
                 DroidHubSwitchRow(
                     title = "Include subtitles",
                     subtitle = "Save English or auto subtitles when available",

@@ -251,6 +251,24 @@
             </intent-filter>
         </activity-alias>
 
+        <!-- Floating Quick Download window: share a link & download without exiting the source app -->
+        <activity
+            android:name=".feature.downloader.QuickDownloadActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="Quick Download (Floating)"
+            android:launchMode="singleInstance"
+            android:taskAffinity=""
+            android:theme="@style/Theme.A2ZDroidHub.QuickDownload"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter android:label="Quick Download (Floating)">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+
         <!-- Glance Widget Configuration Activity -->
         <activity
             android:name=".feature.home.widget.WidgetConfigActivity"

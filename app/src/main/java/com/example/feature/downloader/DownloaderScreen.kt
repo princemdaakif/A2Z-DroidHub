@@ -138,7 +138,10 @@ data class DownloaderUiState(
     val selectedQuickPreset: DownloadPresetSpec = DownloadPresetSpec.VIDEO_1080P,
     val retryMessages: Map<String, String> = emptyMap(),
     val tempCacheBytes: Long = 0L,
-    val lastCacheCleanedLabel: String? = null
+    val lastCacheCleanedLabel: String? = null,
+    val askQualityBeforeDownload: Boolean = true,
+    val pendingQualityPreview: MediaPreviewResult? = null,
+    val pendingQualitySingleOnly: Boolean = false
 )
 
 @HiltViewModel
@@ -146,7 +149,8 @@ class DownloaderViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val engine: DownloaderEngine,
     private val downloadDao: DownloadItemDao,
-    private val cookieStore: EncryptedCookieStore
+    private val cookieStore: EncryptedCookieStore,
+    private val quickDownloadRunner: QuickDownloadRunner
 ) : ViewModel() {
 
     private val prefs = context.getSharedPreferences("a2z_downloader_prefs", Context.MODE_PRIVATE)
@@ -201,7 +205,8 @@ class DownloaderViewModel @Inject constructor(
             audioFormat = prefs.getString("audio_format", "mp3") ?: "mp3",
             saveFolder = prefs.getString("save_folder", "Downloads/A2Z-DroidHub") ?: "Downloads/A2Z-DroidHub",
             parallelDownloads = initialParallel,
-            ultraSpeedMode = initialUltraSpeed
+            ultraSpeedMode = initialUltraSpeed,
+            askQualityBeforeDownload = prefs.getBoolean("ask_quality_before_download", true)
         )
     )
     val uiState: StateFlow<DownloaderUiState> = _uiState.asStateFlow()
@@ -272,7 +277,7 @@ class DownloaderViewModel @Inject constructor(
     private suspend fun recoverInterruptedDownloads() = withContext(Dispatchers.IO) {
         val interrupted = runCatching { downloadDao.getInterruptedDownloads() }.getOrDefault(emptyList())
         for (row in interrupted) {
-            if (deletedIds.contains(row.id)) continue
+            if (deletedIds.contains(row.id) || quickDownloadRunner.isActive(row.id)) continue
             val diskBytes = engine.getSavedPartialBytes(row.id)
             val bestSaved = maxOf(row.downloadedBytes, diskBytes)
             if (bestSaved > row.downloadedBytes) {
@@ -420,6 +425,102 @@ class DownloaderViewModel @Inject constructor(
         }
     }
 
+    fun setAskQualityBeforeDownload(enabled: Boolean) {
+        prefs.edit().putBoolean("ask_quality_before_download", enabled).apply()
+        _uiState.update { it.copy(askQualityBeforeDownload = enabled) }
+    }
+
+    fun dismissQualityPicker() {
+        _uiState.update {
+            it.copy(
+                pendingQualityPreview = null,
+                pendingQualitySingleOnly = false,
+                engineStatus = ""
+            )
+        }
+    }
+
+    fun confirmQualityDownload(
+        preview: MediaPreviewResult,
+        tab: DownloaderMediaTab,
+        option: MediaFormatOption,
+        singleVideoOnly: Boolean,
+        onQueuedMessage: (String) -> Unit = {}
+    ) {
+        val includeSubs = _uiState.value.includeSubtitles
+        val baseFolder = _uiState.value.saveFolder
+        viewModelScope.launch {
+            val hasSpace = withContext(Dispatchers.IO) {
+                engine.hasEnoughFreeSpace(option.estimatedBytes)
+            }
+            if (!hasSpace) {
+                _uiState.update {
+                    it.copy(
+                        pendingQualityPreview = null,
+                        engineError = true,
+                        classifiedError = ClassifiedDownloadError(
+                            kind = DownloaderErrorKind.NO_STORAGE,
+                            headline = "Not enough space",
+                            explanation = "Free up device storage and try again.",
+                            rawLog = "Insufficient free space for ${option.estimatedBytes} bytes"
+                        ),
+                        engineStatus = "Not enough space"
+                    )
+                }
+                return@launch
+            }
+
+            val entities = buildDownloadEntities(
+                preview = preview,
+                tab = tab,
+                option = option,
+                baseFolder = baseFolder,
+                singleVideoOnly = singleVideoOnly
+            )
+            val safeExt = if (tab == DownloaderMediaTab.PHOTOS) "jpg" else option.extension
+
+            _uiState.update {
+                it.copy(
+                    isFetchingPreview = false,
+                    pendingQualityPreview = null,
+                    pendingQualitySingleOnly = false,
+                    urlInput = "",
+                    detectedLinkType = null,
+                    preview = null,
+                    engineError = false,
+                    classifiedError = null,
+                    engineStatus = ""
+                )
+            }
+
+            withContext(Dispatchers.IO) {
+                val chunks = entities.chunked(25)
+                for ((cIdx, chunk) in chunks.withIndex()) {
+                    val activeChunk = chunk.filterNot { deletedIds.contains(it.id) }
+                    if (activeChunk.isNotEmpty()) {
+                        downloadDao.upsertAll(activeChunk)
+                        activeChunk.forEach { entity ->
+                            if (!deletedIds.contains(entity.id)) {
+                                startDownloadWorker(
+                                    item = entity,
+                                    ext = safeExt,
+                                    includeSubs = includeSubs,
+                                    useAlternateClient = preview.usedAlternateClient
+                                )
+                            }
+                        }
+                    }
+                    if (cIdx < chunks.lastIndex) delay(15L)
+                }
+            }
+
+            onQueuedMessage(
+                if (entities.size > 1) "Added ${entities.size} items (${option.label}) to queue"
+                else "Downloading ${option.label}"
+            )
+        }
+    }
+
     /**
      * One-tap smart Download handler:
      * - Automatically detects multiple pasted URLs -> batch queues into Room (3 downloads at once).
@@ -522,6 +623,20 @@ class DownloaderViewModel @Inject constructor(
                 }
 
                 res.onSuccess { preview ->
+                    if (_uiState.value.askQualityBeforeDownload) {
+                        _uiState.update {
+                            it.copy(
+                                isFetchingPreview = false,
+                                pendingQualityPreview = preview,
+                                pendingQualitySingleOnly = singleVideoOnly,
+                                engineError = false,
+                                classifiedError = null,
+                                engineStatus = ""
+                            )
+                        }
+                        return@onSuccess
+                    }
+
                     val option = pickBestFormatOption(
                         preview = preview,
                         tab = currentTab,
@@ -1269,6 +1384,9 @@ class DownloaderViewModel @Inject constructor(
         updateItemSpeedLabel(id, null)
         recomputeTotalSpeedLabel()
         // Cancel process/HTTP without deleting dl_partial files so Start resumes from saved byte offset
+        if (quickDownloadRunner.isActive(id)) {
+            quickDownloadRunner.pauseItem(id)
+        }
         engine.cancelProcess(id)
         viewModelScope.launch(Dispatchers.IO) {
             if (deletedIds.contains(id)) return@launch
@@ -1280,7 +1398,7 @@ class DownloaderViewModel @Inject constructor(
                 downloadDao.updateProgress(id, bestSaved, knownTotal, 0L, "PAUSED")
             }
             downloadDao.updateStatus(id, "PAUSED", "On hold")
-            if (pendingWorkerIds.isEmpty() && activeJobs.isEmpty() && retryJobs.isEmpty()) {
+            if (pendingWorkerIds.isEmpty() && activeJobs.isEmpty() && retryJobs.isEmpty() && quickDownloadRunner.activeCount() == 0) {
                 DownloadForegroundService.stop(context)
                 com.example.feature.selfupdate.ActiveOperationGuard.setDownloadActive(false)
             }
@@ -1288,6 +1406,7 @@ class DownloaderViewModel @Inject constructor(
     }
 
     fun pauseAllActiveDownloads() {
+        quickDownloadRunner.pauseAll()
         val ids = (activeJobs.keys + retryJobs.keys + pendingWorkerIds).toSet()
         retryJobs.values.forEach { it.cancel() }
         retryJobs.clear()
@@ -1340,6 +1459,9 @@ class DownloaderViewModel @Inject constructor(
         updateItemSpeedLabel(id, null)
         recomputeTotalSpeedLabel()
         viewModelScope.launch(Dispatchers.IO) {
+            if (quickDownloadRunner.isActive(id)) {
+                quickDownloadRunner.cancelItem(id)
+            }
             engine.cancelAndDeleteWorkFiles(id)
             if (!deletedIds.contains(id)) {
                 downloadDao.updateStatus(id, "CANCELLED", "Cancelled")
@@ -1348,6 +1470,7 @@ class DownloaderViewModel @Inject constructor(
     }
 
     fun stopAllActiveDownloads() {
+        quickDownloadRunner.stopAll()
         val ids = (activeJobs.keys + retryJobs.keys + pendingWorkerIds).toSet()
         retryJobs.values.forEach { it.cancel() }
         retryJobs.clear()
@@ -1454,6 +1577,9 @@ class DownloaderViewModel @Inject constructor(
         recomputeTotalSpeedLabel()
 
         viewModelScope.launch(Dispatchers.IO) {
+            if (quickDownloadRunner.isActive(item.id)) {
+                quickDownloadRunner.cancelItem(item.id)
+            }
             engine.cancelAndDeleteWorkFiles(item.id)
             item.savedPath?.let { path ->
                 runCatching { File(path).delete() }
@@ -1465,7 +1591,7 @@ class DownloaderViewModel @Inject constructor(
             }
             downloadDao.deleteById(item.id)
             refreshTempCacheBytes()
-            if (pendingWorkerIds.isEmpty() && activeJobs.isEmpty() && retryJobs.isEmpty()) {
+            if (pendingWorkerIds.isEmpty() && activeJobs.isEmpty() && retryJobs.isEmpty() && quickDownloadRunner.activeCount() == 0) {
                 DownloadForegroundService.stop(context)
                 com.example.feature.selfupdate.ActiveOperationGuard.setDownloadActive(false)
             }
@@ -1561,6 +1687,7 @@ fun DownloaderScreen(
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showSignInWebView by remember { mutableStateOf(false) }
     var showAllPlatformsDialog by remember { mutableStateOf(false) }
+    var showQuickDownloadGuide by remember { mutableStateOf(false) }
     var hasNotifPermission by remember {
         mutableStateOf(DownloadForegroundService.hasNotificationPermission(context))
     }
@@ -1767,6 +1894,13 @@ fun DownloaderScreen(
             onUpdateSettings = { q, a, f, p, w, subs, ultra ->
                 viewModel.updateSettings(q, a, f, p, w, subs, ultra)
             },
+            onToggleAskQuality = { enabled ->
+                viewModel.setAskQualityBeforeDownload(enabled)
+            },
+            onShowQuickDownloadGuide = {
+                showSettingsSheet = false
+                showQuickDownloadGuide = true
+            },
             onRequestNotificationPermission = ensureNotifPermissionPrompt,
             onOpenStudioTool = { tool ->
                 showSettingsSheet = false
@@ -1962,6 +2096,83 @@ fun DownloaderScreen(
                 }
             }
         }
+    }
+
+    state.pendingQualityPreview?.let { pendingPreview ->
+        QuickDownloadFloatingBackdrop(
+            onDismiss = viewModel::dismissQualityPicker
+        ) {
+            QuickDownloadSheetContent(
+                title = "Choose Quality",
+                url = pendingPreview.sourceUrl,
+                isLoading = false,
+                loadingMessage = "",
+                preview = pendingPreview,
+                error = null,
+                initialTab = state.activeTab,
+                defaultQuality = state.defaultQuality,
+                audioFormat = state.audioFormat,
+                showOpenAppAction = false,
+                onDismiss = viewModel::dismissQualityPicker,
+                onDownload = { preview, tab, option, singleOnly ->
+                    ensureNotifPermissionPrompt()
+                    viewModel.confirmQualityDownload(
+                        preview = preview,
+                        tab = tab,
+                        option = option,
+                        singleVideoOnly = singleOnly,
+                        onQueuedMessage = { msg ->
+                            scope.launch { snackbarHostState.showSnackbar(msg) }
+                        }
+                    )
+                }
+            )
+        }
+    }
+
+    if (showQuickDownloadGuide) {
+        AlertDialog(
+            onDismissRequest = { showQuickDownloadGuide = false },
+            shape = DroidHubShapes.Hero,
+            containerColor = t.card,
+            title = {
+                Text(
+                    "Floating Quick Download",
+                    style = DroidHubType.cardTitle,
+                    color = t.textPrimary
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Download videos, audio, or images directly over YouTube, Instagram, Chrome, X, or TikTok without leaving the app.",
+                        style = DroidHubType.caption,
+                        color = t.textSecondary
+                    )
+                    Text("1. Tap Share in any app while watching or browsing.", style = DroidHubType.itemTitle, color = t.textPrimary)
+                    Text("2. Pick \"Quick Download (Floating)\".", style = DroidHubType.itemTitle, color = t.textPrimary)
+                    Text("3. Choose Video / Audio / Image quality and tap Download.", style = DroidHubType.itemTitle, color = t.textPrimary)
+                    Text(
+                        "The popup closes immediately and your file downloads in the background inside your shared queue and My Files.",
+                        style = DroidHubType.caption,
+                        color = t.textSecondary
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { showQuickDownloadGuide = false },
+                    shape = DroidHubShapes.Pill,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF10B981),
+                        contentColor = Color(0xFF042F2E)
+                    ),
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Got it")
+                }
+            }
+        )
     }
 }
 
