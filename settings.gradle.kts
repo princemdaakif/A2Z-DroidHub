@@ -26,3 +26,5 @@ dependencyResolutionManagement {
 rootProject.name = "A2Z DroidHub"
 
 include(":app")
+include(":audio-adapter-api")
+include(":audio-adapter-generic")

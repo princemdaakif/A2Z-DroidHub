@@ -89,6 +89,7 @@ fun toolMicroTagsFor(tool: ToolRegistryEntry): List<ToolMicroTag> {
         "video_downloader" -> "4K / MP3"
         "bg_remover", "image_compressor", "image_converter", "video_compressor", "gif_video_trimmer" -> "Offline"
         "camera_info", "audio_tools", "color_picker" -> "Hardware"
+        "audio_toolbox" -> "Bluetooth & EQ"
         "decibel_meter" -> "Live Monitor"
 
         // Automation & Gaming
@@ -193,6 +194,8 @@ fun toolQuickInfoFor(tool: ToolRegistryEntry): ToolQuickInfo {
             "Uses Camera access only when you scan or capture. Works cleanly without root."
         tool.id in setOf("decibel_meter", "audio_tools") ->
             "Uses Microphone access only while measuring sound levels or testing audio."
+        tool.id == "audio_toolbox" ->
+            "Requests Bluetooth Connect, Microphone, BLE Scan, or Notification permissions only when you tap the feature that needs them."
         tool.id in setOf("screen_time", "background_apps", "auto_per_app_profiles", "auto_focus_blocker", "gaming_mode_booster") ->
             "Optional Usage Access permission lets A2Z DroidHub detect the active app cleanly without root."
         tool.id in setOf("edge_panel", "live_overlay", "gaming_ping_monitor", "gaming_crosshair_afk", "gaming_edge_sidebar", "screen_filters") ->

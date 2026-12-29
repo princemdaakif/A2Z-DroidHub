@@ -330,6 +330,21 @@ fun ToolRouteHost(
         )
         return
     }
+    if (baseToolId == "audio_toolbox") {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(com.example.feature.audiotoolbox.AudioToolboxColors.Background),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            com.example.feature.audiotoolbox.AudioToolboxScreen(
+                initialTab = initialTab,
+                onBack = onBack,
+                modifier = Modifier.widthIn(max = 760.dp).fillMaxSize()
+            )
+        }
+        return
+    }
     val entry = remember(baseToolId) { ToolRegistry.findById(baseToolId) }
     val resolvedTitle = remember(baseToolId, entry) {
         entry?.name ?: when (baseToolId) {

@@ -172,4 +172,6 @@
     <string name="title_global_vpn">Free Global VPN</string>
     <string name="vpn_qs_tile_label">A2Z VPN</string>
     <string name="vpn_channel_name">A2Z VPN Tunnel</string>
+    <string name="title_audio_toolbox">Audio Toolbox</string>
+    <string name="widget_audio_toolbox_name">DroidHub Audio Toolbox</string>
 </resources>

@@ -137,6 +137,8 @@ android {
 }
 
 dependencies {
+  implementation(project(":audio-adapter-api"))
+  implementation(project(":audio-adapter-generic"))
   implementation(platform(libs.androidx.compose.bom))
   implementation(libs.androidx.activity.compose)
   implementation(libs.androidx.camera.camera2)

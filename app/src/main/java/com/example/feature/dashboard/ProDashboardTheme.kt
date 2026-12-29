@@ -738,6 +738,8 @@ fun beginnerGuideForTool(toolId: String): Pair<String, Color>? = when (toolId) {
         "Requires root access granted via Magisk, KernelSU, or APatch. Destructive actions require explicit confirmation." to ObsidianPalette.CatRoot
     "root_module_hub" ->
         "Browse official GitHub releases for WaEnhancer, LSPosed, AdAway, Neo Backup, App Manager, Magisk, KernelSU & APatch." to ObsidianPalette.CatRoot
+    "audio_toolbox" ->
+        "Check Bluetooth earbuds, neckbands & speakers: battery & codec info (when supported), 5-band EQ, stereo/mic/delay/sweep tests, BLE signal meter, automation & shop PDF reports." to ObsidianPalette.CatMedia
     else -> null
 }
 

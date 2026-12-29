@@ -172,7 +172,8 @@ object ToolSearchSynonyms {
         setOf("vid", "video", "reel", "reels", "mp4", "mp3", "download", "save"),
         setOf("debloat", "bloat", "bloatware", "freeze", "hibernate", "disable"),
         setOf("wall", "wallpaper", "amoled", "theme", "dark", "color"),
-        setOf("root", "magisk", "kernelsu", "lsposed", "su", "module")
+        setOf("root", "magisk", "kernelsu", "lsposed", "su", "module"),
+        setOf("earbuds", "headphones", "neckband", "tws", "audio", "equalizer", "eq", "bass", "codec", "ldac", "anc")
     )
 
     private val lookup: Map<String, Set<String>> = buildMap {
@@ -722,6 +723,13 @@ object ToolRegistry {
             Icons.Rounded.CameraAlt, ToolCategory.MEDIA_DOWNLOADER, "Camera, Audio & Cast",
             shortHint = "Camera specs",
             keywords = "camera specs sensor mp aperture camera2 api lens"
+        ),
+        ToolRegistryEntry(
+            "audio_toolbox", "Audio Toolbox",
+            "Inspect Bluetooth earbuds/speakers, tune 5-band EQ, test L/R, mic, delay, BLE signal, dust tone & export shop PDF",
+            Icons.Rounded.GraphicEq, ToolCategory.MEDIA_DOWNLOADER, "Camera, Audio & Cast",
+            isPopular = true, shortHint = "Earbuds & EQ",
+            keywords = "audio toolbox bluetooth earbuds headphones neckband speaker equalizer bass boost surround battery codec ldac aac mic test delay sweep dust eject find ble widget pdf report"
         ),
         ToolRegistryEntry(
             "audio_tools", "Audio Tools",

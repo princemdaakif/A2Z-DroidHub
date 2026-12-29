@@ -63,6 +63,7 @@
     <!-- Hardware Tests, QR/OCR Scanner, Bluetooth Scanner & Signal Info -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.SET_WALLPAPER" />
     <uses-permission android:name="android.permission.SET_WALLPAPER_HINTS" />
@@ -490,6 +491,12 @@
             android:exported="false"
             android:foregroundServiceType="mediaProjection|microphone" />
 
+        <!-- 9f. Audio Toolbox Bluetooth Automation & Sleep Timer Service (connectedDevice) -->
+        <service
+            android:name=".feature.audiotoolbox.AudioToolboxMonitorService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
+
         <!-- Battery Charge Session Broadcast Receiver -->
         <receiver
             android:name=".feature.home.BatterySessionReceiver"
@@ -825,6 +832,19 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_responsive_info" />
+        </receiver>
+
+        <!-- Audio Toolbox Home Screen Widget -->
+        <receiver
+            android:name=".feature.audiotoolbox.AudioToolboxWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_audio_toolbox_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_audio_toolbox_info" />
         </receiver>
 
         <!-- FileProvider for APK sharing, Exports, File Manager & Transfers -->
