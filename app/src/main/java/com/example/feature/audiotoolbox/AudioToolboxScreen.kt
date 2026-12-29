@@ -331,9 +331,11 @@ fun AudioToolboxScreen(
 
                         AudioToolboxDestination.DEVICE_INFO -> AudioDeviceInfoScreen(
                             deviceInfo = deviceInfo,
+                            registeredAdapters = viewModel.registeredAdapters,
                             onRefresh = viewModel::refreshDeviceInfo,
                             onOpenBrandApp = viewModel::openBrandApp,
                             onSetAncMode = viewModel::setNativeAncMode,
+                            onSelectNativeEqPreset = viewModel::selectNativeBrandEqPreset,
                             onTriggerFindBuds = viewModel::triggerNativeFindBuds,
                             onUpdateTouchControl = viewModel::updateNativeTouchControl,
                             onExportBluetoothInfo = viewModel::openSanitizedBluetoothExport,

@@ -139,6 +139,13 @@ android {
 dependencies {
   implementation(project(":audio-adapter-api"))
   implementation(project(":audio-adapter-generic"))
+  implementation(project(":audio-adapter-sony"))
+  implementation(project(":audio-adapter-nothing"))
+  implementation(project(":audio-adapter-samsung"))
+  implementation(project(":audio-adapter-apple"))
+  implementation(project(":audio-adapter-oneplus"))
+  implementation(project(":audio-adapter-oppo"))
+  implementation(project(":audio-adapter-realme"))
   implementation(platform(libs.androidx.compose.bom))
   implementation(libs.androidx.activity.compose)
   implementation(libs.androidx.camera.camera2)

@@ -588,7 +588,7 @@ class AudioDeviceInfoRepository @Inject constructor(
                 installedApps.firstOrNull { it.packageName in pkgSet }?.let { return it }
             }
         }
-        return installedApps.firstOrNull()
+        return null
     }
 
     fun launchPackage(packageName: String): Boolean {

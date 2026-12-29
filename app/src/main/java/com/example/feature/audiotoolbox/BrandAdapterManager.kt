@@ -9,7 +9,14 @@ import com.example.audioadapter.api.AncControlMode
 import com.example.audioadapter.api.BluetoothInfoSanitizer
 import com.example.audioadapter.api.BrandAudioAdapter
 import com.example.audioadapter.api.BrandTelemetrySnapshot
+import com.example.audioadapter.apple.AppleAirPodsAdapter
 import com.example.audioadapter.generic.StandardGenericAudioAdapter
+import com.example.audioadapter.nothing.NothingCmfAudioAdapter
+import com.example.audioadapter.oneplus.OnePlusAudioAdapter
+import com.example.audioadapter.oppo.OppoAudioAdapter
+import com.example.audioadapter.realme.RealmeAudioAdapter
+import com.example.audioadapter.samsung.SamsungGalaxyBudsAdapter
+import com.example.audioadapter.sony.SonyAudioAdapter
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -17,8 +24,9 @@ import javax.inject.Singleton
 /**
  * Coordinates per-brand Gradle adapter modules.
  *
- * Stage 1 registers [StandardGenericAudioAdapter] (`:audio-adapter-generic`).
- * Subsequent stages add `:audio-adapter-sony`, `:audio-adapter-nothing`, etc.
+ * Registers clean-room brand adapters (Sony, Nothing/CMF, Samsung Galaxy Buds, Apple AirPods,
+ * OnePlus, OPPO, realme) with [StandardGenericAudioAdapter] (`:audio-adapter-generic`) as fallback
+ * for all standard & unknown brands (including ERD).
  */
 @Singleton
 class BrandAdapterManager @Inject constructor(
@@ -26,8 +34,14 @@ class BrandAdapterManager @Inject constructor(
 ) {
     private val genericAdapter = StandardGenericAudioAdapter()
 
-    // Ordered from most-specific brand adapters (added in later stages) to standard fallback.
     private val adapters: List<BrandAudioAdapter> = listOf(
+        SonyAudioAdapter(),
+        NothingCmfAudioAdapter(),
+        SamsungGalaxyBudsAdapter(),
+        AppleAirPodsAdapter(),
+        OnePlusAudioAdapter(),
+        OppoAudioAdapter(),
+        RealmeAudioAdapter(),
         genericAdapter
     )
 

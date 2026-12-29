@@ -1496,11 +1496,16 @@ internal fun StoreDownloadProgressFooter(
         ) {
             when (download.failureType) {
                 InstallFailureType.CONFLICT -> {
+                    val uninstallLabel = download.sharedUserConflictPackage
+                        ?.substringAfterLast('.')
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { "Uninstall $it" }
+                        ?: "Uninstall"
                     FilledTonalButton(
                         onClick = onUninstallAndRetry,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
                     ) {
-                        Text("Uninstall")
+                        Text(uninstallLabel)
                     }
                     TextButton(onClick = onRetry) { Text("Retry") }
                 }

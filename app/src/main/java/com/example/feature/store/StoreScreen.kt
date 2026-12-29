@@ -3059,12 +3059,17 @@ private fun PlayStoreErrorActionStrip(
         ) {
             when (dl.failureType) {
                 InstallFailureType.CONFLICT -> {
+                    val uninstallLabel = dl.sharedUserConflictPackage
+                        ?.substringAfterLast('.')
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { "Uninstall $it" }
+                        ?: "Uninstall"
                     FilledTonalButton(
                         onClick = onUninstallAndRetry,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                         modifier = Modifier.height(32.dp)
                     ) {
-                        Text("Uninstall", style = MaterialTheme.typography.labelSmall)
+                        Text(uninstallLabel, style = MaterialTheme.typography.labelSmall)
                     }
                     TextButton(onClick = onRetry) {
                         Text("Retry", style = MaterialTheme.typography.labelSmall, color = PlayStoreColors.PrimaryBlue)

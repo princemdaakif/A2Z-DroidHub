@@ -279,6 +279,15 @@ class ExampleUnitTest {
         assertEquals(com.example.feature.store.InstallFailureType.CONFLICT, conflict.failureType)
         assertTrue(conflict.userMessage.contains("signature", ignoreCase = true))
 
+        val sharedUserConflict = com.example.feature.store.ApkDownloadInstallManager.mapInstallerFailure(
+            status = android.content.pm.PackageInstaller.STATUS_FAILURE_CONFLICT,
+            statusMessage = "INSTALL_FAILED_SHARED_USER_INCOMPATIBLE: Reconcile failed: Package com.termux.api has no signatures that match those in shared user com.termux; ignoring!",
+            apkSizeBytes = 4L * 1024 * 1024
+        )
+        assertEquals(com.example.feature.store.InstallFailureType.CONFLICT, sharedUserConflict.failureType)
+        assertEquals("com.termux", sharedUserConflict.sharedUserConflictPackage)
+        assertTrue(sharedUserConflict.userMessage.contains("com.termux"))
+
         val downgrade = com.example.feature.store.ApkDownloadInstallManager.mapInstallerFailure(
             status = android.content.pm.PackageInstaller.STATUS_FAILURE_CONFLICT,
             statusMessage = "INSTALL_FAILED_VERSION_DOWNGRADE",
@@ -1296,6 +1305,19 @@ class ExampleUnitTest {
                 releaseName = "v0.118.3",
                 assetName = "termux-app_v0.118.3+github-debug_arm64-v8a.apk",
                 extractedVersion = "0.118.3",
+                prerelease = false,
+                draft = false,
+                allowBetaDev = false
+            )
+        )
+        // Termux add-ons on GitHub (e.g. com.termux.api) carry "+github.debug" in stable APKs
+        assertTrue(
+            com.example.feature.store.ReleaseChannelFilter.isReleaseAllowedForPackage(
+                packageName = "com.termux.api",
+                tagName = "v0.54.1",
+                releaseName = "v0.54.1",
+                assetName = "termux-api-app_v0.54.1+github.debug.apk",
+                extractedVersion = "0.54.1",
                 prerelease = false,
                 draft = false,
                 allowBetaDev = false

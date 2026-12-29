@@ -101,12 +101,19 @@ data class DownloadTaskState(
     val neededStorageMb: Long = 0L,
     val awaitingUninstallRetry: Boolean = false,
     val confirmIntent: Intent? = null,
-    val statusDetails: String? = null
+    val statusDetails: String? = null,
+    val sharedUserConflictPackage: String? = null
 )
 
 data class IncompatibleRetryRequest(
     val app: CatalogAppEntity,
     val triedUrls: Set<String>
+)
+
+data class SharedUserConflictRetryRequest(
+    val app: CatalogAppEntity,
+    val sharedUserPackage: String,
+    val failedUrl: String
 )
 
 @Singleton
@@ -159,6 +166,9 @@ class ApkDownloadInstallManager @Inject constructor(
 
     private val _incompatibleRetryRequests = MutableSharedFlow<IncompatibleRetryRequest>(extraBufferCapacity = 8)
     val incompatibleRetryRequests: SharedFlow<IncompatibleRetryRequest> = _incompatibleRetryRequests.asSharedFlow()
+
+    private val _sharedUserConflictRetryRequests = MutableSharedFlow<SharedUserConflictRetryRequest>(extraBufferCapacity = 8)
+    val sharedUserConflictRetryRequests: SharedFlow<SharedUserConflictRetryRequest> = _sharedUserConflictRetryRequests.asSharedFlow()
 
     private val _skipInstallScanPro = MutableStateFlow(false)
     val skipInstallScanPro: StateFlow<Boolean> = _skipInstallScanPro.asStateFlow()
@@ -779,25 +789,40 @@ class ApkDownloadInstallManager @Inject constructor(
                 it.copy(
                     phase = DownloadPhase.ERROR,
                     failureType = InstallFailureType.GENERIC,
+                    sharedUserConflictPackage = null,
                     message = "Could not identify installed package to uninstall."
                 )
             }
             return
         }
 
+        val targetUninstallPkg = when {
+            isPackageInstalled(pkg) -> pkg
+            !state.sharedUserConflictPackage.isNullOrBlank() &&
+                isPackageInstalled(state.sharedUserConflictPackage) -> state.sharedUserConflictPackage
+            else -> extractSharedUserPackage(state.statusDetails)
+                ?.takeIf { isPackageInstalled(it) }
+        }
+
+        if (targetUninstallPkg == null) {
+            retryInstall(appId)
+            return
+        }
+
         if (file != null && file.exists()) {
-            pendingUninstallRetry[pkg] = PendingLocalInstall(app, file, pkg)
+            pendingUninstallRetry[targetUninstallPkg] = PendingLocalInstall(app, file, pkg)
         }
         updateState(appId) {
             it.copy(
                 phase = DownloadPhase.INSTALLING,
                 failureType = InstallFailureType.NONE,
+                sharedUserConflictPackage = null,
                 awaitingUninstallRetry = true,
                 confirmIntent = null,
-                message = "Uninstall the existing app — install will retry automatically."
+                message = "Uninstall $targetUninstallPkg — install will retry automatically."
             )
         }
-        uninstallApp(pkg)
+        uninstallApp(targetUninstallPkg)
     }
 
     fun resumePendingPermissionInstall(): Boolean {
@@ -947,6 +972,7 @@ class ApkDownloadInstallManager @Inject constructor(
                 isConnecting = false,
                 speedBytesPerSec = 0L,
                 failureType = InstallFailureType.NONE,
+                sharedUserConflictPackage = null,
                 progress = 1f,
                 downloadedBytes = apkFile.length(),
                 totalBytes = expectedSizeBytes.coerceAtLeast(apkFile.length()),
@@ -1063,6 +1089,7 @@ class ApkDownloadInstallManager @Inject constructor(
                 packageName = resolvedPackageName,
                 phase = DownloadPhase.INSTALLING,
                 failureType = InstallFailureType.NONE,
+                sharedUserConflictPackage = null,
                 awaitingUninstallRetry = false,
                 confirmIntent = null,
                 apkFilePath = apkFile.absolutePath,
@@ -1381,6 +1408,7 @@ class ApkDownloadInstallManager @Inject constructor(
                         phase = DownloadPhase.ERROR,
                         failureType = mapped.failureType,
                         neededStorageMb = mapped.neededStorageMb,
+                        sharedUserConflictPackage = mapped.sharedUserConflictPackage,
                         confirmIntent = null,
                         awaitingUninstallRetry = false,
                         statusDetails = exactDetails,
@@ -1392,6 +1420,17 @@ class ApkDownloadInstallManager @Inject constructor(
                 if (mapped.failureType == InstallFailureType.INCOMPATIBLE && app != null) {
                     val tried = triedUrlsByApp[appId]?.toSet() ?: setOfNotNull(app.apkDownloadUrl)
                     _incompatibleRetryRequests.tryEmit(IncompatibleRetryRequest(app = app, triedUrls = tried))
+                } else if (mapped.failureType == InstallFailureType.CONFLICT &&
+                    !mapped.sharedUserConflictPackage.isNullOrBlank() &&
+                    app != null
+                ) {
+                    _sharedUserConflictRetryRequests.tryEmit(
+                        SharedUserConflictRetryRequest(
+                            app = app,
+                            sharedUserPackage = mapped.sharedUserConflictPackage,
+                            failedUrl = app.apkDownloadUrl.orEmpty()
+                        )
+                    )
                 }
             }
         }
@@ -1438,6 +1477,7 @@ class ApkDownloadInstallManager @Inject constructor(
             it.copy(
                 phase = DownloadPhase.COMPLETED,
                 failureType = InstallFailureType.NONE,
+                sharedUserConflictPackage = null,
                 progress = 1f,
                 confirmIntent = null,
                 awaitingUninstallRetry = false,
@@ -1593,6 +1633,9 @@ class ApkDownloadInstallManager @Inject constructor(
         runCatching { context.startActivity(intent) }
     }
 
+    fun inspectPackageSignature(packageName: String): InstalledPackageInspection =
+        PackageSignatureHelper.inspect(context, packageName)
+
     private fun isPackageInstalled(packageName: String): Boolean = getInstalledVersion(packageName) != null
 
     private fun getInstalledVersion(packageName: String): String? =
@@ -1694,11 +1737,22 @@ class ApkDownloadInstallManager @Inject constructor(
     data class MappedInstallFailure(
         val failureType: InstallFailureType,
         val userMessage: String,
-        val neededStorageMb: Long = 0L
+        val neededStorageMb: Long = 0L,
+        val sharedUserConflictPackage: String? = null
     )
 
     companion object {
         const val INSTALL_TIMEOUT_MS = 60_000L
+
+        private val sharedUserConflictRegex = Regex(
+            """(?i)\bshared\s+user\s+([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+)\b"""
+        )
+
+        fun extractSharedUserPackage(statusMessage: String?): String? {
+            if (statusMessage.isNullOrBlank()) return null
+            return sharedUserConflictRegex.find(statusMessage)?.groupValues?.getOrNull(1)?.trim()
+                ?.takeIf { it.isNotBlank() }
+        }
 
         fun isTrustedDownloadHost(url: String): Boolean {
             val host = runCatching { java.net.URI(url).host.orEmpty().lowercase() }.getOrDefault("")
@@ -1779,18 +1833,27 @@ class ApkDownloadInstallManager @Inject constructor(
             targetVersion: String? = null
         ): MappedInstallFailure {
             val msgUpper = statusMessage.orEmpty().uppercase()
+            val sharedUserPkg = extractSharedUserPackage(statusMessage)
+            val isSharedUserConflict = msgUpper.contains("SHARED_USER_INCOMPATIBLE") || sharedUserPkg != null
             val isDowngrade = msgUpper.contains("DOWNGRADE") ||
                 (installedVersion != null && targetVersion != null && VersionComparator.isNewer(targetVersion, installedVersion))
 
             return when (status) {
                 PackageInstaller.STATUS_FAILURE_CONFLICT -> {
-                    if (isDowngrade) {
-                        MappedInstallFailure(
+                    when {
+                        isDowngrade -> MappedInstallFailure(
                             failureType = InstallFailureType.VERSION_DOWNGRADE,
                             userMessage = "A newer version of this app is installed. Uninstall it to install this version."
                         )
-                    } else {
-                        MappedInstallFailure(
+                        isSharedUserConflict -> {
+                            val conflictHint = sharedUserPkg?.let { " with $it" }.orEmpty()
+                            MappedInstallFailure(
+                                failureType = InstallFailureType.CONFLICT,
+                                userMessage = "Signature conflict$conflictHint. Install both apps from the same source (F-Droid or GitHub).",
+                                sharedUserConflictPackage = sharedUserPkg
+                            )
+                        }
+                        else -> MappedInstallFailure(
                             failureType = InstallFailureType.CONFLICT,
                             userMessage = "A different version of this app with another signature is installed. Uninstall it first."
                         )
@@ -1848,6 +1911,14 @@ class ApkDownloadInstallManager @Inject constructor(
                             failureType = InstallFailureType.VERSION_DOWNGRADE,
                             userMessage = "A newer version of this app is installed. Uninstall it to install this version."
                         )
+                        isSharedUserConflict -> {
+                            val conflictHint = sharedUserPkg?.let { " with $it" }.orEmpty()
+                            MappedInstallFailure(
+                                failureType = InstallFailureType.CONFLICT,
+                                userMessage = "Signature conflict$conflictHint. Install both apps from the same source (F-Droid or GitHub).",
+                                sharedUserConflictPackage = sharedUserPkg
+                            )
+                        }
                         msgUpper.contains("SIGNATURE") || msgUpper.contains("UPDATE_INCOMPATIBLE") -> MappedInstallFailure(
                             failureType = InstallFailureType.CONFLICT,
                             userMessage = "A different version of this app with another signature is installed. Uninstall it first."

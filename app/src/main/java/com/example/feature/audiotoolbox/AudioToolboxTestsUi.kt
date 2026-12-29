@@ -54,6 +54,7 @@ import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
+import com.example.audioadapter.api.AdapterRegistryDescriptor
 import com.example.audioadapter.api.AncControlMode
 import com.example.audioadapter.api.BrandFeatureCapability
 import com.example.audioadapter.api.TouchControlSlot
@@ -104,9 +105,11 @@ import kotlin.math.roundToInt
 @Composable
 fun AudioDeviceInfoScreen(
     deviceInfo: ConnectedAudioDeviceInfo,
+    registeredAdapters: List<AdapterRegistryDescriptor> = emptyList(),
     onRefresh: () -> Unit,
     onOpenBrandApp: (BrandCompanionApp) -> Unit,
     onSetAncMode: (AncControlMode) -> Unit,
+    onSelectNativeEqPreset: (String) -> Unit = {},
     onTriggerFindBuds: (Boolean, Boolean, Boolean) -> Unit,
     onUpdateTouchControl: (String, String) -> Unit,
     onExportBluetoothInfo: () -> Unit,
@@ -120,6 +123,8 @@ fun AudioDeviceInfoScreen(
     }
 
     var showTouchDialog by remember { mutableStateOf(false) }
+    var showFindBudsDialog by remember { mutableStateOf(false) }
+    var showAdaptersList by remember { mutableStateOf(false) }
 
     val telemetry = deviceInfo.brandTelemetry
     val caps = telemetry?.supportedCapabilities ?: emptySet()
@@ -128,6 +133,50 @@ fun AudioDeviceInfoScreen(
     val ancSupported = BrandFeatureCapability.ANC_TRANSPARENCY in caps && telemetry?.ancMode != AncControlMode.UNSUPPORTED
     val findSoundSupported = BrandFeatureCapability.FIND_MY_BUDS_SOUND in caps && telemetry?.findBudsSoundSupported == true
     val touchSupported = BrandFeatureCapability.TOUCH_CONTROLS in caps && !telemetry?.touchControls.isNullOrEmpty()
+    val nativeEqSupported = BrandFeatureCapability.NATIVE_EQ in caps && telemetry?.eqSupport?.isSupported == true && !telemetry.eqSupport.presetNames.isNullOrEmpty()
+
+    if (showFindBudsDialog) {
+        AlertDialog(
+            onDismissRequest = { showFindBudsDialog = false },
+            title = { Text("Find my buds") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Send documented Find My Buds ring command to ${deviceInfo.deviceName} (remove earbuds from ears first).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AudioToolboxColors.TextSecondary
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        FilledTonalButton(
+                            onClick = { onTriggerFindBuds(true, false, true) },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Left") }
+                        FilledTonalButton(
+                            onClick = { onTriggerFindBuds(false, true, true) },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Right") }
+                    }
+                    Button(
+                        onClick = { onTriggerFindBuds(true, true, true) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Ring both") }
+                    OutlinedButton(
+                        onClick = { onTriggerFindBuds(true, true, false) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Stop ringing") }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showFindBudsDialog = false
+                    onNavigate(AudioToolboxDestination.FIND_DEVICE)
+                }) { Text("BLE Signal Meter") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showFindBudsDialog = false }) { Text("Close") }
+            }
+        )
+    }
 
     if (showTouchDialog) {
         AlertDialog(
@@ -433,7 +482,7 @@ fun AudioDeviceInfoScreen(
                 icon = Icons.Rounded.Search,
                 onClick = {
                     if (findSoundSupported) {
-                        onTriggerFindBuds(true, true, true)
+                        showFindBudsDialog = true
                     } else {
                         onNavigate(AudioToolboxDestination.FIND_DEVICE)
                     }
@@ -484,6 +533,35 @@ fun AudioDeviceInfoScreen(
                 AudioKeyValueRow("Output rates", deviceInfo.outputSampleRatesLabel)
                 AudioKeyValueRow("Adapter", telemetry?.brandDisplayName ?: "Standard Generic")
 
+                if (nativeEqSupported && telemetry != null) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "Hardware EQ Presets (${telemetry.brandDisplayName})",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = AudioToolboxColors.TextPrimary
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        telemetry.eqSupport.presetNames.take(4).forEach { presetName ->
+                            val selected = telemetry.eqSupport.activePresetName == presetName
+                            OutlinedButton(
+                                onClick = { onSelectNativeEqPreset(presetName) },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = presetName,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+
                 Spacer(Modifier.height(4.dp))
                 if (deviceInfo.matchedBrandApp != null) {
                     Button(
@@ -515,6 +593,62 @@ fun AudioDeviceInfoScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = AudioToolboxColors.TextSecondary
                 )
+            }
+        }
+
+        if (registeredAdapters.isNotEmpty()) {
+            item(key = "adapters_registry_card") {
+                AudioSurfaceCard(onClick = { showAdaptersList = !showAdaptersList }) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Brand Adapter Modules (${registeredAdapters.size})",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = AudioToolboxColors.TextPrimary
+                            )
+                            Text(
+                                text = if (showAdaptersList) "Tap to collapse" else "Sony, Nothing, Samsung, Apple, OnePlus, OPPO, realme & Standard",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = AudioToolboxColors.TextSecondary
+                            )
+                        }
+                        AudioBadgePill(if (showAdaptersList) "Hide" else "View")
+                    }
+                    if (showAdaptersList) {
+                        registeredAdapters.forEach { reg ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = AudioToolboxColors.CardSubtle,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = "${reg.brandName} · ${reg.moduleName}",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = AudioToolboxColors.TextPrimary
+                                    )
+                                    Text(
+                                        text = reg.stageStatus,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = AudioToolboxColors.Accent
+                                    )
+                                    Text(
+                                        text = reg.documentedModels.joinToString(" · "),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = AudioToolboxColors.TextSecondary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

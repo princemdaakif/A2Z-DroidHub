@@ -81,6 +81,11 @@ object ReleaseChannelFilter {
     const val REVANCED_GMS_PACKAGE = "app.revanced.android.gms"
     const val MORPHE_GMS_PACKAGE = "app.morphe.android.gms"
 
+    private val githubDebugAssetSuffixRegex = Regex("""(?i)\+github[.-]debug(?=[._-]|$)""")
+
+    fun isTermuxFamilyPackage(packageName: String): Boolean =
+        packageName == TERMUX_PACKAGE || packageName.startsWith("$TERMUX_PACKAGE.")
+
     fun isUnstableText(raw: String?): Boolean {
         if (raw.isNullOrBlank()) return false
         val value = raw.trim()
@@ -101,10 +106,8 @@ object ReleaseChannelFilter {
         allowGithubDebugAsset: Boolean = false
     ): Boolean {
         if (draft || prerelease) return true
-        val cleanedAsset = if (allowGithubDebugAsset && assetName != null &&
-            assetName.contains("github-debug", ignoreCase = true)
-        ) {
-            assetName.replace(Regex("(?i)\\+github-debug(?=[._-]|$)"), "")
+        val cleanedAsset = if (allowGithubDebugAsset && assetName != null) {
+            assetName.replace(githubDebugAssetSuffixRegex, "")
         } else {
             assetName
         }
@@ -176,7 +179,7 @@ object ReleaseChannelFilter {
             }
             return true
         }
-        val allowGithubDebug = packageName == TERMUX_PACKAGE
+        val allowGithubDebug = isTermuxFamilyPackage(packageName)
         if (isUnstableRelease(
                 tagName = tagName,
                 releaseName = releaseName,
@@ -250,10 +253,8 @@ object ReleaseChannelFilter {
     ): Boolean {
         if (allowBetaDev) return true
         if (isPrerelease) return false
-        val cleanedAsset = if (packageName == TERMUX_PACKAGE && assetName != null &&
-            assetName.contains("github-debug", ignoreCase = true)
-        ) {
-            assetName.replace(Regex("(?i)\\+github-debug(?=[._-]|$)"), "")
+        val cleanedAsset = if (isTermuxFamilyPackage(packageName) && assetName != null) {
+            assetName.replace(githubDebugAssetSuffixRegex, "")
         } else {
             assetName
         }

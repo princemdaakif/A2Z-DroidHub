@@ -477,6 +477,20 @@ class AudioToolboxViewModel @Inject constructor(
         }
     }
 
+    fun selectNativeBrandEqPreset(presetName: String) {
+        val probe = deviceRepo.lastProbeContext ?: return
+        viewModelScope.launch {
+            when (val res = brandAdapterManager.selectNativeEqPreset(probe, presetName)) {
+                is AdapterCommandResult.Success -> {
+                    _statusBanner.value = res.message
+                    refreshDeviceInfo()
+                }
+                is AdapterCommandResult.Unsupported -> _statusBanner.value = res.reason
+                is AdapterCommandResult.Error -> _statusBanner.value = res.reason
+            }
+        }
+    }
+
     fun openSanitizedBluetoothExport() {
         _sanitizedExportText.value = brandAdapterManager.buildSanitizedExportText(_deviceInfo.value)
     }

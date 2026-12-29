@@ -184,7 +184,8 @@ class StoreViewModel @Inject constructor(
                     v.message == nv.message &&
                     v.statusDetails == nv.statusDetails &&
                     v.confirmIntent == nv.confirmIntent &&
-                    v.awaitingUninstallRetry == nv.awaitingUninstallRetry
+                    v.awaitingUninstallRetry == nv.awaitingUninstallRetry &&
+                    v.sharedUserConflictPackage == nv.sharedUserConflictPackage
             }
         }
 
@@ -214,6 +215,7 @@ class StoreViewModel @Inject constructor(
     private val playProtectHelpAppIdFlow = MutableStateFlow<Pair<String?, Boolean>>(null to false)
     private val showMorphePostInstallFlow = MutableStateFlow(false)
     private val shownPlayProtectIds = mutableSetOf<String>()
+    private val attemptedSharedUserFallbackApps = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private var onlineSearchJob: Job? = null
     private var pendingUpdateAllJob: Job? = null
     private var categoryJob: Job? = null
@@ -629,6 +631,43 @@ class StoreViewModel @Inject constructor(
                         customStatusMessage = "Trying next compatible build (${nextAsset.fileName})..."
                     )
                 }
+            }
+        }
+
+        // Automatically switch Termux add-on source (F-Droid <-> GitHub) on shared-user signature conflicts
+        viewModelScope.launch {
+            downloadManager.sharedUserConflictRetryRequests.collect { request ->
+                val pkg = request.app.packageName
+                if (pkg !in TERMUX_ADDON_GITHUB_REPOS || !attemptedSharedUserFallbackApps.add(request.app.id)) {
+                    return@collect
+                }
+                val failedFromGitHub = request.failedUrl.contains("github", ignoreCase = true)
+                val matched = resolveMatchingTermuxBuild(
+                    packageName = pkg,
+                    preferGitHub = !failedFromGitHub,
+                    displayName = request.app.name,
+                    description = request.app.description
+                ) ?: return@collect
+                if (matched.apkDownloadUrl.isBlank() || matched.apkDownloadUrl == request.failedUrl) {
+                    return@collect
+                }
+                val targetLabel = if (failedFromGitHub) "F-Droid" else "GitHub"
+                val nextEntity = request.app.copy(
+                    githubRepo = matched.repoOrPkg,
+                    latestVersion = matched.latestVersion,
+                    remoteVersionCode = matched.versionCode.takeIf { it > 0L } ?: request.app.remoteVersionCode,
+                    apkDownloadUrl = matched.apkDownloadUrl,
+                    apkFileName = matched.apkFileName,
+                    apkSizeBytes = matched.apkSizeBytes,
+                    expectedSha256 = matched.expectedSha256
+                )
+                snackbarFlow.value = "${request.app.name}: Matched $targetLabel build to ${request.sharedUserPackage}"
+                downloadManager.startOrResumeDownload(
+                    app = nextEntity,
+                    attempt = 0,
+                    resetTriedUrls = true,
+                    customStatusMessage = "Switching to $targetLabel build to match ${request.sharedUserPackage}..."
+                )
             }
         }
 
@@ -1069,33 +1108,116 @@ class StoreViewModel @Inject constructor(
     private fun installOnlineAppDirect(result: OnlineSearchAppResult) {
         val guardKey = "store_online_${result.id}"
         if (!ActionIdempotencyGuard.tryAcquire(guardKey, cooldownMs = 1_500L)) return
-        try {
-            if (!downloadManager.canRequestPackageInstalls()) {
-                pendingOnlinePermFlow.value = result
-                return
-            }
-            if (result.apkDownloadUrl.isBlank()) {
-                snackbarFlow.value = "${result.name}: Source unavailable"
-                return
-            }
-            val syntheticEntity = CatalogAppEntity(
-                id = result.id,
-                name = result.name,
-                packageName = result.packageName,
-                githubRepo = result.repoOrPkg,
-                category = "Tools & Utilities",
-                group = "ONLINE",
-                description = result.description,
-                iconCode = result.name.take(2).uppercase(),
-                latestVersion = result.latestVersion,
-                apkDownloadUrl = result.apkDownloadUrl,
-                apkFileName = result.apkFileName,
-                apkSizeBytes = result.apkSizeBytes,
-                expectedSha256 = result.expectedSha256
-            )
-            downloadManager.startOrResumeDownload(syntheticEntity)
-        } finally {
+        if (!downloadManager.canRequestPackageInstalls()) {
             ActionIdempotencyGuard.release(guardKey)
+            pendingOnlinePermFlow.value = result
+            return
+        }
+        if (result.apkDownloadUrl.isBlank()) {
+            ActionIdempotencyGuard.release(guardKey)
+            snackbarFlow.value = "${result.name}: Source unavailable"
+            return
+        }
+        attemptedSharedUserFallbackApps.remove(result.id)
+        val baseEntity = CatalogAppEntity(
+            id = result.id,
+            name = result.name,
+            packageName = result.packageName,
+            githubRepo = result.repoOrPkg,
+            category = "Tools & Utilities",
+            group = "ONLINE",
+            description = result.description,
+            iconCode = result.name.take(2).uppercase(),
+            latestVersion = result.latestVersion,
+            remoteVersionCode = result.versionCode.takeIf { it > 0L },
+            apkDownloadUrl = result.apkDownloadUrl,
+            apkFileName = result.apkFileName,
+            apkSizeBytes = result.apkSizeBytes,
+            expectedSha256 = result.expectedSha256
+        )
+
+        if (result.packageName in TERMUX_ADDON_GITHUB_REPOS && result.packageName != ReleaseChannelFilter.TERMUX_PACKAGE) {
+            downloadManager.markFetchingMetadata(baseEntity)
+            viewModelScope.launch {
+                try {
+                    val installedFamily = withContext(Dispatchers.IO) {
+                        TERMUX_ADDON_GITHUB_REPOS.keys.firstNotNullOfOrNull { pkg ->
+                            downloadManager.inspectPackageSignature(pkg).takeIf { it.isInstalled }
+                        }
+                    }
+                    val targetEntity = if (installedFamily != null) {
+                        val existingIsFDroid = isFDroidSigned(installedFamily)
+                        val resultIsFDroid = result.source != AppSource.GITHUB
+                        if (existingIsFDroid != resultIsFDroid) {
+                            val matched = resolveMatchingTermuxBuild(
+                                packageName = result.packageName,
+                                preferGitHub = !existingIsFDroid,
+                                displayName = result.name,
+                                description = result.description
+                            )
+                            if (matched != null && matched.apkDownloadUrl.isNotBlank()) {
+                                val srcLabel = if (existingIsFDroid) "F-Droid" else "GitHub"
+                                snackbarFlow.value = "Using $srcLabel ${result.name} to match ${installedFamily.packageName} signature"
+                                baseEntity.copy(
+                                    githubRepo = matched.repoOrPkg,
+                                    latestVersion = matched.latestVersion,
+                                    remoteVersionCode = matched.versionCode.takeIf { it > 0L } ?: baseEntity.remoteVersionCode,
+                                    apkDownloadUrl = matched.apkDownloadUrl,
+                                    apkFileName = matched.apkFileName,
+                                    apkSizeBytes = matched.apkSizeBytes,
+                                    expectedSha256 = matched.expectedSha256
+                                )
+                            } else {
+                                baseEntity
+                            }
+                        } else {
+                            baseEntity
+                        }
+                    } else {
+                        baseEntity
+                    }
+                    downloadManager.startOrResumeDownload(targetEntity)
+                } finally {
+                    ActionIdempotencyGuard.release(guardKey)
+                }
+            }
+        } else {
+            try {
+                downloadManager.startOrResumeDownload(baseEntity)
+            } finally {
+                ActionIdempotencyGuard.release(guardKey)
+            }
+        }
+    }
+
+    private fun isFDroidSigned(inspection: InstalledPackageInspection): Boolean {
+        if (!inspection.isInstalled) return false
+        return inspection.signerSubjects.any { subj ->
+            val lower = subj.lowercase()
+            lower.contains("fdroid") || lower.contains("f-droid")
+        }
+    }
+
+    private suspend fun resolveMatchingTermuxBuild(
+        packageName: String,
+        preferGitHub: Boolean,
+        displayName: String,
+        description: String
+    ): OnlineSearchAppResult? = withContext(Dispatchers.IO) {
+        if (preferGitHub) {
+            val repoPair = TERMUX_ADDON_GITHUB_REPOS[packageName] ?: return@withContext null
+            onlineSearchRepository.resolveDirectGitHubRepoPublic(
+                owner = repoPair.first,
+                repoName = repoPair.second,
+                targetPackageName = packageName,
+                displayName = displayName,
+                description = description
+            )
+        } else {
+            onlineSearchRepository.resolveFDroidPackagePublic(
+                pkg = packageName,
+                fallbackName = displayName
+            )
         }
     }
 
@@ -1456,5 +1578,14 @@ class StoreViewModel @Inject constructor(
 
     companion object {
         private const val FOSS_PAGE_SIZE = 30
+        private val TERMUX_ADDON_GITHUB_REPOS = mapOf(
+            "com.termux" to ("termux" to "termux-app"),
+            "com.termux.api" to ("termux" to "termux-api"),
+            "com.termux.boot" to ("termux" to "termux-boot"),
+            "com.termux.styling" to ("termux" to "termux-styling"),
+            "com.termux.widget" to ("termux" to "termux-widget"),
+            "com.termux.float" to ("termux" to "termux-float"),
+            "com.termux.tasker" to ("termux" to "termux-tasker")
+        )
     }
 }

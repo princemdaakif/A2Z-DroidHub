@@ -232,6 +232,37 @@ class OnlineAppSearchRepository @Inject constructor(
         }
     }
 
+    suspend fun resolveDirectGitHubRepoPublic(
+        owner: String,
+        repoName: String,
+        targetPackageName: String = "",
+        displayName: String? = null,
+        description: String? = null
+    ): OnlineSearchAppResult? = withContext(Dispatchers.IO) {
+        runCatching {
+            resolveDirectGitHubRepo(
+                owner = owner,
+                repoName = repoName,
+                displayName = displayName,
+                description = description,
+                targetPackageName = targetPackageName
+            )
+        }.getOrNull()
+    }
+
+    suspend fun resolveFDroidPackagePublic(
+        pkg: String,
+        fallbackName: String = pkg.substringAfterLast('.')
+    ): OnlineSearchAppResult? = withContext(Dispatchers.IO) {
+        fdroidAppDao.getByPackage(pkg)?.toOnlineSearchResult()
+            ?: resolveFDroidPackageViaApi(
+                pkg = pkg,
+                fallbackName = fallbackName,
+                fallbackSummary = pkg,
+                fallbackIcon = null
+            )
+    }
+
     suspend fun findIndexedAppsByPackages(packageNames: List<String>): List<OnlineSearchAppResult> =
         withContext(Dispatchers.IO) {
             if (packageNames.isEmpty()) return@withContext emptyList()
