@@ -874,6 +874,9 @@ class EngineUpdateCheckWorker(
     params: WorkerParameters
 ) : CoroutineWorker(appContext, params) {
     override suspend fun doWork(): Result {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+            return Result.success()
+        }
         return runCatching {
             YoutubeDL.getInstance().init(applicationContext)
             val updated = runCatching {
@@ -1217,6 +1220,20 @@ class DownloaderEngine @Inject constructor(
     }
 
     suspend fun ensureInitialized(forceReinstall: Boolean = false): Result<Unit> = withContext(Dispatchers.IO) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+            val msg = "Video downloader engine requires Android 7.0 (API 24) or newer."
+            _diagnostics.value = _diagnostics.value.copy(
+                initialized = false,
+                isInitializing = false,
+                isReinstalling = false,
+                ytdlReady = false,
+                ffmpegReady = false,
+                aria2cReady = false,
+                lastError = msg
+            )
+            appendLog(msg)
+            return@withContext Result.failure(UnsupportedOperationException(msg))
+        }
         if (initialized && !forceReinstall) return@withContext Result.success(Unit)
         val libDir = context.applicationInfo.nativeLibraryDir.orEmpty()
         val dirFile = if (libDir.isNotBlank()) File(libDir) else null

@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.BatteryManager
+import android.os.Build
 import android.util.Log
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
@@ -123,6 +124,10 @@ object ShizukuManager {
         shizukuScope.launch {
             runCatching { ProActionsLogStore.ensureLoaded(appContext) }
             runCatching { UndoSnapshotStore.ensureLoaded(appContext) }
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+                _status.value = ShizukuStatus.NOT_INSTALLED
+                return@launch
+            }
             if (listenersRegistered.compareAndSet(false, true)) {
                 runCatching {
                     Shizuku.addBinderReceivedListenerSticky(binderReceivedListener)
@@ -143,6 +148,10 @@ object ShizukuManager {
     }.getOrDefault(false)
 
     fun refreshStatus(context: Context? = null): ShizukuStatus {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+            _status.value = ShizukuStatus.NOT_INSTALLED
+            return ShizukuStatus.NOT_INSTALLED
+        }
         val installed = context?.let { isShizukuInstalled(it) } ?: true
         val pingOk = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
         val next = when {
@@ -162,6 +171,7 @@ object ShizukuManager {
     }
 
     fun requestPermission(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
         return runCatching {
             if (!Shizuku.pingBinder() || Shizuku.isPreV11()) return false
             if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {

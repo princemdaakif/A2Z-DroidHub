@@ -81,7 +81,8 @@ fun TvToolsCompanionTab(
     onPickLocalMediaUri: (android.net.Uri) -> Unit,
     onCastUrlChange: (String) -> Unit,
     onCastUrlSubmit: () -> Unit,
-    onStopCast: () -> Unit
+    onStopCast: () -> Unit,
+    onOpenScreenMirror: () -> Unit = {}
 ) {
     val apkPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -178,7 +179,8 @@ fun TvToolsCompanionTab(
                 },
                 onCastUrlChange = onCastUrlChange,
                 onCastUrlSubmit = onCastUrlSubmit,
-                onStopCast = onStopCast
+                onStopCast = onStopCast,
+                onOpenScreenMirror = onOpenScreenMirror
             )
         }
 
@@ -704,8 +706,60 @@ private fun CastSection(
     onPickAudioOrVideoFile: () -> Unit,
     onCastUrlChange: (String) -> Unit,
     onCastUrlSubmit: () -> Unit,
-    onStopCast: () -> Unit
+    onStopCast: () -> Unit,
+    onOpenScreenMirror: () -> Unit
 ) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = TvPalette.Surface,
+        border = BorderStroke(1.dp, if (state.isScreenMirrorActive) TvPalette.Connected.copy(alpha = 0.55f) else TvPalette.ElectricBlue.copy(alpha = 0.35f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Mobile Screen Mirroring",
+                        color = TvPalette.TextPrimary,
+                        fontFamily = PoppinsFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
+                    )
+                    Text(
+                        text = if (state.isScreenMirrorActive) {
+                            "Live on Wi-Fi: ${state.screenMirrorUrl ?: "Active"}"
+                        } else {
+                            "Mirror your phone screen straight to your TV over Wi-Fi."
+                        },
+                        color = if (state.isScreenMirrorActive) TvPalette.Connected else TvPalette.TextSecondary,
+                        fontFamily = PoppinsFontFamily,
+                        fontSize = 11.sp
+                    )
+                }
+                Button(
+                    onClick = onOpenScreenMirror,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (state.isScreenMirrorActive) TvPalette.Connected else TvPalette.RoyalBlue
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.height(48.dp)
+                ) {
+                    Text(
+                        text = if (state.isScreenMirrorActive) "Manage" else "Mirror",
+                        color = Color.White,
+                        fontFamily = PoppinsFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.sp
+                    )
+                }
+            }
+        }
+    }
+
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = TvPalette.Surface,

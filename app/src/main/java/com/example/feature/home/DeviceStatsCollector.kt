@@ -227,7 +227,9 @@ class DeviceStatsCollector @Inject constructor(
         if (previous == null || previous.device.model.isBlank()) {
             return collectSnapshot()
         }
-        val uptimeMs = SystemClock.elapsedRealtime()
+        val uptimeMsNow = SystemClock.elapsedRealtime()
+        val formattedUptime = formatUptime(uptimeMsNow)
+        val stableUptimeMs = if (formattedUptime == previous.uptimeFormatted) previous.uptimeMs else uptimeMsNow
         return previous.copy(
             battery = readBattery(),
             ram = readRam(),
@@ -238,8 +240,8 @@ class DeviceStatsCollector @Inject constructor(
                 rootStatus = detectRootInformational()
             ),
             network = readNetwork(),
-            uptimeFormatted = formatUptime(uptimeMs),
-            uptimeMs = uptimeMs
+            uptimeFormatted = formattedUptime,
+            uptimeMs = stableUptimeMs
         )
     }
 

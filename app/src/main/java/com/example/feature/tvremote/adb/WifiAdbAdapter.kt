@@ -62,7 +62,7 @@ class WifiAdbAdapter(
         return if (res.isSuccess) {
             TvCommandResult(true, "Sent ${command.label}", latencyMs = elapsed)
         } else {
-            TvCommandResult(false, res.exceptionOrNull()?.message ?: "ADB command failed", latencyMs = elapsed)
+            TvCommandResult(false, res.exceptionOrNull()?.message ?: "Reconnecting TV over Wi-Fi...", latencyMs = elapsed)
         }
     }
 

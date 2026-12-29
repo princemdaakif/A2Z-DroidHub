@@ -102,6 +102,12 @@ class AdbKeyManager @Inject constructor(
         return formatAdbPublicKeyPayload(mat.keyPair.public as RSAPublicKey, label)
     }
 
+    fun getAdbKeyFingerprintSha256(): String {
+        val payload = getAdbPublicKeyPayload()
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(payload)
+        return digest.joinToString(":") { b -> "%02X".format(b.toInt() and 0xFF) }
+    }
+
     fun createTlsContext(): SSLContext {
         val mat = getOrCreateMaterial()
         val alias = "a2z_adb_client"

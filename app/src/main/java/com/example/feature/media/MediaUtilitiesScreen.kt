@@ -716,8 +716,11 @@ fun BackgroundRemoverScreen(modifier: Modifier = Modifier) {
     }
 }
 
-private suspend fun runSubjectSegmentation(bitmap: Bitmap): Result<Bitmap> =
-    suspendCancellableCoroutine { cont ->
+private suspend fun runSubjectSegmentation(bitmap: Bitmap): Result<Bitmap> {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+        return Result.failure(UnsupportedOperationException("Background removal requires Android 7.0 (API 24) or newer."))
+    }
+    return suspendCancellableCoroutine { cont ->
         val options = SubjectSegmenterOptions.Builder()
             .enableForegroundBitmap()
             .build()
@@ -737,6 +740,7 @@ private suspend fun runSubjectSegmentation(bitmap: Bitmap): Result<Bitmap> =
                 if (cont.isActive) cont.resume(Result.failure(err))
             }
     }
+}
 
 private fun resolveFfmpegExecutable(context: Context): File? {
     val candidates = listOf(

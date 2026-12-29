@@ -13,10 +13,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -41,6 +46,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -189,7 +195,7 @@ fun HomeScreen(
         if (trimmed.isEmpty()) {
             debouncedQuery = ""
         } else {
-            delay(400L)
+            delay(120L)
             debouncedQuery = trimmed
         }
     }
@@ -237,28 +243,20 @@ fun HomeScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
                     .testTag("home_device_info_list"),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(0.dp)
             ) {
-                // 1. Flagship Hero Device Card
+                // 1. Flagship Gradient Hero Device Card (3 circular ring meters, no battery %)
                 item(key = "phone_summary_card") {
                     FlagshipDeviceHeroCard(
                         snapshot = state.snapshot,
-                        modifier = Modifier.padding(bottom = 10.dp)
+                        modifier = Modifier.padding(bottom = 12.dp)
                     )
                 }
 
-                // 2. Pill Search Bar
-                item(key = "home_search_bar") {
-                    ObsidianPillSearchBar(
-                        query = state.searchQuery,
-                        onQueryChange = viewModel::setSearchQuery,
-                        modifier = Modifier.padding(bottom = 10.dp)
-                    )
-                }
-
-                // 3. Slim 2-Chip Quick Monitors Strip
+                // 2. Compact 2-Chip Quick Monitors Row (Charge Guard & Live Status)
                 item(key = "home_quick_monitors") {
                     QuickMonitorsStrip(
                         chargeGuardEnabled = chargeGuard.enabled,
@@ -278,12 +276,19 @@ fun HomeScreen(
                                 viewModel.setLiveMonitorEnabled(enable)
                             }
                         },
-                        modifier = Modifier.padding(bottom = 10.dp)
+                        modifier = Modifier.padding(bottom = 16.dp)
                     )
                 }
 
-                // 4. Live Search Results OR 12 Color-Coded Expandable Spec Sections
-                if (query.isNotBlank()) {
+                // 3. When searching, keep search bar directly above results; otherwise show Details grid + bottom search pill.
+                if (state.searchQuery.isNotBlank() || query.isNotBlank()) {
+                    item(key = "home_search_bar") {
+                        ObsidianPillSearchBar(
+                            query = state.searchQuery,
+                            onQueryChange = viewModel::setSearchQuery,
+                            modifier = Modifier.padding(bottom = 12.dp)
+                        )
+                    }
                     item(key = "search_results_header") {
                         Text(
                             text = "${searchResults.size} matches across all categories",
@@ -362,11 +367,31 @@ fun HomeScreen(
                         }
                     }
                 } else {
+                    item(key = "details_section_header") {
+                        Text(
+                            text = "Details",
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 18.sp
+                            ),
+                            color = ObsidianPalette.TextPrimary,
+                            modifier = Modifier
+                                .padding(bottom = 12.dp)
+                                .testTag("my_device_details_header")
+                        )
+                    }
                     item(key = "device_category_grid") {
                         DeviceCategoryGridTwoColumn(
                             reports = state.reports,
                             onSelectCategory = { cat -> selectedDetailCategoryId = cat.id },
-                            modifier = Modifier.padding(bottom = 10.dp)
+                            modifier = Modifier.padding(bottom = 16.dp)
+                        )
+                    }
+                    item(key = "home_search_bar") {
+                        ObsidianPillSearchBar(
+                            query = state.searchQuery,
+                            onQueryChange = viewModel::setSearchQuery,
+                            modifier = Modifier.padding(bottom = 8.dp)
                         )
                     }
                     item(key = "bottom_spacer") {

@@ -11,7 +11,7 @@ plugins {
 
 android {
   namespace = "com.example"
-  compileSdk { version = release(36) { minorApiLevel = 1 } }
+  compileSdk = 37
 
   defaultConfig {
     val versionFileText = rootProject.file("version.txt").takeIf { it.exists() }?.readText()?.trim().orEmpty()
@@ -25,8 +25,8 @@ android {
         com.example.core.version.ReleaseVersioning.parseTagOrNull(it)
       }
     applicationId = "com.deviceinfo.yfrxwb"
-    minSdk = 28
-    targetSdk = 36
+    minSdk = 23
+    targetSdk = 37
     versionCode = propVersionCode ?: parsedTag?.versionCode ?: 20100000
     versionName = propVersionName ?: parsedTag?.versionName ?: versionFileText.ifBlank { "2.1.0" }
 

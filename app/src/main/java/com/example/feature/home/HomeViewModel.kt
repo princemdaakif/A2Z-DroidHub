@@ -219,14 +219,19 @@ class HomeViewModel @Inject constructor(
                 val curState = _uiState.value
                 val trackingVal = batteryTracking.value
                 val reports = computeActiveReports(curState, snap, trackingVal)
-
-                _uiState.value = _uiState.value.copy(
+                val nextState = curState.copy(
                     snapshot = snap,
                     reports = reports,
                     isLoaded = true
                 )
+                if (nextState != curState) {
+                    _uiState.value = nextState
+                }
                 val nextRamPct = (snap.ram.usedFraction * 100f).coerceIn(0f, 100f)
-                _ramHistory.value = (_ramHistory.value + nextRamPct).takeLast(30)
+                val currentRamHistory = _ramHistory.value
+                if (currentRamHistory.lastOrNull() != nextRamPct || currentRamHistory.isEmpty()) {
+                    _ramHistory.value = (currentRamHistory + nextRamPct).takeLast(30)
+                }
 
                 val now = System.currentTimeMillis()
                 if (now - lastSummarySavedMs >= 15_000L || lastSummarySavedMs == 0L) {
@@ -325,12 +330,15 @@ class HomeViewModel @Inject constructor(
             put("soc", snap.cpu.socName)
             put("cores", snap.cpu.cores)
             put("cpuPct", snap.cpu.cpuLoadPercent ?: -1)
+            put("cpuTemp", snap.cpu.cpuTempC?.toDouble() ?: -1.0)
             put("batPct", snap.battery.percentage)
+            put("batStatus", snap.battery.statusText)
             put("batTemp", snap.battery.temperatureC.toDouble())
             put("ramUsed", snap.ram.usedBytes)
             put("ramTotal", snap.ram.totalBytes)
             put("stgFree", snap.storage.internalFreeBytes)
             put("stgTotal", snap.storage.internalTotalBytes)
+            put("netType", snap.network.transportType)
             put("gpu", snap.cpu.gpuRenderer)
         }.toString()
     }.getOrDefault("")
@@ -344,11 +352,14 @@ class HomeViewModel @Inject constructor(
         val stgTotal = obj.optLong("stgTotal", 1L).coerceAtLeast(1L)
         val stgFree = obj.optLong("stgFree", 0L).coerceIn(0L, stgTotal)
         val cpuPct = obj.optInt("cpuPct", -1).takeIf { it in 0..100 }
+        val cpuTempRaw = obj.optDouble("cpuTemp", -1.0).toFloat()
+        val cpuTempC = cpuTempRaw.takeIf { it in 10f..115f }
         val hz = obj.optInt("hz", 60)
         val maxHz = obj.optInt("maxHz", hz).coerceAtLeast(hz)
         DeviceDashboardSnapshot(
             battery = BatteryStats(
                 percentage = obj.optInt("batPct", 0),
+                statusText = obj.optString("batStatus", "Unknown").ifBlank { "Unknown" },
                 temperatureC = obj.optDouble("batTemp", 0.0).toFloat()
             ),
             ram = RamStats(
@@ -365,6 +376,7 @@ class HomeViewModel @Inject constructor(
                 cores = obj.optInt("cores", 8).coerceAtLeast(1),
                 socName = obj.optString("soc", ""),
                 cpuLoadPercent = cpuPct,
+                cpuTempC = cpuTempC,
                 gpuRenderer = obj.optString("gpu", "Unavailable")
             ),
             device = DeviceSpecStats(
@@ -380,6 +392,9 @@ class HomeViewModel @Inject constructor(
                     maxHz = maxHz,
                     supportedRatesHz = listOf(hz, maxHz).distinct().sorted()
                 )
+            ),
+            network = NetworkStats(
+                transportType = obj.optString("netType", "Offline").ifBlank { "Offline" }
             )
         )
     }.getOrNull()
@@ -387,7 +402,9 @@ class HomeViewModel @Inject constructor(
     fun setScreenActive(active: Boolean) {
         val wasActive = screenActiveFlow.value
         screenActiveFlow.value = active
-        _uiState.value = _uiState.value.copy(isLiveActive = active)
+        if (_uiState.value.isLiveActive != active) {
+            _uiState.value = _uiState.value.copy(isLiveActive = active)
+        }
         if (!active) {
             stopLiveSensor()
         } else if (!wasActive && hasLiveSnapshot) {
@@ -395,7 +412,10 @@ class HomeViewModel @Inject constructor(
                 val cur = _uiState.value
                 val snap = collector.collectLiveSnapshot(cur.snapshot)
                 val reports = computeActiveReports(cur, snap, batteryTracking.value)
-                _uiState.value = _uiState.value.copy(snapshot = snap, reports = reports, isLoaded = true)
+                val next = _uiState.value.copy(snapshot = snap, reports = reports, isLoaded = true)
+                if (next != _uiState.value) {
+                    _uiState.value = next
+                }
             }
         }
     }

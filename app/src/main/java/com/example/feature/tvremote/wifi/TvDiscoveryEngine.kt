@@ -262,7 +262,11 @@ class TvDiscoveryEngine @Inject constructor(
                                     if (!isPrivateLanIp(ip)) return
                                     val rawName = resolved.serviceName.orEmpty()
                                     val cleanName = if (rawName.startsWith("adb-")) {
-                                        rawName
+                                        if (rawName.equals("adb-unidentified", ignoreCase = true)) {
+                                            "Android / Google TV"
+                                        } else {
+                                            rawName
+                                        }
                                     } else {
                                         rawName.replace(Regex("-[a-f0-9]{16,}$"), "")
                                     }
@@ -270,11 +274,18 @@ class TvDiscoveryEngine @Inject constructor(
                                     results.compute(ip) { _, prev ->
                                         val isAdbConnect = serviceType == "_adb-tls-connect._tcp."
                                         val isAdbPairing = serviceType == "_adb-tls-pairing._tcp."
+                                        val prevFriendly = prev?.friendlyName.orEmpty()
+                                        val chosenFriendly = when {
+                                            prevFriendly.isNotBlank() && !prevFriendly.startsWith("adb-") && cleanName.startsWith("adb-") -> prevFriendly
+                                            cleanName.isNotBlank() && !cleanName.startsWith("adb-") -> cleanName
+                                            prevFriendly.isNotBlank() -> prevFriendly
+                                            else -> cleanName
+                                        }
                                         SsdpHint(
                                             locationUrl = prev?.locationUrl,
                                             serverHeader = prev?.serverHeader.orEmpty(),
                                             serviceType = if (prev?.serviceType.isNullOrBlank()) serviceType else "${prev?.serviceType} $serviceType",
-                                            friendlyName = cleanName.ifBlank { prev?.friendlyName.orEmpty() },
+                                            friendlyName = chosenFriendly,
                                             adbServiceName = if (isAdbConnect || isAdbPairing || rawName.startsWith("adb-")) {
                                                 rawName.ifBlank { prev?.adbServiceName.orEmpty() }
                                             } else {

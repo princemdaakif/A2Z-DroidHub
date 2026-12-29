@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <uses-sdk tools:overrideLibrary="com.google.mlkit.vision.segmentation.subject,com.yausername.youtubedl_android,com.yausername.ffmpeg,com.yausername.aria2c,com.yausername.youtubedl_common,rikka.shizuku.api" />
+
     <!-- Network & Connectivity (Wi-Fi Direct, LocalOnlyHotspot, Network Scanner, Speed Test) -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />

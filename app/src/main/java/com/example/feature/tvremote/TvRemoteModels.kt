@@ -213,6 +213,10 @@ enum class TvConnectionState(val label: String) {
 
 enum class TvRemoteTab(val title: String) {
     REMOTE("Remote"),
+    HUB("TV Hub"),
+    MONITOR("Monitor"),
+    FILES("Files"),
+    TWEAKS("Tweaks"),
     TOOLS("Tools"),
     SCAN("Add TV"),
     TEST("Test"),
@@ -285,6 +289,13 @@ data class SavedTvProfile(
     val useAdbTls: Boolean = false
 )
 
+@Immutable
+data class TvAppShortcut(
+    val packageName: String,
+    val label: String,
+    val accentHex: Long = 0xFF38BDF8L
+)
+
 data class TvCommandResult(
     val success: Boolean,
     val message: String,
@@ -340,7 +351,7 @@ data class TvRemoteUiState(
     val irCycleCommand: TvCommand = TvCommand.VOLUME_UP,
     val irWizardVerifyResults: Map<TvCommand, Boolean> = emptyMap(),
     val irWizardCustomName: String = "",
-    // Guided Add your TV (Tellyscope-style Wi-Fi onboarding)
+    // Guided Add your TV Wi-Fi onboarding
     val selectedTvPlatform: com.example.feature.tvremote.companion.TvPlatformType = com.example.feature.tvremote.companion.TvPlatformType.GOOGLE_TV,
     val step1DevUnlocked: Boolean = false,
     val step2DebuggingOn: Boolean = false,
@@ -352,13 +363,21 @@ data class TvRemoteUiState(
     val adbPairPortInput: String = "",
     val adbPairCodeInput: String = "",
     val isAdbPairing: Boolean = false,
-    // Wi-Fi ADB TV Companion (Cleaner, Sideload, Cast)
+    // Wi-Fi ADB TV Companion (Cleaner, Sideload, Cast, Shortcuts, Screen Mirror)
     val isAdbConnected: Boolean = false,
     val adbConnecting: Boolean = false,
     val adbAwaitingTvApproval: Boolean = false,
     val adbTargetLabel: String = "",
+    val tvDeviceSummary: String = "",
     val activeToolsSubTab: com.example.feature.tvremote.companion.TvToolsSubTab = com.example.feature.tvremote.companion.TvToolsSubTab.CLEAN,
     val tvPackages: List<com.example.feature.tvremote.companion.TvInstalledPackage> = emptyList(),
+    val launchableTvApps: List<TvAppShortcut> = emptyList(),
+    val pinnedTvShortcuts: List<TvAppShortcut> = emptyList(),
+    val showAddShortcutSheet: Boolean = false,
+    val shortcutSearchQuery: String = "",
+    val showScreenMirrorSheet: Boolean = false,
+    val isScreenMirrorActive: Boolean = false,
+    val screenMirrorUrl: String? = null,
     val isLoadingTvPackages: Boolean = false,
     val tvPackageSearch: String = "",
     val tvPackageFilter: com.example.feature.tvremote.companion.TvPackageFilter = com.example.feature.tvremote.companion.TvPackageFilter.ADS_AND_JUNK,
@@ -370,5 +389,38 @@ data class TvRemoteUiState(
     val castUrlInput: String = "",
     val castStatus: String? = null,
     val isCastingActive: Boolean = false,
-    val castHostedLabel: String? = null
-)
+    val castHostedLabel: String? = null,
+    // First-Time Welcome Onboarding Guide (100% A2Z TV Hub styling)
+    val hasCompletedOnboarding: Boolean = true,
+    val showWelcomeOnboarding: Boolean = false,
+    // Connected TV Overview Hub, Advanced Monitor, Interactive ADB Shell, File Manager & Tweaks
+    val systemSnapshot: com.example.feature.tvremote.companion.TvSystemSnapshot = com.example.feature.tvremote.companion.TvSystemSnapshot(),
+    val cpuHistory: List<Float> = emptyList(),
+    val memHistory: List<Float> = emptyList(),
+    val netHistoryKbps: List<Float> = emptyList(),
+    val isLoadingTelemetry: Boolean = false,
+    val monitorSubTab: com.example.feature.tvremote.companion.TvMonitorSubTab = com.example.feature.tvremote.companion.TvMonitorSubTab.THIS_TV,
+    val showAdbShellDialog: Boolean = false,
+    val shellCommandInput: String = "",
+    val shellOutputLines: List<String> = emptyList(),
+    val isRunningShellCmd: Boolean = false,
+    val currentTvDir: String = "/sdcard",
+    val tvFiles: List<com.example.feature.tvremote.companion.TvFileEntry> = emptyList(),
+    val isLoadingTvFiles: Boolean = false,
+    val tweaksState: com.example.feature.tvremote.companion.TvTweaksState = com.example.feature.tvremote.companion.TvTweaksState(),
+    val tvHistoryEvents: List<com.example.feature.tvremote.companion.TvHistoryEvent> = emptyList(),
+    val localAdbFingerprint: String = "",
+    val showRenameTvDialog: Boolean = false,
+    val renameTvInput: String = "",
+    val showHistoryDialog: Boolean = false,
+    val showAccessDialog: Boolean = false,
+    val showResetTvDialog: Boolean = false,
+    val showForgetTvDialog: Boolean = false
+) {
+    val isConnectedUi: Boolean
+        get() = activeProfile != null && (
+            connectionState == TvConnectionState.CONNECTED ||
+                connectionState == TvConnectionState.READY_IR ||
+                isAdbConnected
+            )
+}

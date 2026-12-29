@@ -130,6 +130,7 @@ class MainActivity : FragmentActivity() {
     private val pendingRouteFlow = MutableStateFlow<String?>(null)
     private val jankStatsMonitor = JankStatsMonitor()
     private var unregisterDisplayListener: (() -> Unit)? = null
+    private var powerSaveReceiver: android.content.BroadcastReceiver? = null
     @Volatile
     private var lastPreferredRefreshHz: Int = 0
 
@@ -150,6 +151,12 @@ class MainActivity : FragmentActivity() {
                     PerformanceMonitor.markFirstFrameRendered()
                     unregisterDisplayListener?.invoke()
                     unregisterDisplayListener = RefreshRateManager.registerSafeDisplayListener(this@MainActivity) { info ->
+                        if (RefreshRateManager.isBatterySaverEnabled(this@MainActivity)) {
+                            if (info.currentHz > 62) {
+                                RefreshRateManager.applyToActivity(this@MainActivity, lastPreferredRefreshHz)
+                            }
+                            return@registerSafeDisplayListener
+                        }
                         val hz = lastPreferredRefreshHz
                         val needsUpdate = if (hz <= 0) {
                             info.currentHz < info.maxHz - 2
@@ -159,6 +166,20 @@ class MainActivity : FragmentActivity() {
                         if (needsUpdate) {
                             RefreshRateManager.applyToActivity(this@MainActivity, hz)
                         }
+                    }
+                    if (powerSaveReceiver == null) {
+                        val receiver = object : android.content.BroadcastReceiver() {
+                            override fun onReceive(context: android.content.Context?, intent: Intent?) {
+                                RefreshRateManager.applyToActivity(this@MainActivity, lastPreferredRefreshHz)
+                            }
+                        }
+                        androidx.core.content.ContextCompat.registerReceiver(
+                            this@MainActivity,
+                            receiver,
+                            android.content.IntentFilter(android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),
+                            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
+                        )
+                        powerSaveReceiver = receiver
                     }
                 }
             }
@@ -238,6 +259,10 @@ class MainActivity : FragmentActivity() {
     override fun onDestroy() {
         runCatching { unregisterDisplayListener?.invoke() }
         unregisterDisplayListener = null
+        powerSaveReceiver?.let { receiver ->
+            runCatching { unregisterReceiver(receiver) }
+        }
+        powerSaveReceiver = null
         runCatching { jankStatsMonitor.detach() }
         super.onDestroy()
     }

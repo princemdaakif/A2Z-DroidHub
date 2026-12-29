@@ -139,7 +139,12 @@ fun MainShellScreen(
                 NavigationRail(
                     containerColor = ObsidianPalette.NavBarBg,
                     contentColor = ObsidianPalette.TextPrimary,
-                    modifier = Modifier.fillMaxHeight()
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .windowInsetsPadding(
+                            WindowInsets.navigationBars.only(WindowInsetsSides.Start + WindowInsetsSides.Vertical)
+                        )
+                        .statusBarsPadding()
                 ) {
                     MainShellTab.entries.forEachIndexed { index, tab ->
                         val selected = index == selectedTabIndex

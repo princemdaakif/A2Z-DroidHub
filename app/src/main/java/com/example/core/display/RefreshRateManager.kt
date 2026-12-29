@@ -6,6 +6,7 @@ import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.view.Display
 import android.view.Surface
 import android.view.Window
@@ -30,32 +31,30 @@ data class DisplayRefreshInfo(
 /**
  * Crash-safe display refresh rate helper.
  * Reads true max & live Hz via [Display.supportedModes] and [DisplayManager.DisplayListener],
- * and applies preferredDisplayModeId / preferredRefreshRate / API 30+ frame rate hints
- * strictly inside `window.decorView.post { runCatching { ... } }` so window creation
- * never blocks or crashes on any Android OEM skin.
+ * and applies preferredDisplayModeId / preferredRefreshRate / API 35+ frame rate hints
+ * strictly inside `window.decorView.post { runCatching { ... } }` while respecting
+ * Android Battery Saver mode (`PowerManager.isPowerSaveMode`).
  */
 object RefreshRateManager {
 
     private val standardTiers = listOf(60, 90, 120, 144, 165)
+
+    fun isBatterySaverEnabled(context: Context): Boolean = runCatching {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        pm?.isPowerSaveMode == true
+    }.getOrDefault(false)
 
     fun readRefreshInfo(context: Context): DisplayRefreshInfo = runCatching {
         val display = resolveDisplay(context) ?: return DisplayRefreshInfo()
         val activeMode = runCatching { display.mode }.getOrNull()
         val rawCurrent = display.refreshRate.takeIf { it > 0f } ?: activeMode?.refreshRate ?: 60f
         val currentHz = rawCurrent.roundToInt().coerceAtLeast(30)
-        val modes = runCatching { display.supportedModes.toList() }.getOrDefault(emptyList())
+        val modes = runCatching { display.supportedModes?.toList() }.getOrNull().orEmpty()
         if (modes.isEmpty()) {
             return DisplayRefreshInfo(currentHz, currentHz, listOf(currentHz))
         }
 
-        val sameResModes = if (activeMode != null) {
-            modes.filter {
-                it.physicalWidth == activeMode.physicalWidth &&
-                    it.physicalHeight == activeMode.physicalHeight
-            }.ifEmpty { modes }
-        } else {
-            modes
-        }
+        val sameResModes = sameResolutionModes(modes, activeMode)
 
         val maxHz = sameResModes.maxOfOrNull { it.refreshRate.roundToInt() }
             ?.coerceAtLeast(currentHz)
@@ -158,7 +157,8 @@ object RefreshRateManager {
 
     /**
      * Requests the highest-refresh [Display.Mode] matching physical resolution, deferred to
-     * `window.decorView.post { runCatching { ... } }` so it never blocks or crashes startup.
+     * `window.decorView.post { runCatching { ... } }`, or steps down to a power-saving ~60 Hz mode
+     * when Battery Saver is active.
      */
     fun requestMaxRefreshRate(activity: Activity) {
         val window = runCatching { activity.window }.getOrNull() ?: return
@@ -167,25 +167,27 @@ object RefreshRateManager {
             runCatching {
                 if (activity.isFinishing || activity.isDestroyed) return@runCatching
                 val display = resolveDisplay(activity) ?: return@runCatching
-                val activeMode = display.mode
-                val modes = display.supportedModes.toList()
-                val sameResModes = modes.filter {
-                    it.physicalWidth == activeMode.physicalWidth &&
-                        it.physicalHeight == activeMode.physicalHeight
-                }.ifEmpty { modes }
+                val activeMode = runCatching { display.mode }.getOrNull()
+                val modes = runCatching { display.supportedModes?.toList() }.getOrNull().orEmpty()
+                if (modes.isEmpty()) return@runCatching
+                val sameResModes = sameResolutionModes(modes, activeMode)
 
-                val maxMode = sameResModes.maxByOrNull { it.refreshRate } ?: return@runCatching
-                applyModeToWindow(window, maxMode)
+                val targetMode = if (isBatterySaverEnabled(activity)) {
+                    pickBatterySaverMode(sameResModes)
+                } else {
+                    sameResModes.maxByOrNull { it.refreshRate }
+                } ?: return@runCatching
+                applyModeToWindow(window, targetMode)
             }
         }
     }
 
     /**
      * Applies requested refresh rate (<= 0 unlocks maximum supported Hz at current resolution),
-     * always posted safely after the decor view is attached.
+     * while capping at ~60 Hz whenever Battery Saver is enabled.
      */
     fun applyToActivity(activity: Activity, preferredHz: Int) {
-        if (preferredHz <= 0) {
+        if (preferredHz <= 0 || isBatterySaverEnabled(activity)) {
             requestMaxRefreshRate(activity)
             return
         }
@@ -195,17 +197,32 @@ object RefreshRateManager {
             runCatching {
                 if (activity.isFinishing || activity.isDestroyed) return@runCatching
                 val display = resolveDisplay(activity) ?: return@runCatching
-                val activeMode = display.mode
-                val modes = display.supportedModes.toList()
-                val sameResModes = modes.filter {
-                    it.physicalWidth == activeMode.physicalWidth &&
-                        it.physicalHeight == activeMode.physicalHeight
-                }.ifEmpty { modes }
+                val activeMode = runCatching { display.mode }.getOrNull()
+                val modes = runCatching { display.supportedModes?.toList() }.getOrNull().orEmpty()
+                if (modes.isEmpty()) return@runCatching
+                val sameResModes = sameResolutionModes(modes, activeMode)
 
                 val bestMode = sameResModes.minByOrNull { abs(it.refreshRate - preferredHz) } ?: return@runCatching
                 applyModeToWindow(window, bestMode)
             }
         }
+    }
+
+    private fun sameResolutionModes(
+        modes: List<Display.Mode>,
+        activeMode: Display.Mode?
+    ): List<Display.Mode> {
+        if (activeMode == null) return modes
+        return modes.filter {
+            it.physicalWidth == activeMode.physicalWidth &&
+                it.physicalHeight == activeMode.physicalHeight
+        }.ifEmpty { modes }
+    }
+
+    private fun pickBatterySaverMode(sameResModes: List<Display.Mode>): Display.Mode? {
+        val sixtyOrUnder = sameResModes.filter { it.refreshRate <= 62f }
+        return sixtyOrUnder.maxByOrNull { it.refreshRate }
+            ?: sameResModes.minByOrNull { it.refreshRate }
     }
 
     private fun applyModeToWindow(window: Window, mode: Display.Mode) {

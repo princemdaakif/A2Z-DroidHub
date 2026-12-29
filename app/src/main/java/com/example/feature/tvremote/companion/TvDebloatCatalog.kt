@@ -432,6 +432,7 @@ object TvDebloatCatalog {
     }
 
     fun friendlyNameFromPackage(pkg: String): String {
+        knownLaunchableApps[pkg]?.first?.let { return it }
         val parts = pkg.split('.')
         val filtered = parts.filterNot {
             it in setOf("com", "org", "net", "android", "google", "amazon", "apps", "tv")
@@ -441,5 +442,147 @@ object TvDebloatCatalog {
                 seg.replaceFirstChar { c -> if (c.isLowerCase()) c.titlecase() else c.toString() }
             }
         return base.ifBlank { pkg }
+    }
+
+    private val knownLaunchableApps: Map<String, Pair<String, Long>> = mapOf(
+        "com.google.android.youtube.tv" to ("YouTube" to 0xFFFF0033L),
+        "com.google.android.youtube.tvmusic" to ("YouTube Music" to 0xFFFF0033L),
+        "com.teamsmart.videomanager.tv" to ("SmartTube" to 0xFFFF3D57L),
+        "com.liskovsoft.smarttubetv.beta" to ("SmartTube Beta" to 0xFFFF3D57L),
+        "com.netflix.ninja" to ("Netflix" to 0xFFE50914L),
+        "com.amazon.amazonvideo.livingroom" to ("Prime Video" to 0xFF00A8E1L),
+        "com.amazon.avod" to ("Prime Video" to 0xFF00A8E1L),
+        "com.disney.disneyplus" to ("Disney+" to 0xFF1E40AFL),
+        "in.startv.hotstar" to ("JioHotstar" to 0xFF2563EBL),
+        "com.jio.media.stb.ondemand" to ("JioCinema" to 0xFFD946EFL),
+        "com.sonyliv" to ("SonyLIV" to 0xFFF59E0BL),
+        "com.graymatrix.did" to ("ZEE5" to 0xFF8B5CF6L),
+        "com.spotify.tv.android" to ("Spotify" to 0xFF1DB954L),
+        "com.apple.atve.androidtv.appletv" to ("Apple TV" to 0xFF9CA3AFL),
+        "com.plexapp.android" to ("Plex" to 0xFFE5A00DL),
+        "org.videolan.vlc" to ("VLC" to 0xFFFF6D00L),
+        "org.xbmc.kodi" to ("Kodi" to 0xFF38BDF8L),
+        "com.stremio.one" to ("Stremio" to 0xFF8B5CF6L),
+        "com.mxtech.videoplayer.ad" to ("MX Player" to 0xFF2563EBL),
+        "com.mxtech.videoplayer.pro" to ("MX Player Pro" to 0xFF2563EBL),
+        "com.esaba.downloader" to ("Downloader" to 0xFFF97316L),
+        "tv.twitch.android.app" to ("Twitch" to 0xFF9146FFL),
+        "com.wbd.stream" to ("Max" to 0xFF2563EBL),
+        "com.hulu.livingroomplus" to ("Hulu" to 0xFF1CE783L),
+        "com.android.vending" to ("Play Store" to 0xFF22C55EL),
+        "com.android.tv.settings" to ("TV Settings" to 0xFF64748BL),
+        "com.android.settings" to ("Settings" to 0xFF64748BL)
+    )
+
+    private val shortcutPalette = listOf(
+        0xFF38BDF8L,
+        0xFF8B5CF6L,
+        0xFF22C55EL,
+        0xFFF59E0BL,
+        0xFFEC4899L,
+        0xFF06B6D4L
+    )
+
+    /**
+     * Parses `cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER`
+     * (or similar) and combines with installed TV packages into clean launchable app shortcuts.
+     */
+    fun buildLaunchableTvApps(
+        packages: List<TvInstalledPackage>,
+        leanbackQueryRaw: String
+    ): List<com.example.feature.tvremote.TvAppShortcut> {
+        val leanbackSet = parseLeanbackPackages(leanbackQueryRaw)
+        val enabled = packages.filter { !it.isDisabled }
+
+        val candidates = enabled.filter { pkg ->
+            val knownLaunchable = pkg.packageName in knownLaunchableApps
+            val isLeanback = pkg.packageName in leanbackSet
+            val isUser = pkg.category == TvPackageCategory.USER_APP
+            !pkg.isJunkOrAd && (knownLaunchable || isLeanback || isUser)
+        }
+
+        val fallbackFromLeanback = leanbackSet
+            .filter { pkgName -> candidates.none { it.packageName == pkgName } && !isCoreProtectedPackage(pkgName) }
+            .map { pkgName ->
+                TvInstalledPackage(
+                    packageName = pkgName,
+                    label = friendlyNameFromPackage(pkgName),
+                    apkPath = "",
+                    isSystemApp = true,
+                    isDisabled = false,
+                    category = TvPackageCategory.SYSTEM_APP,
+                    reason = "TV launcher app"
+                )
+            }
+
+        return (candidates + fallbackFromLeanback)
+            .distinctBy { it.packageName }
+            .map { pkg ->
+                val meta = knownLaunchableApps[pkg.packageName]
+                val label = meta?.first ?: pkg.label.ifBlank { friendlyNameFromPackage(pkg.packageName) }
+                val accent = meta?.second ?: shortcutPalette[kotlin.math.abs(pkg.packageName.hashCode()) % shortcutPalette.size]
+                com.example.feature.tvremote.TvAppShortcut(
+                    packageName = pkg.packageName,
+                    label = label,
+                    accentHex = accent
+                )
+            }
+            .sortedWith(
+                compareByDescending<com.example.feature.tvremote.TvAppShortcut> { it.packageName in knownLaunchableApps }
+                    .thenBy { it.label.lowercase() }
+            )
+    }
+
+    fun parseLeanbackPackages(raw: String): Set<String> = buildSet {
+        raw.lineSequence().forEach { line ->
+            val trimmed = line.trim()
+            if (trimmed.contains('/')) {
+                val pkg = trimmed.substringBefore('/').trim()
+                if (pkg.contains('.') && !pkg.contains(' ')) add(pkg)
+            } else if (trimmed.startsWith("package:")) {
+                val pkg = trimmed.removePrefix("package:").trim()
+                if (pkg.isNotBlank()) add(pkg)
+            }
+        }
+    }
+
+    fun isGenericTvName(name: String?): Boolean {
+        val clean = name.orEmpty().trim()
+        if (clean.isBlank()) return true
+        val lower = clean.lowercase()
+        return lower.startsWith("adb-") ||
+            lower == "android device" ||
+            lower == "smart tv" ||
+            lower == "unknown" ||
+            lower == "unidentified"
+    }
+
+    fun resolveTvDisplayName(
+        manufacturer: String,
+        model: String,
+        deviceName: String,
+        bannerModel: String = ""
+    ): String? {
+        val cleanDev = deviceName.trim().takeIf {
+            it.isNotBlank() && !it.equals("null", true) && !isGenericTvName(it)
+        }
+        val cleanMfg = manufacturer.trim().takeIf {
+            it.isNotBlank() && !it.equals("unknown", true) && !it.equals("android", true)
+        }
+        val cleanModel = model.trim().takeIf {
+            it.isNotBlank() && !it.equals("unknown", true) && !isGenericTvName(it)
+        } ?: bannerModel.trim().takeIf { it.isNotBlank() && !isGenericTvName(it) }
+
+        if (cleanDev != null && !cleanDev.equals(cleanModel, ignoreCase = true)) {
+            return cleanDev
+        }
+        if (cleanMfg != null && cleanModel != null) {
+            return if (cleanModel.startsWith(cleanMfg, ignoreCase = true)) {
+                cleanModel
+            } else {
+                "$cleanMfg $cleanModel"
+            }
+        }
+        return cleanModel ?: cleanDev ?: cleanMfg
     }
 }

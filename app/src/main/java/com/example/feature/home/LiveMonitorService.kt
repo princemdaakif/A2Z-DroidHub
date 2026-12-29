@@ -113,16 +113,18 @@ class LiveMonitorService : Service() {
     }
 
     private fun createChannel() {
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            "Live Device Monitor",
-            NotificationManager.IMPORTANCE_LOW
-        ).apply {
-            description = "Displays real-time battery temperature and RAM usage"
-            setShowBadge(false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "Live Device Monitor",
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "Displays real-time battery temperature and RAM usage"
+                setShowBadge(false)
+            }
+            nm.createNotificationChannel(channel)
         }
-        nm.createNotificationChannel(channel)
     }
 
     companion object {
@@ -132,7 +134,7 @@ class LiveMonitorService : Service() {
 
         fun start(context: Context) {
             val intent = Intent(context, LiveMonitorService::class.java)
-            context.startForegroundService(intent)
+            androidx.core.content.ContextCompat.startForegroundService(context, intent)
         }
 
         fun stop(context: Context) {

@@ -124,7 +124,8 @@ enum class DeviceInfoCategory(
 data class DeviceInfoCategoryReport(
     val category: DeviceInfoCategory,
     val summary: String,
-    val rows: List<DeviceInfoRow>
+    val rows: List<DeviceInfoRow>,
+    val gridSummary: String = summary
 )
 
 @Singleton
@@ -136,7 +137,9 @@ class DetailedDeviceInfoCollector @Inject constructor(
     private val cachedWidevine: WidevineDetails by lazy { queryWidevineDetails() }
     private val cachedCodecsSummary: CodecDetails by lazy { queryCodecDetails() }
     private val cachedCameraRows: List<DeviceInfoRow> by lazy { buildCameraRows() }
-    private val cachedCameraSummary: String by lazy { buildCameraSummary() }
+    private val cachedCameraSummaryPair: Pair<String, String> by lazy { buildCameraSummaries() }
+    private val cachedCameraSummary: String get() = cachedCameraSummaryPair.first
+    private val cachedCameraGridSummary: String get() = cachedCameraSummaryPair.second
     private val cachedApexCount: Int? by lazy { queryApexModuleCount() }
 
     private val cachedStaticOverview: StaticOverviewDetails by lazy { queryStaticOverviewDetails() }
@@ -290,50 +293,64 @@ class DetailedDeviceInfoCollector @Inject constructor(
 
         val (userApps, _) = cachedAppCounts
 
+        val batGrid = if (bat.statusText.isNotBlank() && bat.statusText != "Unknown") {
+            "${bat.statusText} · ${bat.percentage}%"
+        } else {
+            "${bat.percentage}%"
+        }
+
         return listOf(
             DeviceInfoCategoryReport(
                 category = DeviceInfoCategory.OVERVIEW,
                 summary = "$marketingName · ${dev.androidVersion} · Up ${snapshot.uptimeFormatted}",
-                rows = existingRows[DeviceInfoCategory.OVERVIEW].orEmpty()
+                rows = existingRows[DeviceInfoCategory.OVERVIEW].orEmpty(),
+                gridSummary = marketingName
             ),
             DeviceInfoCategoryReport(
                 category = DeviceInfoCategory.BATTERY,
                 summary = "${bat.percentage}% · ${bat.statusText} · ${DiagnosticTemperatureHelper.formatTempDual(bat.temperatureC)}",
-                rows = existingRows[DeviceInfoCategory.BATTERY].orEmpty()
+                rows = existingRows[DeviceInfoCategory.BATTERY].orEmpty(),
+                gridSummary = batGrid
             ),
             DeviceInfoCategoryReport(
                 category = DeviceInfoCategory.PROCESSOR,
                 summary = processorSummary,
-                rows = existingRows[DeviceInfoCategory.PROCESSOR].orEmpty()
+                rows = existingRows[DeviceInfoCategory.PROCESSOR].orEmpty(),
+                gridSummary = "${cpu.cores} cores"
             ),
             gpuReport,
             DeviceInfoCategoryReport(
                 category = DeviceInfoCategory.DISPLAY,
                 summary = "${dev.resolution} · ${dm.densityDpi} dpi · ${rf.currentHz}/${rf.maxHz} Hz",
-                rows = existingRows[DeviceInfoCategory.DISPLAY].orEmpty()
+                rows = existingRows[DeviceInfoCategory.DISPLAY].orEmpty(),
+                gridSummary = "${rf.currentHz} Hz"
             ),
             DeviceInfoCategoryReport(
                 category = DeviceInfoCategory.MEMORY_STORAGE,
                 summary = "$advertisedRam GB RAM · ${formatUnifiedStorage(st.internalFreeBytes)} free / ${formatUnifiedStorage(st.internalTotalBytes)}",
-                rows = existingRows[DeviceInfoCategory.MEMORY_STORAGE].orEmpty()
+                rows = existingRows[DeviceInfoCategory.MEMORY_STORAGE].orEmpty(),
+                gridSummary = "$advertisedRam GB RAM"
             ),
             cameraReport,
             DeviceInfoCategoryReport(
                 category = DeviceInfoCategory.NETWORK,
                 summary = "${net.transportType} · ${net.localIpAddress}",
-                rows = existingRows[DeviceInfoCategory.NETWORK].orEmpty()
+                rows = existingRows[DeviceInfoCategory.NETWORK].orEmpty(),
+                gridSummary = net.transportType
             ),
             sensorsReport,
             buildAudioHapticsSummaryOnly(existingRows[DeviceInfoCategory.AUDIO_HAPTICS].orEmpty()),
             DeviceInfoCategoryReport(
                 category = DeviceInfoCategory.SECURITY,
                 summary = "Lock: $lockSummary · $rootDisplay",
-                rows = existingRows[DeviceInfoCategory.SECURITY].orEmpty()
+                rows = existingRows[DeviceInfoCategory.SECURITY].orEmpty(),
+                gridSummary = rootDisplay
             ),
             DeviceInfoCategoryReport(
                 category = DeviceInfoCategory.SYSTEM_FEATURES,
                 summary = "$userApps user apps · ${cachedCodecsSummary.totalCount} codecs" + (cachedApexCount?.let { " · $it APEX" } ?: ""),
-                rows = existingRows[DeviceInfoCategory.SYSTEM_FEATURES].orEmpty()
+                rows = existingRows[DeviceInfoCategory.SYSTEM_FEATURES].orEmpty(),
+                gridSummary = "$userApps user apps"
             )
         )
     }
@@ -778,7 +795,9 @@ class DetailedDeviceInfoCollector @Inject constructor(
             add(DeviceInfoRow("Build Type / Tags", "${Build.TYPE} · ${Build.TAGS ?: "release-keys"}", InfoSource.ANDROID_API))
             add(DeviceInfoRow("Build Fingerprint", Build.FINGERPRINT, InfoSource.ANDROID_API))
             add(DeviceInfoRow("Google Play Services", staticInfo.gmsVersion ?: unavailable("gms"), InfoSource.ANDROID_API))
-            add(DeviceInfoRow("System WebView", staticInfo.webViewVersion ?: unavailable("webview"), InfoSource.ANDROID_API))
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && staticInfo.webViewVersion != null) {
+                add(DeviceInfoRow("System WebView", staticInfo.webViewVersion, InfoSource.ANDROID_API))
+            }
             add(DeviceInfoRow("Kernel Version", snap.device.kernelVersion, if (staticInfo.kernelFromProcVersion) InfoSource.SYSTEM_FILE else InfoSource.ANDROID_API))
             add(DeviceInfoRow("Uptime", formatUptime(elapsed), InfoSource.ANDROID_API))
             add(DeviceInfoRow("Deep Sleep", formatUptime(deepSleep), InfoSource.ANDROID_API))
@@ -786,7 +805,8 @@ class DetailedDeviceInfoCollector @Inject constructor(
         return DeviceInfoCategoryReport(
             category = DeviceInfoCategory.OVERVIEW,
             summary = "$marketingName · Android ${Build.VERSION.RELEASE} · Up ${formatUptime(elapsed)}",
-            rows = rows
+            rows = rows,
+            gridSummary = marketingName
         )
     }
 
@@ -846,10 +866,14 @@ class DetailedDeviceInfoCollector @Inject constructor(
             add(DeviceInfoRow("Design capacity", bat.designCapacityMah?.let { "$it mAh" } ?: unavailable("sysfs node unreadable"), InfoSource.SYSTEM_FILE, provenance = MetricProvenance.MEASURED))
             add(DeviceInfoRow("Estimated full capacity", bat.estimatedFullCapacityMah?.let { "$it mAh" } ?: unavailable("requires charge counter or sysfs"), InfoSource.ESTIMATED, provenance = MetricProvenance.ESTIMATED))
             add(DeviceInfoRow("Health percentage", bat.healthPercentEstimate?.let { "$it%" } ?: unavailable("needs both full & design capacity"), InfoSource.ESTIMATED, provenance = MetricProvenance.CALCULATED))
-            add(DeviceInfoRow("Cycle count", bat.cycleCount?.toString() ?: unavailable("not exposed by kernel/HAL"), if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) InfoSource.ANDROID_API else InfoSource.SYSTEM_FILE, provenance = MetricProvenance.MEASURED))
-            add(DeviceInfoRow("Manufacturing date", mfgDate ?: unavailable("requires Android 14+ HAL support"), InfoSource.ANDROID_API))
-            add(DeviceInfoRow("First use date", firstUseDate ?: unavailable("requires Android 14+ HAL support"), InfoSource.ANDROID_API))
-            add(DeviceInfoRow("State of health (HAL)", stateOfHealth ?: unavailable("requires Android 14+ HAL support"), InfoSource.ANDROID_API))
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE || bat.cycleCount != null) {
+                add(DeviceInfoRow("Cycle count", bat.cycleCount?.toString() ?: unavailable("not exposed by kernel/HAL"), if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) InfoSource.ANDROID_API else InfoSource.SYSTEM_FILE, provenance = MetricProvenance.MEASURED))
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                add(DeviceInfoRow("Manufacturing date", mfgDate ?: unavailable("not exposed by HAL"), InfoSource.ANDROID_API))
+                add(DeviceInfoRow("First use date", firstUseDate ?: unavailable("not exposed by HAL"), InfoSource.ANDROID_API))
+                add(DeviceInfoRow("State of health (HAL)", stateOfHealth ?: unavailable("not exposed by HAL"), InfoSource.ANDROID_API))
+            }
             if (chargingPolicy != null) {
                 add(DeviceInfoRow("Charging policy", chargingPolicy, InfoSource.ANDROID_API))
             }
@@ -879,10 +903,16 @@ class DetailedDeviceInfoCollector @Inject constructor(
             ))
         }
 
+        val batGrid = if (bat.statusText.isNotBlank() && bat.statusText != "Unknown") {
+            "${bat.statusText} · ${bat.percentage}%"
+        } else {
+            "${bat.percentage}%"
+        }
         return DeviceInfoCategoryReport(
             category = DeviceInfoCategory.BATTERY,
             summary = "${bat.percentage}% · ${bat.statusText} · ${DiagnosticTemperatureHelper.formatTempDual(bat.temperatureC)}",
-            rows = rows
+            rows = rows,
+            gridSummary = batGrid
         )
     }
 
@@ -1008,7 +1038,8 @@ class DetailedDeviceInfoCollector @Inject constructor(
         return DeviceInfoCategoryReport(
             category = DeviceInfoCategory.PROCESSOR,
             summary = summaryBits.joinToString(" · "),
-            rows = rows
+            rows = rows,
+            gridSummary = "$cores cores"
         )
     }
 
@@ -1033,59 +1064,76 @@ class DetailedDeviceInfoCollector @Inject constructor(
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         val glesApi = am.deviceConfigurationInfo.glEsVersion
 
-        val vulkanFeature = pm.systemAvailableFeatures.firstOrNull {
-            it.name == PackageManager.FEATURE_VULKAN_HARDWARE_VERSION
-        }
+        val features = runCatching { pm.systemAvailableFeatures?.toList() }.getOrNull().orEmpty()
+        val vulkanFeature = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            features.firstOrNull {
+                it.name == PackageManager.FEATURE_VULKAN_HARDWARE_VERSION
+            }
+        } else null
         val vulkanVersion = vulkanFeature?.version?.let { v ->
             val major = (v shr 22) and 0x3FF
             val minor = (v shr 12) and 0x3FF
             val patch = v and 0xFFF
             "$major.$minor.$patch"
         }
-        val vulkanLevel = pm.systemAvailableFeatures.firstOrNull {
-            it.name == PackageManager.FEATURE_VULKAN_HARDWARE_LEVEL
-        }?.version
+        val vulkanLevel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            features.firstOrNull {
+                it.name == PackageManager.FEATURE_VULKAN_HARDWARE_LEVEL
+            }?.version
+        } else null
 
         val wv = cachedWidevine
         val widevineSummary = if (!wv.version.isNullOrBlank()) "${wv.level} (v${wv.version})" else wv.level
         val codecs = cachedCodecsSummary
 
-        val rows = listOf(
-            DeviceInfoRow("GPU Renderer", gl.renderer, InfoSource.ANDROID_API),
-            DeviceInfoRow("GPU Vendor", gl.vendor, InfoSource.ANDROID_API),
-            DeviceInfoRow("OpenGL ES", "$glesApi (${gl.version})", InfoSource.ANDROID_API),
-            DeviceInfoRow("OpenGL Extensions", if (gl.extensionsCount > 0) "${gl.extensionsCount} extensions" else unavailable("gl"), InfoSource.ANDROID_API),
-            DeviceInfoRow(
-                "Vulkan API",
-                vulkanVersion?.let { "v$it" + (vulkanLevel?.let { lvl -> " · Level $lvl" } ?: "") } ?: unavailable("vulkan"),
-                InfoSource.ANDROID_API,
-                tooltip = "Modern low-overhead 3D graphics API used by high-FPS games and emulators."
-            ),
-            DeviceInfoRow(
-                "Widevine DRM Level",
-                widevineSummary,
-                InfoSource.ANDROID_API,
-                tooltip = "L1 allows Full HD / 4K HDR streaming on Netflix, Prime Video, and Disney+. L3 limits playback to SD (480p)."
-            ),
-            DeviceInfoRow(
-                "Widevine System ID",
-                wv.systemId ?: unavailable("systemId"),
-                InfoSource.ANDROID_API
-            ),
-            DeviceInfoRow(
-                "Max HDCP Level",
-                wv.maxHdcpLevel ?: unavailable("hdcp"),
-                InfoSource.ANDROID_API,
-                tooltip = "Highest copy-protection standard supported for protected HD/4K video playback (HDCP 2.2+ for 4K)."
-            ),
-            DeviceInfoRow("Registered Media Codecs", "${codecs.totalCount} total codecs", InfoSource.ANDROID_API),
-            DeviceInfoRow("HW Video Decoders", codecs.hwDecoders.take(8).joinToString(", ").ifBlank { unavailable("decoders") }, InfoSource.ANDROID_API),
-            DeviceInfoRow("HW Video Encoders", codecs.hwEncoders.take(8).joinToString(", ").ifBlank { unavailable("encoders") }, InfoSource.ANDROID_API)
-        )
+        val rows = buildList {
+            add(DeviceInfoRow("GPU Renderer", gl.renderer, InfoSource.ANDROID_API))
+            add(DeviceInfoRow("GPU Vendor", gl.vendor, InfoSource.ANDROID_API))
+            add(DeviceInfoRow("OpenGL ES", "$glesApi (${gl.version})", InfoSource.ANDROID_API))
+            add(DeviceInfoRow("OpenGL Extensions", if (gl.extensionsCount > 0) "${gl.extensionsCount} extensions" else unavailable("gl"), InfoSource.ANDROID_API))
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                add(
+                    DeviceInfoRow(
+                        "Vulkan API",
+                        vulkanVersion?.let { "v$it" + (vulkanLevel?.let { lvl -> " · Level $lvl" } ?: "") } ?: unavailable("vulkan"),
+                        InfoSource.ANDROID_API,
+                        tooltip = "Modern low-overhead 3D graphics API used by high-FPS games and emulators."
+                    )
+                )
+            }
+            add(
+                DeviceInfoRow(
+                    "Widevine DRM Level",
+                    widevineSummary,
+                    InfoSource.ANDROID_API,
+                    tooltip = "L1 allows Full HD / 4K HDR streaming on Netflix, Prime Video, and Disney+. L3 limits playback to SD (480p)."
+                )
+            )
+            add(
+                DeviceInfoRow(
+                    "Widevine System ID",
+                    wv.systemId ?: unavailable("systemId"),
+                    InfoSource.ANDROID_API
+                )
+            )
+            add(
+                DeviceInfoRow(
+                    "Max HDCP Level",
+                    wv.maxHdcpLevel ?: unavailable("hdcp"),
+                    InfoSource.ANDROID_API,
+                    tooltip = "Highest copy-protection standard supported for protected HD/4K video playback (HDCP 2.2+ for 4K)."
+                )
+            )
+            add(DeviceInfoRow("Registered Media Codecs", "${codecs.totalCount} total codecs", InfoSource.ANDROID_API))
+            add(DeviceInfoRow("HW Video Decoders", codecs.hwDecoders.take(8).joinToString(", ").ifBlank { unavailable("decoders") }, InfoSource.ANDROID_API))
+            add(DeviceInfoRow("HW Video Encoders", codecs.hwEncoders.take(8).joinToString(", ").ifBlank { unavailable("encoders") }, InfoSource.ANDROID_API))
+        }
+        val gpuGrid = gl.renderer.takeIf { !it.equals("Not exposed by OEM", ignoreCase = true) } ?: "OpenGL ES $glesApi"
         return DeviceInfoCategoryReport(
             category = DeviceInfoCategory.GPU_GRAPHICS,
             summary = "${gl.renderer} · Widevine ${wv.level}" + (vulkanVersion?.let { " · Vulkan $it" } ?: ""),
-            rows = rows
+            rows = rows,
+            gridSummary = gpuGrid
         )
     }
 
@@ -1207,7 +1255,7 @@ class DetailedDeviceInfoCollector @Inject constructor(
                     Display.HdrCapabilities.HDR_TYPE_DOLBY_VISION -> "Dolby Vision"
                     Display.HdrCapabilities.HDR_TYPE_HDR10 -> "HDR10"
                     Display.HdrCapabilities.HDR_TYPE_HLG -> "HLG"
-                    Display.HdrCapabilities.HDR_TYPE_HDR10_PLUS -> "HDR10+"
+                    4 -> "HDR10+" // Display.HdrCapabilities.HDR_TYPE_HDR10_PLUS (API 29+)
                     else -> "HDR ($it)"
                 }
             }?.takeIf { it.isNotEmpty() }?.joinToString(", ")
@@ -1221,13 +1269,13 @@ class DetailedDeviceInfoCollector @Inject constructor(
             val tl = display.getRoundedCorner(android.view.RoundedCorner.POSITION_TOP_LEFT)?.radius ?: 0
             val bl = display.getRoundedCorner(android.view.RoundedCorner.POSITION_BOTTOM_LEFT)?.radius ?: 0
             if (tl > 0 || bl > 0) "Top ${tl}px · Bottom ${bl}px" else "Square (0px)"
-        } else unavailable("requires Android 12+")
+        } else null
 
         val cutout = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && display != null) {
             val dc = display.cutout
             if (dc == null) "No cutout reported"
             else "Top ${dc.safeInsetTop}px · Bottom ${dc.safeInsetBottom}px · Left ${dc.safeInsetLeft}px · Right ${dc.safeInsetRight}px"
-        } else unavailable("requires Android 10+")
+        } else null
 
         val brightness = runCatching {
             Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS)
@@ -1257,25 +1305,34 @@ class DetailedDeviceInfoCollector @Inject constructor(
             String.format(Locale.US, "%.0f PPI (%.1f × %.1f)", avgPpi, dm.xdpi, dm.ydpi)
         } else unavailable("ppi")
 
-        val rows = listOf(
-            DeviceInfoRow("Resolution", "$widthPx × $heightPx px", InfoSource.ANDROID_API),
-            DeviceInfoRow("Diagonal Size", if (diagInches > 1.0) String.format(Locale.US, "%.2f inches", diagInches) else unavailable("size"), InfoSource.ESTIMATED),
-            DeviceInfoRow("Exact PPI", exactPpi, InfoSource.ANDROID_API),
-            DeviceInfoRow("Logical DPI", "${dm.densityDpi} dpi (${String.format(Locale.US, "%.2fx", dm.density)} scale)", InfoSource.ANDROID_API),
-            DeviceInfoRow("Aspect Ratio", aspectRatio, InfoSource.ANDROID_API),
-            DeviceInfoRow("Live Refresh Rate", "${rf.currentHz} Hz", InfoSource.ANDROID_API),
-            DeviceInfoRow("Supported Refresh Rates", rf.supportedRatesHz.joinToString(" / ") { "$it Hz" }, InfoSource.ANDROID_API),
-            DeviceInfoRow("HDR Formats", hdrTypes ?: "SDR only", InfoSource.ANDROID_API),
-            DeviceInfoRow("Wide Color Gamut", if (wideColor) "Supported (Display P3)" else "Standard sRGB", InfoSource.ANDROID_API),
-            DeviceInfoRow("Brightness", brightness?.let { "${(it * 100 / 255)}% ($it/255)" + (adaptiveBrightness?.let { a -> if (a) " · Auto" else " · Manual" } ?: "") } ?: unavailable("brightness"), InfoSource.ANDROID_API),
-            DeviceInfoRow("Display Cutout", cutout, InfoSource.ANDROID_API),
-            DeviceInfoRow("Rounded Corners", roundedCorners, InfoSource.ANDROID_API),
-            DeviceInfoRow("Multi-Touch", touchTier, InfoSource.ANDROID_API)
-        )
+        val rows = buildList {
+            add(DeviceInfoRow("Resolution", "$widthPx × $heightPx px", InfoSource.ANDROID_API))
+            add(DeviceInfoRow("Diagonal Size", if (diagInches > 1.0) String.format(Locale.US, "%.2f inches", diagInches) else unavailable("size"), InfoSource.ESTIMATED))
+            add(DeviceInfoRow("Exact PPI", exactPpi, InfoSource.ANDROID_API))
+            add(DeviceInfoRow("Logical DPI", "${dm.densityDpi} dpi (${String.format(Locale.US, "%.2fx", dm.density)} scale)", InfoSource.ANDROID_API))
+            add(DeviceInfoRow("Aspect Ratio", aspectRatio, InfoSource.ANDROID_API))
+            add(DeviceInfoRow("Live Refresh Rate", "${rf.currentHz} Hz", InfoSource.ANDROID_API))
+            add(DeviceInfoRow("Supported Refresh Rates", rf.supportedRatesHz.joinToString(" / ") { "$it Hz" }, InfoSource.ANDROID_API))
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                add(DeviceInfoRow("HDR Formats", hdrTypes ?: "SDR only", InfoSource.ANDROID_API))
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                add(DeviceInfoRow("Wide Color Gamut", if (wideColor) "Supported (Display P3)" else "Standard sRGB", InfoSource.ANDROID_API))
+            }
+            add(DeviceInfoRow("Brightness", brightness?.let { "${(it * 100 / 255)}% ($it/255)" + (adaptiveBrightness?.let { a -> if (a) " · Auto" else " · Manual" } ?: "") } ?: unavailable("brightness"), InfoSource.ANDROID_API))
+            if (cutout != null) {
+                add(DeviceInfoRow("Display Cutout", cutout, InfoSource.ANDROID_API))
+            }
+            if (roundedCorners != null) {
+                add(DeviceInfoRow("Rounded Corners", roundedCorners, InfoSource.ANDROID_API))
+            }
+            add(DeviceInfoRow("Multi-Touch", touchTier, InfoSource.ANDROID_API))
+        }
         return DeviceInfoCategoryReport(
             category = DeviceInfoCategory.DISPLAY,
             summary = "$widthPx×$heightPx · ${if (diagInches > 1.0) String.format(Locale.US, "%.1f\"", diagInches) else "${dm.densityDpi} dpi"} · ${rf.currentHz}/${rf.maxHz} Hz",
-            rows = rows
+            rows = rows,
+            gridSummary = "${rf.currentHz} Hz"
         )
     }
 
@@ -1318,12 +1375,15 @@ class DetailedDeviceInfoCollector @Inject constructor(
 
         val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
         @Suppress("DEPRECATION")
-        val encStatus = when (dpm?.storageEncryptionStatus) {
-            DevicePolicyManager.ENCRYPTION_STATUS_ACTIVE -> "Encrypted (Active)"
-            DevicePolicyManager.ENCRYPTION_STATUS_ACTIVE_PER_USER -> "File-Based Encryption (FBE)"
-            DevicePolicyManager.ENCRYPTION_STATUS_ACTIVE_DEFAULT_KEY -> "Encrypted (Default key)"
-            DevicePolicyManager.ENCRYPTION_STATUS_INACTIVE -> "Not encrypted"
-            DevicePolicyManager.ENCRYPTION_STATUS_UNSUPPORTED -> "Unsupported"
+        val rawEncStatus = dpm?.storageEncryptionStatus
+        @Suppress("DEPRECATION")
+        val encStatus = when {
+            rawEncStatus == DevicePolicyManager.ENCRYPTION_STATUS_ACTIVE -> "Encrypted (Active)"
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
+                rawEncStatus == DevicePolicyManager.ENCRYPTION_STATUS_ACTIVE_PER_USER -> "File-Based Encryption (FBE)"
+            rawEncStatus == DevicePolicyManager.ENCRYPTION_STATUS_ACTIVE_DEFAULT_KEY -> "Encrypted (Default key)"
+            rawEncStatus == DevicePolicyManager.ENCRYPTION_STATUS_INACTIVE -> "Not encrypted"
+            rawEncStatus == DevicePolicyManager.ENCRYPTION_STATUS_UNSUPPORTED -> "Unsupported"
             else -> unavailable("encryption")
         }
 
@@ -1371,7 +1431,8 @@ class DetailedDeviceInfoCollector @Inject constructor(
         return DeviceInfoCategoryReport(
             category = DeviceInfoCategory.MEMORY_STORAGE,
             summary = "$advertisedRam GB RAM · ${formatUnifiedStorage(snap.storage.internalFreeBytes)} free / ${formatUnifiedStorage(snap.storage.internalTotalBytes)}",
-            rows = rows
+            rows = rows,
+            gridSummary = "$advertisedRam GB RAM"
         )
     }
 
@@ -1382,12 +1443,13 @@ class DetailedDeviceInfoCollector @Inject constructor(
         return DeviceInfoCategoryReport(
             category = DeviceInfoCategory.CAMERA,
             summary = cachedCameraSummary,
-            rows = rows.ifEmpty { listOf(DeviceInfoRow("Cameras", unavailable("cameras"), InfoSource.ANDROID_API)) }
+            rows = rows.ifEmpty { listOf(DeviceInfoRow("Cameras", unavailable("cameras"), InfoSource.ANDROID_API)) },
+            gridSummary = cachedCameraGridSummary
         )
     }
 
-    private fun buildCameraSummary(): String = runCatching {
-        val cm = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return "No cameras reported"
+    private fun buildCameraSummaries(): Pair<String, String> = runCatching {
+        val cm = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return "No cameras reported" to "No cameras"
         val logicalIds = cm.cameraIdList.toList()
         val physicalIds = mutableSetOf<String>()
         var rearMaxMp = 0.0
@@ -1411,8 +1473,14 @@ class DetailedDeviceInfoCollector @Inject constructor(
             if (rearMaxMp > 0.0) add(String.format(Locale.US, "Rear %.0f MP", rearMaxMp))
             if (frontMaxMp > 0.0) add(String.format(Locale.US, "Front %.0f MP", frontMaxMp))
         }
-        parts.joinToString(" · ")
-    }.getOrDefault("Camera2 hardware info")
+        val gridShort = when {
+            rearMaxMp > 0.0 -> String.format(Locale.US, "%.0f MP rear", rearMaxMp)
+            frontMaxMp > 0.0 -> String.format(Locale.US, "%.0f MP front", frontMaxMp)
+            totalCount > 0 -> "$totalCount sensors"
+            else -> "Unavailable"
+        }
+        parts.joinToString(" · ") to gridShort
+    }.getOrDefault("Camera2 hardware info" to "Camera2")
 
     private fun buildCameraRows(): List<DeviceInfoRow> = runCatching {
         val cm = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return emptyList()
@@ -1560,40 +1628,47 @@ class DetailedDeviceInfoCollector @Inject constructor(
             else unavailable("bt")
         val a2dpCodecs = detectSupportedA2dpCodecs()
 
-        val rows = listOf(
-            DeviceInfoRow("Active Transport", snap.network.transportType, InfoSource.ANDROID_API),
-            DeviceInfoRow("Signal Strength", snap.network.signalStrengthText, InfoSource.ANDROID_API),
-            DeviceInfoRow("Wi-Fi Standard", wifiStandard, InfoSource.ANDROID_API),
-            DeviceInfoRow("Wi-Fi Band", wifiBand, InfoSource.ANDROID_API),
-            DeviceInfoRow("Wi-Fi Link Speed", wifiInfo?.linkSpeed?.takeIf { it > 0 }?.let { "$it Mbps" } ?: unavailable("wifi"), InfoSource.ANDROID_API),
-            DeviceInfoRow("IPv4 Address", snap.network.localIpAddress, InfoSource.ANDROID_API),
-            DeviceInfoRow("IPv6 Address", ipv6 ?: unavailable("ipv6"), InfoSource.ANDROID_API),
-            DeviceInfoRow("Default Gateway", gateway ?: unavailable("gateway"), InfoSource.ANDROID_API),
-            DeviceInfoRow("DNS Servers", dnsServers?.ifBlank { null } ?: unavailable("dns"), InfoSource.ANDROID_API),
-            DeviceInfoRow("Private DNS", "${snap.network.privateDnsMode} (${snap.network.privateDnsHost})", InfoSource.ANDROID_API),
-            DeviceInfoRow("VPN Tunnel", if (isVpn) "Active" else "Inactive", InfoSource.ANDROID_API),
-            DeviceInfoRow("Cellular Network", cellGen, InfoSource.ANDROID_API),
-            DeviceInfoRow("Carrier / Dual-SIM", buildString {
+        val rows = buildList {
+            add(DeviceInfoRow("Active Transport", snap.network.transportType, InfoSource.ANDROID_API))
+            add(DeviceInfoRow("Signal Strength", snap.network.signalStrengthText, InfoSource.ANDROID_API))
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                add(DeviceInfoRow("Wi-Fi Standard", wifiStandard, InfoSource.ANDROID_API))
+            }
+            add(DeviceInfoRow("Wi-Fi Band", wifiBand, InfoSource.ANDROID_API))
+            add(DeviceInfoRow("Wi-Fi Link Speed", wifiInfo?.linkSpeed?.takeIf { it > 0 }?.let { "$it Mbps" } ?: unavailable("wifi"), InfoSource.ANDROID_API))
+            add(DeviceInfoRow("IPv4 Address", snap.network.localIpAddress, InfoSource.ANDROID_API))
+            add(DeviceInfoRow("IPv6 Address", ipv6 ?: unavailable("ipv6"), InfoSource.ANDROID_API))
+            add(DeviceInfoRow("Default Gateway", gateway ?: unavailable("gateway"), InfoSource.ANDROID_API))
+            add(DeviceInfoRow("DNS Servers", dnsServers?.ifBlank { null } ?: unavailable("dns"), InfoSource.ANDROID_API))
+            add(DeviceInfoRow("Private DNS", "${snap.network.privateDnsMode} (${snap.network.privateDnsHost})", InfoSource.ANDROID_API))
+            add(DeviceInfoRow("VPN Tunnel", if (isVpn) "Active" else "Inactive", InfoSource.ANDROID_API))
+            add(DeviceInfoRow("Cellular Network", cellGen, InfoSource.ANDROID_API))
+            add(DeviceInfoRow("Carrier / Dual-SIM", buildString {
                 append(carrier ?: "No active carrier")
                 if (simCount != null) append(" · ${if (simCount >= 2) "Dual-SIM ($simCount modems)" else "$simCount SIM modem"}")
-            }, InfoSource.ANDROID_API),
-            DeviceInfoRow("Wi-Fi Direct", if (pm.hasSystemFeature(PackageManager.FEATURE_WIFI_DIRECT)) "Supported" else "Not supported", InfoSource.ANDROID_API),
-            DeviceInfoRow("Bluetooth", btVersion, InfoSource.ANDROID_API),
-            DeviceInfoRow(
+            }, InfoSource.ANDROID_API))
+            add(DeviceInfoRow("Wi-Fi Direct", if (pm.hasSystemFeature(PackageManager.FEATURE_WIFI_DIRECT)) "Supported" else "Not supported", InfoSource.ANDROID_API))
+            add(DeviceInfoRow("Bluetooth", btVersion, InfoSource.ANDROID_API))
+            add(DeviceInfoRow(
                 "A2DP Audio Codecs",
                 a2dpCodecs,
                 InfoSource.ANDROID_API,
                 tooltip = "High-bitrate Bluetooth audio codecs supported by Android's A2DP stack (LDAC, aptX, AAC, SBC)."
-            ),
-            DeviceInfoRow("NFC", if (pm.hasSystemFeature(PackageManager.FEATURE_NFC)) "Supported" else "Not supported", InfoSource.ANDROID_API),
-            DeviceInfoRow("Ultra-Wideband (UWB)", if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && pm.hasSystemFeature("android.hardware.uwb")) "Supported" else "Not supported", InfoSource.ANDROID_API),
-            DeviceInfoRow("eSIM (eUICC)", if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && pm.hasSystemFeature(PackageManager.FEATURE_TELEPHONY_EUICC)) "Supported" else "Not supported", InfoSource.ANDROID_API),
-            DeviceInfoRow("USB Host (OTG)", if (pm.hasSystemFeature(PackageManager.FEATURE_USB_HOST)) "Supported" else "Not supported", InfoSource.ANDROID_API)
-        )
+            ))
+            add(DeviceInfoRow("NFC", if (pm.hasSystemFeature(PackageManager.FEATURE_NFC)) "Supported" else "Not supported", InfoSource.ANDROID_API))
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                add(DeviceInfoRow("Ultra-Wideband (UWB)", if (pm.hasSystemFeature("android.hardware.uwb")) "Supported" else "Not supported", InfoSource.ANDROID_API))
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                add(DeviceInfoRow("eSIM (eUICC)", if (pm.hasSystemFeature(PackageManager.FEATURE_TELEPHONY_EUICC)) "Supported" else "Not supported", InfoSource.ANDROID_API))
+            }
+            add(DeviceInfoRow("USB Host (OTG)", if (pm.hasSystemFeature(PackageManager.FEATURE_USB_HOST)) "Supported" else "Not supported", InfoSource.ANDROID_API))
+        }
         return DeviceInfoCategoryReport(
             category = DeviceInfoCategory.NETWORK,
             summary = "${snap.network.transportType} · ${snap.network.localIpAddress}",
-            rows = rows
+            rows = rows,
+            gridSummary = snap.network.transportType
         )
     }
 
@@ -1656,10 +1731,12 @@ class DetailedDeviceInfoCollector @Inject constructor(
                 sensorName = s.name
             )
         }
+        val validCount = rows.size
         return DeviceInfoCategoryReport(
             category = DeviceInfoCategory.SENSORS,
-            summary = "${rows.size} hardware sensors · Tap any sensor for live graph",
-            rows = rows.ifEmpty { listOf(DeviceInfoRow("Sensors", unavailable("sensors"), InfoSource.ANDROID_API)) }
+            summary = "$validCount hardware sensors · Tap any sensor for live graph",
+            rows = rows.ifEmpty { listOf(DeviceInfoRow("Sensors", unavailable("sensors"), InfoSource.ANDROID_API)) },
+            gridSummary = "$validCount sensors"
         )
     }
 
@@ -1717,7 +1794,8 @@ class DetailedDeviceInfoCollector @Inject constructor(
         return DeviceInfoCategoryReport(
             category = DeviceInfoCategory.AUDIO_HAPTICS,
             summary = "${sampleRate ?: "?"} Hz · Haptics: ${if (staticHaptics.hasAmplitude) "HD" else "Standard"}",
-            rows = existingRows
+            rows = existingRows,
+            gridSummary = "${sampleRate ?: "?"} Hz · ${if (staticHaptics.hasAmplitude) "HD" else "Audio"}"
         )
     }
 
@@ -1739,27 +1817,34 @@ class DetailedDeviceInfoCollector @Inject constructor(
         val spatializer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S_V2 && am != null) {
             val sp = am.spatializer
             if (sp.isAvailable) "Available (${if (sp.isEnabled) "Enabled" else "Off"})" else "Not supported"
-        } else unavailable("spatializer")
+        } else null
 
         val hasDolby = cachedHasDolby
         val staticHaptics = cachedStaticAudioHaptics
 
-        val rows = listOf(
-            DeviceInfoRow("Output Sample Rate", sampleRate?.let { "$it Hz" } ?: unavailable("sampleRate"), InfoSource.ANDROID_API),
-            DeviceInfoRow("Buffer Frame Size", framesPerBuf?.let { "$it frames" } ?: unavailable("buffer"), InfoSource.ANDROID_API),
-            DeviceInfoRow("Low-Latency Audio", if (staticHaptics.lowLatency) "Supported" else "Not reported", InfoSource.ANDROID_API),
-            DeviceInfoRow("Pro Audio Flag", if (staticHaptics.proAudio) "Supported" else "Not reported", InfoSource.ANDROID_API),
-            DeviceInfoRow("Spatial Audio", spatializer, InfoSource.ANDROID_API),
-            DeviceInfoRow("Dolby Atmos", if (hasDolby) "Detected" else "Not present", InfoSource.ANDROID_API),
-            DeviceInfoRow("Connected Outputs", devices?.ifBlank { null } ?: unavailable("outputs"), InfoSource.ANDROID_API),
-            DeviceInfoRow("Vibrator Motor", if (staticHaptics.hasVibrator) "Present" else "Not present", InfoSource.ANDROID_API),
-            DeviceInfoRow("HD Haptics (Amplitude)", if (staticHaptics.hasAmplitude) "Supported" else "Basic on/off motor", InfoSource.ANDROID_API),
-            DeviceInfoRow("Haptic Primitives", staticHaptics.supportedPrimitives, InfoSource.ANDROID_API)
-        )
+        val rows = buildList {
+            add(DeviceInfoRow("Output Sample Rate", sampleRate?.let { "$it Hz" } ?: unavailable("sampleRate"), InfoSource.ANDROID_API))
+            add(DeviceInfoRow("Buffer Frame Size", framesPerBuf?.let { "$it frames" } ?: unavailable("buffer"), InfoSource.ANDROID_API))
+            add(DeviceInfoRow("Low-Latency Audio", if (staticHaptics.lowLatency) "Supported" else "Not reported", InfoSource.ANDROID_API))
+            add(DeviceInfoRow("Pro Audio Flag", if (staticHaptics.proAudio) "Supported" else "Not reported", InfoSource.ANDROID_API))
+            if (spatializer != null) {
+                add(DeviceInfoRow("Spatial Audio", spatializer, InfoSource.ANDROID_API))
+            }
+            add(DeviceInfoRow("Dolby Atmos", if (hasDolby) "Detected" else "Not present", InfoSource.ANDROID_API))
+            add(DeviceInfoRow("Connected Outputs", devices?.ifBlank { null } ?: unavailable("outputs"), InfoSource.ANDROID_API))
+            add(DeviceInfoRow("Vibrator Motor", if (staticHaptics.hasVibrator) "Present" else "Not present", InfoSource.ANDROID_API))
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                add(DeviceInfoRow("HD Haptics (Amplitude)", if (staticHaptics.hasAmplitude) "Supported" else "Basic on/off motor", InfoSource.ANDROID_API))
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                add(DeviceInfoRow("Haptic Primitives", staticHaptics.supportedPrimitives, InfoSource.ANDROID_API))
+            }
+        }
         return DeviceInfoCategoryReport(
             category = DeviceInfoCategory.AUDIO_HAPTICS,
             summary = "${sampleRate ?: "?"} Hz · Haptics: ${if (staticHaptics.hasAmplitude) "HD" else "Standard"}",
-            rows = rows
+            rows = rows,
+            gridSummary = "${sampleRate ?: "?"} Hz · ${if (staticHaptics.hasAmplitude) "HD" else "Audio"}"
         )
     }
 
@@ -1813,11 +1898,14 @@ class DetailedDeviceInfoCollector @Inject constructor(
             ?: unavailable("selinux")
 
         @Suppress("DEPRECATION")
-        val encStatus = when (dpm?.storageEncryptionStatus) {
-            DevicePolicyManager.ENCRYPTION_STATUS_ACTIVE -> "Encrypted (Active)"
-            DevicePolicyManager.ENCRYPTION_STATUS_ACTIVE_PER_USER -> "File-Based Encryption (FBE)"
-            DevicePolicyManager.ENCRYPTION_STATUS_ACTIVE_DEFAULT_KEY -> "Encrypted (Default key)"
-            DevicePolicyManager.ENCRYPTION_STATUS_INACTIVE -> "Not encrypted"
+        val rawEncStatus = dpm?.storageEncryptionStatus
+        @Suppress("DEPRECATION")
+        val encStatus = when {
+            rawEncStatus == DevicePolicyManager.ENCRYPTION_STATUS_ACTIVE -> "Encrypted (Active)"
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
+                rawEncStatus == DevicePolicyManager.ENCRYPTION_STATUS_ACTIVE_PER_USER -> "File-Based Encryption (FBE)"
+            rawEncStatus == DevicePolicyManager.ENCRYPTION_STATUS_ACTIVE_DEFAULT_KEY -> "Encrypted (Default key)"
+            rawEncStatus == DevicePolicyManager.ENCRYPTION_STATUS_INACTIVE -> "Not encrypted"
             else -> unavailable("encryption")
         }
 
@@ -1865,14 +1953,16 @@ class DetailedDeviceInfoCollector @Inject constructor(
                 )
             )
             add(DeviceInfoRow("Bootloader Lock", staticSec.flashLocked ?: unavailable("bootloader"), InfoSource.SYSTEM_FILE))
-            add(
-                DeviceInfoRow(
-                    "Keystore / StrongBox",
-                    staticSec.strongBox,
-                    InfoSource.ANDROID_API,
-                    tooltip = "StrongBox is a dedicated tamper-resistant security chip for storing cryptographic keys and passkeys."
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                add(
+                    DeviceInfoRow(
+                        "Keystore / StrongBox",
+                        staticSec.strongBox,
+                        InfoSource.ANDROID_API,
+                        tooltip = "StrongBox is a dedicated tamper-resistant security chip for storing cryptographic keys and passkeys."
+                    )
                 )
-            )
+            }
             add(DeviceInfoRow("Storage Encryption", encStatus, InfoSource.ANDROID_API))
             add(DeviceInfoRow("Developer Options", if (devOn) "Enabled" else "Off", InfoSource.ANDROID_API))
             add(DeviceInfoRow("USB Debugging (ADB)", if (adbOn) "Enabled" else "Off", InfoSource.ANDROID_API))
@@ -1880,7 +1970,8 @@ class DetailedDeviceInfoCollector @Inject constructor(
         return DeviceInfoCategoryReport(
             category = DeviceInfoCategory.SECURITY,
             summary = "Lock: ${if (km?.isDeviceSecure == true) "Secured" else "Open"} · $rootDisplay",
-            rows = rows
+            rows = rows,
+            gridSummary = rootDisplay
         )
     }
 
@@ -1905,13 +1996,15 @@ class DetailedDeviceInfoCollector @Inject constructor(
         val treble = readSystemProperty("ro.treble.enabled")?.let { if (it == "true") "Enabled" else "Disabled" }
         val abUpdate = readSystemProperty("ro.build.ab_update")?.let { if (it == "true") "Supported (A/B)" else "Single-slot" }
         val dynPart = readSystemProperty("ro.boot.dynamic_partitions")?.let { if (it == "true") "Enabled" else "Legacy" }
-        val featureChecks = listOf(
-            "IR Blaster" to pm.hasSystemFeature(PackageManager.FEATURE_CONSUMER_IR),
-            "Barometer" to pm.hasSystemFeature(PackageManager.FEATURE_SENSOR_BAROMETER),
-            "Step Counter" to pm.hasSystemFeature(PackageManager.FEATURE_SENSOR_STEP_COUNTER),
-            "Picture-in-Picture" to pm.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE),
-            "GPS / GNSS" to pm.hasSystemFeature(PackageManager.FEATURE_LOCATION_GPS)
-        )
+        val featureChecks = buildList {
+            add("IR Blaster" to pm.hasSystemFeature(PackageManager.FEATURE_CONSUMER_IR))
+            add("Barometer" to pm.hasSystemFeature(PackageManager.FEATURE_SENSOR_BAROMETER))
+            add("Step Counter" to pm.hasSystemFeature(PackageManager.FEATURE_SENSOR_STEP_COUNTER))
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                add("Picture-in-Picture" to pm.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE))
+            }
+            add("GPS / GNSS" to pm.hasSystemFeature(PackageManager.FEATURE_LOCATION_GPS))
+        }
         return StaticSystemProps(treble = treble, abUpdate = abUpdate, dynPart = dynPart, featureChecks = featureChecks)
     }
 
@@ -1950,14 +2043,16 @@ class DetailedDeviceInfoCollector @Inject constructor(
                     tooltip = "Allows Android to resize system and vendor partitions automatically during OTA updates."
                 )
             )
-            add(
-                DeviceInfoRow(
-                    "APEX / Mainline Modules",
-                    cachedApexCount?.let { "$it active APEX modules" } ?: unavailable("apex"),
-                    InfoSource.ANDROID_API,
-                    tooltip = "Project Mainline updates core Android system components directly through Google Play."
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                add(
+                    DeviceInfoRow(
+                        "APEX / Mainline Modules",
+                        cachedApexCount?.let { "$it active APEX modules" } ?: unavailable("apex"),
+                        InfoSource.ANDROID_API,
+                        tooltip = "Project Mainline updates core Android system components directly through Google Play."
+                    )
                 )
-            )
+            }
             // Key Hardware Video / Audio Codecs matrix
             codecs.formatSupport.forEach { (codecName, support) ->
                 add(DeviceInfoRow("Codec: $codecName", support, InfoSource.ANDROID_API))
@@ -1969,7 +2064,8 @@ class DetailedDeviceInfoCollector @Inject constructor(
         return DeviceInfoCategoryReport(
             category = DeviceInfoCategory.SYSTEM_FEATURES,
             summary = "$userApps user apps · ${codecs.totalCount} codecs" + (cachedApexCount?.let { " · $it APEX" } ?: ""),
-            rows = rows
+            rows = rows,
+            gridSummary = "$userApps user apps"
         )
     }
 

@@ -8,21 +8,31 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.EOFException
+import java.io.IOException
 import java.io.InputStream
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.SocketException
+import java.net.SocketTimeoutException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 import javax.net.ssl.SSLSocket
@@ -33,6 +43,7 @@ import javax.net.ssl.SSLSocket
  * 2) Android 11+ Wireless Debugging TLS connect (`_adb-tls-connect._tcp`)
  * 3) Android 11+ Wireless Debugging 6-digit pairing (`_adb-tls-pairing._tcp`)
  * 4) Multiplexed shell commands, remote key events, text input, and APK push + install via `sync:`
+ * 5) Persistent TCP keepalive + heartbeat ping + transparent auto-reconnect to prevent idle drops.
  */
 @Singleton
 class WifiAdbClient @Inject constructor(
@@ -40,8 +51,10 @@ class WifiAdbClient @Inject constructor(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val writeLock = Any()
+    private val connectMutex = Mutex()
     private val nextLocalId = AtomicInteger(1)
     private val streamChannels = ConcurrentHashMap<Int, Channel<AdbPacket>>()
+    private val lastActivityMs = AtomicLong(0L)
 
     @Volatile
     private var socket: Socket? = null
@@ -54,6 +67,25 @@ class WifiAdbClient @Inject constructor(
 
     @Volatile
     private var readerJob: Job? = null
+
+    @Volatile
+    private var heartbeatJob: Job? = null
+
+    @Volatile
+    private var reconnectJob: Job? = null
+
+    @Volatile
+    private var userDisconnected: Boolean = false
+
+    private data class TargetEndpoint(
+        val host: String,
+        val port: Int,
+        val useTls: Boolean,
+        val wifiNetwork: Network?
+    )
+
+    @Volatile
+    private var lastTarget: TargetEndpoint? = null
 
     @Volatile
     var connectedHost: String? = null
@@ -71,8 +103,16 @@ class WifiAdbClient @Inject constructor(
     var isTlsSession: Boolean = false
         private set
 
+    private val _connectionAliveFlow = MutableStateFlow(false)
+    val connectionAliveFlow: StateFlow<Boolean> = _connectionAliveFlow.asStateFlow()
+
+    private val _reconnectBannerFlow = MutableStateFlow<String?>(null)
+    val reconnectBannerFlow: StateFlow<String?> = _reconnectBannerFlow.asStateFlow()
+
     val isConnected: Boolean
         get() = socket?.isConnected == true && socket?.isClosed == false
+
+    fun getLocalRsaFingerprint(): String = keyManager.getAdbKeyFingerprintSha256()
 
     data class AdbPacket(
         val command: Int,
@@ -179,10 +219,28 @@ class WifiAdbClient @Inject constructor(
         wifiNetwork: Network? = null,
         waitForAuthMs: Long = 22_000L
     ): AdbConnectResult = withContext(Dispatchers.IO) {
-        disconnect()
+        connectMutex.withLock {
+            userDisconnected = false
+            reconnectJob?.cancel()
+            reconnectJob = null
+            lastTarget = TargetEndpoint(host, port, useTls, wifiNetwork)
+            connectInternal(host, port, useTls, wifiNetwork, waitForAuthMs)
+        }
+    }
+
+    private suspend fun connectInternal(
+        host: String,
+        port: Int,
+        useTls: Boolean,
+        wifiNetwork: Network? = null,
+        waitForAuthMs: Long = 22_000L
+    ): AdbConnectResult {
+        closeSocketOnly()
         try {
             val baseSock = (wifiNetwork?.socketFactory?.createSocket() ?: Socket()).apply {
-                soTimeout = 30_000
+                soTimeout = 25_000
+                keepAlive = true
+                tcpNoDelay = true
                 connect(InetSocketAddress(host, port), 5_000)
             }
             val activeSock: Socket = if (useTls) {
@@ -236,8 +294,9 @@ class WifiAdbClient @Inject constructor(
             }
 
             if (bannerResult == null) {
-                disconnect()
-                return@withContext if (useTls) {
+                closeSocketOnly()
+                _connectionAliveFlow.value = false
+                return if (useTls) {
                     AdbConnectResult(
                         success = false,
                         message = "TV needs Wireless Debugging pairing first (enter the 6-digit pairing code shown on your TV).",
@@ -252,18 +311,29 @@ class WifiAdbClient @Inject constructor(
                 }
             }
 
+            // CRITICAL: Clear read timeout after handshake so idle persistent socket NEVER drops every 30s!
+            runCatching { activeSock.soTimeout = 0 }
+            runCatching { activeSock.keepAlive = true }
+            runCatching { activeSock.tcpNoDelay = true }
+
             connectedHost = host
             connectedPort = port
             connectedBanner = bannerResult
-            startReaderLoop(input)
+            lastActivityMs.set(System.currentTimeMillis())
+            _connectionAliveFlow.value = true
+            _reconnectBannerFlow.value = null
 
-            AdbConnectResult(
+            startReaderLoop(activeSock, input)
+            startHeartbeatLoop()
+
+            return AdbConnectResult(
                 success = true,
                 message = "Connected to TV over Wi-Fi ADB (${parseModelFromBanner(bannerResult) ?: host})",
                 banner = bannerResult
             )
         } catch (e: Exception) {
-            disconnect()
+            closeSocketOnly()
+            _connectionAliveFlow.value = false
             val msg = e.localizedMessage.orEmpty()
             val likelyTlsRejected = useTls && (
                 msg.contains("handshake", ignoreCase = true) ||
@@ -271,7 +341,7 @@ class WifiAdbClient @Inject constructor(
                     msg.contains("certificate", ignoreCase = true) ||
                     msg.contains("EOF", ignoreCase = true)
                 )
-            AdbConnectResult(
+            return AdbConnectResult(
                 success = false,
                 message = if (likelyTlsRejected) {
                     "TV Wireless Debugging isn't paired yet. Tap 'Pair with code' and enter the 6-digit TV code."
@@ -283,12 +353,14 @@ class WifiAdbClient @Inject constructor(
         }
     }
 
-    private fun startReaderLoop(input: DataInputStream) {
+    private fun startReaderLoop(ownedSocket: Socket, input: DataInputStream) {
         readerJob?.cancel()
         readerJob = scope.launch {
+            var unexpectedDrop = false
             try {
                 while (isActive) {
                     val pkt = readPacketRaw(input)
+                    lastActivityMs.set(System.currentTimeMillis())
                     when (pkt.command) {
                         CMD_OKAY, CMD_WRTE, CMD_CLSE -> {
                             val localId = pkt.arg1
@@ -297,59 +369,163 @@ class WifiAdbClient @Inject constructor(
                     }
                 }
             } catch (_: Throwable) {
-                streamChannels.values.forEach { it.close() }
-                streamChannels.clear()
-                runCatching { socket?.close() }
-                socket = null
+                unexpectedDrop = !userDisconnected
+            } finally {
+                if (socket === ownedSocket) {
+                    streamChannels.values.forEach { it.close() }
+                    streamChannels.clear()
+                    runCatching { ownedSocket.close() }
+                    socket = null
+                    dataIn = null
+                    dataOut = null
+                    _connectionAliveFlow.value = false
+                    if (unexpectedDrop && lastTarget != null && !userDisconnected) {
+                        triggerAutoReconnect()
+                    }
+                }
             }
+        }
+    }
+
+    private fun startHeartbeatLoop() {
+        heartbeatJob?.cancel()
+        heartbeatJob = scope.launch {
+            while (isActive && !userDisconnected) {
+                delay(HEARTBEAT_INTERVAL_MS)
+                if (userDisconnected || lastTarget == null) break
+                val idleMs = System.currentTimeMillis() - lastActivityMs.get()
+                if (isConnected && idleMs < HEARTBEAT_INTERVAL_MS - 2_000L) {
+                    continue
+                }
+                if (!isConnected) {
+                    val ok = ensureConnectedOrReconnect()
+                    if (!ok) {
+                        triggerAutoReconnect()
+                    }
+                    continue
+                }
+                // Lightweight keepalive shell command keeps TV adbd & Wi-Fi power-save awake
+                val pingOk = runCatching {
+                    executeShellOnce("echo 1", timeoutMs = 4_500L)
+                }.isSuccess
+                if (!pingOk && !userDisconnected) {
+                    triggerAutoReconnect()
+                }
+            }
+        }
+    }
+
+    private fun triggerAutoReconnect() {
+        if (userDisconnected || lastTarget == null) return
+        if (reconnectJob?.isActive == true) return
+        reconnectJob = scope.launch {
+            for ((idx, waitMs) in RECONNECT_BACKOFF_MS.withIndex()) {
+                if (userDisconnected || isConnected) {
+                    _reconnectBannerFlow.value = null
+                    return@launch
+                }
+                _reconnectBannerFlow.value = "Reconnecting TV over Wi-Fi (${idx + 1}/${RECONNECT_BACKOFF_MS.size})..."
+                delay(waitMs)
+                if (userDisconnected || isConnected) {
+                    _reconnectBannerFlow.value = null
+                    return@launch
+                }
+                val ep = lastTarget ?: return@launch
+                val res = connectMutex.withLock {
+                    if (isConnected) AdbConnectResult(true, "Connected")
+                    else connectInternal(ep.host, ep.port, ep.useTls, ep.wifiNetwork, waitForAuthMs = 8_000L)
+                }
+                if (res.success) {
+                    _reconnectBannerFlow.value = null
+                    return@launch
+                }
+                if (res.needsTlsPairing || res.awaitingTvPrompt) {
+                    _reconnectBannerFlow.value = res.message
+                    return@launch
+                }
+            }
+            if (!isConnected && !userDisconnected) {
+                _reconnectBannerFlow.value = "TV standby or Wi-Fi hiccup — tap Reconnect."
+            }
+        }
+    }
+
+    private suspend fun ensureConnectedOrReconnect(): Boolean {
+        if (isConnected) return true
+        if (userDisconnected) return false
+        val ep = lastTarget ?: return false
+        return connectMutex.withLock {
+            if (isConnected) return@withLock true
+            if (userDisconnected) return@withLock false
+            connectInternal(ep.host, ep.port, ep.useTls, ep.wifiNetwork, waitForAuthMs = 6_000L).success
         }
     }
 
     suspend fun runShell(command: String, timeoutMs: Long = 18_000L): Result<String> =
         withContext(Dispatchers.IO) {
-            if (!isConnected) return@withContext Result.failure(IllegalStateException("Not connected to TV via Wi-Fi ADB"))
-            val localId = nextLocalId.getAndIncrement()
-            val ch = Channel<AdbPacket>(Channel.UNLIMITED)
-            streamChannels[localId] = ch
-            try {
-                withTimeout(timeoutMs) {
-                    val openPayload = "shell:$command\u0000".toByteArray(Charsets.UTF_8)
-                    sendPacket(AdbPacket(CMD_OPEN, localId, 0, openPayload))
+            if (!ensureConnectedOrReconnect()) {
+                return@withContext Result.failure(IllegalStateException("Not connected to TV via Wi-Fi ADB"))
+            }
+            val firstAttempt = runCatching { executeShellOnce(command, timeoutMs) }
+            if (firstAttempt.isSuccess) return@withContext firstAttempt
 
-                    val first = ch.receive()
-                    if (first.command == CMD_CLSE) {
-                        return@withTimeout ""
-                    }
-                    if (first.command != CMD_OKAY) {
-                        throw IllegalStateException("TV refused ADB shell stream")
-                    }
-                    val remoteId = first.arg0
-                    val output = ByteArrayOutputStream()
+            val err = firstAttempt.exceptionOrNull()
+            if (err != null && isTransientSocketError(err) && !userDisconnected) {
+                val recovered = connectMutex.withLock {
+                    val ep = lastTarget
+                    if (ep != null && !userDisconnected) {
+                        connectInternal(ep.host, ep.port, ep.useTls, ep.wifiNetwork, waitForAuthMs = 6_000L).success
+                    } else false
+                }
+                if (recovered) {
+                    return@withContext runCatching { executeShellOnce(command, timeoutMs) }
+                }
+            }
+            Result.failure(err ?: IllegalStateException("ADB shell command failed"))
+        }
 
-                    while (true) {
-                        val pkt = ch.receiveCatching().getOrNull() ?: break
-                        when (pkt.command) {
-                            CMD_WRTE -> {
-                                if (pkt.payload.isNotEmpty()) {
-                                    output.write(pkt.payload)
-                                }
-                                sendPacket(AdbPacket(CMD_OKAY, localId, remoteId, ByteArray(0)))
+    private suspend fun executeShellOnce(command: String, timeoutMs: Long): String {
+        val localId = nextLocalId.getAndIncrement()
+        val ch = Channel<AdbPacket>(Channel.UNLIMITED)
+        streamChannels[localId] = ch
+        try {
+            return withTimeout(timeoutMs) {
+                val openPayload = "shell:$command\u0000".toByteArray(Charsets.UTF_8)
+                sendPacket(AdbPacket(CMD_OPEN, localId, 0, openPayload))
+
+                val first = ch.receive()
+                if (first.command == CMD_CLSE) {
+                    return@withTimeout ""
+                }
+                if (first.command != CMD_OKAY) {
+                    throw IllegalStateException("TV refused ADB shell stream")
+                }
+                val remoteId = first.arg0
+                val output = ByteArrayOutputStream()
+
+                while (true) {
+                    val pkt = ch.receiveCatching().getOrNull() ?: break
+                    when (pkt.command) {
+                        CMD_WRTE -> {
+                            if (pkt.payload.isNotEmpty()) {
+                                output.write(pkt.payload)
                             }
-                            CMD_CLSE -> {
-                                sendPacket(AdbPacket(CMD_CLSE, localId, remoteId, ByteArray(0)))
-                                break
-                            }
+                            sendPacket(AdbPacket(CMD_OKAY, localId, remoteId, ByteArray(0)))
+                        }
+                        CMD_CLSE -> {
+                            sendPacket(AdbPacket(CMD_CLSE, localId, remoteId, ByteArray(0)))
+                            break
                         }
                     }
-                    String(output.toByteArray(), Charsets.UTF_8)
-                }.let { Result.success(it) }
-            } catch (t: Throwable) {
-                Result.failure(t)
-            } finally {
-                streamChannels.remove(localId)
-                ch.close()
+                }
+                lastActivityMs.set(System.currentTimeMillis())
+                String(output.toByteArray(), Charsets.UTF_8)
             }
+        } finally {
+            streamChannels.remove(localId)
+            ch.close()
         }
+    }
 
     suspend fun sendKeyEvent(keyCode: Int): Result<String> =
         runShell("input keyevent $keyCode", timeoutMs = 4_000L)
@@ -410,6 +586,9 @@ class WifiAdbClient @Inject constructor(
         remotePath: String,
         onProgress: (Float) -> Unit
     ): Result<Unit> = withContext(Dispatchers.IO) {
+        if (!ensureConnectedOrReconnect()) {
+            return@withContext Result.failure(IllegalStateException("Not connected to TV via Wi-Fi ADB"))
+        }
         val localId = nextLocalId.getAndIncrement()
         val ch = Channel<AdbPacket>(Channel.UNLIMITED)
         streamChannels[localId] = ch
@@ -505,10 +684,11 @@ class WifiAdbClient @Inject constructor(
         val out = dataOut ?: throw IllegalStateException("ADB stream closed")
         synchronized(writeLock) {
             writePacketRaw(out, packet)
+            lastActivityMs.set(System.currentTimeMillis())
         }
     }
 
-    fun disconnect() {
+    private fun closeSocketOnly() {
         readerJob?.cancel()
         readerJob = null
         streamChannels.values.forEach { it.close() }
@@ -519,17 +699,41 @@ class WifiAdbClient @Inject constructor(
         dataIn = null
         dataOut = null
         socket = null
+    }
+
+    fun disconnect() {
+        userDisconnected = true
+        heartbeatJob?.cancel()
+        heartbeatJob = null
+        reconnectJob?.cancel()
+        reconnectJob = null
+        lastTarget = null
+        closeSocketOnly()
         connectedHost = null
         connectedPort = 0
         connectedBanner = ""
         isTlsSession = false
+        _connectionAliveFlow.value = false
+        _reconnectBannerFlow.value = null
     }
 
     companion object {
         const val DEFAULT_ADB_PORT = 5555
+        const val HEARTBEAT_INTERVAL_MS = 22_000L
+        val RECONNECT_BACKOFF_MS: List<Long> = listOf(1200L, 2500L, 5000L, 9000L)
         private const val ADB_VERSION = 0x01000001
         private const val MAX_PAYLOAD = 256 * 1024
         private const val MAX_SYNC_WRTE = 64 * 1024
+
+        fun isTransientSocketError(t: Throwable): Boolean =
+            t is EOFException ||
+                t is SocketException ||
+                t is SocketTimeoutException ||
+                t is IOException ||
+                (t is IllegalStateException && (
+                    t.message?.contains("closed", ignoreCase = true) == true ||
+                        t.message?.contains("Not connected", ignoreCase = true) == true
+                    ))
 
         const val CMD_AUTH = 0x48545541
         const val CMD_CNXN = 0x4e584e43

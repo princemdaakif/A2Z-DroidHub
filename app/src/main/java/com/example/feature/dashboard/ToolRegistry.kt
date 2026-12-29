@@ -494,7 +494,7 @@ object ToolRegistry {
             tier = ToolTier.FREE,
             isPopular = true,
             shortHint = "Wi-Fi TV",
-            keywords = "tv remote wifi adb wireless debugging google tv android tv fire tv xiaomi xgimi samsung lg roku sony debloat clean ads sideload apk cast tellyscope"
+            keywords = "tv remote wifi adb wireless debugging google tv android tv fire tv xiaomi xgimi samsung lg roku sony debloat clean ads sideload apk cast monitor shell files tweaks"
         ),
         ToolRegistryEntry(
             "widget_studio", "WIDGET STUDIO",

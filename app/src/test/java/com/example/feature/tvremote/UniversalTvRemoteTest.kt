@@ -416,4 +416,145 @@ class UniversalTvRemoteTest {
 
         assertEquals(6, com.example.feature.tvremote.companion.TvPlatformType.entries.size)
     }
+
+    @Test
+    fun tvDisplayNameAndLaunchableShortcuts_resolveCleanly() {
+        assertTrue(com.example.feature.tvremote.companion.TvDebloatCatalog.isGenericTvName("adb-unidentified"))
+        assertTrue(com.example.feature.tvremote.companion.TvDebloatCatalog.isGenericTvName("adb-10BDBJ0S-xmM0K9"))
+        assertFalse(com.example.feature.tvremote.companion.TvDebloatCatalog.isGenericTvName("Living Room TV"))
+
+        assertEquals(
+            "Living Room TV",
+            com.example.feature.tvremote.companion.TvDebloatCatalog.resolveTvDisplayName(
+                manufacturer = "Xiaomi",
+                model = "MiTV-MOOQ0",
+                deviceName = "Living Room TV"
+            )
+        )
+        assertEquals(
+            "Xiaomi MiTV-MOOQ0",
+            com.example.feature.tvremote.companion.TvDebloatCatalog.resolveTvDisplayName(
+                manufacturer = "Xiaomi",
+                model = "MiTV-MOOQ0",
+                deviceName = "adb-unidentified"
+            )
+        )
+
+        val pkgs = com.example.feature.tvremote.companion.TvDebloatCatalog.parsePmPackagesOutput(
+            allWithPathsRaw = """
+                package:/product/app/YouTube.apk=com.google.android.youtube.tv
+                package:/data/app/Kodi.apk=org.xbmc.kodi
+                package:/product/priv-app/Recs.apk=com.google.android.tvrecommendations
+            """.trimIndent(),
+            disabledRaw = "",
+            thirdPartyRaw = "package:org.xbmc.kodi"
+        )
+        val launchable = com.example.feature.tvremote.companion.TvDebloatCatalog.buildLaunchableTvApps(
+            packages = pkgs,
+            leanbackQueryRaw = "com.google.android.youtube.tv/.MainActivity\norg.xbmc.kodi/.Splash"
+        )
+        assertTrue(launchable.any { it.packageName == "com.google.android.youtube.tv" && it.label == "YouTube" })
+        assertTrue(launchable.any { it.packageName == "org.xbmc.kodi" && it.label == "Kodi" })
+        assertFalse(launchable.any { it.packageName == "com.google.android.tvrecommendations" })
+
+        val profile = SavedTvProfile(
+            id = "tv_1",
+            name = "Xiaomi TV",
+            brand = TvBrand.XIAOMI,
+            transport = TvTransport.WIFI,
+            protocol = TvProtocol.WIFI_ADB,
+            hostIp = "192.168.1.37"
+        )
+        assertFalse(TvRemoteUiState(activeProfile = profile, connectionState = TvConnectionState.DISCONNECTED).isConnectedUi)
+        assertTrue(TvRemoteUiState(activeProfile = profile, connectionState = TvConnectionState.CONNECTED).isConnectedUi)
+    }
+
+    @Test
+    fun tvMonitorParser_parsesStorageCpuMemoryNetworkProcessesAndFiles() {
+        val dfRaw = """
+            Filesystem       1K-blocks     Used Available Use% Mounted on
+            /dev/block/dm-5   15728640  9437184   5242880  65% /data
+        """.trimIndent()
+        val storage = com.example.feature.tvremote.companion.TvMonitorParser.parseDfOutput(dfRaw)
+        assertEquals(9437184L * 1024L, storage.usedBytes)
+        assertEquals(5242880L * 1024L, storage.freeBytes)
+        assertEquals(15728640L * 1024L, storage.totalBytes)
+        assertTrue(storage.usedFraction in 0.59f..0.61f)
+
+        val stat1 = """
+            cpu  1000 100 500 8400 100 0 0 0 0 0
+            cpu0 500 50 250 4200 50 0 0 0 0 0
+            cpu1 500 50 250 4200 50 0 0 0 0 0
+        """.trimIndent()
+        val stat2 = """
+            cpu  1300 100 600 8900 100 0 0 0 0 0
+            cpu0 700 50 300 4450 50 0 0 0 0 0
+            cpu1 600 50 300 4450 50 0 0 0 0 0
+        """.trimIndent()
+        val (s1, m1) = com.example.feature.tvremote.companion.TvMonitorParser.parseProcStatCpu(null, stat1, "1500000")
+        assertNotNull(s1)
+        assertEquals(2, m1.coreCount)
+        assertEquals(1500, m1.freqMhz)
+        val (_, m2) = com.example.feature.tvremote.companion.TvMonitorParser.parseProcStatCpu(s1, stat2, "1500000")
+        assertTrue("CPU percent should be > 0", m2.totalPercent > 0)
+        assertEquals(2, m2.perCorePercent.size)
+
+        val memRaw = """
+            MemTotal:        2048000 kB
+            MemFree:          256000 kB
+            MemAvailable:    1024000 kB
+            Buffers:           64000 kB
+            Cached:           400000 kB
+            SReclaimable:      48000 kB
+            SwapTotal:        512000 kB
+            SwapFree:         312000 kB
+        """.trimIndent()
+        val mem = com.example.feature.tvremote.companion.TvMonitorParser.parseMemInfo(memRaw)
+        assertEquals(2048000L, mem.totalKb)
+        assertEquals(1024000L, mem.inUseKb)
+        assertEquals(50, mem.usedPercent)
+        assertEquals(200000L, mem.swapUsedKb)
+
+        val net1 = "  wlan0: 102400 100 0 0 0 0 0 0 51200 50 0 0 0 0 0 0"
+        val net2 = "  wlan0: 307200 200 0 0 0 0 0 0 153600 90 0 0 0 0 0 0"
+        val (n1, _) = com.example.feature.tvremote.companion.TvMonitorParser.parseNetDev(null, net1, nowMs = 1000L)
+        val (_, nm2) = com.example.feature.tvremote.companion.TvMonitorParser.parseNetDev(n1, net2, nowMs = 3000L)
+        assertEquals(100, nm2.rxKbps)
+        assertEquals(50, nm2.txKbps)
+        assertEquals("Wi-Fi", nm2.activeInterface)
+
+        val lsRaw = """
+            total 16
+            drwxrwx--x 2 root sdcard_rw 4096 2026-12-01 10:15 Download
+            -rw-rw---- 1 root sdcard_rw 2097152 2026-12-02 18:45 SmartTube.apk
+        """.trimIndent()
+        val files = com.example.feature.tvremote.companion.TvMonitorParser.parseLsLa(lsRaw, "/sdcard")
+        assertEquals(2, files.size)
+        assertTrue(files[0].isDirectory)
+        assertEquals("Download", files[0].name)
+        assertEquals("/sdcard/Download", files[0].fullPath)
+        assertFalse(files[1].isDirectory)
+        assertEquals(2097152L, files[1].sizeBytes)
+
+        assertEquals(
+            "/sdcard/Download",
+            com.example.feature.tvremote.companion.TvMonitorParser.normalizeTvDirectory("/sdcard/Movies/../Download/")
+        )
+
+        assertTrue(
+            com.example.feature.tvremote.adb.WifiAdbClient.isTransientSocketError(
+                java.net.SocketTimeoutException("Read timed out")
+            )
+        )
+        assertTrue(
+            com.example.feature.tvremote.adb.WifiAdbClient.isTransientSocketError(
+                IllegalStateException("ADB stream closed")
+            )
+        )
+        assertFalse(
+            com.example.feature.tvremote.adb.WifiAdbClient.isTransientSocketError(
+                IllegalArgumentException("bad input")
+            )
+        )
+    }
 }

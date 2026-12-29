@@ -19,20 +19,29 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -92,6 +101,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -99,7 +109,10 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -107,11 +120,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.feature.dashboard.ObsidianPalette
 import com.example.feature.dashboard.ProCategoryIconBadge
+import com.example.ui.theme.LocalDroidHubColors
 import java.util.Locale
+import kotlin.math.roundToInt
 
 private val AccentGreen = Color(0xFF4ADE80)
 
@@ -161,6 +177,22 @@ fun deviceCategoryShortTitle(cat: DeviceInfoCategory): String = when (cat) {
     DeviceInfoCategory.SYSTEM_FEATURES -> "System"
 }
 
+private val MyDeviceDetailsOrder = listOf(
+    DeviceInfoCategory.BATTERY,
+    DeviceInfoCategory.PROCESSOR,
+    DeviceInfoCategory.MEMORY_STORAGE,
+    DeviceInfoCategory.DISPLAY,
+    DeviceInfoCategory.CAMERA,
+    DeviceInfoCategory.NETWORK,
+    DeviceInfoCategory.SENSORS,
+    DeviceInfoCategory.SECURITY,
+    DeviceInfoCategory.GPU_GRAPHICS,
+    DeviceInfoCategory.SYSTEM_FEATURES,
+    DeviceInfoCategory.AUDIO_HAPTICS,
+    DeviceInfoCategory.OVERVIEW
+)
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MyDeviceCompactHeader(
     isLiveActive: Boolean,
@@ -169,11 +201,14 @@ fun MyDeviceCompactHeader(
     onSettingsClick: (() -> Unit)?,
     modifier: Modifier = Modifier
 ) {
+    val isDark = LocalDroidHubColors.current.isDark
+    val liveGreen = if (isDark) Color(0xFF34D399) else Color(0xFF047857)
+    val liveBg = if (isDark) Color(0xFF14332C) else Color(0xFFDCFCE7)
     val pulseAlpha = if (isLiveActive) {
         val transition = rememberInfiniteTransition(label = "live_dot_pulse")
         transition.animateFloat(
             initialValue = 1f,
-            targetValue = 0.28f,
+            targetValue = 0.35f,
             animationSpec = infiniteRepeatable(
                 animation = tween(durationMillis = 1000, easing = FastOutSlowInEasing),
                 repeatMode = RepeatMode.Reverse
@@ -182,97 +217,180 @@ fun MyDeviceCompactHeader(
         ).value
     } else 0.45f
 
-    Row(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .background(ObsidianPalette.Background)
-            .padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 6.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+            .padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 6.dp)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Text(
-                text = "My device",
-                style = MaterialTheme.typography.headlineMedium.copy(
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 26.sp,
-                    letterSpacing = (-0.4).sp
-                ),
-                color = ObsidianPalette.TextPrimary
-            )
-            Surface(
-                shape = CircleShape,
-                color = ObsidianPalette.CatBattery.copy(alpha = 0.14f),
-                border = null
+        val fontScale = LocalDensity.current.fontScale
+        val compactWrap = maxWidth < 360.dp || fontScale >= 1.3f
+
+        if (compactWrap) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(top = 6.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .alpha(pulseAlpha)
-                            .clip(CircleShape)
-                            .background(ObsidianPalette.CatBattery)
-                    )
                     Text(
-                        text = "Live",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 11.sp
+                        text = "My device",
+                        style = MaterialTheme.typography.headlineMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 24.sp,
+                            letterSpacing = (-0.4).sp
                         ),
-                        color = ObsidianPalette.CatBattery
+                        color = ObsidianPalette.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    LiveStatusPill(
+                        isLiveActive = isLiveActive,
+                        liveGreen = liveGreen,
+                        liveBg = liveBg,
+                        pulseAlpha = pulseAlpha
+                    )
+                }
+                HeaderActionIcons(
+                    onExportClick = onExportClick,
+                    onAccuracyCheckClick = onAccuracyCheckClick,
+                    onSettingsClick = onSettingsClick
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "My device",
+                    style = MaterialTheme.typography.headlineMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 26.sp,
+                        letterSpacing = (-0.4).sp
+                    ),
+                    color = ObsidianPalette.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .padding(end = 8.dp)
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    HeaderActionIcons(
+                        onExportClick = onExportClick,
+                        onAccuracyCheckClick = onAccuracyCheckClick,
+                        onSettingsClick = onSettingsClick
+                    )
+                    Spacer(Modifier.width(2.dp))
+                    LiveStatusPill(
+                        isLiveActive = isLiveActive,
+                        liveGreen = liveGreen,
+                        liveBg = liveBg,
+                        pulseAlpha = pulseAlpha
                     )
                 }
             }
         }
+    }
+}
 
-        Row(verticalAlignment = Alignment.CenterVertically) {
+@Composable
+private fun LiveStatusPill(
+    isLiveActive: Boolean,
+    liveGreen: Color,
+    liveBg: Color,
+    pulseAlpha: Float
+) {
+    Surface(
+        shape = CircleShape,
+        color = liveBg,
+        border = null,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+        modifier = Modifier.testTag("my_device_live_pill")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .alpha(pulseAlpha)
+                    .clip(CircleShape)
+                    .background(liveGreen)
+            )
+            Text(
+                text = if (isLiveActive) "Live" else "Paused",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 12.sp
+                ),
+                color = liveGreen,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+}
+
+@Composable
+private fun HeaderActionIcons(
+    onExportClick: () -> Unit,
+    onAccuracyCheckClick: () -> Unit,
+    onSettingsClick: (() -> Unit)?
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        IconButton(
+            onClick = onExportClick,
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .testTag("my_device_export_btn")
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.IosShare,
+                contentDescription = "Export or share device report",
+                tint = ObsidianPalette.TextSecondary,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        IconButton(
+            onClick = onAccuracyCheckClick,
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .testTag("home_open_accuracy_check_btn")
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Verified,
+                contentDescription = "Run specs accuracy check",
+                tint = ObsidianPalette.CatBattery,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        if (onSettingsClick != null) {
             IconButton(
-                onClick = onExportClick,
+                onClick = onSettingsClick,
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
-                    .testTag("my_device_export_btn")
+                    .testTag("my_device_settings_btn")
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.IosShare,
-                    contentDescription = "Export or share device report",
-                    tint = ObsidianPalette.NavSelected,
-                    modifier = Modifier.size(21.dp)
+                    imageVector = Icons.Rounded.Settings,
+                    contentDescription = "Settings",
+                    tint = ObsidianPalette.TextSecondary,
+                    modifier = Modifier.size(20.dp)
                 )
-            }
-            IconButton(
-                onClick = onAccuracyCheckClick,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("home_open_accuracy_check_btn")
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Verified,
-                    contentDescription = "Run specs accuracy check",
-                    tint = ObsidianPalette.CatBattery,
-                    modifier = Modifier.size(21.dp)
-                )
-            }
-            if (onSettingsClick != null) {
-                IconButton(
-                    onClick = onSettingsClick,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("my_device_settings_btn")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Settings,
-                        contentDescription = "Settings",
-                        tint = ObsidianPalette.TextPrimary,
-                        modifier = Modifier.size(21.dp)
-                    )
-                }
             }
         }
     }
@@ -284,199 +402,210 @@ fun FlagshipDeviceHeroCard(
     modifier: Modifier = Modifier
 ) {
     val dev = snapshot.device
-    val bat = snapshot.battery
     val ram = snapshot.ram
     val storage = snapshot.storage
     val cpu = snapshot.cpu
+    val isDark = LocalDroidHubColors.current.isDark
 
-    val marketingTitle = dev.marketingName.ifBlank { "${dev.brand} ${dev.model}".trim() }
-    val showModelTag = dev.model.isNotBlank() && !marketingTitle.equals(dev.model, ignoreCase = true)
-
-    val ramPct = (ram.usedFraction * 100f).toInt().coerceIn(0, 100)
-    val storageFreeText = formatUnifiedStorage(storage.internalFreeBytes, decimals = 1)
-        .replace(" GB", "G")
-        .replace(" MB", "M")
-    val batTempText = String.format(Locale.US, "%.1f°C", bat.temperatureC)
-    val cpuPrimary = when {
-        cpu.cpuLoadPercent != null -> "${cpu.cpuLoadPercent}%"
-        cpu.cpuTempC != null -> String.format(Locale.US, "%.0f°C", cpu.cpuTempC)
-        else -> cpu.thermalStatusText
+    val marketingTitle = dev.marketingName.ifBlank { "${dev.brand} ${dev.model}".trim() }.ifBlank { "Android device" }
+    val subtitleParts = buildList {
+        if (dev.androidVersion.isNotBlank()) add(dev.androidVersion)
+        if (cpu.socName.isNotBlank()) add(cpu.socName)
     }
-    val cpuSub = when {
-        cpu.cpuTempC != null && cpu.cpuLoadPercent != null -> String.format(Locale.US, "%.0f°C", cpu.cpuTempC)
-        else -> "${cpu.cores} cores"
-    }
+    val heroSubtitle = subtitleParts.joinToString(" • ")
 
-    val shape = RoundedCornerShape(22.dp)
-    Surface(
+    val storageUsedPct = (storage.internalUsedFraction * 100f).roundToInt().coerceIn(0, 100)
+    val ramUsedPct = (ram.usedFraction * 100f).roundToInt().coerceIn(0, 100)
+    val cpuTempC = cpu.cpuTempC
+    val cpuTempValue = cpuTempC?.let { "${it.roundToInt()}°C" } ?: "N/A"
+    val cpuTempFraction = cpuTempC?.let { ((it - 20f) / 70f).coerceIn(0.08f, 1f) } ?: 0f
+
+    val gradientBrush = Brush.linearGradient(
+        colors = if (isDark) {
+            listOf(Color(0xFF2855B8), Color(0xFF3A2978))
+        } else {
+            listOf(Color(0xFF254EDB), Color(0xFF432C8F))
+        }
+    )
+
+    val shape = RoundedCornerShape(24.dp)
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .testTag("flagship_device_hero_card"),
-        shape = shape,
-        color = ObsidianPalette.HeroCard,
-        border = null,
-        tonalElevation = 0.dp,
-        shadowElevation = 0.dp
+            .clip(shape)
+            .background(gradientBrush)
+            .testTag("flagship_device_hero_card")
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .padding(horizontal = 20.dp, vertical = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = marketingTitle,
-                            style = MaterialTheme.typography.titleLarge.copy(
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 20.sp
-                            ),
-                            color = ObsidianPalette.HeroText,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        if (showModelTag) {
-                            Surface(
-                                shape = RoundedCornerShape(7.dp),
-                                color = Color.White.copy(alpha = 0.18f),
-                                border = null
-                            ) {
-                                Text(
-                                    text = dev.model,
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 10.sp
-                                    ),
-                                    color = ObsidianPalette.HeroText,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
+                Text(
+                    text = marketingTitle,
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 22.sp,
+                        letterSpacing = (-0.2).sp
+                    ),
+                    color = Color.White,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (heroSubtitle.isNotBlank()) {
                     Text(
-                        text = "${dev.androidVersion} · API ${dev.apiLevel} · ${cpu.socName}",
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
-                        color = ObsidianPalette.HeroTextMuted,
+                        text = heroSubtitle,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontSize = 13.5.sp,
+                            lineHeight = 18.sp
+                        ),
+                        color = Color.White.copy(alpha = 0.84f),
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-
-                Spacer(Modifier.width(8.dp))
-
-                Surface(
-                    shape = CircleShape,
-                    color = Color.White.copy(alpha = 0.18f),
-                    border = null
-                ) {
-                    Text(
-                        text = "${dev.refreshInfo.currentHz} Hz",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 12.sp
-                        ),
-                        color = ObsidianPalette.HeroText,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        maxLines = 1
-                    )
-                }
             }
 
-            // Clean 4-column live telemetry strip on blue hero surface
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.Top
-            ) {
-                HeroTelemetryCell(
-                    value = "${bat.percentage}%",
-                    label = "Battery",
-                    subValue = batTempText,
-                    modifier = Modifier.weight(1f)
-                )
-                HeroTelemetryCell(
-                    value = "$ramPct%",
-                    label = "RAM used",
-                    subValue = formatUnifiedStorage(ram.usedBytes, decimals = 1),
-                    modifier = Modifier.weight(1f)
-                )
-                HeroTelemetryCell(
-                    value = storageFreeText,
-                    label = "Free storage",
-                    subValue = null,
-                    modifier = Modifier.weight(1.05f)
-                )
-                HeroTelemetryCell(
-                    value = cpuPrimary,
-                    label = "CPU",
-                    subValue = cpuSub,
-                    modifier = Modifier.weight(0.95f)
-                )
+            // Exactly 3 circular ring meters: Storage used, RAM used, CPU temp (no battery %).
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val fontScale = LocalDensity.current.fontScale
+                val ringSize = ((maxWidth - 28.dp) / 3f).coerceIn(60.dp, 92.dp)
+                val strokeWidth = if (ringSize < 70.dp) 5.5.dp else 6.5.dp
+                val valueFontSize = when {
+                    ringSize < 68.dp || fontScale >= 1.35f -> 14.sp
+                    ringSize >= 84.dp -> 18.sp
+                    else -> 16.sp
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.Top
+                ) {
+                    HeroCircularMeter(
+                        progress = storage.internalUsedFraction.coerceIn(0f, 1f),
+                        valueText = "$storageUsedPct%",
+                        label = "Storage used",
+                        ringSize = ringSize,
+                        strokeWidth = strokeWidth,
+                        valueFontSp = valueFontSize.value,
+                        testTag = "hero_meter_storage",
+                        modifier = Modifier.weight(1f)
+                    )
+                    HeroCircularMeter(
+                        progress = ram.usedFraction.coerceIn(0f, 1f),
+                        valueText = "$ramUsedPct%",
+                        label = "RAM used",
+                        ringSize = ringSize,
+                        strokeWidth = strokeWidth,
+                        valueFontSp = valueFontSize.value,
+                        testTag = "hero_meter_ram",
+                        modifier = Modifier.weight(1f)
+                    )
+                    HeroCircularMeter(
+                        progress = cpuTempFraction,
+                        valueText = cpuTempValue,
+                        label = "CPU temp",
+                        ringSize = ringSize,
+                        strokeWidth = strokeWidth,
+                        valueFontSp = valueFontSize.value,
+                        testTag = "hero_meter_cpu_temp",
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun HeroTelemetryCell(
-    value: String,
+private fun HeroCircularMeter(
+    progress: Float,
+    valueText: String,
     label: String,
-    subValue: String?,
+    ringSize: Dp,
+    strokeWidth: Dp,
+    valueFontSp: Float,
+    testTag: String,
     modifier: Modifier = Modifier
 ) {
+    val animatedProgress by animateFloatAsState(
+        targetValue = progress.coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+        label = "ring_$testTag"
+    )
     Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(2.dp)
+        modifier = modifier
+            .padding(horizontal = 4.dp)
+            .semantics(mergeDescendants = true) {
+                contentDescription = "$label: $valueText"
+            }
+            .testTag(testTag),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleLarge.copy(
-                fontWeight = FontWeight.Bold,
-                fontSize = 20.sp,
-                fontFeatureSettings = "tnum"
-            ),
-            color = ObsidianPalette.HeroText,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis
-        )
+        Box(
+            modifier = Modifier.size(ringSize),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val strokePx = strokeWidth.toPx()
+                val inset = strokePx / 2f
+                val arcSize = Size(size.width - strokePx, size.height - strokePx)
+                val topLeft = Offset(inset, inset)
+                drawArc(
+                    color = Color.White.copy(alpha = 0.24f),
+                    startAngle = 0f,
+                    sweepAngle = 360f,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                )
+                if (animatedProgress > 0f) {
+                    drawArc(
+                        color = Color.White,
+                        startAngle = -90f,
+                        sweepAngle = (animatedProgress * 360f).coerceIn(0f, 360f),
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                    )
+                }
+            }
+            Text(
+                text = valueText,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = valueFontSp.sp,
+                    fontFeatureSettings = "tnum"
+                ),
+                color = Color.White,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = strokeWidth + 3.dp)
+            )
+        }
         Text(
             text = label,
             style = MaterialTheme.typography.bodySmall.copy(
-                fontSize = 11.5.sp,
-                lineHeight = 14.sp
+                fontSize = 12.sp,
+                lineHeight = 15.sp,
+                fontWeight = FontWeight.Medium
             ),
-            color = ObsidianPalette.HeroTextMuted,
-            maxLines = 1,
+            color = Color.White.copy(alpha = 0.86f),
+            textAlign = TextAlign.Center,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
-        if (!subValue.isNullOrBlank()) {
-            Text(
-                text = subValue,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.Medium
-                ),
-                color = ObsidianPalette.HeroTextMuted.copy(alpha = 0.9f),
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
     }
 }
 
@@ -489,7 +618,7 @@ fun ObsidianPillSearchBar(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .height(50.dp)
+            .heightIn(min = 50.dp)
             .testTag("device_info_search_input"),
         shape = CircleShape,
         color = ObsidianPalette.Surface,
@@ -499,8 +628,8 @@ fun ObsidianPillSearchBar(
     ) {
         Row(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(start = 16.dp, end = 6.dp),
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -514,7 +643,7 @@ fun ObsidianPillSearchBar(
                 if (query.isEmpty()) {
                     Text(
                         text = "Search phone details",
-                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.5.sp),
                         color = ObsidianPalette.TextMuted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -526,7 +655,7 @@ fun ObsidianPillSearchBar(
                     singleLine = true,
                     textStyle = MaterialTheme.typography.bodyMedium.copy(
                         color = ObsidianPalette.TextPrimary,
-                        fontSize = 14.sp
+                        fontSize = 14.5.sp
                     ),
                     cursorBrush = SolidColor(ObsidianPalette.NavSelected),
                     modifier = Modifier.fillMaxWidth()
@@ -559,115 +688,134 @@ fun QuickMonitorsStrip(
     onToggleLiveMonitor: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(IntrinsicSize.Min),
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        QuickMonitorChip(
-            icon = Icons.Rounded.Shield,
-            title = "Charge Guard",
-            subtitle = if (chargeGuardEnabled) "Limit $chargeGuardTargetPct%" else "Off",
-            checked = chargeGuardEnabled,
-            accent = ObsidianPalette.CatBattery,
-            onChipClick = onOpenChargeGuard,
-            onCheckedChange = onToggleChargeGuard,
-            switchTestTag = "home_charge_guard_switch",
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxHeight()
-                .testTag("home_charge_guard_card")
-        )
-        QuickMonitorChip(
-            icon = Icons.Rounded.NotificationsActive,
-            title = "Live Status",
-            subtitle = if (liveMonitorEnabled) "In shade" else "Off",
-            checked = liveMonitorEnabled,
-            accent = ObsidianPalette.NavSelected,
-            onChipClick = { onToggleLiveMonitor(!liveMonitorEnabled) },
-            onCheckedChange = onToggleLiveMonitor,
-            switchTestTag = "home_live_monitor_switch",
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxHeight()
-        )
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val fontScale = LocalDensity.current.fontScale
+        val stackVertically = maxWidth < 290.dp || fontScale >= 1.7f
+
+        if (stackVertically) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                QuickMonitorChip(
+                    title = "Charge Guard",
+                    checked = chargeGuardEnabled,
+                    accent = ObsidianPalette.CatBattery,
+                    onChipClick = onOpenChargeGuard,
+                    onCheckedChange = onToggleChargeGuard,
+                    switchTestTag = "home_charge_guard_switch",
+                    contentDesc = if (chargeGuardEnabled) "Charge Guard on, limit $chargeGuardTargetPct percent" else "Charge Guard off",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("home_charge_guard_card")
+                )
+                QuickMonitorChip(
+                    title = "Live Status",
+                    checked = liveMonitorEnabled,
+                    accent = ObsidianPalette.NavSelected,
+                    onChipClick = { onToggleLiveMonitor(!liveMonitorEnabled) },
+                    onCheckedChange = onToggleLiveMonitor,
+                    switchTestTag = "home_live_monitor_switch",
+                    contentDesc = if (liveMonitorEnabled) "Live Status notification on" else "Live Status notification off",
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                QuickMonitorChip(
+                    title = "Charge Guard",
+                    checked = chargeGuardEnabled,
+                    accent = ObsidianPalette.CatBattery,
+                    onChipClick = onOpenChargeGuard,
+                    onCheckedChange = onToggleChargeGuard,
+                    switchTestTag = "home_charge_guard_switch",
+                    contentDesc = if (chargeGuardEnabled) "Charge Guard on, limit $chargeGuardTargetPct percent" else "Charge Guard off",
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .testTag("home_charge_guard_card")
+                )
+                QuickMonitorChip(
+                    title = "Live Status",
+                    checked = liveMonitorEnabled,
+                    accent = ObsidianPalette.NavSelected,
+                    onChipClick = { onToggleLiveMonitor(!liveMonitorEnabled) },
+                    onCheckedChange = onToggleLiveMonitor,
+                    switchTestTag = "home_live_monitor_switch",
+                    contentDesc = if (liveMonitorEnabled) "Live Status notification on" else "Live Status notification off",
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                )
+            }
+        }
     }
 }
 
 @Composable
 private fun QuickMonitorChip(
-    icon: ImageVector,
     title: String,
-    subtitle: String,
     checked: Boolean,
     accent: Color,
     onChipClick: () -> Unit,
     onCheckedChange: (Boolean) -> Unit,
     switchTestTag: String,
+    contentDesc: String,
     modifier: Modifier = Modifier
 ) {
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(16.dp)
     Surface(
         modifier = modifier
+            .heightIn(min = 56.dp)
             .clip(shape)
-            .clickable(onClick = onChipClick),
+            .clickable(onClick = onChipClick)
+            .semantics { contentDescription = contentDesc },
         shape = shape,
         color = ObsidianPalette.Surface,
         border = null,
         tonalElevation = 0.dp,
         shadowElevation = 0.dp
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                ProCategoryIconBadge(
-                    icon = icon,
-                    accent = accent,
-                    containerSize = 38.dp,
-                    iconSize = 19.dp,
-                    cornerRadius = 12.dp
-                )
-                Switch(
-                    checked = checked,
-                    onCheckedChange = onCheckedChange,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.White,
-                        checkedTrackColor = accent,
-                        uncheckedThumbColor = ObsidianPalette.TextSecondary,
-                        uncheckedTrackColor = ObsidianPalette.SubCard,
-                        uncheckedBorderColor = Color.Transparent
-                    ),
-                    modifier = Modifier.testTag(switchTestTag)
-                )
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall.copy(
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.5.sp
-                    ),
-                    color = ObsidianPalette.TextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
-                    color = if (checked) accent else ObsidianPalette.TextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.5.sp,
+                    lineHeight = 17.sp
+                ),
+                color = ObsidianPalette.TextPrimary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 6.dp)
+            )
+            Switch(
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = Color.White,
+                    checkedTrackColor = accent,
+                    uncheckedThumbColor = ObsidianPalette.TextSecondary,
+                    uncheckedTrackColor = ObsidianPalette.SubCard,
+                    uncheckedBorderColor = Color.Transparent
+                ),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag(switchTestTag)
+            )
         }
     }
 }
@@ -678,28 +826,43 @@ fun DeviceCategoryGridTwoColumn(
     onSelectCategory: (DeviceInfoCategory) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        reports.chunked(2).forEach { pair ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(IntrinsicSize.Min),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                pair.forEach { report ->
-                    DeviceCategoryGridCard(
-                        report = report,
-                        onClick = { onSelectCategory(report.category) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                    )
-                }
-                if (pair.size == 1) {
-                    Spacer(Modifier.weight(1f))
+    val ordered = reports.sortedBy { report ->
+        val idx = MyDeviceDetailsOrder.indexOf(report.category)
+        if (idx >= 0) idx else Int.MAX_VALUE
+    }
+
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val fontScale = LocalDensity.current.fontScale
+        val columns = when {
+            maxWidth >= 840.dp && fontScale < 1.3f -> 4
+            maxWidth >= 600.dp && fontScale < 1.4f -> 3
+            maxWidth < 290.dp && fontScale >= 1.5f -> 1
+            else -> 2
+        }
+
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            ordered.chunked(columns).forEach { rowItems ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    rowItems.forEach { report ->
+                        DeviceCategoryGridCard(
+                            report = report,
+                            onClick = { onSelectCategory(report.category) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                        )
+                    }
+                    repeat(columns - rowItems.size) {
+                        Spacer(Modifier.weight(1f))
+                    }
                 }
             }
         }
@@ -716,7 +879,7 @@ private fun DeviceCategoryGridCard(
     val shape = RoundedCornerShape(18.dp)
     Surface(
         modifier = modifier
-            .heightIn(min = 76.dp)
+            .heightIn(min = 74.dp)
             .clip(shape)
             .clickable(onClick = onClick)
             .testTag("device_cat_${report.category.id}"),
@@ -731,7 +894,7 @@ private fun DeviceCategoryGridCard(
                 .fillMaxSize()
                 .padding(horizontal = 12.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(11.dp)
         ) {
             ProCategoryIconBadge(
                 icon = deviceCategoryIcon(report.category),
@@ -747,18 +910,19 @@ private fun DeviceCategoryGridCard(
                 Text(
                     text = deviceCategoryShortTitle(report.category),
                     style = MaterialTheme.typography.titleSmall.copy(
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.5.sp
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp,
+                        lineHeight = 18.sp
                     ),
                     color = ObsidianPalette.TextPrimary,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = report.summary,
+                    text = report.gridSummary,
                     style = MaterialTheme.typography.bodySmall.copy(
-                        fontSize = 11.5.sp,
-                        lineHeight = 15.sp
+                        fontSize = 12.sp,
+                        lineHeight = 15.5.sp
                     ),
                     color = ObsidianPalette.TextSecondary,
                     maxLines = 2,
@@ -799,6 +963,8 @@ fun DeviceCategoryDetailContent(
         modifier = modifier
             .fillMaxSize()
             .background(ObsidianPalette.Background)
+            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+            .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
     ) {
         // Detail Header with back button, icon badge, full title & item count pill
         Row(

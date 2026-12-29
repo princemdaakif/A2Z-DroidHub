@@ -4,10 +4,10 @@ plugins {
 
 android {
     namespace = "com.example.audioadapter.samsung"
-    compileSdk { version = release(36) { minorApiLevel = 1 } }
+    compileSdk = 37
 
     defaultConfig {
-        minSdk = 28
+        minSdk = 23
         consumerProguardFiles("consumer-rules.pro")
     }
 

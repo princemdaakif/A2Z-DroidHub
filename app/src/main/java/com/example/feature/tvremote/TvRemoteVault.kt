@@ -6,9 +6,11 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.feature.tvremote.companion.TvHistoryEvent
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -42,6 +44,9 @@ class TvRemoteVault @Inject constructor(
     private val keyProfilesJson = stringPreferencesKey("saved_tv_profiles_v1")
     private val keyTokensMapEnc = stringPreferencesKey("enc_pairing_tokens_v1")
     private val keyActiveProfileId = stringPreferencesKey("active_tv_profile_id_v1")
+    private val keyPinnedShortcutsJson = stringPreferencesKey("pinned_tv_shortcuts_v1")
+    private val keyOnboardingCompleted = booleanPreferencesKey("tv_onboarding_completed_v1")
+    private val keyHistoryJson = stringPreferencesKey("tv_connection_history_v1")
 
     val profilesFlow: Flow<List<SavedTvProfile>> = context.tvRemoteVaultDataStore.data.map { prefs ->
         decodeProfiles(prefs[keyProfilesJson].orEmpty())
@@ -59,6 +64,137 @@ class TvRemoteVault @Inject constructor(
                 prefs[keyActiveProfileId] = profileId
             }
         }
+    }
+
+    suspend fun hasCompletedOnboarding(): Boolean = withContext(Dispatchers.IO) {
+        runCatching { context.tvRemoteVaultDataStore.data.first()[keyOnboardingCompleted] ?: false }.getOrDefault(false)
+    }
+
+    suspend fun setOnboardingCompleted(completed: Boolean) = withContext(Dispatchers.IO) {
+        context.tvRemoteVaultDataStore.edit { prefs ->
+            prefs[keyOnboardingCompleted] = completed
+        }
+    }
+
+    suspend fun loadHistory(): List<TvHistoryEvent> = withContext(Dispatchers.IO) {
+        val raw = runCatching { context.tvRemoteVaultDataStore.data.first()[keyHistoryJson].orEmpty() }.getOrDefault("")
+        decodeHistory(raw)
+    }
+
+    suspend fun appendHistory(event: TvHistoryEvent): List<TvHistoryEvent> = withContext(Dispatchers.IO) {
+        var result: List<TvHistoryEvent> = emptyList()
+        context.tvRemoteVaultDataStore.edit { prefs ->
+            val current = decodeHistory(prefs[keyHistoryJson].orEmpty())
+            val updated = (listOf(event) + current).take(40)
+            prefs[keyHistoryJson] = encodeHistory(updated)
+            result = updated
+        }
+        result
+    }
+
+    private fun decodeHistory(raw: String): List<TvHistoryEvent> {
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    add(
+                        TvHistoryEvent(
+                            timestampMs = o.optLong("ts", 0L),
+                            tvName = o.optString("name", "TV"),
+                            hostIp = o.optString("ip", ""),
+                            action = o.optString("action", ""),
+                            detail = o.optString("detail", "")
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun encodeHistory(list: List<TvHistoryEvent>): String {
+        val arr = JSONArray()
+        list.forEach { ev ->
+            arr.put(
+                JSONObject().apply {
+                    put("ts", ev.timestampMs)
+                    put("name", ev.tvName)
+                    put("ip", ev.hostIp)
+                    put("action", ev.action)
+                    put("detail", ev.detail)
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    suspend fun loadShortcutsForProfile(profileId: String): List<TvAppShortcut> = withContext(Dispatchers.IO) {
+        if (profileId.isBlank()) return@withContext emptyList()
+        val raw = runCatching { context.tvRemoteVaultDataStore.data.first()[keyPinnedShortcutsJson].orEmpty() }.getOrDefault("")
+        decodeShortcutsMap(raw)[profileId].orEmpty()
+    }
+
+    suspend fun saveShortcutsForProfile(profileId: String, shortcuts: List<TvAppShortcut>) = withContext(Dispatchers.IO) {
+        if (profileId.isBlank()) return@withContext
+        context.tvRemoteVaultDataStore.edit { prefs ->
+            val current = decodeShortcutsMap(prefs[keyPinnedShortcutsJson].orEmpty()).toMutableMap()
+            if (shortcuts.isEmpty()) {
+                current.remove(profileId)
+            } else {
+                current[profileId] = shortcuts.distinctBy { it.packageName }.take(24)
+            }
+            prefs[keyPinnedShortcutsJson] = encodeShortcutsMap(current)
+        }
+    }
+
+    private fun decodeShortcutsMap(raw: String): Map<String, List<TvAppShortcut>> {
+        if (raw.isBlank()) return emptyMap()
+        return runCatching {
+            val root = JSONObject(raw)
+            buildMap {
+                val keys = root.keys()
+                while (keys.hasNext()) {
+                    val profileId = keys.next()
+                    val arr = root.optJSONArray(profileId) ?: continue
+                    val list = buildList {
+                        for (i in 0 until arr.length()) {
+                            val o = arr.optJSONObject(i) ?: continue
+                            val pkg = o.optString("packageName").trim()
+                            val lbl = o.optString("label").trim()
+                            if (pkg.isNotBlank() && lbl.isNotBlank()) {
+                                add(
+                                    TvAppShortcut(
+                                        packageName = pkg,
+                                        label = lbl,
+                                        accentHex = o.optLong("accentHex", 0xFF38BDF8L)
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    put(profileId, list)
+                }
+            }
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun encodeShortcutsMap(map: Map<String, List<TvAppShortcut>>): String {
+        val root = JSONObject()
+        map.forEach { (profileId, list) ->
+            val arr = JSONArray()
+            list.forEach { sc ->
+                arr.put(
+                    JSONObject().apply {
+                        put("packageName", sc.packageName)
+                        put("label", sc.label)
+                        put("accentHex", sc.accentHex)
+                    }
+                )
+            }
+            root.put(profileId, arr)
+        }
+        return root.toString()
     }
 
     suspend fun upsertProfile(profile: SavedTvProfile) = withContext(Dispatchers.IO) {
@@ -79,6 +215,10 @@ class TvRemoteVault @Inject constructor(
         context.tvRemoteVaultDataStore.edit { prefs ->
             val updated = decodeProfiles(prefs[keyProfilesJson].orEmpty()).filterNot { it.id == profileId }
             prefs[keyProfilesJson] = encodeProfiles(updated)
+            val shortcuts = decodeShortcutsMap(prefs[keyPinnedShortcutsJson].orEmpty()).toMutableMap()
+            if (shortcuts.remove(profileId) != null) {
+                prefs[keyPinnedShortcutsJson] = encodeShortcutsMap(shortcuts)
+            }
             if (prefs[keyActiveProfileId] == profileId) {
                 val next = updated.firstOrNull()?.id
                 if (next != null) prefs[keyActiveProfileId] = next else prefs.remove(keyActiveProfileId)

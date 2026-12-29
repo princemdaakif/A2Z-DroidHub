@@ -107,6 +107,8 @@ class AndroidTvRemoteV2Adapter(
 
     private fun openTcpSocket(host: String, port: Int, connectTimeoutMs: Int): Socket {
         val raw = wifiSocketFactory?.createSocket() ?: Socket()
+        raw.keepAlive = true
+        raw.tcpNoDelay = true
         raw.connect(InetSocketAddress(host, port), connectTimeoutMs)
         return raw
     }

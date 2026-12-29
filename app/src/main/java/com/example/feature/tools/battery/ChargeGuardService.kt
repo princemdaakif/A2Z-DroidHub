@@ -51,6 +51,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
@@ -228,7 +229,7 @@ class ChargeGuardService : Service() {
             ACTION_STOP_SERVICE -> {
                 stopAlarmPlayback()
                 restoreRootChargingOnStop()
-                stopForeground(STOP_FOREGROUND_REMOVE)
+                ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
             }
@@ -270,7 +271,7 @@ class ChargeGuardService : Service() {
         val cfg = systemToolsPrefs.getChargeGuardSnapshot()
         val toolsCfg = systemToolsPrefs.getToolsSnapshot()
         if (!cfg.enabled && !toolsCfg.chargingAnimEnabled && !toolsCfg.smartOvernightReminderEnabled && !toolsCfg.smartFullOverOneHourAlert) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -531,7 +532,12 @@ class ChargeGuardService : Service() {
                     @Suppress("DEPRECATION")
                     getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
                 }
-                vib.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 400, 200, 400, 200, 400), -1))
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    vib.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 400, 200, 400, 200, 400), -1))
+                } else {
+                    @Suppress("DEPRECATION")
+                    vib.vibrate(longArrayOf(0, 400, 200, 400, 200, 400), -1)
+                }
             }
         }
     }
@@ -564,12 +570,14 @@ class ChargeGuardService : Service() {
 
     private fun postFullScreenAlarmNotification(levelPct: Int, targetPct: Int) {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.createNotificationChannel(
-            NotificationChannel(CHANNEL_ALARM, "Charge Guard Alarm", NotificationManager.IMPORTANCE_HIGH).apply {
-                setSound(null, null)
-                enableVibration(true)
-            }
-        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL_ALARM, "Charge Guard Alarm", NotificationManager.IMPORTANCE_HIGH).apply {
+                    setSound(null, null)
+                    enableVibration(true)
+                }
+            )
+        }
 
         val fullScreenIntent = Intent(this, ChargeGuardAlarmActivity::class.java).apply {
             putExtra(ChargeGuardAlarmActivity.EXTRA_LEVEL, levelPct)
@@ -626,9 +634,11 @@ class ChargeGuardService : Service() {
 
     private fun postGentleNotification(notifId: Int, title: String, body: String) {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.createNotificationChannel(
-            NotificationChannel(CHANNEL_REMINDER, "Charging Reminders", NotificationManager.IMPORTANCE_DEFAULT)
-        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL_REMINDER, "Charging Reminders", NotificationManager.IMPORTANCE_DEFAULT)
+            )
+        }
         val pi = PendingIntent.getActivity(
             this, notifId,
             Intent(this, MainActivity::class.java).apply {
@@ -650,11 +660,13 @@ class ChargeGuardService : Service() {
 
     private fun ensureForeground(targetPct: Int) {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.createNotificationChannel(
-            NotificationChannel(CHANNEL_MONITOR, "Charge Guard Monitor", NotificationManager.IMPORTANCE_LOW).apply {
-                setShowBadge(false)
-            }
-        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL_MONITOR, "Charge Guard Monitor", NotificationManager.IMPORTANCE_LOW).apply {
+                    setShowBadge(false)
+                }
+            )
+        }
         val openPi = PendingIntent.getActivity(
             this, 8501,
             Intent(this, MainActivity::class.java).apply {
