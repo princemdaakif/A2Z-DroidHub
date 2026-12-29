@@ -15,6 +15,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.core.compat.AndroidCompatHelpers
 import com.example.core.network.LanServerRegistry
 import com.example.core.security.SafePathResolver
 import com.example.core.security.SecurityPinHasher
@@ -391,14 +392,16 @@ class WebReceiveForegroundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
-            runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+            AndroidCompatHelpers.stopForegroundCompat(this, removeNotification = true)
             stopSelf()
             return START_NOT_STICKY
         }
         val url = intent?.getStringExtra(EXTRA_URL).orEmpty()
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "Local Web Receive", NotificationManager.IMPORTANCE_LOW)
+        AndroidCompatHelpers.ensureNotificationChannelCompat(
+            context = this,
+            channelId = CHANNEL_ID,
+            name = "Local Web Receive",
+            importance = NotificationManager.IMPORTANCE_LOW
         )
         val pi = PendingIntent.getActivity(
             this,

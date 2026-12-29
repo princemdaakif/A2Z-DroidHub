@@ -1065,13 +1065,15 @@ class TransferConnectionManager @Inject constructor(
     private fun postTurnOffWifiReminderNotification() {
         runCatching {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.createNotificationChannel(
-                NotificationChannel(
-                    "a2z_transfer_done_channel",
-                    "Transfer completed",
-                    NotificationManager.IMPORTANCE_DEFAULT
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                nm.createNotificationChannel(
+                    NotificationChannel(
+                        "a2z_transfer_done_channel",
+                        "Transfer completed",
+                        NotificationManager.IMPORTANCE_DEFAULT
+                    )
                 )
-            )
+            }
             val wifiIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 Intent(Settings.Panel.ACTION_WIFI)
             } else {

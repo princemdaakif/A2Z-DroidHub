@@ -83,6 +83,7 @@ class DroidHubOpenVpnNotification(
         const val NOTIFICATION_ID_STANDBY = 99996
 
         fun ensureChannel(context: Context, nm: NotificationManager) {
+            if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O) return
             val existing = nm.getNotificationChannel(CHANNEL_ID)
             if (existing == null) {
                 val channel = NotificationChannel(

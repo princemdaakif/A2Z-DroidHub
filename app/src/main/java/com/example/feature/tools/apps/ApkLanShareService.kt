@@ -14,6 +14,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.core.compat.AndroidCompatHelpers
 import com.example.core.network.LanServerRegistry
 import com.example.feature.tools.InstalledAppRecord
 import com.example.feature.transfer.HttpRequestContext
@@ -177,7 +178,7 @@ class ApkLanShareService : Service() {
     private fun stopServerAndSelf() {
         stopServerOnly()
         ApkLanShareController.markStopped()
-        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        AndroidCompatHelpers.stopForegroundCompat(this, removeNotification = true)
         stopSelf()
     }
 
@@ -188,9 +189,11 @@ class ApkLanShareService : Service() {
     }
 
     private fun buildNotification(text: String): Notification {
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "APK Wi-Fi Share", NotificationManager.IMPORTANCE_LOW)
+        AndroidCompatHelpers.ensureNotificationChannelCompat(
+            context = this,
+            channelId = CHANNEL_ID,
+            name = "APK Wi-Fi Share",
+            importance = NotificationManager.IMPORTANCE_LOW
         )
         val openPi = PendingIntent.getActivity(
             this,

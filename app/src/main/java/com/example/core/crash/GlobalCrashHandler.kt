@@ -57,7 +57,12 @@ object GlobalCrashHandler {
     }
 
     fun isCrashProcess(): Boolean = runCatching {
-        Application.getProcessName().orEmpty().endsWith(":crash")
+        val name = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+            Application.getProcessName().orEmpty()
+        } else {
+            java.io.File("/proc/self/cmdline").readText().trim('\u0000', ' ', '\n', '\r')
+        }
+        name.endsWith(":crash")
     }.getOrDefault(false)
 
     fun install(context: Context) {

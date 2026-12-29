@@ -74,6 +74,7 @@ class SelfUpdateWorker @AssistedInject constructor(
         private const val UPDATED_NOTIFICATION_ID = 8921
 
         fun ensureChannel(context: Context) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
             val channel = NotificationChannel(
                 CHANNEL_ID,

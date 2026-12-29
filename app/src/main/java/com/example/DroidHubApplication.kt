@@ -23,6 +23,7 @@ import com.example.feature.home.BatteryTrackingWorker
 import com.example.feature.store.AppPackageChangedReceiver
 import com.example.feature.store.AppUpdateNotificationManager
 import com.example.feature.store.UpdateCheckWorker
+import com.example.core.compat.AndroidCompatHelpers
 import com.example.core.crash.GlobalCrashHandler
 import com.example.core.logging.LocalStructuredLogger
 import com.example.core.perf.PerformanceMonitor
@@ -125,10 +126,10 @@ class DroidHubApplication : Application(), Configuration.Provider, coil.ImageLoa
         }
 
         appScope.launch {
-            runCatching { LocalStructuredLogger.init(this@DroidHubApplication) }
-            runCatching { WebSessionManager.init(this@DroidHubApplication) }
             // Defer non-critical background initialization so cold-start Dashboard renders immediately on frame 1
             delay(1_200L)
+            runCatching { LocalStructuredLogger.init(this@DroidHubApplication) }
+            runCatching { WebSessionManager.init(this@DroidHubApplication) }
 
             val prefsRepo = runCatching { preferencesRepository.get() }.getOrNull()
             // Warm cached GitHub token asynchronously so OkHttp interceptor never blocks
@@ -198,11 +199,12 @@ class DroidHubApplication : Application(), Configuration.Provider, coil.ImageLoa
                 )
             }
 
-            // Defer network/update checks even further so UI stays completely fluid
+            // Defer network/update checks even further and respect Battery Saver so UI stays fluid & battery-friendly
             delay(1_500L)
+            val batterySaverOn = AndroidCompatHelpers.isBatterySaverActive(this@DroidHubApplication)
             val now = System.currentTimeMillis()
             val lastCheck = snap?.lastUpdateCheckMs ?: 0L
-            if (snap?.updateNotificationsEnabled == true && (now - lastCheck) > 60_000L) {
+            if (!batterySaverOn && snap?.updateNotificationsEnabled == true && (now - lastCheck) > 60_000L) {
                 runCatching { UpdateCheckWorker.triggerImmediate(wm, wifiOnly = wifiOnly, forceNotify = false) }
             }
 
@@ -212,7 +214,7 @@ class DroidHubApplication : Application(), Configuration.Provider, coil.ImageLoa
                 runCatching {
                     com.example.feature.selfupdate.SelfUpdateWorker.syncSchedule(wm, selfUpdateSnap)
                 }
-                if (selfUpdateSnap.mode != com.example.feature.selfupdate.SelfUpdateMode.OFF) {
+                if (!batterySaverOn && selfUpdateSnap.mode != com.example.feature.selfupdate.SelfUpdateMode.OFF) {
                     runCatching { selfUpdateManager.get().checkIfDueOnAppStart() }
                 }
             }
@@ -301,7 +303,7 @@ class DroidHubApplication : Application(), Configuration.Provider, coil.ImageLoa
     }
 
     private fun isVpnChildProcess(): Boolean = runCatching {
-        val pname = Application.getProcessName()
+        val pname = AndroidCompatHelpers.getCurrentProcessName(this)
         pname.endsWith(":openvpn") || pname.contains(":openvpn")
     }.getOrDefault(false)
 }

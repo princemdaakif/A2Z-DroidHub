@@ -22,6 +22,7 @@ import androidx.compose.runtime.Immutable
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.R
+import com.example.core.compat.AndroidCompatHelpers
 import com.example.data.local.PerformanceSessionDao
 import com.example.data.local.PerformanceSessionEntity
 import com.example.data.local.PreferencesRepository
@@ -150,7 +151,12 @@ class LiveOverlayService : Service() {
             text = "A2Z Live\nLoading…"
         }
 
-        val type = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        @Suppress("DEPRECATION")
+        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -269,9 +275,11 @@ class LiveOverlayService : Service() {
     }
 
     private fun createChannel() {
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "Live Stats Overlay", NotificationManager.IMPORTANCE_LOW)
+        AndroidCompatHelpers.ensureNotificationChannelCompat(
+            context = this,
+            channelId = CHANNEL_ID,
+            name = "Live Stats Overlay",
+            importance = NotificationManager.IMPORTANCE_LOW
         )
     }
 

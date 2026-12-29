@@ -766,7 +766,9 @@ class AutomationEngine @Inject constructor(
     ) {
         runCatching {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.createNotificationChannel(NotificationChannel(channelId, channelName, importance))
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                nm.createNotificationChannel(NotificationChannel(channelId, channelName, importance))
+            }
             val builder = NotificationCompat.Builder(context, channelId)
                 .setSmallIcon(R.drawable.ic_stat_droidhub)
                 .setContentTitle(title)

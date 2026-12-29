@@ -14,6 +14,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.core.compat.AndroidCompatHelpers
 
 class FileRecoveryForegroundService : Service() {
 
@@ -26,7 +27,7 @@ class FileRecoveryForegroundService : Service() {
         when (intent?.action) {
             ACTION_CANCEL -> {
                 onCancelRequested?.invoke()
-                stopForeground(STOP_FOREGROUND_REMOVE)
+                AndroidCompatHelpers.stopForegroundCompat(this, removeNotification = true)
                 stopSelf()
                 return START_NOT_STICKY
             }
@@ -34,7 +35,7 @@ class FileRecoveryForegroundService : Service() {
                 val finalTitle = intent.getStringExtra(EXTRA_TITLE)
                 val finalBody = intent.getStringExtra(EXTRA_DETAIL)
                 val isError = intent.getBooleanExtra(EXTRA_IS_ERROR, false)
-                stopForeground(STOP_FOREGROUND_REMOVE)
+                AndroidCompatHelpers.stopForegroundCompat(this, removeNotification = true)
                 if (!finalTitle.isNullOrBlank() && !finalBody.isNullOrBlank()) {
                     postCompletionNotification(finalTitle, finalBody, isError)
                 }
@@ -133,18 +134,13 @@ class FileRecoveryForegroundService : Service() {
         var onCancelRequested: (() -> Unit)? = null
 
         fun ensureChannel(context: Context) {
-            val nm = context.getSystemService(NotificationManager::class.java) ?: return
-            if (nm.getNotificationChannel(CHANNEL_ID) == null) {
-                nm.createNotificationChannel(
-                    NotificationChannel(
-                        CHANNEL_ID,
-                        "File Recovery",
-                        NotificationManager.IMPORTANCE_LOW
-                    ).apply {
-                        description = "Progress for read-only USB file scan and recovery"
-                    }
-                )
-            }
+            AndroidCompatHelpers.ensureNotificationChannelCompat(
+                context = context,
+                channelId = CHANNEL_ID,
+                name = "File Recovery",
+                importance = NotificationManager.IMPORTANCE_LOW,
+                description = "Progress for read-only USB file scan and recovery"
+            )
         }
 
         fun updateProgress(

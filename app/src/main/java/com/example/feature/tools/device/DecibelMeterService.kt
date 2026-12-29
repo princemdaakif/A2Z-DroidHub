@@ -20,6 +20,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.core.compat.AndroidCompatHelpers
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -61,7 +62,7 @@ class DecibelMeterService : Service() {
         when (intent?.action) {
             ACTION_STOP -> {
                 stopCapture()
-                stopForeground(STOP_FOREGROUND_REMOVE)
+                AndroidCompatHelpers.stopForegroundCompat(this, removeNotification = true)
                 stopSelf()
                 return START_NOT_STICKY
             }

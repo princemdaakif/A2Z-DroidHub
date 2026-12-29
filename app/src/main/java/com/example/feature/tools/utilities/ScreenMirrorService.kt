@@ -259,7 +259,7 @@ class ScreenMirrorService : Service() {
         runCatching { virtualDisplay?.release() }
         runCatching { imageReader?.close() }
         runCatching { projection?.stop() }
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        androidx.core.app.ServiceCompat.stopForeground(this, androidx.core.app.ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
@@ -277,6 +277,7 @@ class ScreenMirrorService : Service() {
     }
 
     private fun createChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL_ID, "Wi-Fi Screen Mirror", NotificationManager.IMPORTANCE_LOW)

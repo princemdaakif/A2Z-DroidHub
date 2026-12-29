@@ -61,7 +61,12 @@ android {
         "META-INF/NOTICE",
         "META-INF/NOTICE.txt",
         "META-INF/AL2.0",
-        "META-INF/LGPL2.1"
+        "META-INF/LGPL2.1",
+        "META-INF/*.kotlin_module",
+        "META-INF/com.android.tools/**",
+        "META-INF/maven/**",
+        "DebugProbesKt.bin",
+        "kotlin-tooling-metadata.json"
       )
     }
   }
@@ -133,6 +138,11 @@ android {
   }
   androidResources {
     localeFilters += listOf("en")
+  }
+  bundle {
+    language { enableSplit = true }
+    density { enableSplit = true }
+    abi { enableSplit = true }
   }
 }
 

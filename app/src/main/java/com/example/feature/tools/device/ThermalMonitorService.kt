@@ -16,6 +16,7 @@ import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.R
+import com.example.core.compat.AndroidCompatHelpers
 import com.example.data.local.PreferencesRepository
 import com.example.data.local.ThermalLogDao
 import com.example.data.local.ThermalLogEntity
@@ -52,7 +53,7 @@ class ThermalMonitorService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
-            runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+            AndroidCompatHelpers.stopForegroundCompat(this, removeNotification = true)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -158,9 +159,11 @@ class ThermalMonitorService : Service() {
     }
 
     private fun createChannel() {
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "Thermal Logger", NotificationManager.IMPORTANCE_LOW)
+        AndroidCompatHelpers.ensureNotificationChannelCompat(
+            context = this,
+            channelId = CHANNEL_ID,
+            name = "Thermal Logger",
+            importance = NotificationManager.IMPORTANCE_LOW
         )
     }
 

@@ -23,6 +23,7 @@ import android.widget.TextView
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.R
+import com.example.core.compat.AndroidCompatHelpers
 import com.example.data.local.PreferencesRepository
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
@@ -60,7 +61,7 @@ class AppLockService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP || !Settings.canDrawOverlays(this)) {
             removeLockOverlay()
-            runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+            AndroidCompatHelpers.stopForegroundCompat(this, removeNotification = true)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -190,10 +191,16 @@ class AppLockService : Service() {
         container.addView(unlockBtn)
         container.addView(homeBtn)
 
+        @Suppress("DEPRECATION")
+        val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            overlayType,
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         )
@@ -218,9 +225,11 @@ class AppLockService : Service() {
     }
 
     private fun createChannel() {
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "App Lock Protection", NotificationManager.IMPORTANCE_LOW)
+        AndroidCompatHelpers.ensureNotificationChannelCompat(
+            context = this,
+            channelId = CHANNEL_ID,
+            name = "App Lock Protection",
+            importance = NotificationManager.IMPORTANCE_LOW
         )
     }
 

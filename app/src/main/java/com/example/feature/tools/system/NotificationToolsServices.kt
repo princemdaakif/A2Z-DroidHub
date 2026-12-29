@@ -165,9 +165,11 @@ class DroidHubNotificationListenerService : NotificationListenerService() {
             val held = notifDao.getPendingDigestItems()
             if (held.isEmpty()) return 0
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.createNotificationChannel(
-                NotificationChannel(DIGEST_CHANNEL_ID, "Notification Summary", NotificationManager.IMPORTANCE_DEFAULT)
-            )
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                nm.createNotificationChannel(
+                    NotificationChannel(DIGEST_CHANNEL_ID, "Notification Summary", NotificationManager.IMPORTANCE_DEFAULT)
+                )
+            }
             val inbox = NotificationCompat.InboxStyle()
             held.take(8).forEach { item ->
                 inbox.addLine("${item.appName}: ${item.title} ${item.text}".trim())

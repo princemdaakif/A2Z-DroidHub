@@ -30,6 +30,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.core.compat.AndroidCompatHelpers
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -395,29 +396,20 @@ class AudioToolboxMonitorService : Service() {
     }
 
     private fun ensureChannels() {
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-        if (nm.getNotificationChannel(CHANNEL_MONITOR) == null) {
-            nm.createNotificationChannel(
-                NotificationChannel(
-                    CHANNEL_MONITOR,
-                    "Audio Toolbox Automation",
-                    NotificationManager.IMPORTANCE_LOW
-                ).apply {
-                    description = "Monitors Bluetooth audio connect, sleep timer & listening alerts"
-                }
-            )
-        }
-        if (nm.getNotificationChannel(CHANNEL_ALERTS) == null) {
-            nm.createNotificationChannel(
-                NotificationChannel(
-                    CHANNEL_ALERTS,
-                    "Audio Toolbox Alerts",
-                    NotificationManager.IMPORTANCE_HIGH
-                ).apply {
-                    description = "Low battery, disconnect, and listening time alerts"
-                }
-            )
-        }
+        AndroidCompatHelpers.ensureNotificationChannelCompat(
+            context = this,
+            channelId = CHANNEL_MONITOR,
+            name = "Audio Toolbox Automation",
+            importance = NotificationManager.IMPORTANCE_LOW,
+            description = "Monitors Bluetooth audio connect, sleep timer & listening alerts"
+        )
+        AndroidCompatHelpers.ensureNotificationChannelCompat(
+            context = this,
+            channelId = CHANNEL_ALERTS,
+            name = "Audio Toolbox Alerts",
+            importance = NotificationManager.IMPORTANCE_HIGH,
+            description = "Low battery, disconnect, and listening time alerts"
+        )
     }
 
     private fun buildForegroundNotification(): Notification {
@@ -494,7 +486,7 @@ class AudioToolboxMonitorService : Service() {
     }
 
     private fun stopSelfSafely() {
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        AndroidCompatHelpers.stopForegroundCompat(this, removeNotification = true)
         stopSelf()
     }
 

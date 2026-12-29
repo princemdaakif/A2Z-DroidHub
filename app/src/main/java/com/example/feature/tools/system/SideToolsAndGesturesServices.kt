@@ -30,6 +30,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.core.compat.AndroidCompatHelpers
 import com.example.core.flavor.PlatformBridge
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -65,16 +66,17 @@ class EdgePanelService : Service() {
             serviceScope.launch {
                 edgePanelPreferences.update { it.copy(enabled = false, paused = false) }
             }
-            stopForeground(STOP_FOREGROUND_REMOVE)
+            AndroidCompatHelpers.stopForegroundCompat(this, removeNotification = true)
             stopSelf()
             return START_NOT_STICKY
         }
 
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "Edge Panel", NotificationManager.IMPORTANCE_MIN).apply {
-                description = "Controls active, pause/resume, and stop state for A2Z Edge Panel"
-            }
+        AndroidCompatHelpers.ensureNotificationChannelCompat(
+            context = this,
+            channelId = CHANNEL_ID,
+            name = "Edge Panel",
+            importance = NotificationManager.IMPORTANCE_MIN,
+            description = "Controls active, pause/resume, and stop state for A2Z Edge Panel"
         )
 
         val nowPaused = when (action) {
@@ -221,13 +223,17 @@ class AssistiveButtonService : Service() {
         if (intent?.action == ACTION_STOP || !Settings.canDrawOverlays(this)) {
             removeAll()
             _isRunning.value = false
-            stopForeground(STOP_FOREGROUND_REMOVE)
+            AndroidCompatHelpers.stopForegroundCompat(this, removeNotification = true)
             stopSelf()
             return START_NOT_STICKY
         }
 
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.createNotificationChannel(NotificationChannel(CHANNEL_ID, "Floating Assistive Button", NotificationManager.IMPORTANCE_MIN))
+        AndroidCompatHelpers.ensureNotificationChannelCompat(
+            context = this,
+            channelId = CHANNEL_ID,
+            name = "Floating Assistive Button",
+            importance = NotificationManager.IMPORTANCE_MIN
+        )
         val notif = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_droidhub)
             .setContentTitle("Assistive Button active")
@@ -263,10 +269,16 @@ class AssistiveButtonService : Service() {
                 setStroke((2 * density).toInt(), Color.argb(200, 120, 175, 255))
             }
         }
+        @Suppress("DEPRECATION")
+        val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
         val params = WindowManager.LayoutParams(
             sizePx,
             sizePx,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            overlayType,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         ).apply {
@@ -370,10 +382,16 @@ class AssistiveButtonService : Service() {
             }
             addBtn("Close menu") { removeMenu() }
         }
+        @Suppress("DEPRECATION")
+        val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            overlayType,
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT
         ).apply { gravity = Gravity.CENTER }
@@ -437,13 +455,17 @@ class GestureShortcutService : Service(), SensorEventListener {
         if (intent?.action == ACTION_STOP) {
             sm?.unregisterListener(this)
             _isRunning.value = false
-            stopForeground(STOP_FOREGROUND_REMOVE)
+            AndroidCompatHelpers.stopForegroundCompat(this, removeNotification = true)
             stopSelf()
             return START_NOT_STICKY
         }
 
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.createNotificationChannel(NotificationChannel(CHANNEL_ID, "Gesture Shortcuts", NotificationManager.IMPORTANCE_MIN))
+        AndroidCompatHelpers.ensureNotificationChannelCompat(
+            context = this,
+            channelId = CHANNEL_ID,
+            name = "Gesture Shortcuts",
+            importance = NotificationManager.IMPORTANCE_MIN
+        )
         val notif = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_droidhub)
             .setContentTitle("Gesture shortcuts active")

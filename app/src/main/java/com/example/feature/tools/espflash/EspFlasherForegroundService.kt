@@ -13,6 +13,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.core.compat.AndroidCompatHelpers
 
 /**
  * Keeps ESP32 OTG flashing alive in the background with a progress notification and Cancel action.
@@ -28,12 +29,12 @@ class EspFlasherForegroundService : Service() {
         when (intent?.action) {
             ACTION_CANCEL -> {
                 onCancelRequested?.invoke()
-                stopForeground(STOP_FOREGROUND_REMOVE)
+                AndroidCompatHelpers.stopForegroundCompat(this, removeNotification = true)
                 stopSelf()
                 return START_NOT_STICKY
             }
             ACTION_STOP -> {
-                stopForeground(STOP_FOREGROUND_REMOVE)
+                AndroidCompatHelpers.stopForegroundCompat(this, removeNotification = true)
                 stopSelf()
                 return START_NOT_STICKY
             }

@@ -12,6 +12,7 @@ import android.os.ParcelFileDescriptor
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.R
+import com.example.core.compat.AndroidCompatHelpers
 import com.example.data.local.DnsRuleDao
 import com.example.data.local.PreferencesRepository
 import dagger.hilt.android.AndroidEntryPoint
@@ -264,7 +265,7 @@ class LocalAdBlockVpnService : VpnService() {
         loopJob?.cancel()
         runCatching { vpnInterface?.close() }
         vpnInterface = null
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        AndroidCompatHelpers.stopForegroundCompat(this, removeNotification = true)
         stopSelf()
     }
 
@@ -277,9 +278,11 @@ class LocalAdBlockVpnService : VpnService() {
     }
 
     private fun createChannel() {
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "Local Ad & Tracker Blocker", NotificationManager.IMPORTANCE_LOW)
+        AndroidCompatHelpers.ensureNotificationChannelCompat(
+            context = this,
+            channelId = CHANNEL_ID,
+            name = "Local Ad & Tracker Blocker",
+            importance = NotificationManager.IMPORTANCE_LOW
         )
     }
 

@@ -14,6 +14,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.core.compat.AndroidCompatHelpers
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -121,11 +122,12 @@ class PcLinkForegroundService : Service() {
     }
 
     private fun buildNotification(summary: String): Notification {
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "PC Link Server", NotificationManager.IMPORTANCE_LOW).apply {
-                description = "Active local Wi-Fi file server and quick stop action"
-            }
+        AndroidCompatHelpers.ensureNotificationChannelCompat(
+            context = this,
+            channelId = CHANNEL_ID,
+            name = "PC Link Server",
+            importance = NotificationManager.IMPORTANCE_LOW,
+            description = "Active local Wi-Fi file server and quick stop action"
         )
         val openPi = PendingIntent.getActivity(
             this,
@@ -183,9 +185,7 @@ class PcLinkForegroundService : Service() {
     }
 
     private fun stopForegroundCompat() {
-        runCatching {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-        }
+        AndroidCompatHelpers.stopForegroundCompat(this, removeNotification = true)
     }
 
     companion object {

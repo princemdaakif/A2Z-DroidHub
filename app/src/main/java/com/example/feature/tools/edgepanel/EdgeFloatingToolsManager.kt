@@ -121,7 +121,7 @@ class EdgeFloatingToolsManager @Inject constructor(
         val layoutParams = WindowManager.LayoutParams(
             if (bounds.minimized) (54 * density).toInt() else (bounds.widthDp * density).toInt(),
             if (bounds.minimized) (54 * density).toInt() else (bounds.heightDp * density).toInt(),
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            com.example.core.compat.AndroidCompatHelpers.overlayWindowType(),
             if (bounds.minimized || toolKey != "notes") {
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
             } else {
@@ -382,7 +382,7 @@ class EdgeFloatingToolsManager @Inject constructor(
         val sz = (56 * density).toInt()
         val lp = WindowManager.LayoutParams(
             sz, sz,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            com.example.core.compat.AndroidCompatHelpers.overlayWindowType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
             PixelFormat.TRANSLUCENT
         ).apply { gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL; y = (56 * density).toInt() }

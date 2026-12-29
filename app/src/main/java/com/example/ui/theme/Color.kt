@@ -23,21 +23,21 @@ val LightTextMuted = Color(0xFF7A83A0)
 val LightHeroCard = Color(0xFF2447D5)
 val LightDivider = Color(0xFFE3E8F3)
 
-val DarkBackground = Color(0xFF0E1220)
-val DarkCard = Color(0xFF1A2035)
-val DarkCardElevated = Color(0xFF222A44)
-val DarkTextPrimary = Color(0xFFEEF1FB)
-val DarkTextSecondary = Color(0xFFA3ACCB)
-val DarkTextMuted = Color(0xFF7F89AB)
-val DarkHeroCard = Color(0xFF2B48C4)
-val DarkDivider = Color(0xFF262F4A)
+val DarkBackground = Color(0xFF0A0F1E)
+val DarkCard = Color(0xFF151B2C)
+val DarkCardElevated = Color(0xFF1E263D)
+val DarkTextPrimary = Color(0xFFF1F5FF)
+val DarkTextSecondary = Color(0xFF9EAAC9)
+val DarkTextMuted = Color(0xFF7B88AB)
+val DarkHeroCard = Color(0xFF2544D8)
+val DarkDivider = Color(0xFF232C46)
 
-// AMOLED pure black & crisp slate surface tokens
+// AMOLED pure black & crisp cobalt-slate surface tokens
 val AmoledBlack = Color(0xFF000000)
-val AmoledSurfaceContainer = Color(0xFF14192A)
-val AmoledSurfaceVariant = Color(0xFF1A2035)
-val AmoledSurfaceHighest = Color(0xFF222A44)
-val AmoledOutlineHairline = Color(0xFF262F4A)
+val AmoledSurfaceContainer = Color(0xFF111626)
+val AmoledSurfaceVariant = Color(0xFF151B2C)
+val AmoledSurfaceHighest = Color(0xFF1E263D)
+val AmoledOutlineHairline = Color(0xFF232C46)
 
 // Kept for backward compatibility if referenced directly
 val TealPrimaryLight = LightHeroCard
@@ -130,38 +130,38 @@ val DarkDroidHubPalette = DroidHubPalette(
     background = DarkBackground,
     surface = DarkCard,
     surfaceElevated = DarkCardElevated,
-    subCard = Color(0xFF14192A),
+    subCard = Color(0xFF101627),
     divider = DarkDivider,
-    border = Color(0xFF262F4A),
-    borderStrong = Color(0xFF333F61),
+    border = Color(0xFF232C46),
+    borderStrong = Color(0xFF313D5F),
     textPrimary = DarkTextPrimary,
     textSecondary = DarkTextSecondary,
     textMuted = DarkTextMuted,
     heroCard = DarkHeroCard,
     heroText = Color(0xFFFFFFFF),
-    heroTextMuted = Color(0xFFD8E1FF),
-    navBarBg = Color(0xFF14192B),
-    navSelected = Color(0xFF7C9BFF),
+    heroTextMuted = Color(0xFFDCE6FF),
+    navBarBg = Color(0xFF0E1424),
+    navSelected = Color(0xFF7CA4FF),
     navUnselected = DarkTextSecondary,
-    activeChipBg = DarkTextPrimary,
-    activeChipText = DarkBackground,
-    countPillBg = Color(0xFF252D48),
+    activeChipBg = Color(0xFF3B66F5),
+    activeChipText = Color(0xFFFFFFFF),
+    countPillBg = Color(0xFF1E2944),
     countPillText = DarkTextSecondary,
     iconBoxAlpha = 0.18f,
     catTransfer = Color(0xFF38BDF8),
-    catApps = Color(0xFF9198FF),
-    catNetwork = Color(0xFF699EFF),
-    catDevice = Color(0xFF2DD4BF),
+    catApps = Color(0xFF8B9CFF),
+    catNetwork = Color(0xFF5E8FFF),
+    catDevice = Color(0xFF34D399),
     catBattery = Color(0xFF34D399),
     catStorage = Color(0xFFFBBF24),
     catMedia = Color(0xFFFB7185),
     catGaming = Color(0xFFFB923C),
-    catPro = Color(0xFFB093FF),
+    catPro = Color(0xFFA78BFA),
     catRoot = Color(0xFFF87171),
     catCustomize = Color(0xFFF472B6),
     catUtilities = Color(0xFF94A3B8),
     starGold = Color(0xFFFBBF24),
-    progressTrack = Color(0xFF28314D)
+    progressTrack = Color(0xFF242F4D)
 )
 
 val LocalDroidHubColors = staticCompositionLocalOf<DroidHubPalette> {

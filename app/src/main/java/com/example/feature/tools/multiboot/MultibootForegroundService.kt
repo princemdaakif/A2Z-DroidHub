@@ -14,6 +14,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.core.compat.AndroidCompatHelpers
 
 /**
  * Foreground service keeping long Multiboot USB operations (Ventoy setup, ISO downloads,
@@ -37,7 +38,7 @@ class MultibootForegroundService : Service() {
                 val finalTitle = intent.getStringExtra(EXTRA_TITLE)
                 val finalBody = intent.getStringExtra(EXTRA_DETAIL)
                 val isError = intent.getBooleanExtra(EXTRA_IS_ERROR, false)
-                stopForeground(STOP_FOREGROUND_REMOVE)
+                AndroidCompatHelpers.stopForegroundCompat(this, removeNotification = true)
                 if (!finalTitle.isNullOrBlank() && !finalBody.isNullOrBlank()) {
                     postCompletionNotification(finalTitle, finalBody, isError)
                 }
@@ -70,7 +71,7 @@ class MultibootForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     private fun stopSelfAndClear() {
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        AndroidCompatHelpers.stopForegroundCompat(this, removeNotification = true)
         stopSelf()
     }
 
@@ -141,18 +142,13 @@ class MultibootForegroundService : Service() {
         var onCancelRequested: (() -> Unit)? = null
 
         fun ensureChannel(context: Context) {
-            val nm = context.getSystemService(NotificationManager::class.java) ?: return
-            if (nm.getNotificationChannel(CHANNEL_ID) == null) {
-                nm.createNotificationChannel(
-                    NotificationChannel(
-                        CHANNEL_ID,
-                        "Multiboot USB",
-                        NotificationManager.IMPORTANCE_LOW
-                    ).apply {
-                        description = "Progress for Ventoy setup, ISO downloads, and USB file copies"
-                    }
-                )
-            }
+            AndroidCompatHelpers.ensureNotificationChannelCompat(
+                context = context,
+                channelId = CHANNEL_ID,
+                name = "Multiboot USB",
+                importance = NotificationManager.IMPORTANCE_LOW,
+                description = "Progress for Ventoy setup, ISO downloads, and USB file copies"
+            )
         }
 
         fun updateProgress(

@@ -33,6 +33,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.example.MainActivity
 import com.example.R
+import com.example.core.compat.AndroidCompatHelpers
 import com.yausername.aria2c.Aria2c
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
@@ -631,7 +632,7 @@ class DownloadForegroundService : Service() {
             ACTION_STOP -> {
                 isRunning.set(false)
                 startRequested.set(false)
-                stopForeground(STOP_FOREGROUND_REMOVE)
+                AndroidCompatHelpers.stopForegroundCompat(this, removeNotification = true)
                 stopSelf()
                 return START_NOT_STICKY
             }
@@ -639,7 +640,7 @@ class DownloadForegroundService : Service() {
                 DownloadServiceSignal.emitPauseAll()
                 isRunning.set(false)
                 startRequested.set(false)
-                stopForeground(STOP_FOREGROUND_REMOVE)
+                AndroidCompatHelpers.stopForegroundCompat(this, removeNotification = true)
                 stopSelf()
                 return START_NOT_STICKY
             }
@@ -650,7 +651,7 @@ class DownloadForegroundService : Service() {
                 }
                 isRunning.set(false)
                 startRequested.set(false)
-                stopForeground(STOP_FOREGROUND_REMOVE)
+                AndroidCompatHelpers.stopForegroundCompat(this, removeNotification = true)
                 stopSelf()
                 return START_NOT_STICKY
             }
@@ -693,7 +694,7 @@ class DownloadForegroundService : Service() {
         DownloadServiceSignal.emitPauseAll()
         isRunning.set(false)
         startRequested.set(false)
-        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        AndroidCompatHelpers.stopForegroundCompat(this, removeNotification = true)
         stopSelf()
     }
 
@@ -715,6 +716,7 @@ class DownloadForegroundService : Service() {
         private var lastNotifyMs = 0L
 
         private fun ensureChannel(context: Context) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             val live = NotificationChannel(
                 CHANNEL_ID,

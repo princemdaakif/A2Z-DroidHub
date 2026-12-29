@@ -31,6 +31,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.core.compat.AndroidCompatHelpers
 import com.example.feature.tools.device.LiveOverlayService
 import com.example.feature.tools.utilities.ScreenFilterService
 import dagger.hilt.android.AndroidEntryPoint
@@ -158,10 +159,16 @@ class FocusModeService : Service() {
                 }
             })
         }
+        @Suppress("DEPRECATION")
+        val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            overlayType,
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         )
@@ -202,7 +209,7 @@ class FocusModeService : Service() {
         restoreDnd()
         _isActive.value = false
         _remainingSec.value = 0
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        AndroidCompatHelpers.stopForegroundCompat(this, removeNotification = true)
         stopSelf()
     }
 
@@ -224,8 +231,7 @@ class FocusModeService : Service() {
     }
 
     private fun buildNotif(title: String, body: String): Notification {
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.createNotificationChannel(NotificationChannel(CHANNEL_ID, "Focus Mode", NotificationManager.IMPORTANCE_LOW))
+        AndroidCompatHelpers.ensureNotificationChannelCompat(this, CHANNEL_ID, "Focus Mode", NotificationManager.IMPORTANCE_LOW)
         val stopPi = PendingIntent.getService(
             this, 1, Intent(this, FocusModeService::class.java).apply { action = ACTION_STOP },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
@@ -290,13 +296,12 @@ class FlipToSilenceService : Service(), SensorEventListener {
         if (intent?.action == ACTION_STOP) {
             restoreStateIfNeeded()
             _isRunning.value = false
-            stopForeground(STOP_FOREGROUND_REMOVE)
+            AndroidCompatHelpers.stopForegroundCompat(this, removeNotification = true)
             stopSelf()
             return START_NOT_STICKY
         }
 
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.createNotificationChannel(NotificationChannel(CHANNEL_ID, "Flip to Silence", NotificationManager.IMPORTANCE_MIN))
+        AndroidCompatHelpers.ensureNotificationChannelCompat(this, CHANNEL_ID, "Flip to Silence", NotificationManager.IMPORTANCE_MIN)
         val notif = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_droidhub)
             .setContentTitle("Flip to Silence active")
@@ -411,7 +416,7 @@ class DrivingModeService : Service() {
         if (intent?.action == ACTION_STOP) {
             restoreDnd()
             _isActive.value = false
-            stopForeground(STOP_FOREGROUND_REMOVE)
+            AndroidCompatHelpers.stopForegroundCompat(this, removeNotification = true)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -420,7 +425,7 @@ class DrivingModeService : Service() {
             prevFilter = nm.currentInterruptionFilter
             runCatching { nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_PRIORITY) }
         }
-        nm.createNotificationChannel(NotificationChannel(CHANNEL_ID, "Driving Mode", NotificationManager.IMPORTANCE_LOW))
+        AndroidCompatHelpers.ensureNotificationChannelCompat(this, CHANNEL_ID, "Driving Mode", NotificationManager.IMPORTANCE_LOW)
         val stopPi = PendingIntent.getService(
             this, 1, Intent(this, DrivingModeService::class.java).apply { action = ACTION_STOP },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
@@ -566,13 +571,12 @@ class GameBoosterService : Service() {
         if (intent?.action == ACTION_STOP) {
             deactivateGameSession()
             _isRunning.value = false
-            runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+            AndroidCompatHelpers.stopForegroundCompat(this, removeNotification = true)
             stopSelf()
             return START_NOT_STICKY
         }
 
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.createNotificationChannel(NotificationChannel(CHANNEL_ID, "Game Booster", NotificationManager.IMPORTANCE_MIN))
+        AndroidCompatHelpers.ensureNotificationChannelCompat(this, CHANNEL_ID, "Game Booster", NotificationManager.IMPORTANCE_MIN)
         val notif = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_droidhub)
             .setContentTitle("Game Booster ready")

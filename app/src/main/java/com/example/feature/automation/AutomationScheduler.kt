@@ -27,6 +27,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.example.R
+import com.example.core.compat.AndroidCompatHelpers
 import com.example.data.local.AutomationDao
 import com.example.data.local.PreferencesRepository
 import dagger.assisted.Assisted
@@ -479,7 +480,7 @@ class AutomationMonitorService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
+            AndroidCompatHelpers.stopForegroundCompat(this, removeNotification = true)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -560,9 +561,11 @@ class AutomationMonitorService : Service() {
     }.getOrNull()
 
     private fun buildNotification(): Notification {
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "Automation Monitor", NotificationManager.IMPORTANCE_MIN)
+        AndroidCompatHelpers.ensureNotificationChannelCompat(
+            context = this,
+            channelId = CHANNEL_ID,
+            name = "Automation Monitor",
+            importance = NotificationManager.IMPORTANCE_MIN
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_droidhub)

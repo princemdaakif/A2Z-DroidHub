@@ -106,9 +106,11 @@ object FindMyPhoneAlarmPlayer {
             }
         }
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "Find My Phone Ring", NotificationManager.IMPORTANCE_HIGH)
-        )
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL_ID, "Find My Phone Ring", NotificationManager.IMPORTANCE_HIGH)
+            )
+        }
         val stopPi = PendingIntent.getBroadcast(
             context, 1, Intent(context, FindMyPhoneSmsReceiver::class.java).apply {
                 action = FindMyPhoneSmsReceiver.ACTION_STOP_RING

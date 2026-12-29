@@ -181,7 +181,7 @@ class EdgePanelOverlayHost @Inject constructor(
         val params = WindowManager.LayoutParams(
             containerWidthPx,
             heightPx,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            com.example.core.compat.AndroidCompatHelpers.overlayWindowType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         ).apply {
@@ -332,7 +332,7 @@ class EdgePanelOverlayHost @Inject constructor(
         val windowParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            com.example.core.compat.AndroidCompatHelpers.overlayWindowType(),
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 if (cfg.blurEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) WindowManager.LayoutParams.FLAG_BLUR_BEHIND else 0,
             PixelFormat.TRANSLUCENT

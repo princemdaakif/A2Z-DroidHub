@@ -352,7 +352,7 @@ fun ToolsDirectoryScreen(
 }
 
 @Composable
-private fun AllToolsHubRootScreen(
+internal fun AllToolsHubRootScreen(
     query: String,
     onQueryChange: (String) -> Unit,
     starredOnly: Boolean,
@@ -400,6 +400,24 @@ private fun AllToolsHubRootScreen(
             }.sortedByDescending { it.second }.map { it.first }
         }
     }
+
+    val advancedIds = remember {
+        setOf(
+            DirectoryHubGroupId.PC_TOOLS,
+            DirectoryHubGroupId.SHIZUKU_TOOLS,
+            DirectoryHubGroupId.ROOT_TOOLS
+        )
+    }
+    val coreGroups = remember {
+        DirectoryCatalog.hubGroups.filterNot { it.id in advancedIds }
+    }
+    val advancedGroups = remember {
+        DirectoryCatalog.hubGroups.filter { it.id in advancedIds }
+    }
+    val advancedToolCount = remember(advancedGroups) {
+        advancedGroups.sumOf { DirectoryCatalog.toolsForGroup(it.id).size }
+    }
+    var advancedExpanded by rememberSaveable { mutableStateOf(false) }
 
     Column(
         modifier = modifier
@@ -466,7 +484,7 @@ private fun AllToolsHubRootScreen(
         ) {
             if (!isSearching && !starredOnly) {
                 items(
-                    items = DirectoryCatalog.hubGroups,
+                    items = coreGroups,
                     key = { "hub_group_${it.id.name}" }
                 ) { group ->
                     DirectoryHubGroupCard(
@@ -476,6 +494,80 @@ private fun AllToolsHubRootScreen(
                         onClick = { onSelectGroup(group) },
                         modifier = Modifier.testTag("tools_hub_card_${group.id.name.lowercase()}")
                     )
+                }
+
+                item(key = "advanced_lab_toggle") {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = ObsidianPalette.Surface,
+                        border = BorderStroke(1.dp, ObsidianPalette.Border),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .clickable { advancedExpanded = !advancedExpanded }
+                            .testTag("tools_advanced_lab_toggle")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = ObsidianPalette.CatPro.copy(alpha = 0.16f),
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Security,
+                                        contentDescription = null,
+                                        tint = ObsidianPalette.CatPro,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Advanced Lab",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = ObsidianPalette.TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "PC, USB, Shizuku & Root tools · $advancedToolCount tools",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = ObsidianPalette.TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Icon(
+                                imageVector = if (advancedExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                contentDescription = if (advancedExpanded) "Collapse Advanced Lab" else "Expand Advanced Lab",
+                                tint = ObsidianPalette.TextSecondary
+                            )
+                        }
+                    }
+                }
+
+                if (advancedExpanded) {
+                    items(
+                        items = advancedGroups,
+                        key = { "hub_adv_${it.id.name}" }
+                    ) { group ->
+                        DirectoryHubGroupCard(
+                            group = group,
+                            accent = hubGroupAccentColor(group.id),
+                            reduceAnimations = reduceAnimations,
+                            onClick = { onSelectGroup(group) },
+                            modifier = Modifier
+                                .padding(start = 10.dp)
+                                .testTag("tools_hub_card_${group.id.name.lowercase()}")
+                        )
+                    }
                 }
             } else {
                 item(key = "search_starred_filter") {

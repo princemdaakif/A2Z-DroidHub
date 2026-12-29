@@ -48,7 +48,7 @@ class ScreenFilterService : Service() {
             ACTION_STOP -> {
                 removeOverlay()
                 _isRunning.value = false
-                stopForeground(STOP_FOREGROUND_REMOVE)
+                androidx.core.app.ServiceCompat.stopForeground(this, androidx.core.app.ServiceCompat.STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
             }
