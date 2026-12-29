@@ -1,12 +1,23 @@
 package com.example.feature.tvremote
 
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.feature.tvremote.bluetooth.BluetoothTvEngine
+import com.example.feature.tvremote.adb.WifiAdbClient
+import com.example.feature.tvremote.companion.LocalApkChoice
+import com.example.feature.tvremote.companion.TvDebloatCatalog
+import com.example.feature.tvremote.companion.TvInstalledPackage
+import com.example.feature.tvremote.companion.TvMediaCastServer
+import com.example.feature.tvremote.companion.TvPackageFilter
+import com.example.feature.tvremote.companion.TvPlatformType
+import com.example.feature.tvremote.companion.TvToolsSubTab
 import com.example.feature.tvremote.ir.IrCodeLibrary
 import com.example.feature.tvremote.ir.IrRemoteEngine
 import com.example.feature.tvremote.wifi.TvDiscoveryEngine
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -15,15 +26,19 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.File
+import java.io.FileInputStream
 import javax.inject.Inject
 
 @HiltViewModel
 class TvRemoteViewModel @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val irEngine: IrRemoteEngine,
     private val discoveryEngine: TvDiscoveryEngine,
-    private val bluetoothEngine: BluetoothTvEngine,
     private val coordinator: TvRemoteCoordinator,
-    private val vault: TvRemoteVault
+    private val vault: TvRemoteVault,
+    private val wifiAdbClient: WifiAdbClient,
+    private val castServer: TvMediaCastServer
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(TvRemoteUiState())
@@ -34,6 +49,7 @@ class TvRemoteViewModel @Inject constructor(
     init {
         refreshHardwareStatus()
         observeSavedProfiles()
+        refreshLocalApkChoices()
     }
 
     private fun observeSavedProfiles() {
@@ -51,6 +67,8 @@ class TvRemoteViewModel @Inject constructor(
             }
             if (initialActive != null) {
                 connectProfileInternal(initialActive, switchToRemote = false)
+            } else if (discoveryEngine.isWifiConnected()) {
+                scanAll()
             }
             vault.profilesFlow.collect { list ->
                 _uiState.update { st ->
@@ -67,25 +85,27 @@ class TvRemoteViewModel @Inject constructor(
     fun refreshHardwareStatus() {
         val ir = irEngine.inspectHardware()
         val wifiOk = discoveryEngine.isWifiConnected()
-        val btPermMissing = !bluetoothEngine.hasBluetoothPermission()
-        val btReady = bluetoothEngine.isBluetoothEnabled()
         _uiState.update {
             it.copy(
                 irHardware = ir,
                 isWifiConnected = wifiOk,
-                isBluetoothAvailable = btReady,
-                isBluetoothPermissionMissing = btPermMissing
+                isBluetoothAvailable = false,
+                isBluetoothPermissionMissing = false
             )
         }
     }
 
     fun selectTab(tab: TvRemoteTab) {
         _uiState.update { it.copy(activeTab = tab) }
-    }
-
-    fun onBluetoothPermissionResult() {
-        refreshHardwareStatus()
-        scanAll()
+        if (tab == TvRemoteTab.SCAN && _uiState.value.discoveredDevices.isEmpty() && !_uiState.value.isScanning) {
+            scanAll()
+        }
+        if (tab == TvRemoteTab.TOOLS) {
+            refreshLocalApkChoices()
+            if (wifiAdbClient.isConnected && _uiState.value.tvPackages.isEmpty() && !_uiState.value.isLoadingTvPackages) {
+                refreshTvPackages()
+            }
+        }
     }
 
     fun scanAll() {
@@ -94,12 +114,16 @@ class TvRemoteViewModel @Inject constructor(
             _uiState.update {
                 it.copy(
                     isScanning = true,
-                    statusMessage = "Scanning IR hardware, Wi-Fi TVs, and paired Bluetooth TVs..."
+                    statusMessage = "Looking for more TVs on your Wi-Fi..."
                 )
             }
             val found = mutableListOf<TvDeviceCandidate>()
 
-            // Priority 1: IR Hardware brand profile
+            // Wi-Fi Discovery (mDNS/NSD incl. ADB Wireless Debugging + SSDP + TCP Probes — no Bluetooth needed)
+            val wifiTvs = runCatching { discoveryEngine.scanWifiNetwork() }.getOrDefault(emptyList())
+            found.addAll(wifiTvs)
+
+            // Optional Built-in IR Blaster profile if present
             val hw = irEngine.inspectHardware()
             if (hw.hasBuiltInIr) {
                 val brand = _uiState.value.selectedIrBrand
@@ -113,29 +137,22 @@ class TvRemoteViewModel @Inject constructor(
                         codeSetIndex = 0,
                         modelHint = IrCodeLibrary.codeSetsFor(brand).firstOrNull()?.name.orEmpty(),
                         isVerifiedInteractive = true,
-                        note = "Works with non-smart and smart TVs. Point phone at TV."
+                        note = "Point top of phone at TV."
                     )
                 )
             }
 
-            // Priority 2: Wi-Fi Discovery (SSDP + mDNS + Port Probes)
-            val wifiTvs = runCatching { discoveryEngine.scanWifiNetwork() }.getOrDefault(emptyList())
-            found.addAll(wifiTvs)
-
-            // Priority 3: Paired Bluetooth TVs
-            val btTvs = bluetoothEngine.listPairedTvCandidates()
-            found.addAll(btTvs)
-
             val sorted = found.sortedWith(
-                compareBy<TvDeviceCandidate> { it.transport.priority }
+                compareByDescending<TvDeviceCandidate> { it.protocol == TvProtocol.WIFI_ADB || it.protocol == TvProtocol.WIFI_FIRE_TV }
+                    .thenBy { it.transport.priority }
                     .thenByDescending { it.isVerifiedInteractive }
                     .thenBy { it.name }
             )
 
             val msg = when {
-                sorted.isNotEmpty() -> "Found ${sorted.size} TV option${if (sorted.size == 1) "" else "s"}. Select one to connect & test."
-                !_uiState.value.isWifiConnected -> "No TVs found yet. Connect phone to Wi-Fi, pair via Bluetooth, or select an IR brand."
-                else -> "No TVs answered scan. Try entering your TV's IP address or pick an IR brand below."
+                sorted.isNotEmpty() -> "Found ${sorted.size} TV${if (sorted.size == 1) "" else "s"} on Wi-Fi."
+                !_uiState.value.isWifiConnected -> "Connect your phone to the same Wi-Fi network as your TV."
+                else -> "Keep your phone and TV on the same Wi-Fi."
             }
 
             _uiState.update {
@@ -145,6 +162,204 @@ class TvRemoteViewModel @Inject constructor(
                     statusMessage = msg
                 )
             }
+        }
+    }
+
+    // =========================================================================
+    // Guided "Add your TV" Onboarding Actions
+    // =========================================================================
+
+    fun selectPlatformType(platform: TvPlatformType) {
+        _uiState.update { it.copy(selectedTvPlatform = platform) }
+    }
+
+    fun toggleStep1DevUnlocked() {
+        _uiState.update { st ->
+            val next = !st.step1DevUnlocked
+            st.copy(
+                step1DevUnlocked = next,
+                expandedGuideStep = if (next && !st.step2DebuggingOn) 2 else 0
+            )
+        }
+    }
+
+    fun toggleStep2DebuggingOn() {
+        _uiState.update { st ->
+            val next = !st.step2DebuggingOn
+            st.copy(
+                step2DebuggingOn = next,
+                expandedGuideStep = if (next) 0 else 2
+            )
+        }
+        if (_uiState.value.step2DebuggingOn && !_uiState.value.isScanning) {
+            scanAll()
+        }
+    }
+
+    fun toggleGuideStepExpand(step: Int) {
+        _uiState.update {
+            it.copy(expandedGuideStep = if (it.expandedGuideStep == step) 0 else step)
+        }
+    }
+
+    fun setShowAddByIpDialog(show: Boolean) {
+        _uiState.update { it.copy(showAddByIpDialog = show) }
+    }
+
+    fun setShowCantFindHelpDialog(show: Boolean) {
+        _uiState.update { it.copy(showCantFindHelpDialog = show) }
+    }
+
+    fun openAdbPairDialog(host: String = "", pairingPort: Int = 0) {
+        _uiState.update {
+            it.copy(
+                showAdbPairDialog = true,
+                adbPairHost = host.ifBlank { it.activeProfile?.hostIp ?: it.manualIpInput.substringBefore(":") },
+                adbPairPortInput = if (pairingPort > 0) pairingPort.toString() else it.adbPairPortInput,
+                adbPairCodeInput = ""
+            )
+        }
+    }
+
+    fun dismissAdbPairDialog() {
+        _uiState.update { it.copy(showAdbPairDialog = false) }
+    }
+
+    fun updateAdbPairHost(host: String) {
+        _uiState.update { it.copy(adbPairHost = host.trim()) }
+    }
+
+    fun updateAdbPairPort(port: String) {
+        _uiState.update { it.copy(adbPairPortInput = port.filter { c -> c.isDigit() }.take(5)) }
+    }
+
+    fun updateAdbPairCode(code: String) {
+        _uiState.update { it.copy(adbPairCodeInput = code.filter { c -> c.isDigit() }.take(6)) }
+    }
+
+    fun submitAdbPairingCode() {
+        val host = _uiState.value.adbPairHost.trim()
+        val port = _uiState.value.adbPairPortInput.toIntOrNull() ?: 0
+        val code = _uiState.value.adbPairCodeInput.trim()
+        if (!TvDiscoveryEngine.isPrivateLanIp(host)) {
+            _uiState.update { it.copy(lastCommandFeedback = "Enter a valid TV Wi-Fi IP address.", lastCommandOk = false) }
+            return
+        }
+        if (port !in 1..65535) {
+            _uiState.update { it.copy(lastCommandFeedback = "Enter the 5-digit pairing port shown on TV.", lastCommandOk = false) }
+            return
+        }
+        if (code.length != 6) {
+            _uiState.update { it.copy(lastCommandFeedback = "Enter the 6-digit pairing code shown on TV.", lastCommandOk = false) }
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isAdbPairing = true, lastCommandFeedback = "Pairing with $host:$port...") }
+            val net = discoveryEngine.getActiveWifiNetwork()
+            val pairRes = wifiAdbClient.pairWithCode(host, port, code, net)
+            if (pairRes.success) {
+                _uiState.update {
+                    it.copy(
+                        isAdbPairing = false,
+                        showAdbPairDialog = false,
+                        step1DevUnlocked = true,
+                        step2DebuggingOn = true,
+                        lastCommandFeedback = pairRes.message,
+                        lastCommandOk = true
+                    )
+                }
+                // Re-scan to pick up _adb-tls-connect._tcp port and connect immediately
+                val probed = runCatching { discoveryEngine.scanWifiNetwork(timeoutMs = 2200L) }.getOrDefault(emptyList())
+                val match = probed.firstOrNull { it.hostIp == host && (it.protocol == TvProtocol.WIFI_ADB || it.protocol == TvProtocol.WIFI_FIRE_TV) }
+                if (match != null) {
+                    connectCandidateDirectly(match)
+                } else {
+                    scanAll()
+                }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        isAdbPairing = false,
+                        lastCommandFeedback = pairRes.message,
+                        lastCommandOk = false
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Direct 1-tap Connect from the "Add your TV" list card (no extra intermediate screens for Wi-Fi ADB).
+     */
+    fun connectCandidateDirectly(candidate: TvDeviceCandidate) {
+        if (candidate.protocol == TvProtocol.WIFI_ADB || candidate.protocol == TvProtocol.WIFI_FIRE_TV) {
+            val profile = candidateToProfile(candidate)
+            viewModelScope.launch {
+                _uiState.update {
+                    it.copy(
+                        activeProfile = profile,
+                        capabilities = coordinator.capabilitiesFor(profile),
+                        adbConnecting = true,
+                        connectionState = TvConnectionState.CONNECTING,
+                        lastCommandFeedback = "Connecting to ${candidate.name}...",
+                        lastCommandOk = true
+                    )
+                }
+                val wifiNet = discoveryEngine.getActiveWifiNetwork()
+                val targetPort = if (profile.useAdbTls && profile.adbTlsPort > 0) profile.adbTlsPort else profile.adbPort
+                val adbRes = wifiAdbClient.connect(
+                    host = profile.hostIp,
+                    port = targetPort,
+                    useTls = profile.useAdbTls && profile.adbTlsPort > 0,
+                    wifiNetwork = wifiNet
+                )
+                if (adbRes.success) {
+                    val saved = profile.copy(lastConnectedMs = System.currentTimeMillis(), hasPairingToken = true)
+                    vault.upsertProfile(saved)
+                    connectProfileInternal(saved, switchToRemote = true)
+                    _uiState.update {
+                        it.copy(
+                            adbConnecting = false,
+                            isAdbConnected = true,
+                            adbAwaitingTvApproval = false,
+                            adbTargetLabel = candidate.name,
+                            step1DevUnlocked = true,
+                            step2DebuggingOn = true,
+                            activeTab = TvRemoteTab.REMOTE,
+                            lastCommandFeedback = adbRes.message,
+                            lastCommandOk = true
+                        )
+                    }
+                    refreshTvPackages()
+                } else if (adbRes.needsTlsPairing) {
+                    _uiState.update {
+                        it.copy(
+                            adbConnecting = false,
+                            isAdbConnected = false,
+                            connectionState = TvConnectionState.PAIRING,
+                            showAdbPairDialog = true,
+                            adbPairHost = candidate.hostIp,
+                            adbPairPortInput = if (candidate.adbPairingPort > 0) candidate.adbPairingPort.toString() else "",
+                            lastCommandFeedback = adbRes.message,
+                            lastCommandOk = false
+                        )
+                    }
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            adbConnecting = false,
+                            isAdbConnected = false,
+                            adbAwaitingTvApproval = adbRes.awaitingTvPrompt,
+                            connectionState = if (adbRes.awaitingTvPrompt) TvConnectionState.PAIRING else TvConnectionState.ERROR,
+                            lastCommandFeedback = adbRes.message,
+                            lastCommandOk = false
+                        )
+                    }
+                }
+            }
+        } else {
+            selectCandidateAndConnectForTest(candidate)
         }
     }
 
@@ -158,41 +373,378 @@ class TvRemoteViewModel @Inject constructor(
 
     fun probeManualIp() {
         val raw = _uiState.value.manualIpInput.trim()
-        if (!TvDiscoveryEngine.isPrivateLanIp(raw)) {
+        val ipPart = raw.substringBefore(":").trim()
+        if (!TvDiscoveryEngine.isPrivateLanIp(ipPart)) {
             _uiState.update {
                 it.copy(
-                    lastCommandFeedback = "Enter a valid local Wi-Fi IP (e.g. 192.168.1.50).",
+                    lastCommandFeedback = "Enter a valid local Wi-Fi IP (e.g. 192.168.1.37 or 192.168.1.37:5555).",
                     lastCommandOk = false
                 )
             }
             return
         }
         viewModelScope.launch {
-            _uiState.update { it.copy(isScanning = true, statusMessage = "Checking TV protocols on $raw...") }
+            _uiState.update { it.copy(isScanning = true, statusMessage = "Checking TV at $raw...") }
             val candidates = discoveryEngine.probeHost(raw)
             if (candidates.isEmpty()) {
                 _uiState.update {
                     it.copy(
                         isScanning = false,
-                        statusMessage = "No supported Smart TV remote port responded at $raw. Ensure TV is powered on and on the same Wi-Fi.",
-                        lastCommandFeedback = "No TV remote ports open on $raw",
+                        statusMessage = "No TV port responded at $raw. Make sure Wireless debugging / ADB debugging is enabled on your TV.",
+                        lastCommandFeedback = "Could not reach TV at $raw",
                         lastCommandOk = false
                     )
                 }
             } else {
                 val merged = (candidates + _uiState.value.discoveredDevices)
                     .distinctBy { it.id }
-                    .sortedBy { it.transport.priority }
                 _uiState.update {
                     it.copy(
                         isScanning = false,
+                        showAddByIpDialog = false,
                         discoveredDevices = merged,
-                        statusMessage = "Detected ${candidates.size} TV protocol(s) on $raw."
+                        statusMessage = "Found ${candidates.first().name} on $ipPart.",
+                        lastCommandFeedback = "Found ${candidates.first().name} — tap Connect.",
+                        lastCommandOk = true
                     )
+                }
+                val adbCandidate = candidates.firstOrNull {
+                    it.protocol == TvProtocol.WIFI_ADB || it.protocol == TvProtocol.WIFI_FIRE_TV
+                }
+                if (adbCandidate != null) {
+                    connectCandidateDirectly(adbCandidate)
                 }
             }
         }
     }
+
+    // =========================================================================
+    // TV Cleaner / Debloater, Sideload APK & Cast
+    // =========================================================================
+
+    fun selectToolsSubTab(subTab: TvToolsSubTab) {
+        _uiState.update { it.copy(activeToolsSubTab = subTab) }
+        if (subTab == TvToolsSubTab.CLEAN && wifiAdbClient.isConnected && _uiState.value.tvPackages.isEmpty()) {
+            refreshTvPackages()
+        } else if (subTab == TvToolsSubTab.SIDELOAD) {
+            refreshLocalApkChoices()
+        }
+    }
+
+    fun updateTvPackageSearch(query: String) {
+        _uiState.update { it.copy(tvPackageSearch = query) }
+    }
+
+    fun selectTvPackageFilter(filter: TvPackageFilter) {
+        _uiState.update { it.copy(tvPackageFilter = filter) }
+    }
+
+    fun connectAdbForActiveTv() {
+        val profile = _uiState.value.activeProfile
+        if (profile == null || !TvDiscoveryEngine.isPrivateLanIp(profile.hostIp)) {
+            _uiState.update { it.copy(activeTab = TvRemoteTab.SCAN, lastCommandFeedback = "Add your TV over Wi-Fi first.", lastCommandOk = false) }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(adbConnecting = true, lastCommandFeedback = "Connecting Wi-Fi ADB to ${profile.hostIp}...") }
+            val net = discoveryEngine.getActiveWifiNetwork()
+            val port = if (profile.useAdbTls && profile.adbTlsPort > 0) profile.adbTlsPort else profile.adbPort
+            val res = wifiAdbClient.connect(profile.hostIp, port, profile.useAdbTls && profile.adbTlsPort > 0, net)
+            _uiState.update {
+                it.copy(
+                    adbConnecting = false,
+                    isAdbConnected = res.success,
+                    adbAwaitingTvApproval = res.awaitingTvPrompt,
+                    adbTargetLabel = profile.name,
+                    lastCommandFeedback = res.message,
+                    lastCommandOk = res.success,
+                    showAdbPairDialog = res.needsTlsPairing,
+                    adbPairHost = profile.hostIp
+                )
+            }
+            if (res.success) {
+                refreshTvPackages()
+            }
+        }
+    }
+
+    fun refreshTvPackages() {
+        if (!wifiAdbClient.isConnected) {
+            _uiState.update { it.copy(isAdbConnected = false) }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingTvPackages = true, isAdbConnected = true) }
+            val allRes = wifiAdbClient.runShell("pm list packages -f", timeoutMs = 25_000L)
+            val disRes = wifiAdbClient.runShell("pm list packages -d", timeoutMs = 15_000L)
+            val thirdRes = wifiAdbClient.runShell("pm list packages -3", timeoutMs = 15_000L)
+
+            if (allRes.isFailure) {
+                _uiState.update {
+                    it.copy(
+                        isLoadingTvPackages = false,
+                        isAdbConnected = wifiAdbClient.isConnected,
+                        lastCommandFeedback = "Failed to read TV apps: ${allRes.exceptionOrNull()?.message}",
+                        lastCommandOk = false
+                    )
+                }
+                return@launch
+            }
+
+            val parsed = TvDebloatCatalog.parsePmPackagesOutput(
+                allWithPathsRaw = allRes.getOrDefault(""),
+                disabledRaw = disRes.getOrDefault(""),
+                thirdPartyRaw = thirdRes.getOrDefault("")
+            )
+            _uiState.update {
+                it.copy(
+                    isLoadingTvPackages = false,
+                    tvPackages = parsed,
+                    isAdbConnected = true
+                )
+            }
+        }
+    }
+
+    fun cleanAllJunkAndAds() {
+        if (!wifiAdbClient.isConnected) return
+        val targets = _uiState.value.tvPackages.filter { it.isJunkOrAd && it.isSafeToDisable && !it.isDisabled }
+        if (targets.isEmpty()) {
+            _uiState.update { it.copy(lastCommandFeedback = "No active ads or junk packages found on your TV!", lastCommandOk = true) }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(busyPackageName = "__BULK__", lastCommandFeedback = "Cleaning ${targets.size} ad & junk packages...") }
+            var disabledCount = 0
+            val succeeded = mutableSetOf<String>()
+            for (pkg in targets) {
+                val res = wifiAdbClient.runShell("pm disable-user --user 0 ${pkg.packageName}", timeoutMs = 8_000L)
+                val out = res.getOrNull().orEmpty()
+                if (res.isSuccess && (out.contains("disabled", ignoreCase = true) || out.contains("new state", ignoreCase = true) || !out.contains("Exception", ignoreCase = true))) {
+                    disabledCount++
+                    succeeded.add(pkg.packageName)
+                }
+            }
+            _uiState.update { st ->
+                st.copy(
+                    busyPackageName = null,
+                    tvPackages = st.tvPackages.map { if (it.packageName in succeeded) it.copy(isDisabled = true) else it },
+                    lastCommandFeedback = "Cleaned $disabledCount/${targets.size} junk & ad packages on your TV.",
+                    lastCommandOk = disabledCount > 0
+                )
+            }
+        }
+    }
+
+    fun togglePackageDisabled(pkg: TvInstalledPackage) {
+        if (!wifiAdbClient.isConnected || !pkg.isSafeToDisable) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(busyPackageName = pkg.packageName) }
+            val cmd = if (pkg.isDisabled) {
+                "pm enable ${pkg.packageName}"
+            } else {
+                "pm disable-user --user 0 ${pkg.packageName}"
+            }
+            val res = wifiAdbClient.runShell(cmd, timeoutMs = 10_000L)
+            val out = res.getOrNull().orEmpty()
+            val ok = res.isSuccess && !out.contains("Exception", ignoreCase = true) && !out.contains("Error", ignoreCase = true)
+            _uiState.update { st ->
+                st.copy(
+                    busyPackageName = null,
+                    tvPackages = if (ok) {
+                        st.tvPackages.map {
+                            if (it.packageName == pkg.packageName) it.copy(isDisabled = !pkg.isDisabled) else it
+                        }
+                    } else st.tvPackages,
+                    lastCommandFeedback = if (ok) {
+                        if (pkg.isDisabled) "Enabled ${pkg.label}" else "Disabled ${pkg.label}"
+                    } else {
+                        out.ifBlank { res.exceptionOrNull()?.message ?: "Action refused by TV" }
+                    },
+                    lastCommandOk = ok
+                )
+            }
+        }
+    }
+
+    fun forceStopPackage(pkg: TvInstalledPackage) {
+        if (!wifiAdbClient.isConnected) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(busyPackageName = pkg.packageName) }
+            val res = wifiAdbClient.runShell("am force-stop ${pkg.packageName}", timeoutMs = 8_000L)
+            _uiState.update {
+                it.copy(
+                    busyPackageName = null,
+                    lastCommandFeedback = if (res.isSuccess) "Force stopped ${pkg.label}" else "Could not force stop ${pkg.label}",
+                    lastCommandOk = res.isSuccess
+                )
+            }
+        }
+    }
+
+    fun uninstallUserPackage(pkg: TvInstalledPackage) {
+        if (!wifiAdbClient.isConnected || !pkg.isSafeToDisable) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(busyPackageName = pkg.packageName) }
+            val cmd = if (pkg.isSystemApp) {
+                "pm uninstall -k --user 0 ${pkg.packageName}"
+            } else {
+                "pm uninstall ${pkg.packageName}"
+            }
+            val res = wifiAdbClient.runShell(cmd, timeoutMs = 15_000L)
+            val out = res.getOrNull().orEmpty()
+            val ok = res.isSuccess && out.contains("Success", ignoreCase = true)
+            _uiState.update { st ->
+                st.copy(
+                    busyPackageName = null,
+                    tvPackages = if (ok) st.tvPackages.filterNot { it.packageName == pkg.packageName } else st.tvPackages,
+                    lastCommandFeedback = if (ok) "Uninstalled ${pkg.label} from TV" else out.ifBlank { "Uninstall failed" },
+                    lastCommandOk = ok
+                )
+            }
+        }
+    }
+
+    fun refreshLocalApkChoices() {
+        viewModelScope.launch {
+            val dirs = listOf(
+                File(context.filesDir, "store_downloads"),
+                context.getExternalFilesDir(null)
+            ).filterNotNull()
+            val apks = dirs.flatMap { dir ->
+                dir.listFiles()?.filter { it.isFile && it.name.endsWith(".apk", ignoreCase = true) }.orEmpty()
+            }.distinctBy { it.absolutePath }
+                .sortedByDescending { it.lastModified() }
+                .map { LocalApkChoice(it.name, it.absolutePath, it.length()) }
+            _uiState.update { it.copy(localApkChoices = apks) }
+        }
+    }
+
+    fun sideloadApkFromUri(uri: Uri) {
+        if (!wifiAdbClient.isConnected) {
+            _uiState.update { it.copy(lastCommandFeedback = "Connect to your TV over Wi-Fi ADB first.", lastCommandOk = false) }
+            return
+        }
+        viewModelScope.launch {
+            var name = "app.apk"
+            var size = -1L
+            runCatching {
+                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)
+                    ?.use { c ->
+                        if (c.moveToFirst()) {
+                            val ni = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                            val si = c.getColumnIndex(OpenableColumns.SIZE)
+                            if (ni >= 0) name = c.getString(ni) ?: name
+                            if (si >= 0) size = c.getLong(si)
+                        }
+                    }
+            }
+            val stream = runCatching { context.contentResolver.openInputStream(uri) }.getOrNull()
+            if (stream == null) {
+                _uiState.update { it.copy(lastCommandFeedback = "Could not open selected APK file.", lastCommandOk = false) }
+                return@launch
+            }
+            _uiState.update { it.copy(isSideloading = true, sideloadProgress = 0.05f, sideloadStatus = "Preparing $name...") }
+            val res = stream.use { input ->
+                wifiAdbClient.pushAndInstallApk(input, size, name) { frac, status ->
+                    _uiState.update { it.copy(sideloadProgress = frac, sideloadStatus = status) }
+                }
+            }
+            _uiState.update {
+                it.copy(
+                    isSideloading = false,
+                    sideloadProgress = if (res.isSuccess) 1f else 0f,
+                    sideloadStatus = if (res.isSuccess) "Installed $name on TV!" else (res.exceptionOrNull()?.message ?: "Sideload failed"),
+                    lastCommandFeedback = if (res.isSuccess) "Sideloaded $name to TV!" else (res.exceptionOrNull()?.message ?: "Sideload failed"),
+                    lastCommandOk = res.isSuccess
+                )
+            }
+            if (res.isSuccess) refreshTvPackages()
+        }
+    }
+
+    fun sideloadLocalFileApk(choice: LocalApkChoice) {
+        if (!wifiAdbClient.isConnected) {
+            _uiState.update { it.copy(lastCommandFeedback = "Connect to your TV over Wi-Fi ADB first.", lastCommandOk = false) }
+            return
+        }
+        val file = File(choice.absolutePath)
+        if (!file.exists()) {
+            _uiState.update { it.copy(lastCommandFeedback = "APK file no longer exists.", lastCommandOk = false) }
+            refreshLocalApkChoices()
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSideloading = true, sideloadProgress = 0.05f, sideloadStatus = "Preparing ${choice.fileName}...") }
+            val res = FileInputStream(file).use { input ->
+                wifiAdbClient.pushAndInstallApk(input, file.length(), choice.fileName) { frac, status ->
+                    _uiState.update { it.copy(sideloadProgress = frac, sideloadStatus = status) }
+                }
+            }
+            _uiState.update {
+                it.copy(
+                    isSideloading = false,
+                    sideloadProgress = if (res.isSuccess) 1f else 0f,
+                    sideloadStatus = if (res.isSuccess) "Installed ${choice.fileName} on TV!" else (res.exceptionOrNull()?.message ?: "Sideload failed"),
+                    lastCommandFeedback = if (res.isSuccess) "Sideloaded ${choice.fileName} to TV!" else (res.exceptionOrNull()?.message ?: "Sideload failed"),
+                    lastCommandOk = res.isSuccess
+                )
+            }
+            if (res.isSuccess) refreshTvPackages()
+        }
+    }
+
+    fun updateCastUrlInput(url: String) {
+        _uiState.update { it.copy(castUrlInput = url) }
+    }
+
+    fun castLocalMediaUri(uri: Uri) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(castStatus = "Starting Wi-Fi cast...") }
+            val res = castServer.castLocalMediaUri(uri, _uiState.value.activeProfile?.hostIp)
+            _uiState.update {
+                it.copy(
+                    castStatus = res.message,
+                    isCastingActive = castServer.isHosting,
+                    castHostedLabel = castServer.currentHostedLabel,
+                    lastCommandFeedback = res.message,
+                    lastCommandOk = res.success
+                )
+            }
+        }
+    }
+
+    fun castWebOrStreamUrl() {
+        val raw = _uiState.value.castUrlInput.trim()
+        if (raw.isBlank()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(castStatus = "Sending link to TV...") }
+            val res = castServer.castWebOrStreamUrl(raw, _uiState.value.activeProfile?.hostIp)
+            _uiState.update {
+                it.copy(
+                    castStatus = res.message,
+                    castUrlInput = if (res.success) "" else it.castUrlInput,
+                    lastCommandFeedback = res.message,
+                    lastCommandOk = res.success
+                )
+            }
+        }
+    }
+
+    fun stopCasting() {
+        castServer.stop()
+        _uiState.update {
+            it.copy(
+                isCastingActive = false,
+                castHostedLabel = null,
+                castStatus = "Local Wi-Fi cast server stopped."
+            )
+        }
+    }
+
+    // =========================================================================
+    // Classic IR / Smart TV Profile Management & Remote Dispatch
+    // =========================================================================
 
     fun selectIrBrand(brand: TvBrand, codeSetIndex: Int = 0) {
         _uiState.update {
@@ -220,21 +772,27 @@ class TvRemoteViewModel @Inject constructor(
         selectCandidateAndConnectForTest(candidate)
     }
 
+    private fun candidateToProfile(candidate: TvDeviceCandidate): SavedTvProfile = SavedTvProfile(
+        id = candidate.id,
+        name = candidate.name,
+        brand = candidate.brand,
+        transport = candidate.transport,
+        protocol = candidate.protocol,
+        hostIp = candidate.hostIp,
+        port = candidate.port,
+        btAddress = candidate.btAddress,
+        codeSetIndex = candidate.codeSetIndex,
+        supportsText = candidate.protocol.supportsText,
+        supportsTouchpad = candidate.protocol.supportsTouchpad,
+        modelHint = candidate.modelHint,
+        adbPort = candidate.adbPort,
+        adbTlsPort = candidate.adbTlsPort,
+        adbPairingPort = candidate.adbPairingPort,
+        useAdbTls = candidate.useAdbTls
+    )
+
     fun selectCandidateAndConnectForTest(candidate: TvDeviceCandidate) {
-        val profile = SavedTvProfile(
-            id = candidate.id,
-            name = candidate.name,
-            brand = candidate.brand,
-            transport = candidate.transport,
-            protocol = candidate.protocol,
-            hostIp = candidate.hostIp,
-            port = candidate.port,
-            btAddress = candidate.btAddress,
-            codeSetIndex = candidate.codeSetIndex,
-            supportsText = candidate.protocol.supportsText,
-            supportsTouchpad = candidate.protocol.supportsTouchpad,
-            modelHint = candidate.modelHint
-        )
+        val profile = candidateToProfile(candidate)
         _uiState.update {
             it.copy(
                 pendingTestCandidate = candidate,
@@ -316,6 +874,7 @@ class TvRemoteViewModel @Inject constructor(
         viewModelScope.launch {
             if (_uiState.value.activeProfile?.id == profileId) {
                 coordinator.disconnectAll()
+                wifiAdbClient.disconnect()
             }
             vault.deleteProfile(profileId)
             val remaining = _uiState.value.savedProfiles.filterNot { it.id == profileId }
@@ -325,6 +884,7 @@ class TvRemoteViewModel @Inject constructor(
                     savedProfiles = remaining,
                     activeProfile = next,
                     capabilities = coordinator.capabilitiesFor(next),
+                    isAdbConnected = wifiAdbClient.isConnected,
                     connectionState = if (next == null) TvConnectionState.DISCONNECTED else it.connectionState
                 )
             }
@@ -337,7 +897,7 @@ class TvRemoteViewModel @Inject constructor(
             _uiState.update {
                 it.copy(
                     activeTab = TvRemoteTab.SCAN,
-                    lastCommandFeedback = "Select or scan a TV first.",
+                    lastCommandFeedback = "Add or connect to a TV over Wi-Fi first.",
                     lastCommandOk = false
                 )
             }
@@ -520,6 +1080,10 @@ class TvRemoteViewModel @Inject constructor(
         }
     }
 
+    // =========================================================================
+    // IR Auto-Cycle Wizard
+    // =========================================================================
+
     fun setIrCycleBrandFilter(brand: TvBrand?) {
         _uiState.update { it.copy(irCycleBrandFilter = brand) }
     }
@@ -605,7 +1169,7 @@ class TvRemoteViewModel @Inject constructor(
                         isIrCycling = false,
                         irCyclePaused = false,
                         irWizardStep = IrWizardStep.CONFIGURE,
-                        statusMessage = "Finished cycling ${profiles.size} IR code sets. Filter by brand or retry at slower speed."
+                        statusMessage = "Finished cycling ${profiles.size} IR code sets."
                     )
                 }
             }
@@ -783,12 +1347,16 @@ class TvRemoteViewModel @Inject constructor(
                 }
             }
         )
+
+        val adbReady = wifiAdbClient.isConnected
         val fullFp = coordinator.getVerifiedCertFingerprint()
         val shortFp = fullFp?.let { com.example.feature.tvremote.wifi.AndroidTvProtoCrypto.shortFingerprint(it) }
         _uiState.update { st ->
             st.copy(
                 lastCommandFeedback = result.message,
                 lastCommandOk = result.success,
+                isAdbConnected = adbReady,
+                adbTargetLabel = if (adbReady) profile.name else st.adbTargetLabel,
                 needsPairingPin = if (result.success) false else (result.requiresPairing && profile.protocol == TvProtocol.WIFI_ANDROID_TV),
                 certFingerprintShort = shortFp ?: st.certFingerprintShort,
                 isCertVerified = result.success && !fullFp.isNullOrBlank(),
@@ -802,6 +1370,8 @@ class TvRemoteViewModel @Inject constructor(
     override fun onCleared() {
         super.onCleared()
         stopIrAutoCycle()
+        castServer.stop()
+        wifiAdbClient.disconnect()
         coordinator.disconnectAll()
     }
 }

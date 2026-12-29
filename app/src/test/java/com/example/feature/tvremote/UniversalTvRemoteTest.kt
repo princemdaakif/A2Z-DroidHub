@@ -303,4 +303,117 @@ class UniversalTvRemoteTest {
         assertTrue(TvTransport.IR.priority < TvTransport.WIFI.priority)
         assertTrue(TvTransport.WIFI.priority < TvTransport.BLUETOOTH.priority)
     }
+
+    @Test
+    fun wifiAdbKeyManager_encodes524ByteRsaStructAndValidCertAndSignature() {
+        val mat = com.example.feature.tvremote.adb.AdbKeyManager.generateNewMaterial()
+        mat.certificate.checkValidity()
+        val pub = mat.keyPair.public as RSAPublicKey
+        val struct = com.example.feature.tvremote.adb.AdbKeyManager.encodeAndroidRsaPublicKey(pub)
+        assertEquals(524, struct.size)
+
+        val bb = java.nio.ByteBuffer.wrap(struct).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        assertEquals(64, bb.int) // RSA_KEY_WORDS = 64
+        val payloadStr = String(
+            com.example.feature.tvremote.adb.AdbKeyManager.formatAdbPublicKeyPayload(pub),
+            Charsets.UTF_8
+        )
+        assertTrue(payloadStr.endsWith(" A2Z-DroidHub@android\u0000"))
+
+        val rawChallenge = "a2z-adb-challenge".toByteArray()
+        val token = java.security.MessageDigest.getInstance("SHA-1").digest(rawChallenge)
+        val sigBytes = com.example.feature.tvremote.adb.AdbKeyManager.signAuthTokenWithKey(token, mat.keyPair.private)
+        assertEquals(256, sigBytes.size)
+        val verifier = java.security.Signature.getInstance("SHA1withRSA").apply {
+            initVerify(pub)
+            update(rawChallenge)
+        }
+        assertTrue("ADB AUTH token signature must verify cleanly", verifier.verify(sigBytes))
+    }
+
+    @Test
+    fun wifiAdbPairingCrypto_hkdfAndPointCodecAndPeerInfoCipherWork() {
+        val mat = com.example.feature.tvremote.adb.AdbKeyManager.generateNewMaterial()
+        val peerInfo = com.example.feature.tvremote.adb.AdbPairingCrypto.buildPeerInfoRsaPayload(
+            com.example.feature.tvremote.adb.AdbKeyManager.formatAdbPublicKeyPayload(mat.keyPair.public as RSAPublicKey)
+        )
+        assertEquals(com.example.feature.tvremote.adb.AdbPairingCrypto.MAX_PEER_INFO_SIZE, peerInfo.size)
+        assertEquals(com.example.feature.tvremote.adb.AdbPairingCrypto.PEER_INFO_TYPE_RSA_PUB_KEY, peerInfo[0])
+
+        val clientSession = com.example.feature.tvremote.adb.AdbPairingCrypto.Spake2ClientSession("123456".toByteArray())
+        assertEquals(32, clientSession.myMsg.size)
+        val decodedClientPoint = com.example.feature.tvremote.adb.AdbPairingCrypto.decodePoint(clientSession.myMsg)
+        assertNotNull(decodedClientPoint)
+
+        val key = com.example.feature.tvremote.adb.AdbPairingCrypto.hkdfSha256(
+            salt = ByteArray(32),
+            ikm = "test-ikm".toByteArray(),
+            info = "test-info".toByteArray(),
+            length = 16
+        )
+        assertEquals(16, key.size)
+        val encCipher = com.example.feature.tvremote.adb.AdbPairingCrypto.PairingCipher(key)
+        val decCipher = com.example.feature.tvremote.adb.AdbPairingCrypto.PairingCipher(key)
+        val encrypted = encCipher.encrypt(peerInfo)
+        val decrypted = decCipher.decrypt(encrypted)
+        assertTrue(peerInfo.contentEquals(decrypted))
+    }
+
+    @Test
+    fun wifiAdbClient_serializesPacketsAndParsesTvBanner() {
+        val pkt = com.example.feature.tvremote.adb.WifiAdbClient.buildCnxnPacket()
+        val wire = com.example.feature.tvremote.adb.WifiAdbClient.serializePacket(pkt)
+        assertEquals(24 + pkt.payload.size, wire.size)
+        val parsed = com.example.feature.tvremote.adb.WifiAdbClient.readPacketRaw(
+            java.io.DataInputStream(java.io.ByteArrayInputStream(wire))
+        )
+        assertEquals(com.example.feature.tvremote.adb.WifiAdbClient.CMD_CNXN, parsed.command)
+
+        val banner = "device::ro.product.name=sabrina;ro.product.model=Chromecast;ro.product.device=sabrina;features=shell_v2"
+        assertEquals("Chromecast", com.example.feature.tvremote.adb.WifiAdbClient.parseModelFromBanner(banner))
+        assertTrue(TvProtocol.WIFI_ADB.supportsAppLaunch)
+        assertTrue(TvProtocol.WIFI_FIRE_TV.supportsAppLaunch)
+    }
+
+    @Test
+    fun tvDebloatCatalog_classifiesAdsJunkTelemetryAndProtectsCoreLauncher() {
+        val allOut = """
+            package:/product/priv-app/LauncherX.apk=com.google.android.apps.tv.launcherx
+            package:/product/priv-app/Recommendations.apk=com.google.android.tvrecommendations
+            package:/system/app/AmazonSale.apk=com.amazon.device.sale.service
+            package:/system/app/ClientMetrics.apk=com.amazon.client.metrics
+            package:/data/app/SmartTube.apk=com.teamsmart.videomanager.tv
+        """.trimIndent()
+        val disabledOut = "package:com.amazon.device.sale.service"
+        val thirdPartyOut = "package:com.teamsmart.videomanager.tv"
+
+        val parsed = com.example.feature.tvremote.companion.TvDebloatCatalog.parsePmPackagesOutput(
+            allWithPathsRaw = allOut,
+            disabledRaw = disabledOut,
+            thirdPartyRaw = thirdPartyOut
+        )
+
+        val launcher = parsed.first { it.packageName == "com.google.android.apps.tv.launcherx" }
+        assertEquals(com.example.feature.tvremote.companion.TvPackageCategory.PROTECTED, launcher.category)
+        assertFalse(launcher.isSafeToDisable)
+
+        val recs = parsed.first { it.packageName == "com.google.android.tvrecommendations" }
+        assertEquals(com.example.feature.tvremote.companion.TvPackageCategory.ADS_RECOMMENDATIONS, recs.category)
+        assertTrue(recs.isJunkOrAd)
+        assertTrue(recs.isSafeToDisable)
+        assertFalse(recs.isDisabled)
+
+        val fireAd = parsed.first { it.packageName == "com.amazon.device.sale.service" }
+        assertTrue(fireAd.isDisabled)
+        assertTrue(fireAd.isJunkOrAd)
+
+        val metrics = parsed.first { it.packageName == "com.amazon.client.metrics" }
+        assertEquals(com.example.feature.tvremote.companion.TvPackageCategory.TELEMETRY, metrics.category)
+
+        val smartTube = parsed.first { it.packageName == "com.teamsmart.videomanager.tv" }
+        assertEquals(com.example.feature.tvremote.companion.TvPackageCategory.USER_APP, smartTube.category)
+        assertFalse(smartTube.isSystemApp)
+
+        assertEquals(6, com.example.feature.tvremote.companion.TvPlatformType.entries.size)
+    }
 }

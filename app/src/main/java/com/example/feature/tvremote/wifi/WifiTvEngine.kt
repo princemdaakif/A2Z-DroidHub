@@ -7,6 +7,8 @@ import com.example.feature.tvremote.TvConnectionState
 import com.example.feature.tvremote.TvDeepLinkRequest
 import com.example.feature.tvremote.TvProtocol
 import com.example.feature.tvremote.TvQuickApp
+import com.example.feature.tvremote.adb.WifiAdbAdapter
+import com.example.feature.tvremote.adb.WifiAdbClient
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
@@ -18,7 +20,8 @@ import javax.inject.Singleton
  */
 @Singleton
 class WifiTvEngine @Inject constructor(
-    private val discoveryEngine: TvDiscoveryEngine
+    private val discoveryEngine: TvDiscoveryEngine,
+    private val wifiAdbClient: WifiAdbClient
 ) {
     private var activeAdapter: WifiTvAdapter? = null
     private var activeProfileId: String? = null
@@ -51,6 +54,7 @@ class WifiTvEngine @Inject constructor(
             TvProtocol.WIFI_SONY_BRAVIA -> SonyBraviaAdapter(client, profile, savedToken)
             TvProtocol.WIFI_XIAOMI_MITV -> XiaomiMiTvAdapter(client, profile)
             TvProtocol.WIFI_ANDROID_TV -> AndroidTvRemoteV2Adapter(profile, savedToken, wifiNet?.socketFactory)
+            TvProtocol.WIFI_ADB, TvProtocol.WIFI_FIRE_TV -> WifiAdbAdapter(wifiAdbClient, profile, wifiNet)
             else -> UnverifiedSmartTvAdapter(profile)
         }
         activeAdapter = adapter

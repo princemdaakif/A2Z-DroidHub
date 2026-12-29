@@ -1,9 +1,7 @@
 package com.example.feature.tvremote
 
-import android.Manifest
 import android.app.Activity
 import android.content.Intent
-import android.os.Build
 import android.speech.RecognizerIntent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -34,6 +32,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Bookmarks
+import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Radar
@@ -41,8 +40,12 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SettingsRemote
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -60,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.feature.tvremote.companion.TvToolsCompanionTab
 import com.example.ui.theme.PoppinsFontFamily
 
 @Composable
@@ -69,12 +73,6 @@ fun UniversalTvRemoteScreen(
     viewModel: TvRemoteViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-
-    val btPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) {
-        viewModel.onBluetoothPermissionResult()
-    }
 
     val voiceLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -93,16 +91,6 @@ fun UniversalTvRemoteScreen(
             putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak text or search query for your TV")
         }
         runCatching { voiceLauncher.launch(intent) }
-    }
-
-    val requestBtPerms: () -> Unit = {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            btPermissionLauncher.launch(
-                arrayOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN)
-            )
-        } else {
-            viewModel.onBluetoothPermissionResult()
-        }
     }
 
     BackHandler {
@@ -149,45 +137,53 @@ fun UniversalTvRemoteScreen(
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = state.activeProfile?.name ?: "Universal TV Remote",
+                        text = when (state.activeTab) {
+                            TvRemoteTab.SCAN -> "Add your TV"
+                            TvRemoteTab.TOOLS -> "TV Cleaner, Sideload & Cast"
+                            else -> state.activeProfile?.name ?: "Wi-Fi TV Remote"
+                        },
                         color = TvPalette.TextPrimary,
                         fontFamily = PoppinsFontFamily,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp,
+                        fontSize = 18.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        StatusDot(state.connectionState)
-                        Text(
-                            text = state.connectionState.label,
-                            color = TvPalette.TextSecondary,
-                            fontFamily = PoppinsFontFamily,
-                            fontSize = 11.sp
-                        )
-                        state.lastLatencyMs?.let { ms ->
+                    if (state.activeTab != TvRemoteTab.SCAN) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            StatusDot(state.connectionState)
                             Text(
-                                text = "• ${ms}ms",
-                                color = TvPalette.ElectricBlue,
+                                text = state.connectionState.label,
+                                color = TvPalette.TextSecondary,
                                 fontFamily = PoppinsFontFamily,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium
+                                fontSize = 11.sp
                             )
-                        }
-                        if (state.isCertVerified && !state.certFingerprintShort.isNullOrBlank()) {
-                            Icon(
-                                imageVector = Icons.Rounded.VerifiedUser,
-                                contentDescription = "TLS certificate verified",
-                                tint = TvPalette.Connected,
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Text(
-                                text = "TLS Pinned",
-                                color = TvPalette.Connected,
-                                fontFamily = PoppinsFontFamily,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
+                            state.lastLatencyMs?.let { ms ->
+                                Text(
+                                    text = "• ${ms}ms",
+                                    color = TvPalette.ElectricBlue,
+                                    fontFamily = PoppinsFontFamily,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                            if (state.isAdbConnected) {
+                                Text(
+                                    text = "• ADB Ready",
+                                    color = TvPalette.Connected,
+                                    fontFamily = PoppinsFontFamily,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            if (state.isCertVerified && !state.certFingerprintShort.isNullOrBlank()) {
+                                Icon(
+                                    imageVector = Icons.Rounded.VerifiedUser,
+                                    contentDescription = "TLS certificate verified",
+                                    tint = TvPalette.Connected,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -251,7 +247,7 @@ fun UniversalTvRemoteScreen(
                 Spacer(Modifier.height(6.dp))
             }
 
-            // Minimal inline Android TV v2 pairing PIN entry (no modal dialog)
+            // Inline Android TV v2 pairing PIN entry
             if (state.needsPairingPin) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
@@ -267,12 +263,12 @@ fun UniversalTvRemoteScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        androidx.compose.material3.OutlinedTextField(
+                        OutlinedTextField(
                             value = state.pairingPinInput,
                             onValueChange = viewModel::updatePairingPin,
                             placeholder = { Text("6-char TV code", color = TvPalette.TextMuted, fontFamily = PoppinsFontFamily, fontSize = 12.sp) },
                             singleLine = true,
-                            colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                            colors = OutlinedTextFieldDefaults.colors(
                                 focusedTextColor = TvPalette.TextPrimary,
                                 unfocusedTextColor = TvPalette.TextPrimary,
                                 focusedBorderColor = TvPalette.ElectricBlue,
@@ -282,9 +278,9 @@ fun UniversalTvRemoteScreen(
                                 .weight(1f)
                                 .testTag("tv_pairing_pin_input")
                         )
-                        androidx.compose.material3.Button(
+                        Button(
                             onClick = viewModel::submitPairingPin,
-                            colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = TvPalette.RoyalBlue),
+                            colors = ButtonDefaults.buttonColors(containerColor = TvPalette.RoyalBlue),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .height(48.dp)
@@ -330,14 +326,46 @@ fun UniversalTvRemoteScreen(
                             onGoScan = { viewModel.selectTab(TvRemoteTab.SCAN) }
                         )
 
+                        TvRemoteTab.TOOLS -> TvToolsCompanionTab(
+                            state = state,
+                            onSelectSubTab = viewModel::selectToolsSubTab,
+                            onConnectAdb = viewModel::connectAdbForActiveTv,
+                            onOpenPairDialog = { viewModel.openAdbPairDialog() },
+                            onGoAddTv = { viewModel.selectTab(TvRemoteTab.SCAN) },
+                            onRefreshPackages = viewModel::refreshTvPackages,
+                            onPackageSearchChange = viewModel::updateTvPackageSearch,
+                            onSelectPackageFilter = viewModel::selectTvPackageFilter,
+                            onCleanAllJunk = viewModel::cleanAllJunkAndAds,
+                            onTogglePackageDisabled = viewModel::togglePackageDisabled,
+                            onForceStopPackage = viewModel::forceStopPackage,
+                            onUninstallPackage = viewModel::uninstallUserPackage,
+                            onPickApkUri = viewModel::sideloadApkFromUri,
+                            onInstallLocalApk = viewModel::sideloadLocalFileApk,
+                            onPickLocalMediaUri = viewModel::castLocalMediaUri,
+                            onCastUrlChange = viewModel::updateCastUrlInput,
+                            onCastUrlSubmit = viewModel::castWebOrStreamUrl,
+                            onStopCast = viewModel::stopCasting
+                        )
+
                         TvRemoteTab.SCAN -> ScanAndAddTab(
                             state = state,
                             onScan = viewModel::scanAll,
-                            onRequestBtPermission = requestBtPerms,
-                            onSelectCandidate = viewModel::selectCandidateAndConnectForTest,
+                            onSelectPlatform = viewModel::selectPlatformType,
+                            onToggleStep1 = viewModel::toggleStep1DevUnlocked,
+                            onToggleStep2 = viewModel::toggleStep2DebuggingOn,
+                            onToggleStepExpand = viewModel::toggleGuideStepExpand,
+                            onConnectCandidate = viewModel::connectCandidateDirectly,
                             onManualIpChange = viewModel::updateManualIp,
                             onSonyPskChange = viewModel::updateSonyPsk,
                             onProbeManualIp = viewModel::probeManualIp,
+                            onShowAddByIp = viewModel::setShowAddByIpDialog,
+                            onShowCantFindHelp = viewModel::setShowCantFindHelpDialog,
+                            onOpenAdbPair = viewModel::openAdbPairDialog,
+                            onDismissAdbPair = viewModel::dismissAdbPairDialog,
+                            onAdbPairHostChange = viewModel::updateAdbPairHost,
+                            onAdbPairPortChange = viewModel::updateAdbPairPort,
+                            onAdbPairCodeChange = viewModel::updateAdbPairCode,
+                            onSubmitAdbPair = viewModel::submitAdbPairingCode,
                             onSelectIrBrand = viewModel::selectIrBrand,
                             onTestIrBrand = viewModel::prepareIrBrandForTest,
                             onIrCycleBrandFilterChange = viewModel::setIrCycleBrandFilter,
@@ -374,7 +402,7 @@ fun UniversalTvRemoteScreen(
                 }
             }
 
-            // Bottom Floating Tab Bar
+            // Bottom Floating Tab Bar: Remote | Tools (Clean/Sideload/Cast) | Add TV | TVs
             Surface(
                 shape = RoundedCornerShape(24.dp),
                 color = TvPalette.Surface,
@@ -398,19 +426,19 @@ fun UniversalTvRemoteScreen(
                         modifier = Modifier.weight(1f)
                     )
                     BottomTabItem(
-                        label = "Scan",
+                        label = "Tools",
+                        icon = Icons.Rounded.Build,
+                        selected = state.activeTab == TvRemoteTab.TOOLS,
+                        testTag = "tv_tab_tools",
+                        onClick = { viewModel.selectTab(TvRemoteTab.TOOLS) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    BottomTabItem(
+                        label = "Add TV",
                         icon = Icons.Rounded.Radar,
                         selected = state.activeTab == TvRemoteTab.SCAN,
                         testTag = "tv_tab_scan",
                         onClick = { viewModel.selectTab(TvRemoteTab.SCAN) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    BottomTabItem(
-                        label = "Test",
-                        icon = Icons.Rounded.VerifiedUser,
-                        selected = state.activeTab == TvRemoteTab.TEST,
-                        testTag = "tv_tab_test",
-                        onClick = { viewModel.selectTab(TvRemoteTab.TEST) },
                         modifier = Modifier.weight(1f)
                     )
                     BottomTabItem(

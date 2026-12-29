@@ -26,8 +26,9 @@ enum class TvProtocol(
     WIFI_SONY_BRAVIA("Sony Bravia IRCC", TvTransport.WIFI, supportsText = false, supportsPowerOn = true),
     WIFI_XIAOMI_MITV("Xiaomi Mi TV HTTP", TvTransport.WIFI, supportsText = false, supportsPowerOn = false),
     WIFI_ANDROID_TV("Android / Google TV v2", TvTransport.WIFI, supportsText = false, supportsPowerOn = true),
+    WIFI_ADB("Wi-Fi ADB TV", TvTransport.WIFI, supportsText = true, supportsPowerOn = true),
     WIFI_HISENSE_VIDAA("Hisense / VIDAA", TvTransport.WIFI, supportsText = false, supportsPowerOn = false),
-    WIFI_FIRE_TV("Amazon Fire TV", TvTransport.WIFI, supportsText = false, supportsPowerOn = false),
+    WIFI_FIRE_TV("Amazon Fire TV (Wi-Fi)", TvTransport.WIFI, supportsText = true, supportsPowerOn = true),
     WIFI_UNKNOWN("Smart TV (Unverified)", TvTransport.WIFI, supportsText = false, supportsPowerOn = false),
     BT_HID("Bluetooth HID Remote", TvTransport.BLUETOOTH, supportsText = true, supportsTouchpad = true, supportsPowerOn = false);
 
@@ -36,7 +37,9 @@ enum class TvProtocol(
             this == WIFI_SAMSUNG_TIZEN ||
             this == WIFI_LG_WEBOS ||
             this == WIFI_SONY_BRAVIA ||
-            this == WIFI_ANDROID_TV
+            this == WIFI_ANDROID_TV ||
+            this == WIFI_ADB ||
+            this == WIFI_FIRE_TV
 }
 
 enum class TvQuickApp(
@@ -210,7 +213,8 @@ enum class TvConnectionState(val label: String) {
 
 enum class TvRemoteTab(val title: String) {
     REMOTE("Remote"),
-    SCAN("Scan"),
+    TOOLS("Tools"),
+    SCAN("Add TV"),
     TEST("Test"),
     SAVED("TVs")
 }
@@ -252,7 +256,11 @@ data class TvDeviceCandidate(
     val modelHint: String = "",
     val codeSetIndex: Int = 0,
     val isVerifiedInteractive: Boolean = true,
-    val note: String = ""
+    val note: String = "",
+    val adbPort: Int = 5555,
+    val adbTlsPort: Int = 0,
+    val adbPairingPort: Int = 0,
+    val useAdbTls: Boolean = false
 )
 
 @Immutable
@@ -270,7 +278,11 @@ data class SavedTvProfile(
     val hasPairingToken: Boolean = false,
     val supportsText: Boolean = protocol.supportsText,
     val supportsTouchpad: Boolean = protocol.supportsTouchpad,
-    val modelHint: String = ""
+    val modelHint: String = "",
+    val adbPort: Int = 5555,
+    val adbTlsPort: Int = 0,
+    val adbPairingPort: Int = 0,
+    val useAdbTls: Boolean = false
 )
 
 data class TvCommandResult(
@@ -283,7 +295,7 @@ data class TvCommandResult(
 
 @Immutable
 data class TvRemoteUiState(
-    val activeTab: TvRemoteTab = TvRemoteTab.REMOTE,
+    val activeTab: TvRemoteTab = TvRemoteTab.SCAN,
     val irHardware: IrHardwareStatus = IrHardwareStatus(),
     val isScanning: Boolean = false,
     val discoveredDevices: List<TvDeviceCandidate> = emptyList(),
@@ -291,7 +303,7 @@ data class TvRemoteUiState(
     val activeProfile: SavedTvProfile? = null,
     val pendingTestCandidate: TvDeviceCandidate? = null,
     val connectionState: TvConnectionState = TvConnectionState.DISCONNECTED,
-    val statusMessage: String = "Tap Scan to find your TV or select an IR brand.",
+    val statusMessage: String = "Keep your phone and TV on the same Wi-Fi.",
     val lastCommandFeedback: String? = null,
     val lastCommandOk: Boolean = true,
     val lastLatencyMs: Long? = null,
@@ -327,5 +339,36 @@ data class TvRemoteUiState(
     val irCycleLabel: String = "",
     val irCycleCommand: TvCommand = TvCommand.VOLUME_UP,
     val irWizardVerifyResults: Map<TvCommand, Boolean> = emptyMap(),
-    val irWizardCustomName: String = ""
+    val irWizardCustomName: String = "",
+    // Guided Add your TV (Tellyscope-style Wi-Fi onboarding)
+    val selectedTvPlatform: com.example.feature.tvremote.companion.TvPlatformType = com.example.feature.tvremote.companion.TvPlatformType.GOOGLE_TV,
+    val step1DevUnlocked: Boolean = false,
+    val step2DebuggingOn: Boolean = false,
+    val expandedGuideStep: Int = 0,
+    val showAddByIpDialog: Boolean = false,
+    val showCantFindHelpDialog: Boolean = false,
+    val showAdbPairDialog: Boolean = false,
+    val adbPairHost: String = "",
+    val adbPairPortInput: String = "",
+    val adbPairCodeInput: String = "",
+    val isAdbPairing: Boolean = false,
+    // Wi-Fi ADB TV Companion (Cleaner, Sideload, Cast)
+    val isAdbConnected: Boolean = false,
+    val adbConnecting: Boolean = false,
+    val adbAwaitingTvApproval: Boolean = false,
+    val adbTargetLabel: String = "",
+    val activeToolsSubTab: com.example.feature.tvremote.companion.TvToolsSubTab = com.example.feature.tvremote.companion.TvToolsSubTab.CLEAN,
+    val tvPackages: List<com.example.feature.tvremote.companion.TvInstalledPackage> = emptyList(),
+    val isLoadingTvPackages: Boolean = false,
+    val tvPackageSearch: String = "",
+    val tvPackageFilter: com.example.feature.tvremote.companion.TvPackageFilter = com.example.feature.tvremote.companion.TvPackageFilter.ADS_AND_JUNK,
+    val busyPackageName: String? = null,
+    val sideloadProgress: Float = 0f,
+    val sideloadStatus: String? = null,
+    val isSideloading: Boolean = false,
+    val localApkChoices: List<com.example.feature.tvremote.companion.LocalApkChoice> = emptyList(),
+    val castUrlInput: String = "",
+    val castStatus: String? = null,
+    val isCastingActive: Boolean = false,
+    val castHostedLabel: String? = null
 )

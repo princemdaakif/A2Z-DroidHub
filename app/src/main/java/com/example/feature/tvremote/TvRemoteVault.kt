@@ -142,6 +142,10 @@ class TvRemoteVault @Inject constructor(
                     put("supportsText", p.supportsText)
                     put("supportsTouchpad", p.supportsTouchpad)
                     put("modelHint", p.modelHint)
+                    put("adbPort", p.adbPort)
+                    put("adbTlsPort", p.adbTlsPort)
+                    put("adbPairingPort", p.adbPairingPort)
+                    put("useAdbTls", p.useAdbTls)
                 }
             )
         }
@@ -173,7 +177,11 @@ class TvRemoteVault @Inject constructor(
                             hasPairingToken = o.optBoolean("hasPairingToken", false),
                             supportsText = o.optBoolean("supportsText", protocol.supportsText),
                             supportsTouchpad = o.optBoolean("supportsTouchpad", protocol.supportsTouchpad),
-                            modelHint = o.optString("modelHint")
+                            modelHint = o.optString("modelHint"),
+                            adbPort = o.optInt("adbPort", 5555),
+                            adbTlsPort = o.optInt("adbTlsPort", 0),
+                            adbPairingPort = o.optInt("adbPairingPort", 0),
+                            useAdbTls = o.optBoolean("useAdbTls", false)
                         )
                     )
                 }

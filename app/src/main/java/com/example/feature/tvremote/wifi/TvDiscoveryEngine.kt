@@ -86,13 +86,17 @@ class TvDiscoveryEngine @Inject constructor(
                 async {
                     if (!isPrivateLanIp(ip)) return@async emptyList()
                     val xmlInfo = hint.locationUrl?.let { fetchUpnpDeviceInfo(httpClient, it) }
-                    val mergedName = listOf(xmlInfo?.friendlyName, hint.friendlyName)
+                    val mergedName = listOf(hint.adbServiceName, xmlInfo?.friendlyName, hint.friendlyName)
                         .firstOrNull { !it.isNullOrBlank() }
                         .orEmpty()
                     val mergedMfg = xmlInfo?.manufacturer.orEmpty()
                     val mergedModel = xmlInfo?.modelName.orEmpty()
-                    val openPorts = probeOpenPorts(wifiNet, ip)
-                    if (openPorts.isEmpty() && hint.serviceType.isBlank()) {
+                    val extraPorts = listOfNotNull(
+                        hint.adbTlsPort.takeIf { it > 0 },
+                        hint.adbPairingPort.takeIf { it > 0 }
+                    )
+                    val openPorts = probeOpenPorts(wifiNet, ip, extraPorts)
+                    if (openPorts.isEmpty() && hint.serviceType.isBlank() && hint.adbTlsPort == 0 && hint.adbPairingPort == 0) {
                         return@async emptyList()
                     }
                     buildCandidatesForHost(
@@ -103,6 +107,9 @@ class TvDiscoveryEngine @Inject constructor(
                         modelName = mergedModel,
                         serverHeader = hint.serverHeader,
                         serviceType = hint.serviceType,
+                        adbServiceName = hint.adbServiceName,
+                        adbTlsPort = hint.adbTlsPort,
+                        adbPairingPort = hint.adbPairingPort,
                         httpClient = httpClient
                     )
                 }
@@ -112,12 +119,15 @@ class TvDiscoveryEngine @Inject constructor(
     }
 
     suspend fun probeHost(rawIp: String): List<TvDeviceCandidate> = withContext(Dispatchers.IO) {
-        val ip = rawIp.trim().removePrefix("http://").removePrefix("https://").substringBefore("/").substringBefore(":")
+        val cleaned = rawIp.trim().removePrefix("http://").removePrefix("https://").substringBefore("/")
+        val ip = cleaned.substringBefore(":").trim()
+        val explicitPort = cleaned.substringAfter(":", "").toIntOrNull()?.takeIf { it in 1..65535 }
         if (!isPrivateLanIp(ip)) return@withContext emptyList()
         val wifiNet = getActiveWifiNetwork()
-        val openPorts = probeOpenPorts(wifiNet, ip)
+        val openPorts = probeOpenPorts(wifiNet, ip, listOfNotNull(explicitPort))
         if (openPorts.isEmpty()) return@withContext emptyList()
         val httpClient = buildWifiHttpClient(wifiNet, timeoutMs = 1600L)
+        val useExplicitTls = explicitPort != null && explicitPort !in setOf(5555, 8060, 8001, 8002, 3000, 3001, 80, 6095, 6466, 36669)
         buildCandidatesForHost(
             ip = ip,
             openPorts = openPorts,
@@ -126,6 +136,9 @@ class TvDiscoveryEngine @Inject constructor(
             modelName = "",
             serverHeader = "",
             serviceType = "",
+            adbServiceName = "",
+            adbTlsPort = if (useExplicitTls) explicitPort ?: 0 else 0,
+            adbPairingPort = 0,
             httpClient = httpClient
         )
     }
@@ -198,6 +211,7 @@ class TvDiscoveryEngine @Inject constructor(
                     combined.contains("vidaa") ||
                     combined.contains("xiaomi") ||
                     combined.contains("mitv") ||
+                    combined.contains("xgimi") ||
                     combined.contains("fire")
                 if (!looksLikeTv) continue
                 results.compute(senderIp) { _, prev ->
@@ -205,7 +219,10 @@ class TvDiscoveryEngine @Inject constructor(
                         locationUrl = location ?: prev?.locationUrl,
                         serverHeader = server.ifBlank { prev?.serverHeader.orEmpty() },
                         serviceType = st.ifBlank { prev?.serviceType.orEmpty() },
-                        friendlyName = prev?.friendlyName.orEmpty()
+                        friendlyName = prev?.friendlyName.orEmpty(),
+                        adbServiceName = prev?.adbServiceName.orEmpty(),
+                        adbTlsPort = prev?.adbTlsPort ?: 0,
+                        adbPairingPort = prev?.adbPairingPort ?: 0
                     )
                 }
             }
@@ -220,7 +237,15 @@ class TvDiscoveryEngine @Inject constructor(
         durationMs: Long
     ) {
         val mgr = nsdManager ?: return
-        val services = listOf("_androidtvremote2._tcp.", "_googlecast._tcp.", "_roku._tcp.")
+        val services = listOf(
+            "_adb-tls-connect._tcp.",
+            "_adb-tls-pairing._tcp.",
+            "_adb._tcp.",
+            "_androidtvremote2._tcp.",
+            "_googlecast._tcp.",
+            "_roku._tcp.",
+            "_amzn-wplay._tcp."
+        )
         val listeners = mutableListOf<NsdManager.DiscoveryListener>()
         try {
             services.forEach { serviceType ->
@@ -235,14 +260,28 @@ class TvDiscoveryEngine @Inject constructor(
                                     @Suppress("DEPRECATION")
                                     val ip = resolved.host?.hostAddress ?: return
                                     if (!isPrivateLanIp(ip)) return
-                                    val name = resolved.serviceName.orEmpty()
-                                        .replace(Regex("-[a-f0-9]{16,}$"), "")
+                                    val rawName = resolved.serviceName.orEmpty()
+                                    val cleanName = if (rawName.startsWith("adb-")) {
+                                        rawName
+                                    } else {
+                                        rawName.replace(Regex("-[a-f0-9]{16,}$"), "")
+                                    }
+                                    val resolvedPort = resolved.port
                                     results.compute(ip) { _, prev ->
+                                        val isAdbConnect = serviceType == "_adb-tls-connect._tcp."
+                                        val isAdbPairing = serviceType == "_adb-tls-pairing._tcp."
                                         SsdpHint(
                                             locationUrl = prev?.locationUrl,
                                             serverHeader = prev?.serverHeader.orEmpty(),
-                                            serviceType = serviceType,
-                                            friendlyName = name.ifBlank { prev?.friendlyName.orEmpty() }
+                                            serviceType = if (prev?.serviceType.isNullOrBlank()) serviceType else "${prev?.serviceType} $serviceType",
+                                            friendlyName = cleanName.ifBlank { prev?.friendlyName.orEmpty() },
+                                            adbServiceName = if (isAdbConnect || isAdbPairing || rawName.startsWith("adb-")) {
+                                                rawName.ifBlank { prev?.adbServiceName.orEmpty() }
+                                            } else {
+                                                prev?.adbServiceName.orEmpty()
+                                            },
+                                            adbTlsPort = if (isAdbConnect && resolvedPort > 0) resolvedPort else (prev?.adbTlsPort ?: 0),
+                                            adbPairingPort = if (isAdbPairing && resolvedPort > 0) resolvedPort else (prev?.adbPairingPort ?: 0)
                                         )
                                     }
                                 }
@@ -267,8 +306,8 @@ class TvDiscoveryEngine @Inject constructor(
         }
     }
 
-    private fun probeOpenPorts(wifiNetwork: Network?, ip: String): Set<Int> {
-        val ports = listOf(8060, 8001, 8002, 3000, 3001, 80, 6095, 6466, 36669)
+    private fun probeOpenPorts(wifiNetwork: Network?, ip: String, extraPorts: List<Int> = emptyList()): Set<Int> {
+        val ports = (listOf(5555, 6466, 8060, 8001, 8002, 3000, 3001, 80, 6095, 36669) + extraPorts).distinct()
         val open = mutableSetOf<Int>()
         ports.forEach { port ->
             val socket = runCatching {
@@ -292,10 +331,45 @@ class TvDiscoveryEngine @Inject constructor(
         modelName: String,
         serverHeader: String,
         serviceType: String,
+        adbServiceName: String,
+        adbTlsPort: Int,
+        adbPairingPort: Int,
         httpClient: OkHttpClient
     ): List<TvDeviceCandidate> {
         val out = mutableListOf<TvDeviceCandidate>()
-        val meta = "$hintName $manufacturer $modelName $serverHeader $serviceType".lowercase()
+        val meta = "$hintName $manufacturer $modelName $serverHeader $serviceType $adbServiceName".lowercase()
+        val hasClassicAdb = 5555 in openPorts
+        val hasTlsAdb = adbTlsPort > 0 && adbTlsPort in openPorts
+        val hasAnyAdb = hasClassicAdb || hasTlsAdb || adbPairingPort > 0
+
+        if (hasAnyAdb) {
+            val brandGuess = inferBrand(meta)
+            val isFire = meta.contains("fire") || meta.contains("amzn") || meta.contains("amazon")
+            val resolvedName = when {
+                adbServiceName.isNotBlank() -> adbServiceName
+                hintName.isNotBlank() -> hintName
+                isFire -> "Amazon Fire TV ($ip)"
+                else -> "Android device ($ip)"
+            }
+            out.add(
+                TvDeviceCandidate(
+                    id = "wifi_adb_$ip",
+                    name = resolvedName,
+                    brand = brandGuess,
+                    transport = TvTransport.WIFI,
+                    protocol = if (isFire) TvProtocol.WIFI_FIRE_TV else TvProtocol.WIFI_ADB,
+                    hostIp = ip,
+                    port = if (hasTlsAdb) adbTlsPort else 5555,
+                    modelHint = modelName.ifBlank { if (hasTlsAdb) "Wireless Debugging" else "Wi-Fi ADB (5555)" },
+                    isVerifiedInteractive = true,
+                    note = "Wi-Fi Remote, Junk/Ad Cleaner, APK Sideload & Cast (no Bluetooth needed).",
+                    adbPort = if (hasClassicAdb) 5555 else 5555,
+                    adbTlsPort = if (hasTlsAdb) adbTlsPort else 0,
+                    adbPairingPort = adbPairingPort,
+                    useAdbTls = hasTlsAdb && !hasClassicAdb
+                )
+            )
+        }
 
         if (8060 in openPorts) {
             val rokuName = fetchRokuFriendlyName(httpClient, ip)
@@ -400,12 +474,12 @@ class TvDiscoveryEngine @Inject constructor(
                     port = 36669,
                     modelHint = modelName.ifBlank { "VIDAA Remote" },
                     isVerifiedInteractive = false,
-                    note = "VIDAA uses encrypted MQTT pairing. Use IR Brand picker (Hisense) or TV Settings → Connection → Bluetooth."
+                    note = "VIDAA TV detected on Wi-Fi. Use IR Brand picker (Hisense) or enable ADB debugging."
                 )
             )
         }
 
-        if (6466 in openPorts) {
+        if (6466 in openPorts && !hasAnyAdb) {
             val brandGuess = inferBrand(meta)
             val isFire = meta.contains("fire")
             out.add(
@@ -417,18 +491,22 @@ class TvDiscoveryEngine @Inject constructor(
                     protocol = if (isFire) TvProtocol.WIFI_FIRE_TV else TvProtocol.WIFI_ANDROID_TV,
                     hostIp = ip,
                     port = 6466,
-                    modelHint = modelName.ifBlank { if (isFire) "Fire TV" else "Android TV Remote v2" },
-                    isVerifiedInteractive = !isFire,
+                    modelHint = modelName.ifBlank { if (isFire) "Fire TV Wi-Fi" else "Android TV Remote v2" },
+                    isVerifiedInteractive = true,
                     note = if (isFire) {
-                        "Fire TV: open Settings → Controllers & Bluetooth → Add Bluetooth Devices, then connect via Bluetooth."
+                        "Turn on ADB Debugging in Settings → My Fire TV → Developer Options to connect over Wi-Fi."
                     } else {
                         "Supports Wi-Fi TLS Remote v2 pairing (6-character TV code) & quick-launch apps."
-                    }
+                    },
+                    adbPort = 5555,
+                    adbTlsPort = adbTlsPort,
+                    adbPairingPort = adbPairingPort,
+                    useAdbTls = false
                 )
             )
         }
 
-        if (out.isEmpty() && serviceType.isNotBlank() && meta.contains("fire")) {
+        if (out.isEmpty() && serviceType.isNotBlank() && (meta.contains("fire") || meta.contains("amzn"))) {
             out.add(
                 TvDeviceCandidate(
                     id = "wifi_fire_$ip",
@@ -437,10 +515,11 @@ class TvDiscoveryEngine @Inject constructor(
                     transport = TvTransport.WIFI,
                     protocol = TvProtocol.WIFI_FIRE_TV,
                     hostIp = ip,
-                    port = 8009,
-                    modelHint = "Fire TV",
-                    isVerifiedInteractive = false,
-                    note = "Fire TV: open Settings → Controllers & Bluetooth → Add Bluetooth Devices, then pair this phone."
+                    port = 5555,
+                    modelHint = "Fire TV Wi-Fi ADB",
+                    isVerifiedInteractive = true,
+                    note = "Turn on ADB Debugging under My Fire TV → Developer Options, then tap Connect.",
+                    adbPort = 5555
                 )
             )
         }
@@ -506,7 +585,10 @@ class TvDiscoveryEngine @Inject constructor(
         val locationUrl: String?,
         val serverHeader: String,
         val serviceType: String,
-        val friendlyName: String
+        val friendlyName: String,
+        val adbServiceName: String = "",
+        val adbTlsPort: Int = 0,
+        val adbPairingPort: Int = 0
     )
 
     private data class UpnpXmlInfo(

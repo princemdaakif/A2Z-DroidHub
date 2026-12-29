@@ -488,13 +488,13 @@ object ToolRegistry {
             keywords = "universal wifi freedom router openwrt mikrotik upnp diagnostics dns security audit captive portal"
         ),
         ToolRegistryEntry(
-            "tv_remote", "UNIVERSAL TV REMOTE",
-            "Control Smart TVs & IR TVs via IR blaster, Wi-Fi & Bluetooth",
+            "tv_remote", "TV Remote & Cleaner",
+            "Control Google TV, Android TV, Fire TV, Xiaomi & Smart TVs over Wi-Fi (no Bluetooth) + clean ads, sideload APKs & cast",
             Icons.Rounded.SettingsRemote, ToolCategory.NETWORK_PRIVACY, "Wi-Fi & Diagnostics",
             tier = ToolTier.FREE,
             isPopular = true,
-            shortHint = "TV Remote",
-            keywords = "universal tv remote ir blaster wifi bluetooth samsung lg sony roku fire tv android tv google tv tcl hisense xiaomi vidaa"
+            shortHint = "Wi-Fi TV",
+            keywords = "tv remote wifi adb wireless debugging google tv android tv fire tv xiaomi xgimi samsung lg roku sony debloat clean ads sideload apk cast tellyscope"
         ),
         ToolRegistryEntry(
             "widget_studio", "WIDGET STUDIO",

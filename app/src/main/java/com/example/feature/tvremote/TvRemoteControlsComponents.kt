@@ -118,14 +118,14 @@ fun RemoteMainTab(
                             fontSize = 14.sp
                         )
                         Text(
-                            text = "Tap here to scan IR, Wi-Fi, or Bluetooth TVs.",
+                            text = "Tap here to add your TV over Wi-Fi (no Bluetooth needed).",
                             color = TvPalette.TextSecondary,
                             fontFamily = PoppinsFontFamily,
                             fontSize = 12.sp
                         )
                     }
                     Text(
-                        text = "Scan",
+                        text = "Add TV",
                         color = TvPalette.ElectricBlue,
                         fontFamily = PoppinsFontFamily,
                         fontWeight = FontWeight.Bold,
