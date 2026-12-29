@@ -1,7 +1,10 @@
 package com.example.feature.tools.pricetracker
 
 import android.annotation.SuppressLint
+import android.os.Handler
+import android.os.Looper
 import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -76,6 +79,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -132,7 +136,14 @@ fun ProductDetailScreen(
     onOpenBuyLink: () -> Unit,
     onCompareAcrossStores: (String) -> Unit,
     onOpenCalculatorWithProduct: (TrackedProductEntity) -> Unit,
-    onApplyBrowserCapture: (title: String?, price: Double, mrp: Double?, inStock: Boolean) -> Unit,
+    onApplyBrowserCapture: (
+        title: String?,
+        price: Double,
+        mrp: Double?,
+        inStock: Boolean,
+        customCssSelector: String,
+        observedText: String
+    ) -> Unit,
     onToggleWatchlist: () -> Unit,
     onTogglePaused: () -> Unit,
     onToggleAlert: () -> Unit,
@@ -180,7 +191,11 @@ fun ProductDetailScreen(
             onDismiss = { showVerifyBrowser = false },
             onCaptured = { title, capturedPrice, capturedMrp, inStock ->
                 showVerifyBrowser = false
-                onApplyBrowserCapture(title, capturedPrice, capturedMrp, inStock)
+                onApplyBrowserCapture(title, capturedPrice, capturedMrp, inStock, "", "")
+            },
+            onCapturedWithSelector = { title, capturedPrice, capturedMrp, inStock, selector, obsText ->
+                showVerifyBrowser = false
+                onApplyBrowserCapture(title, capturedPrice, capturedMrp, inStock, selector, obsText)
             }
         )
     }
@@ -266,11 +281,32 @@ fun ProductDetailScreen(
                                 contentColor = if (product.inStock) PtPalette.Emerald else PtPalette.Rose
                             )
                             val isVerified = extraConfig.confidenceLabel.equals("Verified", ignoreCase = true)
+                            val isPending = extraConfig.confidenceLabel.equals("Awaiting Check", ignoreCase = true)
                             PtPillBadge(
-                                text = if (isVerified) "Verified" else "Estimated",
+                                text = when {
+                                    isPending -> "Awaiting Re-verify"
+                                    isVerified -> "Verified"
+                                    else -> "Estimated"
+                                },
                                 containerColor = if (isVerified) PtPalette.CyanContainer else PtPalette.AmberContainer,
                                 contentColor = if (isVerified) PtPalette.Cyan else PtPalette.Amber
                             )
+                            if (extraConfig.smartVerifyGuard) {
+                                PtPillBadge("Smart Guard", PtPalette.EmeraldContainer, PtPalette.Emerald)
+                            }
+                            if (extraConfig.customCssSelector.isNotBlank()) {
+                                PtPillBadge("Element Pinned", PtPalette.CyanContainer, PtPalette.Cyan)
+                            }
+                            if (extraConfig.watchTextEnabled) {
+                                PtPillBadge("Text Watch", PtPalette.AmberContainer, PtPalette.Amber)
+                            }
+                            if (extraConfig.customCheckMinutes > 0) {
+                                PtPillBadge(
+                                    SmartPriceVerifier.formatCheckIntervalLabel(extraConfig.customCheckMinutes),
+                                    PtPalette.SurfaceHigh,
+                                    PtPalette.TextSecondary
+                                )
+                            }
                         }
                     }
                 }
@@ -976,23 +1012,44 @@ fun InAppBrowserVerifyDialog(
     productTitle: String,
     currencySymbol: String,
     onDismiss: () -> Unit,
-    onCaptured: (title: String?, price: Double, mrp: Double?, inStock: Boolean) -> Unit
+    onCaptured: (title: String?, price: Double, mrp: Double?, inStock: Boolean) -> Unit,
+    onCapturedWithSelector: ((title: String?, price: Double, mrp: Double?, inStock: Boolean, cssSelector: String, observedText: String) -> Unit)? = null
 ) {
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var isLoading by remember { mutableStateOf(true) }
+    var pickModeActive by remember { mutableStateOf(false) }
     var detectedPriceText by remember { mutableStateOf("") }
     var detectedMrp by remember { mutableStateOf<Double?>(null) }
     var detectedTitle by remember { mutableStateOf<String?>(null) }
     var detectedInStock by remember { mutableStateOf(true) }
-    var statusNote by remember { mutableStateOf("Wait for the price to appear, then tap Capture Live Price.") }
+    var pickedCssSelector by remember { mutableStateOf("") }
+    var pickedTextSnippet by remember { mutableStateOf("") }
+    var statusNote by remember { mutableStateOf("Auto-scan runs on load, or toggle Tap Element to pick any price or text.") }
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
 
     DisposableEffect(Unit) {
         onDispose {
             runCatching {
+                webViewRef?.evaluateJavascript(SmartPriceVerifier.VISUAL_PICKER_DISABLE_JS, null)
+                webViewRef?.removeJavascriptInterface("__a2zPickerBridge")
                 webViewRef?.stopLoading()
                 webViewRef?.destroy()
                 webViewRef = null
             }
+        }
+    }
+
+    LaunchedEffect(pickModeActive, webViewRef) {
+        val wv = webViewRef ?: return@LaunchedEffect
+        wv.evaluateJavascript(
+            if (pickModeActive) SmartPriceVerifier.VISUAL_PICKER_ENABLE_JS
+            else SmartPriceVerifier.VISUAL_PICKER_DISABLE_JS,
+            null
+        )
+        statusNote = if (pickModeActive) {
+            "Tap the price or status text on the page to highlight & pin it."
+        } else {
+            "Tap Scan Page to auto-detect, or enable Tap Element to pick manually."
         }
     }
 
@@ -1031,9 +1088,9 @@ fun InAppBrowserVerifyDialog(
                     }
                     Column(Modifier.weight(1f)) {
                         Text(
-                            text = "Verify in In-App Browser",
+                            text = if (pickModeActive) "Tap Any Element to Track" else "Verify in In-App Browser",
                             style = DsType.titleSmall,
-                            color = PtPalette.TextPrimary,
+                            color = if (pickModeActive) PtPalette.Cyan else PtPalette.TextPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1045,6 +1102,12 @@ fun InAppBrowserVerifyDialog(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                    FilterChip(
+                        selected = pickModeActive,
+                        onClick = { pickModeActive = !pickModeActive },
+                        label = { Text(if (pickModeActive) "Picking" else "Tap Element", maxLines = 1, softWrap = false) },
+                        modifier = Modifier.testTag("pt_browser_pick_mode_chip")
+                    )
                     IconButton(onClick = { webViewRef?.reload() }) {
                         Icon(Icons.Rounded.Refresh, contentDescription = "Reload", tint = PtPalette.Cyan)
                     }
@@ -1057,28 +1120,53 @@ fun InAppBrowserVerifyDialog(
                     )
                 }
 
-                // Live WebView
+                // Live WebView (strict HTTPS-only mixed content policy)
                 AndroidView(
                     factory = { ctx ->
                         WebView(ctx).apply {
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
-                            settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                            settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                             settings.userAgentString = GenericHtmlPriceProvider.MOBILE_UA
                             runCatching {
                                 CookieManager.getInstance().setAcceptCookie(true)
                                 CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                             }
+                            addJavascriptInterface(
+                                object {
+                                    @JavascriptInterface
+                                    fun onElementPicked(payload: String) {
+                                        mainHandler.post {
+                                            val obj = runCatching { JSONObject(payload) }.getOrNull() ?: return@post
+                                            val sel = obj.optString("selector", "").trim()
+                                            val txt = obj.optString("text", "").trim()
+                                            val parsedPrice = PriceParsingAndAlertRules.parsePriceText(obj.optString("price"))
+                                            if (sel.isNotBlank()) pickedCssSelector = sel
+                                            if (txt.isNotBlank()) pickedTextSnippet = txt
+                                            if (parsedPrice != null) {
+                                                detectedPriceText = parsedPrice.toInt().toString()
+                                                statusNote = "Pinned element · detected ${formatInr(parsedPrice, currencySymbol)}"
+                                            } else {
+                                                statusNote = "Pinned text element — save to watch text changes."
+                                            }
+                                        }
+                                    }
+                                },
+                                "__a2zPickerBridge"
+                            )
                             webViewClient = object : WebViewClient() {
                                 override fun onPageFinished(view: WebView?, loadedUrl: String?) {
                                     isLoading = false
+                                    if (pickModeActive) {
+                                        view?.evaluateJavascript(SmartPriceVerifier.VISUAL_PICKER_ENABLE_JS, null)
+                                    }
                                     view?.evaluateJavascript(HiddenWebViewPriceExtractor.EXTRACTION_JS) { raw ->
                                         val unquoted = runCatching { JSONObject("{\"v\":$raw}").optString("v") }.getOrDefault(raw.orEmpty())
                                         runCatching { JSONObject(unquoted) }.getOrNull()?.let { obj ->
                                             val p = PriceParsingAndAlertRules.parsePriceText(obj.optString("price"))
-                                            if (p != null) {
+                                            if (p != null && detectedPriceText.isBlank()) {
                                                 detectedPriceText = p.toInt().toString()
-                                                statusNote = "Detected live price ${formatInr(p, currencySymbol)} — confirm below!"
+                                                statusNote = "Detected live price ${formatInr(p, currencySymbol)} — confirm or tap another element."
                                             }
                                             detectedMrp = PriceParsingAndAlertRules.parsePriceText(obj.optString("mrp"))
                                             detectedTitle = obj.optString("title").takeIf { it.length >= 4 }
@@ -1102,9 +1190,51 @@ fun InAppBrowserVerifyDialog(
                 ) {
                     Column(
                         modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(statusNote, style = DsType.labelSmall, color = PtPalette.Cyan)
+                        if (pickedCssSelector.isNotBlank() || pickedTextSnippet.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = PtPalette.CyanContainer,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        if (pickedCssSelector.isNotBlank()) {
+                                            Text(
+                                                text = "Selector: $pickedCssSelector",
+                                                style = DsType.monoLabel,
+                                                color = PtPalette.Cyan,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        if (pickedTextSnippet.isNotBlank()) {
+                                            Text(
+                                                text = pickedTextSnippet,
+                                                style = DsType.labelSmall,
+                                                color = PtPalette.TextPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            pickedCssSelector = ""
+                                            pickedTextSnippet = ""
+                                        }
+                                    ) {
+                                        Icon(Icons.Rounded.Close, contentDescription = "Clear picked element", tint = PtPalette.Cyan, modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -1128,7 +1258,7 @@ fun InAppBrowserVerifyDialog(
                                                 detectedPriceText = p.toInt().toString()
                                                 statusNote = "Captured ${formatInr(p, currencySymbol)} from page"
                                             } else {
-                                                statusNote = "No auto-price found — type the visible ₹ price on the left."
+                                                statusNote = "No auto-price found — enable Tap Element or enter price manually."
                                             }
                                             detectedMrp = PriceParsingAndAlertRules.parsePriceText(obj.optString("mrp"))
                                             detectedTitle = obj.optString("title").takeIf { it.length >= 4 }
@@ -1144,12 +1274,23 @@ fun InAppBrowserVerifyDialog(
                             onClick = {
                                 val parsed = detectedPriceText.toDoubleOrNull()
                                 if (parsed != null && parsed > 0.0) {
-                                    onCaptured(detectedTitle, parsed, detectedMrp, detectedInStock)
+                                    if (onCapturedWithSelector != null) {
+                                        onCapturedWithSelector(
+                                            detectedTitle,
+                                            parsed,
+                                            detectedMrp,
+                                            detectedInStock,
+                                            pickedCssSelector,
+                                            pickedTextSnippet
+                                        )
+                                    } else {
+                                        onCaptured(detectedTitle, parsed, detectedMrp, detectedInStock)
+                                    }
                                 } else {
-                                    statusNote = "Tap Scan Page or enter the price shown above."
+                                    statusNote = "Tap Scan Page, Tap Element, or enter the price shown above."
                                 }
                             },
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().testTag("pt_browser_save_btn"),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = PtPalette.EmeraldDeep,
                                 contentColor = if (com.example.core.ui.droidHubTokens().isDark) Color(0xFF04140E) else Color.White
@@ -1157,7 +1298,10 @@ fun InAppBrowserVerifyDialog(
                         ) {
                             Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Save Verified Price", fontWeight = FontWeight.SemiBold)
+                            Text(
+                                if (pickedCssSelector.isNotBlank()) "Save Price & Pin Element" else "Save Verified Price",
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
                     }
                 }
@@ -1182,7 +1326,12 @@ fun EditProductSheet(
         isPaused: Boolean,
         notes: String,
         backInStockAlert: Boolean,
-        priceIncreaseAlert: Boolean
+        priceIncreaseAlert: Boolean,
+        customCssSelector: String,
+        watchTextEnabled: Boolean,
+        watchTextContains: String,
+        smartVerifyGuard: Boolean,
+        customCheckMinutes: Int
     ) -> Unit
 ) {
     var title by remember(product.id) { mutableStateOf(product.title) }
@@ -1195,6 +1344,11 @@ fun EditProductSheet(
     var notes by remember(product.id) { mutableStateOf(product.notes) }
     var backInStockAlert by remember(product.id) { mutableStateOf(extraConfig.backInStockAlert) }
     var priceIncreaseAlert by remember(product.id) { mutableStateOf(extraConfig.priceIncreaseAlert) }
+    var customCssSelector by remember(product.id) { mutableStateOf(extraConfig.customCssSelector) }
+    var watchTextEnabled by remember(product.id) { mutableStateOf(extraConfig.watchTextEnabled) }
+    var watchTextContains by remember(product.id) { mutableStateOf(extraConfig.watchTextContains) }
+    var smartVerifyGuard by remember(product.id) { mutableStateOf(extraConfig.smartVerifyGuard) }
+    var customCheckMinutes by remember(product.id) { mutableIntStateOf(extraConfig.customCheckMinutes) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1251,6 +1405,38 @@ fun EditProductSheet(
                 }
             }
 
+            Text("Check Interval (this item)", style = DsType.labelSmall, color = PtPalette.TextSecondary)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(0, 15, 30, 60, 180, 360).forEach { mins ->
+                    FilterChip(
+                        selected = customCheckMinutes == mins,
+                        onClick = { customCheckMinutes = mins },
+                        label = { Text(SmartPriceVerifier.formatCheckIntervalLabel(mins), maxLines = 1, softWrap = false) }
+                    )
+                }
+            }
+
+            DetailToggleRow("Smart Verification Guard", "Re-verify sudden >60% drops or >200% spikes before alerting", smartVerifyGuard) { smartVerifyGuard = it }
+            DetailToggleRow("Custom Text Watch", "Alert when pinned page text changes or matches keyword", watchTextEnabled) { watchTextEnabled = it }
+            if (watchTextEnabled) {
+                OutlinedTextField(
+                    value = watchTextContains,
+                    onValueChange = { watchTextContains = it },
+                    label = { Text("Watch Keyword (optional)") },
+                    placeholder = { Text("e.g. In stock, Only 2 left, Delivered") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            OutlinedTextField(
+                value = customCssSelector,
+                onValueChange = { customCssSelector = it },
+                label = { Text("Pinned CSS Selector (optional)") },
+                placeholder = { Text("Pick visually via In-App Browser") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
             DetailToggleRow("Price Drop Alerts", "Send alerts when price drops", alertEnabled) { alertEnabled = it }
             DetailToggleRow("Back-in-Stock Alert", "Notify immediately when restocked", backInStockAlert) { backInStockAlert = it }
             DetailToggleRow("Price Increase Alert", "Notify if price goes up", priceIncreaseAlert) { priceIncreaseAlert = it }
@@ -1285,7 +1471,12 @@ fun EditProductSheet(
                             isPaused,
                             notes,
                             backInStockAlert,
-                            priceIncreaseAlert
+                            priceIncreaseAlert,
+                            customCssSelector,
+                            watchTextEnabled,
+                            watchTextContains,
+                            smartVerifyGuard,
+                            customCheckMinutes
                         )
                     },
                     modifier = Modifier.weight(1f),

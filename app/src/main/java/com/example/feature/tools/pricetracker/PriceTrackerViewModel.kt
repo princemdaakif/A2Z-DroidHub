@@ -396,7 +396,13 @@ class PriceTrackerViewModel @Inject constructor(
         addToWatchlist: Boolean,
         backInStockAlert: Boolean = true,
         priceIncreaseAlert: Boolean = false,
-        notes: String
+        notes: String,
+        customCssSelector: String = "",
+        watchTextEnabled: Boolean = false,
+        watchTextContains: String = "",
+        lastObservedText: String = "",
+        smartVerifyGuard: Boolean = true,
+        customCheckMinutes: Int = 0
     ) {
         val url = PriceParsingAndAlertRules.extractFirstUrl(rawUrl)
         if (url == null) {
@@ -454,7 +460,13 @@ class PriceTrackerViewModel @Inject constructor(
                         backInStockAlert = backInStockAlert,
                         priceIncreaseAlert = priceIncreaseAlert,
                         confidenceLabel = if (manualPrice != null) "Verified" else (meta?.confidenceLabel ?: "Verified"),
-                        canonicalKey = canonicalKey
+                        canonicalKey = canonicalKey,
+                        customCssSelector = customCssSelector.trim(),
+                        watchTextEnabled = watchTextEnabled,
+                        watchTextContains = watchTextContains.trim(),
+                        lastObservedText = lastObservedText.trim(),
+                        smartVerifyGuard = smartVerifyGuard,
+                        customCheckMinutes = customCheckMinutes
                     )
                 )
                 if (currentPrice != null) {
@@ -518,7 +530,13 @@ class PriceTrackerViewModel @Inject constructor(
                     backInStockAlert = backInStockAlert,
                     priceIncreaseAlert = priceIncreaseAlert,
                     confidenceLabel = if (manualPrice != null) "Verified" else (meta?.confidenceLabel ?: "Estimated"),
-                    canonicalKey = canonicalKey
+                    canonicalKey = canonicalKey,
+                    customCssSelector = customCssSelector.trim(),
+                    watchTextEnabled = watchTextEnabled,
+                    watchTextContains = watchTextContains.trim(),
+                    lastObservedText = lastObservedText.trim(),
+                    smartVerifyGuard = smartVerifyGuard,
+                    customCheckMinutes = customCheckMinutes
                 )
             )
             if (currentPrice != null) {
@@ -571,7 +589,9 @@ class PriceTrackerViewModel @Inject constructor(
         capturedTitle: String?,
         capturedPrice: Double,
         capturedMrp: Double?,
-        capturedInStock: Boolean
+        capturedInStock: Boolean,
+        customCssSelector: String = "",
+        observedText: String = ""
     ) {
         viewModelScope.launch {
             val product = dao.getProduct(productId) ?: return@launch
@@ -589,10 +609,17 @@ class PriceTrackerViewModel @Inject constructor(
                 lastCheckedMs = now,
                 consecutiveFailures = 0,
                 nextRetryAfterMs = 0L,
-                statusMessage = "Verified in In-App Browser"
+                statusMessage = if (customCssSelector.isNotBlank()) "Element pinned & verified" else "Verified in In-App Browser"
             )
             dao.upsertProduct(updated)
-            PriceProductExtrasStore.update(appContext, productId) { it.copy(confidenceLabel = "Verified") }
+            PriceProductExtrasStore.update(appContext, productId) { cur ->
+                cur.copy(
+                    confidenceLabel = "Verified",
+                    pendingVerifyPrice = null,
+                    customCssSelector = customCssSelector.trim().ifBlank { cur.customCssSelector },
+                    lastObservedText = observedText.trim().ifBlank { cur.lastObservedText }
+                )
+            }
             dao.insertPricePoint(
                 PricePointEntity(
                     productId = productId,
@@ -618,7 +645,12 @@ class PriceTrackerViewModel @Inject constructor(
         isPaused: Boolean,
         notes: String,
         backInStockAlert: Boolean? = null,
-        priceIncreaseAlert: Boolean? = null
+        priceIncreaseAlert: Boolean? = null,
+        customCssSelector: String? = null,
+        watchTextEnabled: Boolean? = null,
+        watchTextContains: String? = null,
+        smartVerifyGuard: Boolean? = null,
+        customCheckMinutes: Int? = null
     ) {
         viewModelScope.launch {
             val target = PriceParsingAndAlertRules.parsePriceText(targetPriceText)
@@ -634,11 +666,24 @@ class PriceTrackerViewModel @Inject constructor(
                     notes = notes.trim()
                 )
             )
-            if (backInStockAlert != null || priceIncreaseAlert != null) {
+            if (
+                backInStockAlert != null ||
+                priceIncreaseAlert != null ||
+                customCssSelector != null ||
+                watchTextEnabled != null ||
+                watchTextContains != null ||
+                smartVerifyGuard != null ||
+                customCheckMinutes != null
+            ) {
                 PriceProductExtrasStore.update(appContext, product.id) { cur ->
                     cur.copy(
                         backInStockAlert = backInStockAlert ?: cur.backInStockAlert,
-                        priceIncreaseAlert = priceIncreaseAlert ?: cur.priceIncreaseAlert
+                        priceIncreaseAlert = priceIncreaseAlert ?: cur.priceIncreaseAlert,
+                        customCssSelector = customCssSelector?.trim() ?: cur.customCssSelector,
+                        watchTextEnabled = watchTextEnabled ?: cur.watchTextEnabled,
+                        watchTextContains = watchTextContains?.trim() ?: cur.watchTextContains,
+                        smartVerifyGuard = smartVerifyGuard ?: cur.smartVerifyGuard,
+                        customCheckMinutes = customCheckMinutes ?: cur.customCheckMinutes
                     )
                 }
             }

@@ -151,6 +151,33 @@ class PriceAlertNotificationManager(private val context: Context) {
         )
     }
 
+    fun notifyCustomTextChanged(
+        product: TrackedProductEntity,
+        matchedKeyword: String,
+        snippet: String,
+        quietHoursEnabled: Boolean = false,
+        quietStartHour: Int = 23,
+        quietEndHour: Int = 7
+    ) {
+        if (!hasNotificationPermission()) return
+        if (isWithinQuietHours(quietHoursEnabled, quietStartHour, quietEndHour)) return
+        ensureChannels()
+
+        val platform = ShoppingPlatform.fromStored(product.platform)
+        val title = if (matchedKeyword.isNotBlank()) {
+            "Matched \"$matchedKeyword\" · ${platform.displayName}"
+        } else {
+            "Page Text Changed · ${platform.displayName}"
+        }
+        val body = "${product.title.take(56)}\n${snippet.take(120)}"
+        postProductNotification(
+            product = product,
+            title = title,
+            body = body,
+            notificationId = 8900 + abs(product.id.hashCode() % 90)
+        )
+    }
+
     fun sendTestNotification(): Boolean {
         if (!hasNotificationPermission()) return false
         ensureChannels()

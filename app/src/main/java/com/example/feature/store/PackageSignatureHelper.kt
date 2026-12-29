@@ -53,11 +53,13 @@ object PackageSignatureHelper {
     @Suppress("DEPRECATION")
     fun inspect(context: Context, packageName: String): InstalledPackageInspection {
         val pm = context.packageManager
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            PackageManager.GET_SIGNATURES
+        }
         val pkgInfo: PackageInfo = runCatching {
-            pm.getPackageInfo(
-                packageName,
-                PackageManager.GET_SIGNING_CERTIFICATES
-            )
+            pm.getPackageInfo(packageName, flags)
         }.getOrNull() ?: return InstalledPackageInspection(
             packageName = packageName,
             isInstalled = false,
@@ -82,9 +84,13 @@ object PackageSignatureHelper {
             pkgInfo.versionCode.toLong()
         }
 
-        val signers = pkgInfo.signingInfo?.let { info ->
-            if (info.hasMultipleSigners()) info.apkContentsSigners else info.signingCertificateHistory
-        }?.toList().orEmpty()
+        val signers = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            pkgInfo.signingInfo?.let { info ->
+                if (info.hasMultipleSigners()) info.apkContentsSigners else info.signingCertificateHistory
+            }?.toList().orEmpty()
+        } else {
+            pkgInfo.signatures?.toList().orEmpty()
+        }
 
         val shaSet = mutableSetOf<String>()
         val subjects = mutableListOf<String>()
@@ -180,5 +186,50 @@ object PackageSignatureHelper {
             }
             else -> isAuthenticMicroGInstalled(context)
         }
+    }
+
+    @Suppress("DEPRECATION")
+    fun extractArchiveSignerSha256(context: Context, apkFilePath: String): Set<String> {
+        val pm = context.packageManager
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            PackageManager.GET_SIGNATURES
+        }
+        val pkgInfo = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageArchiveInfo(
+                    apkFilePath,
+                    PackageManager.PackageInfoFlags.of(flags.toLong())
+                )
+            } else {
+                pm.getPackageArchiveInfo(apkFilePath, flags)
+            }
+        }.getOrNull() ?: return emptySet()
+
+        val signers = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            pkgInfo.signingInfo?.let { info ->
+                if (info.hasMultipleSigners()) info.apkContentsSigners else info.signingCertificateHistory
+            }?.toList().orEmpty()
+        } else {
+            pkgInfo.signatures?.toList().orEmpty()
+        }
+        if (signers.isEmpty()) return emptySet()
+
+        val digest = runCatching { MessageDigest.getInstance("SHA-256") }.getOrNull() ?: return emptySet()
+        return buildSet {
+            for (sig in signers) {
+                val hash = digest.digest(sig.toByteArray()).joinToString("") { "%02x".format(it) }
+                add(hash.lowercase())
+                digest.reset()
+            }
+        }
+    }
+
+    fun hasMatchingSigner(installedSigners: Set<String>, candidateSigners: Set<String>): Boolean {
+        if (installedSigners.isEmpty()) return true
+        if (candidateSigners.isEmpty()) return false
+        val normalizedInstalled = installedSigners.map { it.replace(":", "").trim().lowercase() }.toSet()
+        return candidateSigners.any { it.replace(":", "").trim().lowercase() in normalizedInstalled }
     }
 }

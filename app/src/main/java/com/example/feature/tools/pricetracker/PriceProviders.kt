@@ -137,7 +137,8 @@ data class ExtractedProductMetadata(
     val offers: List<ProductOffer> = emptyList(),
     val canonicalUrl: String = resolvedUrl,
     val canonicalKey: String = "",
-    val confidenceLabel: String = "Verified" // "Verified" or "Estimated"
+    val confidenceLabel: String = "Verified", // "Verified" or "Estimated"
+    val observedText: String = ""
 )
 
 data class StoreDealResult(
@@ -173,7 +174,14 @@ data class ProductExtraConfig(
     val backInStockAlert: Boolean = true,
     val priceIncreaseAlert: Boolean = false,
     val confidenceLabel: String = "Verified",
-    val canonicalKey: String = ""
+    val canonicalKey: String = "",
+    val customCssSelector: String = "",
+    val watchTextEnabled: Boolean = false,
+    val watchTextContains: String = "",
+    val lastObservedText: String = "",
+    val smartVerifyGuard: Boolean = true,
+    val pendingVerifyPrice: Double? = null,
+    val customCheckMinutes: Int = 0
 )
 
 object PriceProductExtrasStore {
@@ -218,6 +226,15 @@ object PriceProductExtrasStore {
             put("priceIncreaseAlert", config.priceIncreaseAlert)
             put("confidenceLabel", config.confidenceLabel)
             put("canonicalKey", config.canonicalKey)
+            put("customCssSelector", config.customCssSelector)
+            put("watchTextEnabled", config.watchTextEnabled)
+            put("watchTextContains", config.watchTextContains)
+            put("lastObservedText", config.lastObservedText)
+            put("smartVerifyGuard", config.smartVerifyGuard)
+            if (config.pendingVerifyPrice != null && config.pendingVerifyPrice.isFinite()) {
+                put("pendingVerifyPrice", config.pendingVerifyPrice)
+            }
+            put("customCheckMinutes", config.customCheckMinutes)
         }.toString()
         context.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
             .edit()
@@ -241,11 +258,21 @@ object PriceProductExtrasStore {
 
     private fun parseConfig(raw: String): ProductExtraConfig? = runCatching {
         val obj = JSONObject(raw)
+        val pending = if (obj.has("pendingVerifyPrice") && !obj.isNull("pendingVerifyPrice")) {
+            obj.optDouble("pendingVerifyPrice", Double.NaN).takeIf { it.isFinite() && it > 0.0 }
+        } else null
         ProductExtraConfig(
             backInStockAlert = obj.optBoolean("backInStockAlert", true),
             priceIncreaseAlert = obj.optBoolean("priceIncreaseAlert", false),
             confidenceLabel = obj.optString("confidenceLabel", "Verified").ifBlank { "Verified" },
-            canonicalKey = obj.optString("canonicalKey", "")
+            canonicalKey = obj.optString("canonicalKey", ""),
+            customCssSelector = obj.optString("customCssSelector", ""),
+            watchTextEnabled = obj.optBoolean("watchTextEnabled", false),
+            watchTextContains = obj.optString("watchTextContains", ""),
+            lastObservedText = obj.optString("lastObservedText", ""),
+            smartVerifyGuard = obj.optBoolean("smartVerifyGuard", true),
+            pendingVerifyPrice = pending,
+            customCheckMinutes = obj.optInt("customCheckMinutes", 0)
         )
     }.getOrNull()
 }
@@ -1144,7 +1171,12 @@ class GenericHtmlPriceProvider(
 class HiddenWebViewPriceExtractor(private val appContext: Context) {
 
     @SuppressLint("SetJavaScriptEnabled")
-    suspend fun extract(url: String, platform: ShoppingPlatform, timeoutMs: Long = 12_000L): ExtractedProductMetadata? {
+    suspend fun extract(
+        url: String,
+        platform: ShoppingPlatform,
+        timeoutMs: Long = 12_000L,
+        customCssSelector: String = ""
+    ): ExtractedProductMetadata? {
         return withTimeoutOrNull(timeoutMs) {
             withContext(Dispatchers.Main) {
                 suspendCancellableCoroutine { cont ->
@@ -1180,7 +1212,7 @@ class HiddenWebViewPriceExtractor(private val appContext: Context) {
                         loadsImagesAutomatically = false
                         blockNetworkImage = true
                         cacheMode = WebSettings.LOAD_DEFAULT
-                        mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                        mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                         userAgentString = GenericHtmlPriceProvider.MOBILE_UA
                     }
                     runCatching {
@@ -1191,8 +1223,42 @@ class HiddenWebViewPriceExtractor(private val appContext: Context) {
                     val scrapeRunnable = Runnable {
                         if (finished) return@Runnable
                         webView.evaluateJavascript(EXTRACTION_JS) { rawJson ->
-                            val parsed = parseJsResult(rawJson, webView.url ?: url, platform)
-                            cleanupAndResume(parsed)
+                            val base = parseJsResult(rawJson, webView.url ?: url, platform)
+                            if (customCssSelector.isBlank()) {
+                                cleanupAndResume(base)
+                            } else {
+                                webView.evaluateJavascript(
+                                    SmartPriceVerifier.buildSelectorExtractionJs(customCssSelector)
+                                ) { rawSel ->
+                                    val selUnquoted = runCatching { JSONObject("{\"v\":$rawSel}").optString("v") }.getOrDefault(rawSel.orEmpty())
+                                    val selObj = runCatching { JSONObject(selUnquoted) }.getOrNull()
+                                    val found = selObj?.optBoolean("found", false) == true
+                                    val obsText = selObj?.optString("text", "").orEmpty()
+                                    val selPrice = PriceParsingAndAlertRules.parsePriceText(selObj?.optString("price").orEmpty())
+                                    val merged = when {
+                                        base != null && found -> base.copy(
+                                            price = selPrice ?: base.price,
+                                            observedText = obsText,
+                                            confidenceLabel = if (selPrice != null) "Verified" else base.confidenceLabel,
+                                            statusMessage = if (selPrice != null) "Captured from picked element" else base.statusMessage
+                                        )
+                                        found -> ExtractedProductMetadata(
+                                            resolvedUrl = webView.url ?: url,
+                                            canonicalUrl = PriceParsingAndAlertRules.normalizeCanonicalUrl(webView.url ?: url, platform),
+                                            canonicalKey = PriceParsingAndAlertRules.extractCanonicalProductKey(webView.url ?: url, platform),
+                                            platform = platform,
+                                            title = GenericHtmlPriceProvider.fallbackTitleFromUrl(url, platform),
+                                            price = selPrice,
+                                            source = "css_selector",
+                                            statusMessage = if (selPrice != null) "Captured from picked element" else "Watched text updated",
+                                            confidenceLabel = if (selPrice != null) "Verified" else "Estimated",
+                                            observedText = obsText
+                                        )
+                                        else -> base
+                                    }
+                                    cleanupAndResume(merged)
+                                }
+                            }
                         }
                     }
 
@@ -1443,13 +1509,15 @@ class PriceProviderRouter(
         rawInput: String,
         previousKnownPrice: Double? = null,
         allowWebViewFallback: Boolean = true,
-        forceRefresh: Boolean = false
+        forceRefresh: Boolean = false,
+        customCssSelector: String = "",
+        watchTextEnabled: Boolean = false
     ): ExtractedProductMetadata? {
         val extractedUrl = PriceParsingAndAlertRules.extractFirstUrl(rawInput) ?: return null
         val initialPlatform = PriceParsingAndAlertRules.detectPlatform(extractedUrl)
         val initialCanonical = PriceParsingAndAlertRules.normalizeCanonicalUrl(extractedUrl, initialPlatform)
 
-        if (!forceRefresh) {
+        if (!forceRefresh && customCssSelector.isBlank() && !watchTextEnabled) {
             metadataCache.get(initialCanonical)?.let { cached ->
                 if (!PriceParsingAndAlertRules.isPriceSanityOutlier(cached.price, previousKnownPrice)) {
                     return cached.copy(statusMessage = "${cached.statusMessage} (cached)")
@@ -1472,6 +1540,22 @@ class PriceProviderRouter(
             )
         }
 
+        // If the user pinned a custom CSS selector or enabled text watch, prefer live WebView selector extraction first
+        if (allowWebViewFallback && (customCssSelector.isNotBlank() || watchTextEnabled)) {
+            val selMeta = runCatching {
+                webViewExtractor.extract(
+                    url = extractedUrl,
+                    platform = initialPlatform,
+                    timeoutMs = 12_000L,
+                    customCssSelector = customCssSelector
+                )
+            }.getOrNull()
+            if (selMeta != null && (selMeta.price != null || selMeta.observedText.isNotBlank())) {
+                storeCircuitBreaker.recordSuccess(selMeta.platform.name)
+                return selMeta
+            }
+        }
+
         val httpAttempt = runCatching { httpProvider.fetch(extractedUrl, initialPlatform) }
         val httpMeta = httpAttempt.getOrNull()
         val resolvedTarget = httpMeta?.canonicalUrl ?: httpMeta?.resolvedUrl ?: extractedUrl
@@ -1490,7 +1574,14 @@ class PriceProviderRouter(
 
         // Stage 3: Offscreen WebView JS fallback when enabled
         val webAttempt = if (allowWebViewFallback) {
-            runCatching { webViewExtractor.extract(resolvedTarget, resolvedPlatform, timeoutMs = 12_000L) }
+            runCatching {
+                webViewExtractor.extract(
+                    url = resolvedTarget,
+                    platform = resolvedPlatform,
+                    timeoutMs = 12_000L,
+                    customCssSelector = customCssSelector
+                )
+            }
         } else {
             null
         }

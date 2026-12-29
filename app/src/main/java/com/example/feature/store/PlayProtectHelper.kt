@@ -128,14 +128,16 @@ object PlayProtectHelper {
             return
         }
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            "Play Protect Reminder",
-            NotificationManager.IMPORTANCE_HIGH
-        ).apply {
-            description = "Reminds you to turn Play Protect scanning back on after installing an APK"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "Play Protect Reminder",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Reminds you to turn Play Protect scanning back on after installing an APK"
+            }
+            nm.createNotificationChannel(channel)
         }
-        nm.createNotificationChannel(channel)
 
         val tapIntent = context.packageManager.getLaunchIntentForPackage("com.android.vending")?.apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

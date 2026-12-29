@@ -240,12 +240,23 @@ class ApkDownloadInstallManager @Inject constructor(
         _skipInstallScanPro.value = enabled
     }
 
-    fun canRequestPackageInstalls(): Boolean = context.packageManager.canRequestPackageInstalls()
+    fun canRequestPackageInstalls(): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching { context.packageManager.canRequestPackageInstalls() }.getOrDefault(false)
+        } else {
+            true
+        }
 
     fun createInstallPermissionIntent(): Intent =
-        Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
-            data = Uri.parse("package:${context.packageName}")
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
+                data = Uri.parse("package:${context.packageName}")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        } else {
+            Intent(Settings.ACTION_SECURITY_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
         }
 
     fun getApkCacheDir(): File {
@@ -412,6 +423,19 @@ class ApkDownloadInstallManager @Inject constructor(
                     var retryReasonMessage: String? = null
 
                     call.execute().use { response ->
+                        val finalUrl = response.request.url.toString()
+                        if (!isTrustedDownloadHost(finalUrl)) {
+                            updateState(app.id, allowProgressReset = true) {
+                                it.copy(
+                                    phase = DownloadPhase.ERROR,
+                                    isConnecting = false,
+                                    speedBytesPerSec = 0L,
+                                    failureType = InstallFailureType.INVALID,
+                                    message = "Blocked insecure or untrusted redirect."
+                                )
+                            }
+                            return@use
+                        }
                         if (!response.isSuccessful && response.code != 206) {
                             if (response.code == 416 && partFile.exists() && partFile.length() > 0L) {
                                 promotePartToFinal(partFile, finalFile)
@@ -1029,11 +1053,54 @@ class ApkDownloadInstallManager @Inject constructor(
         }
 
         val resolvedPackageName = resolveRealPackageName(app, apkFile)
+        val packageType = detectPackageType(apkFile)
+
+        // 3. Verify signing certificate before installing plain APKs
+        if (packageType == ApkPackageType.PLAIN_APK) {
+            val archiveSigners = PackageSignatureHelper.extractArchiveSignerSha256(context, apkFile.absolutePath)
+            if (archiveSigners.isEmpty()) {
+                runCatching { apkFile.delete() }
+                updateState(app.id, allowProgressReset = true) {
+                    it.copy(
+                        packageName = resolvedPackageName,
+                        phase = DownloadPhase.ERROR,
+                        isConnecting = false,
+                        speedBytesPerSec = 0L,
+                        failureType = InstallFailureType.INVALID,
+                        computedSha256 = sha256,
+                        sha256Verified = expected != null,
+                        message = "APK signing certificate is missing or invalid. File removed."
+                    )
+                }
+                return null
+            }
+            val installedInspection = PackageSignatureHelper.inspect(context, resolvedPackageName)
+            if (installedInspection.isInstalled &&
+                !installedInspection.hasSystemConflict &&
+                !PackageSignatureHelper.hasMatchingSigner(installedInspection.signerSha256Set, archiveSigners)
+            ) {
+                runCatching { apkFile.delete() }
+                updateState(app.id, allowProgressReset = true) {
+                    it.copy(
+                        packageName = resolvedPackageName,
+                        phase = DownloadPhase.ERROR,
+                        isConnecting = false,
+                        speedBytesPerSec = 0L,
+                        failureType = InstallFailureType.CONFLICT,
+                        computedSha256 = sha256,
+                        sha256Verified = expected != null,
+                        message = "Signing certificate mismatch with installed app. File removed for safety."
+                    )
+                }
+                return null
+            }
+        }
+
         updateState(app.id, allowProgressReset = false) {
             it.copy(
                 packageName = resolvedPackageName,
                 computedSha256 = sha256,
-                sha256Verified = true
+                sha256Verified = if (expected != null) true else null
             )
         }
 
@@ -1755,7 +1822,9 @@ class ApkDownloadInstallManager @Inject constructor(
         }
 
         fun isTrustedDownloadHost(url: String): Boolean {
-            val host = runCatching { java.net.URI(url).host.orEmpty().lowercase() }.getOrDefault("")
+            val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return false
+            if (!uri.scheme.equals("https", ignoreCase = true)) return false
+            val host = uri.host.orEmpty().lowercase()
             if (host.isBlank()) return false
             return host == "github.com" ||
                 host.endsWith(".github.com") ||

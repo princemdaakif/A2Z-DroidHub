@@ -5,6 +5,8 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -28,6 +30,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -35,15 +38,20 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -83,6 +91,7 @@ import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -134,6 +143,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -164,7 +174,7 @@ import com.example.feature.shizuku.ShizukuStatus
 import com.example.ui.theme.SyncModalSystemBars
 import kotlinx.coroutines.flow.Flow
 
-private enum class PlayStoreMainTab(val id: String, val label: String) {
+internal enum class PlayStoreMainTab(val id: String, val label: String) {
     FOR_YOU("For you", "For you"),
     TOP_CHARTS("Top charts", "Top charts"),
     CATEGORIES("Categories", "Categories"),
@@ -291,6 +301,7 @@ fun StoreScreen(
     }
     var hasPromptedNotifPermOnDownload by rememberSaveable { mutableStateOf(false) }
     var isNotifBlocked by remember { mutableStateOf(isNotificationsBlockedOrMuted(context)) }
+    var isOnline by remember { mutableStateOf(isDeviceOnline(context)) }
     var sortMenuExpanded by remember { mutableStateOf(false) }
     var topMenuExpanded by remember { mutableStateOf(false) }
     var showDownloadsQueueSheet by rememberSaveable { mutableStateOf(false) }
@@ -349,6 +360,7 @@ fun StoreScreen(
         hasNotifPerm = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         isNotifBlocked = isNotificationsBlockedOrMuted(context)
+        isOnline = isDeviceOnline(context)
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -582,11 +594,25 @@ fun StoreScreen(
                 .fillMaxSize()
                 .background(PlayStoreColors.Background)
                 .padding(innerPadding)
+                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
                 .then(if (showBackButton) Modifier.imePadding() else Modifier)
                 .testTag("apps_list"),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            if (!isOnline || state.syncError != null) {
+                item(key = "store_connectivity_error_banner") {
+                    StoreOfflineOrErrorBanner(
+                        isOffline = !isOnline,
+                        errorMessage = state.syncError,
+                        isSyncing = state.isSyncing,
+                        onRetry = {
+                            isOnline = isDeviceOnline(context)
+                            viewModel.checkNow()
+                        }
+                    )
+                }
+            }
 
             // If user is typing a search query, show unified catalog matches + live GitHub/F-Droid results
             if (isSearchActive) {
@@ -707,62 +733,7 @@ fun StoreScreen(
                 // =========================================================================
                 when (selectedTab) {
                     PlayStoreMainTab.FOR_YOU -> {
-                        // Compact Updates Available Strip if updates are ready
-                        if (state.totalUpdatesCount > 0) {
-                            item(key = "for_you_updates_pill") {
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = PlayStoreColors.Surface,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { selectedTab = PlayStoreMainTab.UPDATES }
-                                        .testTag("for_you_updates_banner")
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column(Modifier.weight(1f)) {
-                                            Text(
-                                                text = "${state.totalUpdatesCount} app updates available",
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = PlayStoreColors.TextPrimary
-                                            )
-                                            Text(
-                                                text = "Tap Update all or view pending updates",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = PlayStoreColors.TextSecondary
-                                            )
-                                        }
-                                        Button(
-                                            onClick = { viewModel.updateAll() },
-                                            shape = CircleShape,
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = PlayStoreColors.PrimaryBlue,
-                                                contentColor = PlayStoreColors.OnPrimaryBlue
-                                            ),
-                                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                                            modifier = Modifier
-                                                .minimumInteractiveComponentSize()
-                                                .height(34.dp)
-                                                .testTag("apps_update_all_btn")
-                                        ) {
-                                            Text(
-                                                text = "Update all",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.SemiBold
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // Neo-brutalist Category Filter Bar (All | Video | Utilities | Open Source)
+                        // Clean cobalt-navy pill filter chips (All | Video | Utilities | Open source)
                         item(key = "app_downloader_category_bar_item") {
                             val downloaderCategoryCounts = remember(unifiedApps) {
                                 AppDownloaderCategory.entries.associateWith { cat ->
@@ -774,6 +745,43 @@ fun StoreScreen(
                                 counts = downloaderCategoryCounts,
                                 onSelect = { selectedDownloaderCategory = it }
                             )
+                        }
+
+                        // Indigo-navy Updates Hero Card — shown ONLY when updates exist
+                        if (state.totalUpdatesCount > 0) {
+                            item(key = "for_you_updates_pill") {
+                                StoreUpdatesHeroBanner(
+                                    updatesCount = state.totalUpdatesCount,
+                                    onViewUpdates = { selectedTab = PlayStoreMainTab.UPDATES },
+                                    onUpdateAll = { viewModel.updateAll() }
+                                )
+                            }
+                        }
+
+                        // Empty / Offline fallback when catalog has no apps yet
+                        if (unifiedApps.isEmpty() && !state.isLoading) {
+                            item(key = "store_empty_catalog") {
+                                if (!isOnline || state.syncError != null) {
+                                    DsErrorState(
+                                        message = if (!isOnline) {
+                                            "You're offline. Connect to the internet to load apps."
+                                        } else {
+                                            state.syncError ?: "Unable to load apps right now."
+                                        },
+                                        onRetry = {
+                                            isOnline = isDeviceOnline(context)
+                                            viewModel.checkNow()
+                                        }
+                                    )
+                                } else {
+                                    DsEmptyState(
+                                        icon = Icons.Rounded.Apps,
+                                        message = "No apps available yet. Pull fresh releases to get started.",
+                                        actionLabel = "Retry",
+                                        onAction = { viewModel.checkNow() }
+                                    )
+                                }
+                            }
                         }
 
                         if (selectedDownloaderCategory != AppDownloaderCategory.ALL) {
@@ -2161,21 +2169,25 @@ private fun PlayStoreSectionHeader(
             }
         }
         if (onMoreClick != null) {
-            IconButton(
-                onClick = onMoreClick
+            TextButton(
+                onClick = onMoreClick,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                modifier = Modifier.minimumInteractiveComponentSize()
             ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                    contentDescription = "See more $title",
-                    tint = PlayStoreColors.PrimaryBlue
+                Text(
+                    text = "See all",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Medium,
+                    color = PlayStoreColors.PrimaryBlue
                 )
             }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PlayStoreTopChrome(
+internal fun PlayStoreTopChrome(
     query: String,
     onQueryChange: (String) -> Unit,
     isSyncing: Boolean,
@@ -2192,6 +2204,13 @@ private fun PlayStoreTopChrome(
     onOpenStoreSettings: () -> Unit,
     onSelectTab: (PlayStoreMainTab) -> Unit
 ) {
+    val isDark = com.example.ui.theme.LocalDroidHubColors.current.isDark
+    val searchBg = if (isDark) Color(0xFF151B2C) else PlayStoreColors.Surface
+    val searchBorder = if (isDark) Color(0xFF26304B) else PlayStoreColors.Border
+    val refreshPillBg = if (isDark) Color(0xFF1E2D52) else PlayStoreColors.AccentBlueSoft
+    val refreshTint = if (isDark) Color(0xFF93B4FF) else PlayStoreColors.PrimaryBlue
+    val badgeRed = Color(0xFFF43F5E)
+
     Surface(
         color = PlayStoreColors.Background,
         modifier = Modifier.fillMaxWidth()
@@ -2200,99 +2219,226 @@ private fun PlayStoreTopChrome(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
+                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
         ) {
-            // Smooth Neo-Brutalist Search Bar for Open-Source Apps & Tools
+            // Top bar: App Store title left | Downloads, Refresh pill, More right
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = if (showBackButton) 6.dp else 16.dp, end = 10.dp, top = 8.dp, bottom = 6.dp)
+            ) {
+                val fontScale = LocalDensity.current.fontScale
+                val wrapActions = maxWidth < 340.dp || fontScale >= 1.45f
+
+                @Composable
+                fun TitleGroup() {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (showBackButton) {
+                            IconButton(
+                                onClick = onBack,
+                                modifier = Modifier.testTag("feature_top_back_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = stringResource(R.string.cd_back),
+                                    tint = PlayStoreColors.TextPrimary
+                                )
+                            }
+                        }
+                        Text(
+                            text = "App Store",
+                            style = MaterialTheme.typography.headlineSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 26.sp,
+                                letterSpacing = (-0.4).sp
+                            ),
+                            color = PlayStoreColors.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("store_header_title")
+                        )
+                    }
+                }
+
+                @Composable
+                fun ActionGroup() {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        IconButton(
+                            onClick = onOpenDownloadsQueue,
+                            modifier = Modifier.testTag("apps_downloads_queue_btn")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Rounded.Download,
+                                    contentDescription = "Downloads queue",
+                                    tint = if (activeDownloadQueueCount > 0) PlayStoreColors.PrimaryBlue else PlayStoreColors.TextSecondary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                if (activeDownloadQueueCount > 0) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = PlayStoreColors.PrimaryBlue,
+                                        modifier = Modifier.align(Alignment.TopEnd)
+                                    ) {
+                                        Text(
+                                            text = activeDownloadQueueCount.coerceAtMost(99).toString(),
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                                            fontWeight = FontWeight.Bold,
+                                            color = PlayStoreColors.OnPrimaryBlue,
+                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 0.5.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Refresh pill button matching reference screenshot
+                        Surface(
+                            shape = CircleShape,
+                            color = refreshPillBg,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(CircleShape)
+                                .clickable(enabled = !isSyncing, onClick = onCheckNow)
+                                .testTag("apps_check_now_btn")
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (isSyncing) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = refreshTint
+                                    )
+                                } else {
+                                    Icon(
+                                        Icons.Rounded.Refresh,
+                                        contentDescription = "Refresh releases",
+                                        tint = refreshTint,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        Box {
+                            IconButton(
+                                onClick = { onTopMenuExpandedChange(true) },
+                                modifier = Modifier.testTag("apps_top_menu_btn")
+                            ) {
+                                Icon(
+                                    Icons.Rounded.MoreVert,
+                                    contentDescription = stringResource(R.string.cd_more_options),
+                                    tint = PlayStoreColors.TextSecondary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = topMenuExpanded,
+                                onDismissRequest = { onTopMenuExpandedChange(false) }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Store settings (MicroG & Pro)") },
+                                    leadingIcon = {
+                                        Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    },
+                                    onClick = {
+                                        onTopMenuExpandedChange(false)
+                                        onOpenStoreSettings()
+                                    },
+                                    modifier = Modifier.testTag("apps_menu_store_settings_item")
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Check for updates now") },
+                                    leadingIcon = {
+                                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    },
+                                    onClick = {
+                                        onTopMenuExpandedChange(false)
+                                        onCheckNow()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Download & update history") },
+                                    leadingIcon = {
+                                        Icon(Icons.Rounded.History, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    },
+                                    onClick = {
+                                        onTopMenuExpandedChange(false)
+                                        onOpenUpdateLog()
+                                    },
+                                    modifier = Modifier.testTag("apps_menu_update_log_item")
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (wrapActions) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        TitleGroup()
+                        ActionGroup()
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TitleGroup()
+                        ActionGroup()
+                    }
+                }
+            }
+
+            // Full-width clean pill Search Bar
             var isSearchFocused by remember { mutableStateOf(false) }
             val isSearchHighlighted = isSearchFocused || query.isNotEmpty()
             val searchBorderColor by animateColorAsState(
-                targetValue = if (isSearchHighlighted) PlayStoreColors.AccentBlue else PlayStoreColors.Border,
-                animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+                targetValue = if (isSearchHighlighted) PlayStoreColors.AccentBlue else searchBorder,
+                animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
                 label = "searchBorderColor"
             )
-            val searchBorderWidth by animateDpAsState(
-                targetValue = if (isSearchHighlighted) 2.dp else 1.5.dp,
-                animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                label = "searchBorderWidth"
-            )
-            val searchGlowAlpha by animateFloatAsState(
-                targetValue = if (isSearchHighlighted) 0.24f else 0f,
-                animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
-                label = "searchGlowAlpha"
-            )
-            val searchGlowAccent = PlayStoreColors.AccentBlue
-            val searchShadowColor = com.example.ui.theme.LocalDroidHubColors.current.let {
-                if (it.isDark) Color.Black.copy(alpha = 0.55f) else Color.Black.copy(alpha = 0.06f)
-            }
-            val searchShape = RoundedCornerShape(26.dp)
             Surface(
-                shape = searchShape,
-                color = PlayStoreColors.Surface,
-                border = BorderStroke(searchBorderWidth, searchBorderColor),
+                shape = CircleShape,
+                color = searchBg,
+                border = BorderStroke(1.dp, searchBorderColor),
                 tonalElevation = 0.dp,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
-                    .drawBehind {
-                        if (searchGlowAlpha > 0.01f) {
-                            val spread = 3.dp.toPx()
-                            drawRoundRect(
-                                color = searchGlowAccent.copy(alpha = searchGlowAlpha),
-                                topLeft = Offset(-spread, -spread),
-                                size = Size(size.width + spread * 2f, size.height + spread * 2f),
-                                cornerRadius = CornerRadius(29.dp.toPx(), 29.dp.toPx())
-                            )
-                        }
-                        drawRoundRect(
-                            color = searchShadowColor,
-                            topLeft = Offset(0f, 2.dp.toPx()),
-                            size = Size(size.width, size.height),
-                            cornerRadius = CornerRadius(26.dp.toPx(), 26.dp.toPx())
-                        )
-                    }
-                    .height(52.dp)
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .heightIn(min = 48.dp)
             ) {
                 Row(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    if (showBackButton) {
-                        IconButton(
-                            onClick = onBack,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("feature_top_back_btn")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = stringResource(R.string.cd_back),
-                                tint = PlayStoreColors.TextPrimary
-                            )
-                        }
-                    } else {
-                        Box(
-                            modifier = Modifier.size(48.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Search,
-                                contentDescription = "Search open-source apps",
-                                tint = if (isSearchHighlighted) PlayStoreColors.AccentBlue else PlayStoreColors.TextSecondary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = "Search apps and tools",
+                        tint = if (isSearchHighlighted) PlayStoreColors.AccentBlue else PlayStoreColors.TextSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
                     Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 4.dp),
+                        modifier = Modifier.weight(1f),
                         contentAlignment = Alignment.CenterStart
                     ) {
                         if (query.isEmpty()) {
                             Text(
-                                text = "Search open-source tools & apps...",
-                                style = MaterialTheme.typography.bodyLarge,
+                                text = "Search apps and tools",
+                                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
                                 color = PlayStoreColors.TextSecondary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -2303,7 +2449,8 @@ private fun PlayStoreTopChrome(
                             onValueChange = onQueryChange,
                             singleLine = true,
                             textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                color = PlayStoreColors.TextPrimary
+                                color = PlayStoreColors.TextPrimary,
+                                fontSize = 15.sp
                             ),
                             cursorBrush = SolidColor(PlayStoreColors.AccentBlue),
                             modifier = Modifier
@@ -2314,8 +2461,8 @@ private fun PlayStoreTopChrome(
                     }
                     AnimatedVisibility(
                         visible = query.isNotEmpty(),
-                        enter = fadeIn(tween(150)) + scaleIn(tween(150)),
-                        exit = fadeOut(tween(120)) + scaleOut(tween(120))
+                        enter = fadeIn(tween(140)) + scaleIn(tween(140)),
+                        exit = fadeOut(tween(110)) + scaleOut(tween(110))
                     ) {
                         IconButton(
                             onClick = { onQueryChange("") },
@@ -2324,110 +2471,15 @@ private fun PlayStoreTopChrome(
                             Icon(
                                 Icons.Rounded.Close,
                                 contentDescription = stringResource(R.string.cd_clear),
-                                tint = PlayStoreColors.TextSecondary
-                            )
-                        }
-                    }
-                    IconButton(
-                        onClick = onOpenDownloadsQueue,
-                        modifier = Modifier.testTag("apps_downloads_queue_btn")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                Icons.Rounded.Download,
-                                contentDescription = "Downloads queue",
-                                tint = if (activeDownloadQueueCount > 0) PlayStoreColors.PrimaryBlue else PlayStoreColors.TextSecondary
-                            )
-                            if (activeDownloadQueueCount > 0) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = PlayStoreColors.PrimaryBlue,
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                ) {
-                                    Text(
-                                        text = activeDownloadQueueCount.coerceAtMost(99).toString(),
-                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                                        fontWeight = FontWeight.Bold,
-                                        color = PlayStoreColors.OnPrimaryBlue,
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 0.5.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    IconButton(
-                        onClick = onCheckNow,
-                        enabled = !isSyncing,
-                        modifier = Modifier.testTag("apps_check_now_btn")
-                    ) {
-                        if (isSyncing) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = PlayStoreColors.PrimaryBlue
-                            )
-                        } else {
-                            Icon(
-                                Icons.Rounded.Refresh,
-                                contentDescription = "Refresh releases",
-                                tint = PlayStoreColors.TextSecondary
-                            )
-                        }
-                    }
-                    Box {
-                        IconButton(
-                            onClick = { onTopMenuExpandedChange(true) },
-                            modifier = Modifier.testTag("apps_top_menu_btn")
-                        ) {
-                            Icon(
-                                Icons.Rounded.MoreVert,
-                                contentDescription = stringResource(R.string.cd_more_options),
-                                tint = PlayStoreColors.TextSecondary
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = topMenuExpanded,
-                            onDismissRequest = { onTopMenuExpandedChange(false) }
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("Store settings (MicroG & Pro)") },
-                                leadingIcon = {
-                                    Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
-                                },
-                                onClick = {
-                                    onTopMenuExpandedChange(false)
-                                    onOpenStoreSettings()
-                                },
-                                modifier = Modifier.testTag("apps_menu_store_settings_item")
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Check for updates now") },
-                                leadingIcon = {
-                                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                                },
-                                onClick = {
-                                    onTopMenuExpandedChange(false)
-                                    onCheckNow()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Download & update history") },
-                                leadingIcon = {
-                                    Icon(Icons.Rounded.History, contentDescription = null, modifier = Modifier.size(18.dp))
-                                },
-                                onClick = {
-                                    onTopMenuExpandedChange(false)
-                                    onOpenUpdateLog()
-                                },
-                                modifier = Modifier.testTag("apps_menu_update_log_item")
+                                tint = PlayStoreColors.TextSecondary,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
                 }
             }
 
-            // Clean 4-Tab Google Play Store Underline Tab Strip: For you | Top charts | Categories | Updates
+            // 4-Tab Underline Strip: For you | Top charts | Categories | Updates
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2437,7 +2489,7 @@ private fun PlayStoreTopChrome(
                 PlayStoreMainTab.entries.forEach { tab ->
                     val selected = selectedTab == tab
                     val indicatorWidth by animateDpAsState(
-                        targetValue = if (selected) 36.dp else 0.dp,
+                        targetValue = if (selected) 48.dp else 0.dp,
                         animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
                         label = "tabIndicator_${tab.id}"
                     )
@@ -2449,42 +2501,42 @@ private fun PlayStoreTopChrome(
                             .clickable { onSelectTab(tab) }
                             .testTag("apps_filter_${if (tab == PlayStoreMainTab.FOR_YOU) "All" else tab.id}")
                     ) {
-                        Row(
-                            modifier = Modifier.height(48.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        Box(
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .padding(horizontal = 4.dp),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = tab.label,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (selected) {
-                                    PlayStoreColors.PrimaryBlue
-                                } else {
-                                    PlayStoreColors.TextSecondary
-                                },
-                                maxLines = 1
-                            )
-                            if (tab == PlayStoreMainTab.UPDATES && totalUpdatesCount > 0) {
-                                Surface(
-                                    shape = CircleShape,
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = tab.label,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontSize = 13.5.sp),
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                     color = if (selected) {
-                                        PlayStoreColors.PrimaryBlue
+                                        if (isDark) Color(0xFF93B4FF) else PlayStoreColors.PrimaryBlue
                                     } else {
-                                        PlayStoreColors.SurfaceHigh
+                                        PlayStoreColors.TextSecondary
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (tab == PlayStoreMainTab.UPDATES && totalUpdatesCount > 0) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = badgeRed,
+                                        modifier = Modifier.testTag("updates_tab_badge")
+                                    ) {
+                                        Text(
+                                            text = totalUpdatesCount.coerceAtMost(99).toString(),
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White,
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                        )
                                     }
-                                ) {
-                                    Text(
-                                        text = totalUpdatesCount.toString(),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = if (selected) {
-                                            PlayStoreColors.OnPrimaryBlue
-                                        } else {
-                                            PlayStoreColors.TextPrimary
-                                        },
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                                    )
                                 }
                             }
                         }
@@ -2494,7 +2546,11 @@ private fun PlayStoreTopChrome(
                                 .width(indicatorWidth)
                                 .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))
                                 .background(
-                                    if (selected) PlayStoreColors.PrimaryBlue else Color.Transparent
+                                    if (selected) {
+                                        if (isDark) Color(0xFF93B4FF) else PlayStoreColors.PrimaryBlue
+                                    } else {
+                                        Color.Transparent
+                                    }
                                 )
                         )
                     }
@@ -2507,6 +2563,191 @@ private fun PlayStoreTopChrome(
         }
     }
 }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun StoreUpdatesHeroBanner(
+    updatesCount: Int,
+    onViewUpdates: () -> Unit,
+    onUpdateAll: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isDark = com.example.ui.theme.LocalDroidHubColors.current.isDark
+    val gradient = Brush.linearGradient(
+        colors = if (isDark) {
+            listOf(Color(0xFF2B356E), Color(0xFF232B59))
+        } else {
+            listOf(Color(0xFF254EDB), Color(0xFF3A2978))
+        }
+    )
+    val headline = if (updatesCount == 1) "1 update ready" else "$updatesCount updates ready"
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .background(gradient)
+            .clickable(onClick = onViewUpdates)
+            .padding(horizontal = 20.dp, vertical = 18.dp)
+            .testTag("for_you_updates_banner")
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = headline,
+                style = MaterialTheme.typography.headlineSmall.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 21.sp
+                ),
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "Keep your apps safe and current",
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp),
+                color = Color.White.copy(alpha = 0.85f),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(4.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Button(
+                    onClick = onViewUpdates,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color.White,
+                        contentColor = Color(0xFF1F2752)
+                    ),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .heightIn(min = 38.dp)
+                        .testTag("apps_view_updates_btn")
+                ) {
+                    Text(
+                        text = if (updatesCount == 1) "View update" else "View updates",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
+                TextButton(
+                    onClick = onUpdateAll,
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("apps_update_all_btn")
+                ) {
+                    Text(
+                        text = "Update all",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun StoreOfflineOrErrorBanner(
+    isOffline: Boolean,
+    errorMessage: String?,
+    isSyncing: Boolean,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isDark = com.example.ui.theme.LocalDroidHubColors.current.isDark
+    val bg = if (isOffline) {
+        if (isDark) Color(0xFF2B2416) else Color(0xFFFEF3C7)
+    } else {
+        if (isDark) Color(0xFF2F1B20) else Color(0xFFFEE2E2)
+    }
+    val fg = if (isOffline) {
+        if (isDark) Color(0xFFFBBF24) else Color(0xFF92400E)
+    } else {
+        if (isDark) Color(0xFFFCA5A5) else Color(0xFF991B1B)
+    }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = bg,
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag(if (isOffline) "store_offline_banner" else "store_error_banner")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = if (isOffline) Icons.Rounded.WifiOff else Icons.Rounded.Refresh,
+                contentDescription = if (isOffline) "Offline" else "Error",
+                tint = fg,
+                modifier = Modifier.size(20.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (isOffline) "Offline mode" else "Couldn't refresh catalog",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = fg,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = if (isOffline) {
+                        "Showing cached apps. Reconnect to check updates."
+                    } else {
+                        errorMessage ?: "Network error. Please try again."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = fg.copy(alpha = 0.88f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            TextButton(
+                onClick = onRetry,
+                enabled = !isSyncing,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("store_retry_btn")
+            ) {
+                Text(
+                    text = "Retry",
+                    fontWeight = FontWeight.Bold,
+                    color = fg,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+private fun isDeviceOnline(context: Context): Boolean = runCatching {
+    val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        val network = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    } else {
+        @Suppress("DEPRECATION")
+        cm.activeNetworkInfo?.isConnected == true
+    }
+}.getOrDefault(true)
 
 private data class BrandIconStyle(
     val icon: ImageVector,
@@ -2797,34 +3038,62 @@ private fun PlayStoreRowActionControls(
     val download by downloadFlow.collectAsStateWithLifecycle(initialValue = null)
     when (download?.phase) {
         DownloadPhase.DOWNLOADING -> {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            val activeDl = download
+            val progressValue = (activeDl?.progress ?: 0f).coerceIn(0f, 1f)
+            val totalBytes = activeDl?.totalBytes ?: 0L
+            val pct = (progressValue * 100f).toInt().coerceIn(0, 100)
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                IconButton(
-                    onClick = onPause
-                ) {
-                    Icon(
-                        Icons.Rounded.Pause,
-                        contentDescription = "Pause download",
-                        tint = PlayStoreColors.TextSecondary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                OutlinedButton(
-                    onClick = onCancel,
-                    shape = CircleShape,
-                    border = BorderStroke(1.dp, PlayStoreColors.Track),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .height(36.dp)
-                        .testTag(actionTestTag)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
-                        text = "Cancel",
+                        text = if (totalBytes > 0L) "$pct%" else "…",
                         style = MaterialTheme.typography.labelMedium,
-                        color = PlayStoreColors.PrimaryBlue
+                        fontWeight = FontWeight.Bold,
+                        color = PlayStoreColors.PrimaryBlue,
+                        maxLines = 1
+                    )
+                    IconButton(
+                        onClick = onPause
+                    ) {
+                        Icon(
+                            Icons.Rounded.Pause,
+                            contentDescription = "Pause download",
+                            tint = PlayStoreColors.TextSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onCancel,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, PlayStoreColors.Track),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .heightIn(min = 36.dp)
+                            .testTag(actionTestTag)
+                    ) {
+                        Text(
+                            text = "Cancel",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = PlayStoreColors.PrimaryBlue,
+                            maxLines = 1
+                        )
+                    }
+                }
+                if (totalBytes > 0L) {
+                    LinearProgressIndicator(
+                        progress = { progressValue },
+                        modifier = Modifier
+                            .width(104.dp)
+                            .height(3.dp)
+                            .clip(CircleShape),
+                        color = PlayStoreColors.PrimaryBlue,
+                        trackColor = PlayStoreColors.Track
                     )
                 }
             }
@@ -3594,17 +3863,28 @@ private fun PlayStoreAppRow(
         buildPlayStoreMetadataLine(item, categoryLabel)
     }
 
-    Column(
+    val isDark = com.example.ui.theme.LocalDroidHubColors.current.isDark
+    val cardBg = if (isDark) Color(0xFF151B2C) else PlayStoreColors.Surface
+    val cardBorder = if (isDark) Color(0xFF232C46) else PlayStoreColors.Border
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = cardBg,
+        border = BorderStroke(1.dp, cardBorder),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(18.dp))
             .combinedClickable(
                 onClick = onOpenDetail,
                 onLongClick = { menuExpanded = true }
             )
-            .padding(vertical = 8.dp, horizontal = 2.dp)
             .testTag("app_row_${item.entity.id}")
     ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 11.dp)
+        ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
@@ -3758,6 +4038,7 @@ private fun PlayStoreAppRow(
             onOpenInstallHelp = onOpenInstallHelp,
             onOpenUnknownSources = onOpenUnknownSources
         )
+        }
     }
 }
 
@@ -3799,9 +4080,12 @@ private fun isNotificationsBlockedOrMuted(context: Context): Boolean {
         return true
     }
     val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-    if (!nm.areNotificationsEnabled()) return true
-    val ch = nm.getNotificationChannel(AppUpdateNotificationManager.CHANNEL_ID)
-    return ch != null && ch.importance == NotificationManager.IMPORTANCE_NONE
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && !nm.areNotificationsEnabled()) return true
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val ch = nm.getNotificationChannel(AppUpdateNotificationManager.CHANNEL_ID)
+        return ch != null && ch.importance == NotificationManager.IMPORTANCE_NONE
+    }
+    return false
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

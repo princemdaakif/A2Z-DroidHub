@@ -61,6 +61,7 @@ class AppUpdateNotificationManager @Inject constructor(
         get() = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
     fun ensureChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val channel = NotificationChannel(
             CHANNEL_ID,
             CHANNEL_NAME,
@@ -80,9 +81,16 @@ class AppUpdateNotificationManager @Inject constructor(
     }
 
     fun areNotificationsEnabledInSystem(): Boolean =
-        runCatching { notificationManager.areNotificationsEnabled() }.getOrDefault(false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            runCatching { notificationManager.areNotificationsEnabled() }.getOrDefault(false)
+        } else {
+            true
+        }
 
     fun getChannelImportance(): Int {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            return NotificationManager.IMPORTANCE_DEFAULT
+        }
         ensureChannel()
         return notificationManager.getNotificationChannel(CHANNEL_ID)?.importance
             ?: NotificationManager.IMPORTANCE_NONE

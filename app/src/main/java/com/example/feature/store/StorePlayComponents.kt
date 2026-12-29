@@ -505,109 +505,52 @@ fun AppDownloaderCategoryBar(
 ) {
     val palette = LocalDroidHubColors.current
     val isDark = palette.isDark
+    val activeBlue = if (isDark) Color(0xFF3B66F5) else Color(0xFF2563EB)
+    val inactiveBg = if (isDark) Color(0xFF151B2C) else palette.surface
+    val inactiveBorder = if (isDark) Color(0xFF26304B) else palette.border
+
     LazyRow(
         modifier = modifier
             .fillMaxWidth()
             .testTag("app_downloader_category_bar"),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        contentPadding = PaddingValues(vertical = 6.dp)
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(vertical = 4.dp)
     ) {
         items(AppDownloaderCategory.entries, key = { it.id }) { cat ->
             val isSelected = selected == cat
-            val accent = when (cat) {
-                AppDownloaderCategory.ALL -> PlayStoreColors.AccentBlue
-                AppDownloaderCategory.VIDEO -> PlayStoreColors.AccentRose
-                AppDownloaderCategory.UTILITIES -> PlayStoreColors.AccentAmber
-                AppDownloaderCategory.OPEN_SOURCE -> PlayStoreColors.AccentEmerald
-            }
             val bgColor by animateColorAsState(
-                targetValue = if (isSelected) accent else PlayStoreColors.Surface,
-                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                targetValue = if (isSelected) activeBlue else inactiveBg,
+                animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
                 label = "catBg_${cat.id}"
             )
             val contentColor by animateColorAsState(
                 targetValue = if (isSelected) Color.White else PlayStoreColors.TextPrimary,
-                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
                 label = "catFg_${cat.id}"
             )
-            val borderColor by animateColorAsState(
-                targetValue = when {
-                    isSelected -> if (isDark) Color.White.copy(alpha = 0.85f) else palette.textPrimary
-                    else -> Color.Transparent
-                },
-                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-                label = "catBorder_${cat.id}"
-            )
-            val liftOffset by animateDpAsState(
-                targetValue = if (isSelected) (-1).dp else 0.dp,
-                animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                label = "catLift_${cat.id}"
-            )
-            val count = counts[cat] ?: 0
-            val shape = RoundedCornerShape(14.dp)
 
-            Box(
+            Surface(
+                shape = CircleShape,
+                color = bgColor,
+                border = if (isSelected) null else BorderStroke(1.dp, inactiveBorder),
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
-                    .drawBehind {
-                        if (isSelected) {
-                            drawRoundRect(
-                                color = if (isDark) Color.Black.copy(alpha = 0.7f) else accent.copy(alpha = 0.25f),
-                                topLeft = Offset(2.dp.toPx(), 3.dp.toPx()),
-                                size = Size(size.width, size.height),
-                                cornerRadius = CornerRadius(14.dp.toPx(), 14.dp.toPx())
-                            )
-                        }
-                    }
-                    .graphicsLayer {
-                        translationY = liftOffset.toPx()
-                    }
-                    .clip(shape)
-                    .background(bgColor)
-                    .let { base ->
-                        if (isSelected) base.border(BorderStroke(1.dp, borderColor.copy(alpha = 0.25f)), shape)
-                        else base
-                    }
+                    .clip(CircleShape)
                     .clickable { onSelect(cat) }
-                    .padding(horizontal = 13.dp, vertical = 10.dp)
                     .testTag("downloader_category_${cat.id}")
             ) {
                 Row(
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Icon(
-                        imageVector = cat.icon,
-                        contentDescription = null,
-                        tint = if (isSelected) contentColor else accent,
-                        modifier = Modifier.size(16.dp)
-                    )
                     Text(
                         text = cat.label,
                         color = contentColor,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.5.sp,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                         maxLines = 1
                     )
-                    if (count > 0) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(
-                                    if (isSelected) Color.White.copy(alpha = 0.22f)
-                                    else PlayStoreColors.Track
-                                )
-                                .padding(horizontal = 6.dp, vertical = 1.dp)
-                        ) {
-                            Text(
-                                text = count.toString(),
-                                color = contentColor,
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1
-                            )
-                        }
-                    }
                 }
             }
         }

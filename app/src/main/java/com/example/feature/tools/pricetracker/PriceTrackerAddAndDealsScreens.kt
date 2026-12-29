@@ -94,7 +94,13 @@ fun AddProductScreen(
         addToWatchlist: Boolean,
         backInStockAlert: Boolean,
         priceIncreaseAlert: Boolean,
-        notes: String
+        notes: String,
+        customCssSelector: String,
+        watchTextEnabled: Boolean,
+        watchTextContains: String,
+        lastObservedText: String,
+        smartVerifyGuard: Boolean,
+        customCheckMinutes: Int
     ) -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
@@ -109,6 +115,12 @@ fun AddProductScreen(
     var backInStockAlert by remember { mutableStateOf(true) }
     var priceIncreaseAlert by remember { mutableStateOf(false) }
     var notes by remember { mutableStateOf("") }
+    var customCssSelector by remember { mutableStateOf("") }
+    var watchTextEnabled by remember { mutableStateOf(false) }
+    var watchTextContains by remember { mutableStateOf("") }
+    var lastObservedText by remember { mutableStateOf("") }
+    var smartVerifyGuard by remember { mutableStateOf(true) }
+    var customCheckMinutes by remember { mutableIntStateOf(0) }
     var storeSearchQuery by remember { mutableStateOf("") }
     var showVerifyBrowser by remember { mutableStateOf(false) }
 
@@ -130,6 +142,13 @@ fun AddProductScreen(
                 showVerifyBrowser = false
                 if (!title.isNullOrBlank()) titleOverride = title
                 manualPrice = price.toInt().toString()
+            },
+            onCapturedWithSelector = { title, price, _, _, selector, obsText ->
+                showVerifyBrowser = false
+                if (!title.isNullOrBlank()) titleOverride = title
+                manualPrice = price.toInt().toString()
+                if (selector.isNotBlank()) customCssSelector = selector
+                if (obsText.isNotBlank()) lastObservedText = obsText
             }
         )
     }
@@ -442,6 +461,60 @@ fun AddProductScreen(
                     Switch(checked = addToWatchlist, onCheckedChange = { addToWatchlist = it })
                 }
 
+                Text("Check Interval (this item)", style = DsType.labelSmall, color = PtPalette.TextSecondary)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(0, 15, 30, 60, 180, 360).forEach { mins ->
+                        FilterChip(
+                            selected = customCheckMinutes == mins,
+                            onClick = { customCheckMinutes = mins },
+                            label = { Text(SmartPriceVerifier.formatCheckIntervalLabel(mins), maxLines = 1, softWrap = false) }
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Smart Verification Guard", style = DsType.body, color = PtPalette.TextPrimary)
+                        Text("Hold sudden >60% drops or >200% spikes for re-verification", style = DsType.labelSmall, color = PtPalette.TextSecondary)
+                    }
+                    Switch(checked = smartVerifyGuard, onCheckedChange = { smartVerifyGuard = it })
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Custom Text Watch", style = DsType.body, color = PtPalette.TextPrimary)
+                        Text("Alert on text changes (e.g. Only 2 left, In stock, Sale live)", style = DsType.labelSmall, color = PtPalette.TextSecondary)
+                    }
+                    Switch(checked = watchTextEnabled, onCheckedChange = { watchTextEnabled = it })
+                }
+
+                if (watchTextEnabled) {
+                    OutlinedTextField(
+                        value = watchTextContains,
+                        onValueChange = { watchTextContains = it },
+                        label = { Text("Match Keyword (optional)") },
+                        placeholder = { Text("e.g. In stock, Only 2 left") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                if (customCssSelector.isNotBlank()) {
+                    PtPillBadge(
+                        text = "Pinned selector: ${customCssSelector.take(40)}",
+                        containerColor = PtPalette.CyanContainer,
+                        contentColor = PtPalette.Cyan
+                    )
+                }
+
                 OutlinedTextField(
                     value = notes,
                     onValueChange = { notes = it },
@@ -463,7 +536,13 @@ fun AddProductScreen(
                             addToWatchlist,
                             backInStockAlert,
                             priceIncreaseAlert,
-                            notes
+                            notes,
+                            customCssSelector,
+                            watchTextEnabled,
+                            watchTextContains,
+                            lastObservedText,
+                            smartVerifyGuard,
+                            customCheckMinutes
                         )
                     },
                     enabled = ui.addInputUrl.isNotBlank() && !ui.isPreviewLoading,

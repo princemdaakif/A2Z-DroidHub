@@ -64,6 +64,11 @@ class PriceTrackerWorker @AssistedInject constructor(
 
         for (product in products) {
             if (product.nextRetryAfterMs > now) continue
+            val extra = PriceProductExtrasStore.get(applicationContext, product.id)
+            if (extra.customCheckMinutes > 0 && product.lastCheckedMs > 0L) {
+                val minGapMs = extra.customCheckMinutes.coerceAtLeast(15) * 60_000L
+                if (now - product.lastCheckedMs < minGapMs) continue
+            }
             checkedAny = true
             refreshSingleProduct(
                 context = applicationContext,
@@ -143,11 +148,13 @@ class PriceTrackerWorker @AssistedInject constructor(
                 router.resolveAndFetch(
                     rawInput = product.resolvedUrl.ifBlank { product.url },
                     previousKnownPrice = product.currentPrice,
-                    allowWebViewFallback = allowWebViewFallback
+                    allowWebViewFallback = allowWebViewFallback,
+                    customCssSelector = extra.customCssSelector,
+                    watchTextEnabled = extra.watchTextEnabled
                 )
             }.getOrNull()
 
-            if (meta == null || (meta.price == null && meta.inStock == product.inStock)) {
+            if (meta == null || (meta.price == null && meta.observedText.isBlank() && meta.inStock == product.inStock)) {
                 val failures = product.consecutiveFailures + 1
                 val backoff = PriceParsingAndAlertRules.computeBackoffMs(failures)
                 val failed = product.copy(
@@ -160,24 +167,57 @@ class PriceTrackerWorker @AssistedInject constructor(
                 return failed
             }
 
-            val newPrice = meta.price ?: product.currentPrice
+            // Smart anti-false-alarm verification guard on sharp drops (>60%) or spikes (>200%)
+            val verification = if (meta.price != null) {
+                SmartPriceVerifier.evaluatePriceReading(
+                    previousPrice = product.currentPrice,
+                    candidatePrice = meta.price,
+                    pendingVerifyPrice = extra.pendingVerifyPrice,
+                    smartGuardEnabled = extra.smartVerifyGuard
+                )
+            } else {
+                PriceVerificationOutcome(
+                    decision = PriceVerificationDecision.CONFIRMED,
+                    nextPendingPrice = null,
+                    reason = "No price update"
+                )
+            }
+
+            val acceptedPrice = if (meta.price != null && verification.decision == PriceVerificationDecision.CONFIRMED) {
+                meta.price
+            } else {
+                product.currentPrice
+            }
+
+            val textOutcome = SmartPriceVerifier.evaluateCustomTextChange(
+                previousText = extra.lastObservedText,
+                currentText = meta.observedText,
+                watchEnabled = extra.watchTextEnabled,
+                keyword = extra.watchTextContains
+            )
+
+            val newPrice = acceptedPrice
             val oldPrice = product.currentPrice
             val priceChanged = newPrice != null && (oldPrice == null || abs(oldPrice - newPrice) >= 0.5)
             val stockReturned = !product.inStock && meta.inStock
             val wentOutOfStock = product.inStock && !meta.inStock
 
-            val evaluation = PriceParsingAndAlertRules.evaluateAlert(
-                product = product,
-                newPrice = newPrice,
-                alertsEnabled = alertsEnabled,
-                notifyOnTarget = notifyOnTarget,
-                notifyOnSignificantDrop = notifyOnSignificant,
-                globalSignificantDropPct = globalSignificantPct,
-                newInStock = meta.inStock,
-                backInStockAlertsEnabled = backInStockAlertsEnabled,
-                productBackInStockEnabled = extra.backInStockAlert,
-                productPriceIncreaseEnabled = extra.priceIncreaseAlert
-            )
+            val evaluation = if (verification.decision == PriceVerificationDecision.NEEDS_REVERIFY) {
+                PriceAlertEvaluation(shouldNotify = false, reason = verification.reason)
+            } else {
+                PriceParsingAndAlertRules.evaluateAlert(
+                    product = product,
+                    newPrice = newPrice,
+                    alertsEnabled = alertsEnabled,
+                    notifyOnTarget = notifyOnTarget,
+                    notifyOnSignificantDrop = notifyOnSignificant,
+                    globalSignificantDropPct = globalSignificantPct,
+                    newInStock = meta.inStock,
+                    backInStockAlertsEnabled = backInStockAlertsEnabled,
+                    productBackInStockEnabled = extra.backInStockAlert,
+                    productPriceIncreaseEnabled = extra.priceIncreaseAlert
+                )
+            }
 
             val updatedLow = when {
                 newPrice == null -> product.lowestPrice
@@ -211,6 +251,8 @@ class PriceTrackerWorker @AssistedInject constructor(
                 consecutiveFailures = 0,
                 nextRetryAfterMs = 0L,
                 statusMessage = when {
+                    verification.decision == PriceVerificationDecision.NEEDS_REVERIFY -> verification.reason
+                    textOutcome.triggered -> if (textOutcome.matchedKeyword.isNotBlank()) "Text matched: \"${textOutcome.matchedKeyword}\"" else "Watched text changed"
                     evaluation.shouldNotify -> evaluation.reason
                     wentOutOfStock -> "Out of stock"
                     else -> meta.statusMessage
@@ -218,19 +260,29 @@ class PriceTrackerWorker @AssistedInject constructor(
                 inStock = meta.inStock,
                 detailsText = meta.detailsText.ifBlank { product.detailsText },
                 offersJson = mergedOffersJson,
-                lastAlertAtMs = if (evaluation.shouldNotify) now else product.lastAlertAtMs,
-                lastAlertReason = if (evaluation.shouldNotify) evaluation.reason else product.lastAlertReason
+                lastAlertAtMs = if (evaluation.shouldNotify || textOutcome.triggered) now else product.lastAlertAtMs,
+                lastAlertReason = when {
+                    evaluation.shouldNotify -> evaluation.reason
+                    textOutcome.triggered -> "Text watch triggered"
+                    else -> product.lastAlertReason
+                }
             )
             dao.upsertProduct(updated)
 
             PriceProductExtrasStore.update(context, product.id) { current ->
                 current.copy(
-                    confidenceLabel = meta.confidenceLabel,
-                    canonicalKey = meta.canonicalKey.ifBlank { current.canonicalKey }
+                    confidenceLabel = when {
+                        verification.decision == PriceVerificationDecision.NEEDS_REVERIFY -> "Awaiting Check"
+                        verification.decision == PriceVerificationDecision.CONFIRMED && meta.price != null -> "Verified"
+                        else -> meta.confidenceLabel
+                    },
+                    canonicalKey = meta.canonicalKey.ifBlank { current.canonicalKey },
+                    pendingVerifyPrice = verification.nextPendingPrice,
+                    lastObservedText = meta.observedText.ifBlank { current.lastObservedText }
                 )
             }
 
-            if (newPrice != null) {
+            if (newPrice != null && verification.decision == PriceVerificationDecision.CONFIRMED) {
                 val existing = dao.getPricePoints(product.id)
                 val lastPoint = existing.lastOrNull()
                 val shouldInsertPoint = lastPoint == null ||
@@ -290,6 +342,17 @@ class PriceTrackerWorker @AssistedInject constructor(
                     )
                 }
             }
+
+            if (alertsEnabled && textOutcome.triggered) {
+                notifier.notifyCustomTextChanged(
+                    product = updated,
+                    matchedKeyword = textOutcome.matchedKeyword,
+                    snippet = textOutcome.snippet,
+                    quietHoursEnabled = quietHoursEnabled,
+                    quietStartHour = quietStartHour,
+                    quietEndHour = quietEndHour
+                )
+            }
             return updated
         }
     }
@@ -313,7 +376,14 @@ class LivePriceMonitorService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
-            runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                } else {
+                    @Suppress("DEPRECATION")
+                    stopForeground(true)
+                }
+            }
             stopSelf()
             return START_NOT_STICKY
         }

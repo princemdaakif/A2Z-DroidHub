@@ -272,7 +272,7 @@ fun PriceTrackerScreen(
             product = target,
             extraConfig = productExtras[target.id] ?: ProductExtraConfig(),
             onDismiss = { editingProduct = null },
-            onSave = { title, targetPriceText, mode, sigPct, alertEn, watchlisted, paused, notes, backInStock, priceInc ->
+            onSave = { title, targetPriceText, mode, sigPct, alertEn, watchlisted, paused, notes, backInStock, priceInc, cssSel, watchTextEn, watchKeyword, smartGuard, customMins ->
                 viewModel.updateProduct(
                     product = target,
                     title = title,
@@ -284,7 +284,12 @@ fun PriceTrackerScreen(
                     isPaused = paused,
                     notes = notes,
                     backInStockAlert = backInStock,
-                    priceIncreaseAlert = priceInc
+                    priceIncreaseAlert = priceInc,
+                    customCssSelector = cssSel,
+                    watchTextEnabled = watchTextEn,
+                    watchTextContains = watchKeyword,
+                    smartVerifyGuard = smartGuard,
+                    customCheckMinutes = customMins
                 )
                 editingProduct = null
             }
@@ -489,8 +494,8 @@ fun PriceTrackerScreen(
                             prefillCalcProduct = item
                             viewModel.selectTab(PriceTrackerTab.DEALS)
                         },
-                        onApplyBrowserCapture = { title, price, mrp, inStock ->
-                            viewModel.applyManualBrowserCapture(prod.id, title, price, mrp, inStock)
+                        onApplyBrowserCapture = { title, price, mrp, inStock, selector, obsText ->
+                            viewModel.applyManualBrowserCapture(prod.id, title, price, mrp, inStock, selector, obsText)
                         },
                         onToggleWatchlist = { viewModel.toggleWatchlist(prod) },
                         onTogglePaused = { viewModel.togglePaused(prod) },
@@ -503,7 +508,51 @@ fun PriceTrackerScreen(
                     )
                 }
                 else -> {
-                    when (ui.selectedTab) {
+                    var isOnlineNow by remember { mutableStateOf(SmartPriceVerifier.isDeviceOnline(context)) }
+                    Column(Modifier.fillMaxSize()) {
+                        if (!isOnlineNow || settings.offlineModeEnabled) {
+                            Surface(
+                                color = PtPalette.AmberContainer,
+                                border = BorderStroke(1.dp, PtPalette.Amber.copy(alpha = 0.4f)),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                                    .testTag("pt_offline_banner")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            text = if (settings.offlineModeEnabled) "Offline Mode enabled" else "No internet connection",
+                                            style = DsType.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = PtPalette.Amber
+                                        )
+                                        Text(
+                                            text = "Showing saved local price history. Live checks paused.",
+                                            style = DsType.labelSmall,
+                                            color = PtPalette.TextSecondary
+                                        )
+                                    }
+                                    TextButton(
+                                        onClick = {
+                                            isOnlineNow = SmartPriceVerifier.isDeviceOnline(context)
+                                            if (isOnlineNow && !settings.offlineModeEnabled) {
+                                                viewModel.refreshAllProducts(onlyWatchlist = false)
+                                            }
+                                        },
+                                        modifier = Modifier.testTag("pt_offline_retry_btn")
+                                    ) {
+                                        Text("Retry", color = PtPalette.Amber, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
+                        }
+                        Box(Modifier.weight(1f).fillMaxWidth()) {
+                            when (ui.selectedTab) {
                         PriceTrackerTab.DASHBOARD -> DashboardTabContent(
                             ui = ui,
                             products = products,
@@ -597,6 +646,8 @@ fun PriceTrackerScreen(
                             onTestNotification = viewModel::sendTestNotification,
                             onOpenBatteryOpt = ::openBatteryOptimizationSettings
                         )
+                    }
+                        }
                     }
                 }
             }
