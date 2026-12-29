@@ -1093,12 +1093,28 @@ fun AppDetailScreen(
                                                 selectedLabelColor = PlayStoreColors.OnBlueContainer
                                             )
                                             FilterChip(
-                                                selected = true,
-                                                onClick = { viewModel.setMicroGSelection("AUTO", MicroGSelector.VANCEDTO_MICROG_ID) },
-                                                label = { Text("MicroG-RE · vanced.to") },
+                                                selected = combined.selectionMode == "AUTO",
+                                                onClick = { viewModel.setMicroGSelection("AUTO", combined.selectedId) },
+                                                label = { Text("Auto-match") },
+                                                colors = chipColors,
+                                                border = null,
+                                                modifier = Modifier.testTag("detail_microg_auto")
+                                            )
+                                            FilterChip(
+                                                selected = combined.selectionMode == "MANUAL" && combined.selectedId == MicroGSelector.VANCEDTO_MICROG_ID,
+                                                onClick = { viewModel.setMicroGSelection("MANUAL", MicroGSelector.VANCEDTO_MICROG_ID) },
+                                                label = { Text("MicroG-RE (v8+)") },
                                                 colors = chipColors,
                                                 border = null,
                                                 modifier = Modifier.testTag("detail_microg_vancedto")
+                                            )
+                                            FilterChip(
+                                                selected = combined.selectionMode == "MANUAL" && combined.selectedId == MicroGSelector.REVANCED_GMSCORE_ID,
+                                                onClick = { viewModel.setMicroGSelection("MANUAL", MicroGSelector.REVANCED_GMSCORE_ID) },
+                                                label = { Text("MicroG (GmsCore)") },
+                                                colors = chipColors,
+                                                border = null,
+                                                modifier = Modifier.testTag("detail_microg_gmscore")
                                             )
                                         }
                                     }

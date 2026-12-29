@@ -338,7 +338,11 @@ class StoreRepository @Inject constructor(
     suspend fun setMicroGPreference(selectionMode: String, selectedMicroGId: String) =
         withContext(Dispatchers.IO) {
             val normalizedMode = if (selectionMode.equals("MANUAL", ignoreCase = true)) "MANUAL" else "AUTO"
-            val normalizedId = if (selectedMicroGId.isNotBlank()) "vancedto-microg-re" else "vancedto-microg-re"
+            val normalizedId = when (selectedMicroGId) {
+                MicroGSelector.REVANCED_GMSCORE_ID -> MicroGSelector.REVANCED_GMSCORE_ID
+                MicroGSelector.VANCEDTO_MICROG_ID -> MicroGSelector.VANCEDTO_MICROG_ID
+                else -> MicroGSelector.VANCEDTO_MICROG_ID
+            }
             microGPreferenceDao.upsert(
                 MicroGPreferenceEntity(
                     id = "default",
@@ -401,6 +405,16 @@ class StoreRepository @Inject constructor(
 
     fun isMicroGInstalled(): Boolean = PackageSignatureHelper.isAuthenticMicroGInstalled(context)
 
+    fun isMicroGInstalledFor(entity: CatalogAppEntity): Boolean {
+        val requiredPkg = when {
+            entity.microGId == MicroGSelector.VANCEDTO_MICROG_ID ||
+                entity.packageName.startsWith("app.morphe.") -> ReleaseChannelFilter.MORPHE_GMS_PACKAGE
+            entity.microGId == MicroGSelector.REVANCED_GMSCORE_ID -> ReleaseChannelFilter.REVANCED_GMS_PACKAGE
+            else -> return isMicroGInstalled()
+        }
+        return PackageSignatureHelper.isMicroGInstalledForPackage(context, requiredPkg)
+    }
+
     fun getInstalledVersion(packageName: String): String? {
         return runCatching {
             context.packageManager.getPackageInfo(packageName, 0).versionName
@@ -452,6 +466,17 @@ class StoreRepository @Inject constructor(
         }
 
         if (!inspection.isInstalled || installed == null) {
+            val legacyMicroGHint = if (entity.id == MicroGSelector.VANCEDTO_MICROG_ID) {
+                val legacy = PackageSignatureHelper.inspect(context, ReleaseChannelFilter.REVANCED_GMS_PACKAGE)
+                if (legacy.isInstalled && !legacy.hasSystemConflict) {
+                    val oldVer = legacy.versionName?.let { "v${VersionComparator.normalize(it)}" } ?: "old version"
+                    "Old MicroG ($oldVer) detected — install MicroG-RE side-by-side without uninstalling old MicroG so accounts migrate"
+                } else {
+                    null
+                }
+            } else {
+                null
+            }
             return StoreAppItem(
                 entity = entity,
                 installedVersion = null,
@@ -459,6 +484,7 @@ class StoreRepository @Inject constructor(
                 installedBuildTag = null,
                 installedBuildDate = null,
                 status = AppInstallStatus.NOT_INSTALLED,
+                versionParseReason = legacyMicroGHint,
                 isMuted = state?.muted ?: false,
                 ignoredVersion = state?.ignoredVersion,
                 isVersionIgnored = isIgnored
@@ -1457,7 +1483,8 @@ class StoreRepository @Inject constructor(
 
     companion object {
         private const val SEMVER_REGEX = "v?(\\d+\\.\\d+(?:\\.\\d+)*(?:-(?:dev|devel|alpha|beta|rc|pre)[A-Za-z0-9.]*)?)"
-        private const val PATCHED_APP_REGEX = "v?(\\d+\\.\\d+(?:\\.\\d+)+)"
+        private const val PATCHED_APP_REGEX = "_v(\\d+\\.\\d+(?:\\.\\d+)+)"
+        private const val FLEX_PATCHED_APP_REGEX = "_v(\\d+\\.\\d+(?:\\.\\d+)*)"
 
         val BUNDLED_CATALOG_FALLBACK: List<CatalogEntryDto> = listOf(
             CatalogEntryDto(
@@ -1469,14 +1496,52 @@ class StoreRepository @Inject constructor(
                 channel = "stable",
                 versionSource = "asset_name",
                 assetNameRegex = "(?i)^vanced\\.to_revanced_manager_plus_.*\\.apk$",
-                appVersionRegex = "_v(\\d+\\.\\d+(?:\\.\\d+)+)",
-                versionRegex = "_v(\\d+\\.\\d+(?:\\.\\d+)+)",
+                appVersionRegex = PATCHED_APP_REGEX,
+                versionRegex = PATCHED_APP_REGEX,
                 category = "Media & Video",
                 group = "YOUTUBE",
-                description = "Official vanced.to manager for installing and updating YouTube, YouTube Music, and MicroG-RE.",
+                description = "Official vanced.to manager for installing and updating ReVanced, Morphe, Social, and MicroG builds.",
                 iconCode = "RM",
                 requiresMicroG = false,
                 apkFilterKeyword = "revanced_manager_plus",
+                featured = true
+            ),
+            CatalogEntryDto(
+                id = "vancedto-microg-re",
+                name = "MicroG-RE (v8+ Morphe)",
+                packageName = "app.morphe.android.gms",
+                githubRepo = "vancedto/vanced.to",
+                repo = "vancedto/vanced.to",
+                channel = "stable",
+                versionSource = "asset_name",
+                assetNameRegex = "(?i)^vanced\\.to_vanced_microgre_.*\\.apk$",
+                appVersionRegex = "_v(\\d+\\.\\d+(?:\\.\\d+)*(?:-(?:dev|devel|alpha|beta|rc|pre)[A-Za-z0-9.]*)?)",
+                versionRegex = "_v(\\d+\\.\\d+(?:\\.\\d+)*(?:-(?:dev|devel|alpha|beta|rc|pre)[A-Za-z0-9.]*)?)",
+                category = "System & Core",
+                group = "MICROG",
+                description = "New MicroG-RE v8+ companion required for Morphe YouTube & YouTube Music. Installs alongside old MicroG to copy accounts.",
+                iconCode = "MR",
+                isMicroG = true,
+                apkFilterKeyword = "microgre",
+                featured = true
+            ),
+            CatalogEntryDto(
+                id = "revanced-gmscore",
+                name = "MicroG (ReVanced GmsCore)",
+                packageName = "app.revanced.android.gms",
+                githubRepo = "ReVanced/GmsCore",
+                repo = "ReVanced/GmsCore",
+                channel = "stable",
+                versionSource = "tag_name",
+                assetNameRegex = "(?i)^app\\.revanced\\.android\\.gms-\\d+-signed\\.apk$",
+                appVersionRegex = "v?(\\d+\\.\\d+(?:\\.\\d+)+)",
+                versionRegex = "v?(\\d+\\.\\d+(?:\\.\\d+)+)",
+                category = "System & Core",
+                group = "MICROG",
+                description = "Official stable ReVanced GmsCore (MicroG) for ReVanced, RVX Anddea, ReSeam, and Google Photos non-root apps.",
+                iconCode = "MG",
+                isMicroG = true,
+                apkFilterKeyword = "signed",
                 featured = true
             ),
             CatalogEntryDto(
@@ -1488,11 +1553,11 @@ class StoreRepository @Inject constructor(
                 channel = "stable",
                 versionSource = "asset_name",
                 assetNameRegex = "(?i)^vanced\\.to_morphe_com\\.google\\.android\\.youtube_.*\\.apk$",
-                appVersionRegex = "_v(\\d+\\.\\d+(?:\\.\\d+)+)",
-                versionRegex = "_v(\\d+\\.\\d+(?:\\.\\d+)+)",
+                appVersionRegex = PATCHED_APP_REGEX,
+                versionRegex = PATCHED_APP_REGEX,
                 category = "Media & Video",
                 group = "YOUTUBE",
-                description = "YouTube (Morphe build) from vanced.to with ad-free playback, SponsorBlock, and background play.",
+                description = "YouTube (Morphe build) from vanced.to with ad-free playback, SponsorBlock, and background play. Requires MicroG-RE v8+.",
                 iconCode = "YT",
                 requiresMicroG = true,
                 microGId = "vancedto-microg-re",
@@ -1508,11 +1573,11 @@ class StoreRepository @Inject constructor(
                 channel = "stable",
                 versionSource = "asset_name",
                 assetNameRegex = "(?i)^vanced\\.to_morphe_com\\.google\\.android\\.apps\\.youtube\\.music_.*\\.apk$",
-                appVersionRegex = "_v(\\d+\\.\\d+(?:\\.\\d+)+)",
-                versionRegex = "_v(\\d+\\.\\d+(?:\\.\\d+)+)",
+                appVersionRegex = PATCHED_APP_REGEX,
+                versionRegex = PATCHED_APP_REGEX,
                 category = "Music & Audio",
                 group = "YOUTUBE",
-                description = "YouTube Music (Morphe build) from vanced.to with ad-free listening and background playback.",
+                description = "YouTube Music (Morphe build) from vanced.to with ad-free listening and background playback. Requires MicroG-RE v8+.",
                 iconCode = "YM",
                 requiresMicroG = true,
                 microGId = "vancedto-microg-re",
@@ -1520,23 +1585,391 @@ class StoreRepository @Inject constructor(
                 featured = true
             ),
             CatalogEntryDto(
-                id = "vancedto-microg-re",
-                name = "MicroG-RE (vanced.to)",
-                packageName = "app.morphe.android.gms",
+                id = "revanced-youtube",
+                name = "YouTube (ReVanced)",
+                packageName = "app.revanced.android.youtube",
                 githubRepo = "vancedto/vanced.to",
                 repo = "vancedto/vanced.to",
                 channel = "stable",
                 versionSource = "asset_name",
-                assetNameRegex = "(?i)^vanced\\.to_vanced_microgre_.*\\.apk$",
-                appVersionRegex = "_v(\\d+\\.\\d+(?:\\.\\d+)*(?:-(?:dev|devel|alpha|beta|rc|pre)[A-Za-z0-9.]*)?)",
-                versionRegex = "_v(\\d+\\.\\d+(?:\\.\\d+)*(?:-(?:dev|devel|alpha|beta|rc|pre)[A-Za-z0-9.]*)?)",
-                category = "System & Core",
-                group = "MICROG",
-                description = "MicroG-RE sign-in companion from vanced.to required for non-root YouTube and YouTube Music.",
-                iconCode = "MG",
-                isMicroG = true,
-                apkFilterKeyword = "microgre",
+                assetNameRegex = "(?i)^vanced\\.to_(?:revanced-r|revanced)_com\\.google\\.android\\.youtube_.*\\.apk$",
+                appVersionRegex = PATCHED_APP_REGEX,
+                versionRegex = PATCHED_APP_REGEX,
+                category = "Media & Video",
+                group = "YOUTUBE",
+                description = "YouTube ReVanced build from vanced.to with SponsorBlock, Return YouTube Dislike, and GmsCore sign-in.",
+                iconCode = "YR",
+                requiresMicroG = true,
+                microGId = "revanced-gmscore",
+                apkFilterKeyword = "com.google.android.youtube_",
                 featured = true
+            ),
+            CatalogEntryDto(
+                id = "revanced-youtube-music",
+                name = "YouTube Music (ReVanced)",
+                packageName = "app.revanced.android.apps.youtube.music",
+                githubRepo = "vancedto/vanced.to",
+                repo = "vancedto/vanced.to",
+                channel = "stable",
+                versionSource = "asset_name",
+                assetNameRegex = "(?i)^vanced\\.to_(?:revanced-r|revanced)_com\\.google\\.android\\.apps\\.youtube\\.music_.*\\.apk$",
+                appVersionRegex = PATCHED_APP_REGEX,
+                versionRegex = PATCHED_APP_REGEX,
+                category = "Music & Audio",
+                group = "YOUTUBE",
+                description = "YouTube Music ReVanced build from vanced.to for ad-free streaming and background audio with GmsCore.",
+                iconCode = "MR",
+                requiresMicroG = true,
+                microGId = "revanced-gmscore",
+                apkFilterKeyword = "com.google.android.apps.youtube.music_",
+                featured = false
+            ),
+            CatalogEntryDto(
+                id = "anddea-youtube",
+                name = "YouTube (RVX Anddea)",
+                packageName = "anddea.youtube",
+                githubRepo = "vancedto/vanced.to",
+                repo = "vancedto/vanced.to",
+                channel = "stable",
+                versionSource = "asset_name",
+                assetNameRegex = "(?i)^vanced\\.to_anddea_com\\.google\\.android\\.youtube_.*\\.apk$",
+                appVersionRegex = PATCHED_APP_REGEX,
+                versionRegex = PATCHED_APP_REGEX,
+                category = "Media & Video",
+                group = "YOUTUBE",
+                description = "YouTube RVX (Anddea patches) with granular UI, player, and Shorts customization. Installs side-by-side.",
+                iconCode = "YA",
+                requiresMicroG = true,
+                microGId = "revanced-gmscore",
+                apkFilterKeyword = "anddea",
+                featured = false
+            ),
+            CatalogEntryDto(
+                id = "anddea-youtube-music",
+                name = "YouTube Music (RVX Anddea)",
+                packageName = "anddea.youtube.music",
+                githubRepo = "vancedto/vanced.to",
+                repo = "vancedto/vanced.to",
+                channel = "stable",
+                versionSource = "asset_name",
+                assetNameRegex = "(?i)^vanced\\.to_anddea_com\\.google\\.android\\.apps\\.youtube\\.music_.*\\.apk$",
+                appVersionRegex = PATCHED_APP_REGEX,
+                versionRegex = PATCHED_APP_REGEX,
+                category = "Music & Audio",
+                group = "YOUTUBE",
+                description = "YouTube Music RVX (Anddea patches) with custom audio, lyrics, and theme options.",
+                iconCode = "MA",
+                requiresMicroG = true,
+                microGId = "revanced-gmscore",
+                apkFilterKeyword = "anddea",
+                featured = false
+            ),
+            CatalogEntryDto(
+                id = "reseam-youtube",
+                name = "YouTube (ReSeam)",
+                packageName = "app.reseam.android.youtube",
+                githubRepo = "vancedto/vanced.to",
+                repo = "vancedto/vanced.to",
+                channel = "stable",
+                versionSource = "asset_name",
+                assetNameRegex = "(?i)^vanced\\.to_reseam_com\\.google\\.android\\.youtube_.*\\.apk$",
+                appVersionRegex = PATCHED_APP_REGEX,
+                versionRegex = PATCHED_APP_REGEX,
+                category = "Media & Video",
+                group = "YOUTUBE",
+                description = "YouTube (ReSeam patches) from vanced.to with modern patchset and separate package name.",
+                iconCode = "YS",
+                requiresMicroG = true,
+                microGId = "revanced-gmscore",
+                apkFilterKeyword = "reseam",
+                featured = false
+            ),
+            CatalogEntryDto(
+                id = "reseam-youtube-music",
+                name = "YouTube Music (ReSeam)",
+                packageName = "app.reseam.android.apps.youtube.music",
+                githubRepo = "vancedto/vanced.to",
+                repo = "vancedto/vanced.to",
+                channel = "stable",
+                versionSource = "asset_name",
+                assetNameRegex = "(?i)^vanced\\.to_reseam_com\\.google\\.android\\.apps\\.youtube\\.music_.*\\.apk$",
+                appVersionRegex = PATCHED_APP_REGEX,
+                versionRegex = PATCHED_APP_REGEX,
+                category = "Music & Audio",
+                group = "YOUTUBE",
+                description = "YouTube Music (ReSeam patches) from vanced.to with ad-free audio streaming.",
+                iconCode = "MS",
+                requiresMicroG = true,
+                microGId = "revanced-gmscore",
+                apkFilterKeyword = "reseam",
+                featured = false
+            ),
+            CatalogEntryDto(
+                id = "vancedto-smarttube",
+                name = "SmartTube (Android TV)",
+                packageName = "org.smarttube.stable",
+                githubRepo = "vancedto/vanced.to",
+                repo = "vancedto/vanced.to",
+                channel = "stable",
+                versionSource = "asset_name",
+                assetNameRegex = "(?i)^vanced\\.to_smarttube_.*\\.apk$",
+                appVersionRegex = FLEX_PATCHED_APP_REGEX,
+                versionRegex = FLEX_PATCHED_APP_REGEX,
+                category = "Media & Video",
+                group = "YOUTUBE",
+                description = "Ad-free open-source YouTube player tailored for Android TV and Google TV boxes.",
+                iconCode = "ST",
+                requiresMicroG = false,
+                apkFilterKeyword = "smarttube",
+                featured = false
+            ),
+            CatalogEntryDto(
+                id = "morphe-reddit",
+                name = "Reddit (Morphe)",
+                packageName = "com.reddit.frontpage",
+                githubRepo = "vancedto/vanced.to",
+                repo = "vancedto/vanced.to",
+                channel = "stable",
+                versionSource = "asset_name",
+                assetNameRegex = "(?i)^vanced\\.to_morphe_com\\.reddit\\.frontpage_.*\\.apk$",
+                appVersionRegex = FLEX_PATCHED_APP_REGEX,
+                versionRegex = FLEX_PATCHED_APP_REGEX,
+                category = "Social & Media",
+                group = "YOUTUBE",
+                description = "Patched Reddit client (Morphe) with promoted posts and feed ads removed.",
+                iconCode = "RD",
+                requiresMicroG = false,
+                apkFilterKeyword = "reddit",
+                featured = false
+            ),
+            CatalogEntryDto(
+                id = "reseam-instagram-clone",
+                name = "Instagram Clone (ReSeam)",
+                packageName = "com.instagram.android.clone",
+                githubRepo = "vancedto/vanced.to",
+                repo = "vancedto/vanced.to",
+                channel = "stable",
+                versionSource = "asset_name",
+                assetNameRegex = "(?i)^vanced\\.to_reseam_com\\.instagram\\.android_.*\\.apk$",
+                appVersionRegex = FLEX_PATCHED_APP_REGEX,
+                versionRegex = FLEX_PATCHED_APP_REGEX,
+                category = "Social & Media",
+                group = "YOUTUBE",
+                description = "Patched Instagram clone (ReSeam) with ad removal and privacy controls. Installs alongside official Instagram.",
+                iconCode = "IC",
+                requiresMicroG = false,
+                apkFilterKeyword = "instagram.android",
+                featured = false
+            ),
+            CatalogEntryDto(
+                id = "piko-instagram",
+                name = "Instagram (Piko)",
+                packageName = "com.instagram.android",
+                githubRepo = "vancedto/vanced.to",
+                repo = "vancedto/vanced.to",
+                channel = "stable",
+                versionSource = "asset_name",
+                assetNameRegex = "(?i)^vanced\\.to_piko_com\\.instagram\\.android_.*\\.apk$",
+                appVersionRegex = FLEX_PATCHED_APP_REGEX,
+                versionRegex = FLEX_PATCHED_APP_REGEX,
+                category = "Social & Media",
+                group = "YOUTUBE",
+                description = "Patched Instagram (Piko) from vanced.to with sponsored post blocking and distraction-free options.",
+                iconCode = "IG",
+                requiresMicroG = false,
+                apkFilterKeyword = "piko_com.instagram",
+                featured = false
+            ),
+            CatalogEntryDto(
+                id = "reseam-threads",
+                name = "Threads (ReSeam)",
+                packageName = "com.instagram.barcelona",
+                githubRepo = "vancedto/vanced.to",
+                repo = "vancedto/vanced.to",
+                channel = "stable",
+                versionSource = "asset_name",
+                assetNameRegex = "(?i)^vanced\\.to_reseam_com\\.instagram\\.barcelona_.*\\.apk$",
+                appVersionRegex = FLEX_PATCHED_APP_REGEX,
+                versionRegex = FLEX_PATCHED_APP_REGEX,
+                category = "Social & Media",
+                group = "YOUTUBE",
+                description = "Patched Threads app (ReSeam) from vanced.to without sponsored feed posts.",
+                iconCode = "TH",
+                requiresMicroG = false,
+                apkFilterKeyword = "barcelona",
+                featured = false
+            ),
+            CatalogEntryDto(
+                id = "vancedto-twitter",
+                name = "X / Twitter (ReSeam)",
+                packageName = "com.twitter.android",
+                githubRepo = "vancedto/vanced.to",
+                repo = "vancedto/vanced.to",
+                channel = "stable",
+                versionSource = "asset_name",
+                assetNameRegex = "(?i)^vanced\\.to_(?:reseam|piko)_com\\.twitter\\.android_.*\\.apk$",
+                appVersionRegex = FLEX_PATCHED_APP_REGEX,
+                versionRegex = FLEX_PATCHED_APP_REGEX,
+                category = "Social & Media",
+                group = "YOUTUBE",
+                description = "Patched X / Twitter client from vanced.to with promoted tweets and tracking removed.",
+                iconCode = "XT",
+                requiresMicroG = false,
+                apkFilterKeyword = "twitter.android",
+                featured = false
+            ),
+            CatalogEntryDto(
+                id = "vancedto-tiktok",
+                name = "TikTok (vanced.to)",
+                packageName = "com.zhiliaoapp.musically",
+                githubRepo = "vancedto/vanced.to",
+                repo = "vancedto/vanced.to",
+                channel = "stable",
+                versionSource = "asset_name",
+                assetNameRegex = "(?i)^vanced\\.to_(?:icysymmetra|reseam)_com\\.zhiliaoapp\\.musically_.*\\.apk$",
+                appVersionRegex = FLEX_PATCHED_APP_REGEX,
+                versionRegex = FLEX_PATCHED_APP_REGEX,
+                category = "Social & Media",
+                group = "YOUTUBE",
+                description = "Patched TikTok from vanced.to with ad blocking, watermark-free downloads, and playback controls.",
+                iconCode = "TT",
+                requiresMicroG = false,
+                apkFilterKeyword = "musically",
+                featured = false
+            ),
+            CatalogEntryDto(
+                id = "reseam-twitch",
+                name = "Twitch (ReSeam)",
+                packageName = "tv.twitch.android.app",
+                githubRepo = "vancedto/vanced.to",
+                repo = "vancedto/vanced.to",
+                channel = "stable",
+                versionSource = "asset_name",
+                assetNameRegex = "(?i)^vanced\\.to_reseam_tv\\.twitch\\.android\\.app_.*\\.apk$",
+                appVersionRegex = FLEX_PATCHED_APP_REGEX,
+                versionRegex = FLEX_PATCHED_APP_REGEX,
+                category = "Media & Video",
+                group = "YOUTUBE",
+                description = "Patched Twitch client (ReSeam) with pre-roll and mid-roll stream ads blocked.",
+                iconCode = "TW",
+                requiresMicroG = false,
+                apkFilterKeyword = "twitch",
+                featured = false
+            ),
+            CatalogEntryDto(
+                id = "reseam-messenger",
+                name = "Messenger (ReSeam)",
+                packageName = "com.facebook.orca",
+                githubRepo = "vancedto/vanced.to",
+                repo = "vancedto/vanced.to",
+                channel = "stable",
+                versionSource = "asset_name",
+                assetNameRegex = "(?i)^vanced\\.to_reseam_com\\.facebook\\.orca_.*\\.apk$",
+                appVersionRegex = FLEX_PATCHED_APP_REGEX,
+                versionRegex = FLEX_PATCHED_APP_REGEX,
+                category = "Messaging",
+                group = "YOUTUBE",
+                description = "Patched Messenger (ReSeam) from vanced.to with sponsored inbox items and ad sections removed.",
+                iconCode = "FM",
+                requiresMicroG = false,
+                apkFilterKeyword = "facebook.orca",
+                featured = false
+            ),
+            CatalogEntryDto(
+                id = "vancedto-google-photos",
+                name = "Google Photos (ReVanced)",
+                packageName = "app.revanced.android.photos",
+                githubRepo = "vancedto/vanced.to",
+                repo = "vancedto/vanced.to",
+                channel = "stable",
+                versionSource = "asset_name",
+                assetNameRegex = "(?i)^vanced\\.to_vanced_google_photos_.*\\.apk$",
+                appVersionRegex = FLEX_PATCHED_APP_REGEX,
+                versionRegex = FLEX_PATCHED_APP_REGEX,
+                category = "Media & Video",
+                group = "YOUTUBE",
+                description = "Patched Google Photos build from vanced.to with GmsCore backup support.",
+                iconCode = "GP",
+                requiresMicroG = true,
+                microGId = "revanced-gmscore",
+                apkFilterKeyword = "google_photos",
+                featured = false
+            ),
+            CatalogEntryDto(
+                id = "vancedto-discord",
+                name = "Discord (vanced.to)",
+                packageName = "com.discord",
+                githubRepo = "vancedto/vanced.to",
+                repo = "vancedto/vanced.to",
+                channel = "stable",
+                versionSource = "asset_name",
+                assetNameRegex = "(?i)^vanced\\.to_venusisjaded_com\\.discord_.*\\.apk$",
+                appVersionRegex = FLEX_PATCHED_APP_REGEX,
+                versionRegex = FLEX_PATCHED_APP_REGEX,
+                category = "Messaging",
+                group = "YOUTUBE",
+                description = "Patched Discord stable build from vanced.to with Nitro customization tweaks and privacy patches.",
+                iconCode = "DC",
+                requiresMicroG = false,
+                apkFilterKeyword = "discord",
+                featured = false
+            ),
+            CatalogEntryDto(
+                id = "vancedto-maps",
+                name = "Maps (Ungoogled)",
+                packageName = "org.ungoogled.android.apps.maps",
+                githubRepo = "vancedto/vanced.to",
+                repo = "vancedto/vanced.to",
+                channel = "stable",
+                versionSource = "asset_name",
+                assetNameRegex = "(?i)^vanced\\.to_bearinmindcat_com\\.google\\.android\\.apps\\.maps_.*\\.apk$",
+                appVersionRegex = FLEX_PATCHED_APP_REGEX,
+                versionRegex = FLEX_PATCHED_APP_REGEX,
+                category = "Tools & Utilities",
+                group = "YOUTUBE",
+                description = "Ungoogled patched Maps client that installs separately without conflicting with stock Maps.",
+                iconCode = "MP",
+                requiresMicroG = false,
+                apkFilterKeyword = "maps",
+                featured = false
+            ),
+            CatalogEntryDto(
+                id = "vancedto-solid-explorer",
+                name = "Solid Explorer (vanced.to)",
+                packageName = "pl.solidexplorer2",
+                githubRepo = "vancedto/vanced.to",
+                repo = "vancedto/vanced.to",
+                channel = "stable",
+                versionSource = "asset_name",
+                assetNameRegex = "(?i)^vanced\\.to_bholeykabhakt_pl\\.solidexplorer2_.*\\.apk$",
+                appVersionRegex = FLEX_PATCHED_APP_REGEX,
+                versionRegex = FLEX_PATCHED_APP_REGEX,
+                category = "Tools & Utilities",
+                group = "YOUTUBE",
+                description = "Patched Solid Explorer dual-pane file manager build from vanced.to.",
+                iconCode = "SE",
+                requiresMicroG = false,
+                apkFilterKeyword = "solidexplorer2",
+                featured = false
+            ),
+            CatalogEntryDto(
+                id = "vancedto-firefox",
+                name = "Firefox (vanced.to)",
+                packageName = "org.mozilla.firefox",
+                githubRepo = "vancedto/vanced.to",
+                repo = "vancedto/vanced.to",
+                channel = "stable",
+                versionSource = "asset_name",
+                assetNameRegex = "(?i)^vanced\\.to_heval99_org\\.mozilla\\.firefox_.*\\.apk$",
+                appVersionRegex = FLEX_PATCHED_APP_REGEX,
+                versionRegex = FLEX_PATCHED_APP_REGEX,
+                category = "Browsers",
+                group = "YOUTUBE",
+                description = "Patched Firefox stable build from vanced.to with telemetry and privacy enhancements.",
+                iconCode = "FF",
+                requiresMicroG = false,
+                apkFilterKeyword = "firefox",
+                featured = false
             ),
             CatalogEntryDto(
                 id = "newpipe",
@@ -1768,6 +2201,7 @@ data class CandidateApkAsset(
 
 internal object MicroGSelector {
     const val VANCEDTO_MICROG_ID = "vancedto-microg-re"
+    const val REVANCED_GMSCORE_ID = "revanced-gmscore"
     private val yearWeekRegex = Regex("""^(\d{4})-(\d{1,2})$""")
 
     fun sortReleasesNewestFirst(
@@ -1798,15 +2232,43 @@ internal object MicroGSelector {
         allCatalog: List<StoreAppItem>,
         pref: MicroGPreferenceEntity
     ): Pair<String, String> {
-        val vancedToItem = allCatalog.firstOrNull { it.entity.id == VANCEDTO_MICROG_ID }
-        val installedVer = vancedToItem?.installedVersion
+        val microGReItem = allCatalog.firstOrNull { it.entity.id == VANCEDTO_MICROG_ID }
+        val gmsCoreItem = allCatalog.firstOrNull { it.entity.id == REVANCED_GMSCORE_ID }
+
+        if (pref.selectionMode.equals("MANUAL", ignoreCase = true)) {
+            if (pref.selectedMicroGId == REVANCED_GMSCORE_ID && gmsCoreItem != null) {
+                val ver = gmsCoreItem.installedVersion?.let { VersionComparator.normalize(it) }
+                val msg = if (!ver.isNullOrBlank()) {
+                    "MicroG (GmsCore v$ver) selected manually"
+                } else {
+                    "MicroG (ReVanced GmsCore) selected manually"
+                }
+                return REVANCED_GMSCORE_ID to msg
+            }
+            if (microGReItem != null) {
+                val ver = microGReItem.installedVersion?.let { VersionComparator.normalize(it) }
+                val msg = if (!ver.isNullOrBlank()) {
+                    "MicroG-RE (v$ver) selected manually"
+                } else {
+                    "MicroG-RE (v8+ Morphe) selected manually"
+                }
+                return VANCEDTO_MICROG_ID to msg
+            }
+        }
+
+        val reInstalled = microGReItem?.installedVersion
+        val gmsInstalled = gmsCoreItem?.installedVersion
         return when {
-            !installedVer.isNullOrBlank() ->
-                VANCEDTO_MICROG_ID to "MicroG-RE (${VersionComparator.normalize(installedVer)}) from vanced.to is installed"
-            vancedToItem?.hasActiveUpdate == true ->
+            !reInstalled.isNullOrBlank() && !gmsInstalled.isNullOrBlank() ->
+                VANCEDTO_MICROG_ID to "Both MicroG-RE (v${VersionComparator.normalize(reInstalled)}) & GmsCore (v${VersionComparator.normalize(gmsInstalled)}) installed"
+            !reInstalled.isNullOrBlank() ->
+                VANCEDTO_MICROG_ID to "MicroG-RE (v${VersionComparator.normalize(reInstalled)}) installed for Morphe"
+            !gmsInstalled.isNullOrBlank() ->
+                VANCEDTO_MICROG_ID to "Old MicroG (v${VersionComparator.normalize(gmsInstalled)}) installed — Morphe needs MicroG-RE side-by-side"
+            microGReItem?.hasActiveUpdate == true ->
                 VANCEDTO_MICROG_ID to "Update available for MicroG-RE (vanced.to)"
             else ->
-                VANCEDTO_MICROG_ID to "Powered exclusively by MicroG-RE from vanced.to"
+                VANCEDTO_MICROG_ID to "Auto-selects MicroG-RE for Morphe & GmsCore for ReVanced/RVX"
         }
     }
 }
@@ -1818,9 +2280,9 @@ private fun sortReleasesNewestFirst(
 ): List<GitHubReleaseDto> = MicroGSelector.sortReleasesNewestFirst(owner, repo, releases)
 
 internal object PackageAliasHelper {
+    // Do NOT cross-alias app.morphe.android.gms and app.revanced.android.gms:
+    // MicroG-RE v8+ installs side-by-side with old MicroG so Google accounts can migrate.
     private val aliasesByPackage: Map<String, List<String>> = mapOf(
-        "app.morphe.android.gms" to listOf("app.revanced.android.gms", "com.mgoogle.android.gms"),
-        "app.revanced.android.gms" to listOf("app.morphe.android.gms", "com.mgoogle.android.gms"),
         "dev.imranr.obtainium" to listOf("dev.imranr.obtainium.fdroid"),
         "org.telegram.messenger" to listOf("org.telegram.messenger.web")
     )

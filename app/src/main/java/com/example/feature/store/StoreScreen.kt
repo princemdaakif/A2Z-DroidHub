@@ -222,6 +222,12 @@ private val PLAY_STORE_CATEGORIES = listOf(
         accent = Color(0xFF2DD4BF)
     ),
     PlayStoreCategoryInfo(
+        name = "Social & Media",
+        subtitle = "Patched social clients",
+        icon = Icons.Rounded.Apps,
+        accent = Color(0xFFF472B6)
+    ),
+    PlayStoreCategoryInfo(
         name = "Games",
         subtitle = "Open-source games",
         icon = Icons.Rounded.Apps,
@@ -235,16 +241,17 @@ internal fun resolvePlayStoreCategory(item: StoreAppItem): String {
     return when {
         raw.equals("Media & Video", ignoreCase = true) -> "Media & Video"
         raw.equals("Music & Audio", ignoreCase = true) -> "Music & Audio"
+        raw.equals("Social & Media", ignoreCase = true) -> "Social & Media"
         raw.equals("Privacy & Security", ignoreCase = true) -> "Privacy & Security"
         raw.equals("Tools & Utilities", ignoreCase = true) -> "Tools & Utilities"
         raw.equals("System & Core", ignoreCase = true) -> "System & Core"
         raw.equals("Browsers", ignoreCase = true) -> "Browsers"
-        raw.equals("Messaging", ignoreCase = true) || id.contains("telegram") || id.contains("signal") -> "Messaging"
+        raw.equals("Messaging", ignoreCase = true) || id.contains("telegram") || id.contains("signal") || id.contains("discord") || id.contains("messenger") -> "Messaging"
         raw.equals("Reading", ignoreCase = true) || id.contains("mihon") || id.contains("reader") || id.contains("rss") -> "Reading"
         raw.equals("Games", ignoreCase = true) || raw.contains("game", ignoreCase = true) -> "Games"
         id.contains("music") -> "Music & Audio"
         item.entity.isMicroG || item.entity.group == "MICROG" || id.contains("microg") || id.contains("gmscore") -> "System & Core"
-        id == "brave" -> "Browsers"
+        id == "brave" || id == "vancedto-firefox" -> "Browsers"
         raw.equals("YOUTUBE", ignoreCase = true) || raw.equals("MEDIA", ignoreCase = true) -> "Media & Video"
         raw.equals("PRIVACY", ignoreCase = true) -> "Privacy & Security"
         else -> "Tools & Utilities"
@@ -272,6 +279,7 @@ fun StoreScreen(
     var topChartsFilter by rememberSaveable { mutableStateOf("Top open source") }
     var selectedCategoryName by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedDownloaderCategory by rememberSaveable { mutableStateOf(AppDownloaderCategory.ALL) }
+    var vancedManagerFilter by rememberSaveable { mutableStateOf("All") }
     var updatesFilter by rememberSaveable { mutableStateOf("Updates") }
     var showStoreSettingsDialog by rememberSaveable { mutableStateOf(false) }
 
@@ -391,19 +399,73 @@ fun StoreScreen(
     val vancedToApps = remember(unifiedApps) {
         val vancedToOrder = listOf(
             "vancedto-manager-plus",
+            "vancedto-microg-re",
+            "revanced-gmscore",
             "morphe-youtube",
             "morphe-youtube-music",
-            "vancedto-microg-re"
+            "revanced-youtube",
+            "revanced-youtube-music",
+            "anddea-youtube",
+            "anddea-youtube-music",
+            "reseam-youtube",
+            "reseam-youtube-music",
+            "vancedto-smarttube",
+            "morphe-reddit",
+            "reseam-instagram-clone",
+            "piko-instagram",
+            "reseam-threads",
+            "vancedto-twitter",
+            "vancedto-tiktok",
+            "reseam-twitch",
+            "reseam-messenger",
+            "vancedto-google-photos",
+            "vancedto-discord",
+            "vancedto-maps",
+            "vancedto-solid-explorer",
+            "vancedto-firefox"
         )
         unifiedApps
-            .filter { it.entity.githubRepo.equals("vancedto/vanced.to", ignoreCase = true) }
+            .filter {
+                it.entity.githubRepo.equals("vancedto/vanced.to", ignoreCase = true) ||
+                    it.entity.isMicroG ||
+                    it.entity.group.equals("MICROG", ignoreCase = true)
+            }
             .sortedBy { item ->
                 val idx = vancedToOrder.indexOf(item.entity.id)
-                if (idx >= 0) idx else 99
+                if (idx >= 0) idx else 999
             }
     }
+    val filteredVancedApps = remember(vancedToApps, vancedManagerFilter) {
+        when (vancedManagerFilter) {
+            "MicroG" -> vancedToApps.filter {
+                it.entity.isMicroG || it.entity.group.equals("MICROG", ignoreCase = true) ||
+                    it.entity.id == "vancedto-manager-plus"
+            }
+            "YouTube & TV" -> vancedToApps.filter {
+                val id = it.entity.id.lowercase()
+                id.contains("youtube") || id.contains("smarttube") || id.contains("twitch")
+            }
+            "Social" -> vancedToApps.filter {
+                val cat = it.entity.category
+                cat.equals("Social & Media", ignoreCase = true) ||
+                    cat.equals("Messaging", ignoreCase = true)
+            }
+            "Tools" -> vancedToApps.filter {
+                val cat = it.entity.category
+                it.entity.id == "vancedto-manager-plus" ||
+                    it.entity.id == "vancedto-google-photos" ||
+                    cat.equals("Tools & Utilities", ignoreCase = true) ||
+                    cat.equals("Browsers", ignoreCase = true)
+            }
+            else -> vancedToApps
+        }
+    }
     val openSourceApps = remember(unifiedApps) {
-        unifiedApps.filterNot { it.entity.githubRepo.equals("vancedto/vanced.to", ignoreCase = true) }
+        unifiedApps.filterNot {
+            it.entity.githubRepo.equals("vancedto/vanced.to", ignoreCase = true) ||
+                it.entity.isMicroG ||
+                it.entity.group.equals("MICROG", ignoreCase = true)
+        }
     }
     val essentialShelf = remember(openSourceApps) {
         val priorityIds = listOf(
@@ -801,8 +863,8 @@ fun StoreScreen(
                         if (vancedToApps.isNotEmpty()) {
                             item(key = "vancedto_spotlight_header") {
                                 PlayStoreSectionHeader(
-                                    title = "YouTube & MicroG",
-                                    subtitle = "Official vanced.to builds · auto-updates from GitHub"
+                                    title = "Vanced, Morphe & MicroG",
+                                    subtitle = "All stable vanced.to & GmsCore builds · auto-updates from GitHub"
                                 )
                             }
                             item(key = "vancedto_spotlight_card") {
@@ -833,24 +895,53 @@ fun StoreScreen(
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Rounded.VerifiedUser,
-                                                    contentDescription = "Verified vanced.to source",
+                                                    contentDescription = "Verified stable vanced.to and GmsCore sources",
                                                     tint = PlayStoreColors.AccentEmerald,
                                                     modifier = Modifier.size(16.dp)
                                                 )
                                                 Text(
-                                                    text = "vancedto/vanced.to",
+                                                    text = "vanced.to & GmsCore · Stable Only",
                                                     style = MaterialTheme.typography.labelMedium,
                                                     fontWeight = FontWeight.SemiBold,
                                                     color = PlayStoreColors.AccentEmerald
                                                 )
                                             }
                                             Text(
-                                                text = "${vancedToApps.size} apps",
+                                                text = "${filteredVancedApps.size} apps",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = PlayStoreColors.TextSecondary
                                             )
                                         }
-                                        vancedToApps.forEachIndexed { idx, app ->
+                                        val managerTabs = listOf("All", "MicroG", "YouTube & TV", "Social", "Tools")
+                                        LazyRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                                            modifier = Modifier.testTag("vancedto_manager_filter_row")
+                                        ) {
+                                            items(managerTabs, key = { "mgr_tab_$it" }) { tab ->
+                                                val isSel = vancedManagerFilter == tab
+                                                FilterChip(
+                                                    selected = isSel,
+                                                    onClick = { vancedManagerFilter = tab },
+                                                    label = {
+                                                        Text(
+                                                            text = tab,
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Medium
+                                                        )
+                                                    },
+                                                    colors = FilterChipDefaults.filterChipColors(
+                                                        containerColor = PlayStoreColors.SurfaceHigh,
+                                                        labelColor = PlayStoreColors.TextSecondary,
+                                                        selectedContainerColor = PlayStoreColors.BlueContainer,
+                                                        selectedLabelColor = PlayStoreColors.OnBlueContainer
+                                                    ),
+                                                    border = null,
+                                                    modifier = Modifier.testTag("vancedto_filter_${tab.lowercase().replace(" ", "_")}")
+                                                )
+                                            }
+                                        }
+                                        filteredVancedApps.forEachIndexed { idx, app ->
                                             if (idx > 0) {
                                                 HorizontalDivider(
                                                     color = PlayStoreColors.Divider,
@@ -1730,21 +1821,38 @@ fun StoreScreen(
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            text = "YouTube & MicroG source",
+                            text = "MicroG companion preference",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = "YouTube (Morphe), YouTube Music (Morphe), MicroG-RE, and ReVanced Manager Plus download and update exclusively from github.com/vancedto/vanced.to.",
+                            text = combined.reason,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        FilterChip(
-                            selected = true,
-                            onClick = { viewModel.setMicroGSelection("AUTO", MicroGSelector.VANCEDTO_MICROG_ID) },
-                            label = { Text("vancedto/vanced.to · MicroG-RE") },
-                            modifier = Modifier.testTag("microg_mode_vancedto")
-                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            FilterChip(
+                                selected = combined.selectionMode == "AUTO",
+                                onClick = { viewModel.setMicroGSelection("AUTO", combined.selectedId) },
+                                label = { Text("Auto-match") },
+                                modifier = Modifier.testTag("microg_mode_auto")
+                            )
+                            FilterChip(
+                                selected = combined.selectionMode == "MANUAL" && combined.selectedId == MicroGSelector.VANCEDTO_MICROG_ID,
+                                onClick = { viewModel.setMicroGSelection("MANUAL", MicroGSelector.VANCEDTO_MICROG_ID) },
+                                label = { Text("MicroG-RE (v8+ Morphe)") },
+                                modifier = Modifier.testTag("microg_mode_vancedto")
+                            )
+                            FilterChip(
+                                selected = combined.selectionMode == "MANUAL" && combined.selectedId == MicroGSelector.REVANCED_GMSCORE_ID,
+                                onClick = { viewModel.setMicroGSelection("MANUAL", MicroGSelector.REVANCED_GMSCORE_ID) },
+                                label = { Text("MicroG (ReVanced GmsCore)") },
+                                modifier = Modifier.testTag("microg_mode_gmscore")
+                            )
+                        }
                     }
 
                     HorizontalDivider()
@@ -3553,6 +3661,19 @@ private fun PlayStoreAppRow(
                     compact = true,
                     modifier = Modifier.padding(top = 3.dp)
                 )
+                if (item.entity.isMicroG &&
+                    item.status == AppInstallStatus.NOT_INSTALLED &&
+                    !item.versionParseReason.isNullOrBlank()
+                ) {
+                    Text(
+                        text = item.versionParseReason,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = PlayStoreColors.AccentAmber,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 3.dp)
+                    )
+                }
             }
             Spacer(Modifier.width(8.dp))
 

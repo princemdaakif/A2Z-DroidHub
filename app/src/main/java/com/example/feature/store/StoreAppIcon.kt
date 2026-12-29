@@ -147,6 +147,18 @@ fun resolveRealStoreIconUrl(
     }
     if (knownIconUrl != null) return knownIconUrl
 
+    if (packageName == "com.revanced.net.revancedmanager" || packageName == "app.morphe.android.gms") {
+        return "https://github.com/vancedto.png"
+    }
+    if (packageName == "app.revanced.android.gms" || githubRepo.equals("ReVanced/GmsCore", ignoreCase = true)) {
+        return "https://github.com/ReVanced.png"
+    }
+    if (githubRepo.equals("vancedto/vanced.to", ignoreCase = true)) {
+        // Distinct color-coded monograms for each uninstalled patched app instead of 24 identical vanced.to logos;
+        // once installed, InstalledAppIconCache renders the genuine Android launcher icon.
+        return null
+    }
+
     val slug = githubRepo?.trim()?.takeIf { it.contains("/") && !it.startsWith("http") }
     if (slug != null) {
         val owner = slug.substringBefore("/").trim()

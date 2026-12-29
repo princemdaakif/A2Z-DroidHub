@@ -165,4 +165,20 @@ object PackageSignatureHelper {
         val gms = inspect(context, GMS_PACKAGE)
         return gms.isInstalled && !gms.hasSystemConflict
     }
+
+    fun isMicroGInstalledForPackage(context: Context, requiredMicroGPackage: String): Boolean {
+        return when (requiredMicroGPackage) {
+            ReleaseChannelFilter.MORPHE_GMS_PACKAGE -> {
+                val morphe = inspect(context, ReleaseChannelFilter.MORPHE_GMS_PACKAGE)
+                morphe.isInstalled && !morphe.hasSystemConflict
+            }
+            ReleaseChannelFilter.REVANCED_GMS_PACKAGE -> {
+                val revanced = inspect(context, ReleaseChannelFilter.REVANCED_GMS_PACKAGE)
+                if (revanced.isInstalled && !revanced.hasSystemConflict) return true
+                val vanced = inspect(context, "com.mgoogle.android.gms")
+                vanced.isInstalled && !vanced.hasSystemConflict
+            }
+            else -> isAuthenticMicroGInstalled(context)
+        }
+    }
 }

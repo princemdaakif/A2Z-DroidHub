@@ -654,24 +654,30 @@ class StoreViewModel @Inject constructor(
         pref: MicroGPreferenceEntity,
         gmsPresent: Boolean
     ): CombinedMicroGState {
-        val vancedToMicroG = allCatalog.firstOrNull { it.entity.id == MicroGSelector.VANCEDTO_MICROG_ID }
+        val microGReItem = allCatalog.firstOrNull { it.entity.id == MicroGSelector.VANCEDTO_MICROG_ID }
+        val revancedGmsItem = allCatalog.firstOrNull { it.entity.id == MicroGSelector.REVANCED_GMSCORE_ID }
         val (resolvedId, reason) = MicroGSelector.resolveActiveId(allCatalog, pref)
+        val activeItem = if (resolvedId == MicroGSelector.REVANCED_GMSCORE_ID) {
+            revancedGmsItem ?: microGReItem
+        } else {
+            microGReItem ?: revancedGmsItem
+        }
 
         val gmsInfoMessage = if (gmsPresent) {
-            "Uses MicroG-RE from vanced.to (isolated alongside Google Play Services for YouTube & Music sign-in)."
+            "Both MicroG-RE (v8+ Morphe) and ReVanced GmsCore run isolated alongside Google Play Services."
         } else {
             null
         }
 
         return CombinedMicroGState(
-            selectionMode = "AUTO",
+            selectionMode = pref.selectionMode,
             selectedId = resolvedId,
-            activeItem = vancedToMicroG,
-            revancedItem = vancedToMicroG,
-            morpheItem = vancedToMicroG,
+            activeItem = activeItem,
+            revancedItem = revancedGmsItem,
+            morpheItem = microGReItem,
             reason = reason,
             isGooglePlayServicesPresent = gmsPresent,
-            standAloneMicroGItem = null,
+            standAloneMicroGItem = revancedGmsItem,
             gmsInfoMessage = gmsInfoMessage
         )
     }
@@ -1028,7 +1034,7 @@ class StoreViewModel @Inject constructor(
 
         viewModelScope.launch {
             try {
-                if (item.entity.requiresMicroG && !storeRepository.isMicroGInstalled()) {
+                if (item.entity.requiresMicroG && !storeRepository.isMicroGInstalledFor(item.entity)) {
                     val queuedTwoStep = startTwoStepMicroGAndYouTube(item)
                     if (queuedTwoStep) return@launch
                 }
@@ -1147,10 +1153,12 @@ class StoreViewModel @Inject constructor(
 
     private suspend fun startTwoStepMicroGAndYouTube(youtubeItem: StoreAppItem): Boolean {
         val combined = uiState.value.combinedMicroG
-        val preferredMicroGId = if (combined.selectionMode == "MANUAL") {
-            combined.selectedId
-        } else {
-            youtubeItem.entity.microGId ?: combined.selectedId
+        val requiresMorpheMicroG = youtubeItem.entity.microGId == MicroGSelector.VANCEDTO_MICROG_ID ||
+            youtubeItem.entity.packageName.startsWith("app.morphe.")
+        val preferredMicroGId = when {
+            requiresMorpheMicroG -> MicroGSelector.VANCEDTO_MICROG_ID
+            combined.selectionMode == "MANUAL" -> combined.selectedId
+            else -> youtubeItem.entity.microGId ?: combined.selectedId
         }
         val microGEntity = storeRepository.getById(preferredMicroGId)
             ?: storeRepository.getById(MicroGSelector.VANCEDTO_MICROG_ID)
@@ -1170,7 +1178,11 @@ class StoreViewModel @Inject constructor(
             label = "Step 1 of 2: Installing ${syncedMicroG.name} for ${youtubeItem.entity.name}"
         )
         twoStepFlowState.value = flow
-        snackbarFlow.value = "MicroG required — installing ${syncedMicroG.name} first"
+        snackbarFlow.value = if (requiresMorpheMicroG) {
+            "New MicroG-RE needed — installing side-by-side (keep old MicroG first)"
+        } else {
+            "MicroG required — installing ${syncedMicroG.name} first"
+        }
         downloadManager.startOrResumeDownload(syncedMicroG)
         watchForMicroGCompletion(flow)
         return true
@@ -1182,7 +1194,7 @@ class StoreViewModel @Inject constructor(
                 delay(2_000L)
                 val active = twoStepFlowState.value
                 if (active == null || active.step != 1) return@launch
-                if (storeRepository.isMicroGInstalled()) {
+                if (storeRepository.isMicroGInstalledFor(active.targetYouTubeApp.entity)) {
                     advanceToYouTubeInstallStep(active)
                     return@launch
                 }

@@ -444,22 +444,32 @@ internal fun matchesAppDownloaderCategory(
 ): Boolean {
     if (category == AppDownloaderCategory.ALL) return true
     val repo = item.entity.githubRepo
-    val isVancedTo = repo.equals("vancedto/vanced.to", ignoreCase = true)
+    val isVancedOrMicroG = repo.equals("vancedto/vanced.to", ignoreCase = true) ||
+        repo.equals("ReVanced/GmsCore", ignoreCase = true) ||
+        item.entity.isMicroG ||
+        item.entity.group.equals("MICROG", ignoreCase = true)
     val id = item.entity.id.lowercase()
     val rawCat = item.entity.category.lowercase()
-    val isVideoMedia = rawCat.contains("media") ||
-        rawCat.contains("video") ||
-        rawCat.contains("music") ||
-        rawCat.contains("audio") ||
-        id in setOf("morphe-youtube", "morphe-youtube-music", "newpipe", "vlc", "seal", "libretube")
+    val isManagerOrMicroG = id == "vancedto-manager-plus" ||
+        item.entity.isMicroG ||
+        item.entity.group.equals("MICROG", ignoreCase = true)
+    val isVideoMedia = !isManagerOrMicroG && (
+        rawCat.contains("media") ||
+            rawCat.contains("video") ||
+            rawCat.contains("music") ||
+            rawCat.contains("audio") ||
+            rawCat.contains("social") ||
+            id.contains("youtube") ||
+            id.contains("smarttube") ||
+            id.contains("twitch") ||
+            id.contains("tiktok") ||
+            id in setOf("newpipe", "vlc", "seal", "libretube")
+        )
     return when (category) {
         AppDownloaderCategory.ALL -> true
         AppDownloaderCategory.VIDEO -> isVideoMedia
-        AppDownloaderCategory.UTILITIES -> !isVideoMedia ||
-            id == "vancedto-manager-plus" ||
-            item.entity.isMicroG ||
-            item.entity.group.equals("MICROG", ignoreCase = true)
-        AppDownloaderCategory.OPEN_SOURCE -> !isVancedTo
+        AppDownloaderCategory.UTILITIES -> !isVideoMedia || isManagerOrMicroG
+        AppDownloaderCategory.OPEN_SOURCE -> !isVancedOrMicroG
     }
 }
 

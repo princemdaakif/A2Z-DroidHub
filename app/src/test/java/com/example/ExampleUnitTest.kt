@@ -595,18 +595,36 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun vancedToCatalog_matchesOnlyVancedToAndPreservesOpenSourceApps() {
+    fun vancedToCatalog_matchesAllStableVancedToAndGmsCoreAndPreservesOpenSourceApps() {
         val catalog = com.example.feature.store.StoreRepository.BUNDLED_CATALOG_FALLBACK
         val ytAndMicroG = catalog.filter { it.group == "YOUTUBE" || it.group == "MICROG" || it.isMicroG }
-        assertEquals(4, ytAndMicroG.size)
-        assertTrue(ytAndMicroG.all { it.githubRepo == "vancedto/vanced.to" && it.repo == "vancedto/vanced.to" })
+        assertEquals(25, ytAndMicroG.size)
+        val vancedToItems = ytAndMicroG.filter { it.githubRepo == "vancedto/vanced.to" && it.repo == "vancedto/vanced.to" }
+        assertEquals(24, vancedToItems.size)
+        val gmsCoreItem = ytAndMicroG.firstOrNull { it.id == "revanced-gmscore" }
+        assertNotNull(gmsCoreItem)
+        assertEquals("ReVanced/GmsCore", gmsCoreItem!!.githubRepo)
+        assertEquals("app.revanced.android.gms", gmsCoreItem.packageName)
+
         val ids = ytAndMicroG.map { it.id }.toSet()
-        assertEquals(
-            setOf("vancedto-manager-plus", "morphe-youtube", "morphe-youtube-music", "vancedto-microg-re"),
-            ids
+        assertTrue(
+            ids.containsAll(
+                listOf(
+                    "vancedto-manager-plus", "vancedto-microg-re", "revanced-gmscore",
+                    "morphe-youtube", "morphe-youtube-music",
+                    "revanced-youtube", "revanced-youtube-music",
+                    "anddea-youtube", "anddea-youtube-music",
+                    "reseam-youtube", "reseam-youtube-music",
+                    "vancedto-smarttube", "morphe-reddit", "reseam-instagram-clone",
+                    "piko-instagram", "reseam-threads", "vancedto-twitter",
+                    "vancedto-tiktok", "reseam-twitch", "reseam-messenger",
+                    "vancedto-google-photos", "vancedto-discord", "vancedto-maps",
+                    "vancedto-solid-explorer", "vancedto-firefox"
+                )
+            )
         )
+        assertEquals(catalog.size, catalog.map { it.packageName }.toSet().size)
         assertTrue(catalog.none { it.githubRepo.contains("j-hc", ignoreCase = true) })
-        assertTrue(catalog.none { it.githubRepo.equals("ReVanced/GmsCore", ignoreCase = true) })
         assertTrue(catalog.none { it.githubRepo.equals("MorpheApp/MicroG-RE", ignoreCase = true) })
         assertTrue(catalog.none { it.githubRepo.equals("microg/GmsCore", ignoreCase = true) })
 
@@ -617,29 +635,52 @@ class ExampleUnitTest {
             )
         )
 
-        val microGEntity = com.example.data.local.CatalogAppEntity(
-            id = "vancedto-microg-re",
-            name = "MicroG-RE (vanced.to)",
-            packageName = "app.morphe.android.gms",
-            githubRepo = "vancedto/vanced.to",
-            category = "System & Core",
-            group = "MICROG",
-            description = "MicroG-RE from vanced.to",
-            iconCode = "MG",
-            isMicroG = true,
-            latestVersion = "8.0.0"
-        )
-        val (selectedId, _) = com.example.feature.store.MicroGSelector.resolveActiveId(
-            allCatalog = listOf(
-                com.example.feature.store.StoreAppItem(
-                    entity = microGEntity,
-                    installedVersion = "7.3.0",
-                    status = com.example.feature.store.AppInstallStatus.UPDATE_AVAILABLE
-                )
+        val microGReItem = com.example.feature.store.StoreAppItem(
+            entity = com.example.data.local.CatalogAppEntity(
+                id = "vancedto-microg-re",
+                name = "MicroG-RE (v8+ Morphe)",
+                packageName = "app.morphe.android.gms",
+                githubRepo = "vancedto/vanced.to",
+                category = "System & Core",
+                group = "MICROG",
+                description = "MicroG-RE from vanced.to",
+                iconCode = "MR",
+                isMicroG = true,
+                latestVersion = "8.0.1"
             ),
+            installedVersion = null,
+            status = com.example.feature.store.AppInstallStatus.NOT_INSTALLED
+        )
+        val revancedGmsStoreItem = com.example.feature.store.StoreAppItem(
+            entity = com.example.data.local.CatalogAppEntity(
+                id = "revanced-gmscore",
+                name = "MicroG (ReVanced GmsCore)",
+                packageName = "app.revanced.android.gms",
+                githubRepo = "ReVanced/GmsCore",
+                category = "System & Core",
+                group = "MICROG",
+                description = "ReVanced GmsCore",
+                iconCode = "MG",
+                isMicroG = true,
+                latestVersion = "0.3.13.2.250932"
+            ),
+            installedVersion = "7.6.3-dev.6",
+            status = com.example.feature.store.AppInstallStatus.UPDATE_AVAILABLE
+        )
+        val (selectedAuto, _) = com.example.feature.store.MicroGSelector.resolveActiveId(
+            allCatalog = listOf(microGReItem, revancedGmsStoreItem),
             pref = com.example.data.local.MicroGPreferenceEntity(selectionMode = "AUTO")
         )
-        assertEquals("vancedto-microg-re", selectedId)
+        assertEquals("vancedto-microg-re", selectedAuto)
+
+        val (selectedManualGms, _) = com.example.feature.store.MicroGSelector.resolveActiveId(
+            allCatalog = listOf(microGReItem, revancedGmsStoreItem),
+            pref = com.example.data.local.MicroGPreferenceEntity(
+                selectionMode = "MANUAL",
+                selectedMicroGId = "revanced-gmscore"
+            )
+        )
+        assertEquals("revanced-gmscore", selectedManualGms)
     }
 
     @Test
@@ -653,7 +694,7 @@ class ExampleUnitTest {
         assertEquals(listOf("2026-52", "2026-44", "2026-9"), sorted.map { it.tagName })
 
         val catalogById = com.example.feature.store.StoreRepository.BUNDLED_CATALOG_FALLBACK.associateBy { it.id }
-        val release52Assets = listOf(
+        val release53Assets = listOf(
             com.example.data.remote.GitHubAssetDto("vanced.to_morphe_com.google.android.youtube_arm64v8a_v21.35.448_cli2.8.0_p2.8.0.1_c98a04d887.apk", 118_813_785L, "https://example/1"),
             com.example.data.remote.GitHubAssetDto("vanced.to_morphe_com.google.android.youtube_arm64v8a_v21.35.448_cli2.9.0.1_p2.8.0.5_cc94337c44.apk", 119_161_945L, "https://example/2"),
             com.example.data.remote.GitHubAssetDto("vanced.to_morphe_com.google.android.youtube_arm64v8a_v21.35.448_cli2.9.0.1_p2.8.0.apk", 119_202_905L, "https://example/3"),
@@ -661,9 +702,13 @@ class ExampleUnitTest {
             com.example.data.remote.GitHubAssetDto("vanced.to_morphe_com.google.android.apps.youtube.music_armeabiv7a_v9.35.54_cli2.9.0.1_p2.8.0.5_cc94337c44.apk", 73_541_846L, "https://example/5"),
             com.example.data.remote.GitHubAssetDto("vanced.to_morphe_com.reddit.frontpage_arm64v8a_v2026.40.0_cli2.9.0.1_p2.8.0.5_cc94337c44.apk", 92_028_557L, "https://example/6"),
             com.example.data.remote.GitHubAssetDto("vanced.to_vanced_microgre_arm64v8a_v7.6.3-dev.6.apk", 46_270_451L, "https://example/7"),
-            com.example.data.remote.GitHubAssetDto("vanced.to_vanced_microgre_arm64v8a_v8.0.0-dev.2.apk", 47_358_705L, "https://example/8"),
-            com.example.data.remote.GitHubAssetDto("vanced.to_vanced_microgre_arm64v8a_v8.0.0.apk", 47_358_705L, "https://example/9"),
-            com.example.data.remote.GitHubAssetDto("vanced.to_vanced_microgre_armeabiv7a_v8.0.0.apk", 45_126_401L, "https://example/10")
+            com.example.data.remote.GitHubAssetDto("vanced.to_vanced_microgre_arm64v8a_v8.0.2-dev.9.apk", 47_358_705L, "https://example/8"),
+            com.example.data.remote.GitHubAssetDto("vanced.to_vanced_microgre_arm64v8a_v8.0.1.apk", 47_358_705L, "https://example/9"),
+            com.example.data.remote.GitHubAssetDto("vanced.to_vanced_microgre_armeabiv7a_v8.0.1.apk", 45_126_401L, "https://example/10"),
+            com.example.data.remote.GitHubAssetDto("vanced.to_revanced-r_com.google.android.youtube_arm64v8a_v21.35.448_cli6.1.0_p1.2.0.apk", 121_000_000L, "https://example/11"),
+            com.example.data.remote.GitHubAssetDto("vanced.to_smarttube_v32.99.apk", 44_000_000L, "https://example/12"),
+            com.example.data.remote.GitHubAssetDto("vanced.to_reseam_com.twitter.android_v12.46.1-prod.01_cli5.0.0_p1.0.0.apk", 82_000_000L, "https://example/13"),
+            com.example.data.remote.GitHubAssetDto("vanced.to_venusisjaded_com.discord_v351.11_cli5.0.0_p1.0.0.apk", 95_000_000L, "https://example/14")
         )
         val release44Assets = listOf(
             com.example.data.remote.GitHubAssetDto("vanced.to_revanced_manager_plus_v3.6.22.apk", 2_468_272L, "https://example/m1"),
@@ -671,15 +716,23 @@ class ExampleUnitTest {
         )
 
         val ytBest = VersionComparator.selectBestApkAsset(
-            assets = release52Assets,
+            assets = release53Assets,
             supportedAbis = arrayOf("arm64-v8a"),
             assetNameRegex = catalogById.getValue("morphe-youtube").assetNameRegex,
             preferStable = true
         )
         assertEquals("vanced.to_morphe_com.google.android.youtube_arm64v8a_v21.35.448_cli2.9.0.1_p2.8.0.5_cc94337c44.apk", ytBest?.name)
 
+        val revancedYtBest = VersionComparator.selectBestApkAsset(
+            assets = release53Assets,
+            supportedAbis = arrayOf("arm64-v8a"),
+            assetNameRegex = catalogById.getValue("revanced-youtube").assetNameRegex,
+            preferStable = true
+        )
+        assertEquals("vanced.to_revanced-r_com.google.android.youtube_arm64v8a_v21.35.448_cli6.1.0_p1.2.0.apk", revancedYtBest?.name)
+
         val ytmBest = VersionComparator.selectBestApkAsset(
-            assets = release52Assets,
+            assets = release53Assets,
             supportedAbis = arrayOf("arm64-v8a"),
             assetNameRegex = catalogById.getValue("morphe-youtube-music").assetNameRegex,
             preferStable = true
@@ -687,12 +740,53 @@ class ExampleUnitTest {
         assertEquals("vanced.to_morphe_com.google.android.apps.youtube.music_arm64v8a_v9.35.54_cli2.9.0.1_p2.8.0.5_cc94337c44.apk", ytmBest?.name)
 
         val microGBest = VersionComparator.selectBestApkAsset(
-            assets = release52Assets,
+            assets = release53Assets,
             supportedAbis = arrayOf("arm64-v8a"),
             assetNameRegex = catalogById.getValue("vancedto-microg-re").assetNameRegex,
             preferStable = true
         )
-        assertEquals("vanced.to_vanced_microgre_arm64v8a_v8.0.0.apk", microGBest?.name)
+        assertEquals("vanced.to_vanced_microgre_arm64v8a_v8.0.1.apk", microGBest?.name)
+
+        val smartTubeBest = VersionComparator.selectBestApkAsset(
+            assets = release53Assets,
+            supportedAbis = arrayOf("arm64-v8a"),
+            assetNameRegex = catalogById.getValue("vancedto-smarttube").assetNameRegex,
+            preferStable = true
+        )
+        assertEquals("vanced.to_smarttube_v32.99.apk", smartTubeBest?.name)
+        val smartTubeVer = VersionComparator.extractVersionFromSource(
+            release = com.example.data.remote.GitHubReleaseDto(tagName = "2026-51", assets = release53Assets),
+            bestAsset = smartTubeBest,
+            versionSource = "asset_name",
+            versionRegexPattern = catalogById.getValue("vancedto-smarttube").appVersionRegex,
+            allAssets = release53Assets,
+            assetNameRegexPattern = catalogById.getValue("vancedto-smarttube").assetNameRegex
+        )
+        assertEquals("32.99", smartTubeVer.version)
+
+        val redditBest = VersionComparator.selectBestApkAsset(
+            assets = release53Assets,
+            supportedAbis = arrayOf("arm64-v8a"),
+            assetNameRegex = catalogById.getValue("morphe-reddit").assetNameRegex,
+            preferStable = true
+        )
+        assertEquals("vanced.to_morphe_com.reddit.frontpage_arm64v8a_v2026.40.0_cli2.9.0.1_p2.8.0.5_cc94337c44.apk", redditBest?.name)
+
+        val twitterBest = VersionComparator.selectBestApkAsset(
+            assets = release53Assets,
+            supportedAbis = arrayOf("arm64-v8a"),
+            assetNameRegex = catalogById.getValue("vancedto-twitter").assetNameRegex,
+            preferStable = true
+        )
+        assertEquals("vanced.to_reseam_com.twitter.android_v12.46.1-prod.01_cli5.0.0_p1.0.0.apk", twitterBest?.name)
+
+        val discordBest = VersionComparator.selectBestApkAsset(
+            assets = release53Assets,
+            supportedAbis = arrayOf("arm64-v8a"),
+            assetNameRegex = catalogById.getValue("vancedto-discord").assetNameRegex,
+            preferStable = true
+        )
+        assertEquals("vanced.to_venusisjaded_com.discord_v351.11_cli5.0.0_p1.0.0.apk", discordBest?.name)
 
         val mgrBest = VersionComparator.selectBestApkAsset(
             assets = release44Assets,
@@ -713,14 +807,50 @@ class ExampleUnitTest {
         assertEquals("3.6.25", mgrExt.version)
 
         val microGExt = VersionComparator.extractVersionFromSource(
-            release = com.example.data.remote.GitHubReleaseDto(tagName = "2026-52", assets = release52Assets),
+            release = com.example.data.remote.GitHubReleaseDto(tagName = "2026-53", assets = release53Assets),
             bestAsset = microGBest,
             versionSource = "asset_name",
             versionRegexPattern = catalogById.getValue("vancedto-microg-re").appVersionRegex,
-            allAssets = release52Assets,
+            allAssets = release53Assets,
             assetNameRegexPattern = catalogById.getValue("vancedto-microg-re").assetNameRegex
         )
-        assertEquals("8.0.0", microGExt.version)
+        assertEquals("8.0.1", microGExt.version)
+
+        // Verify ReVanced/GmsCore filters out prereleases and -hw-signed builds
+        val gmsPreRelease = com.example.data.remote.GitHubReleaseDto(
+            tagName = "v0.3.13.3.250932",
+            prerelease = true,
+            assets = listOf(
+                com.example.data.remote.GitHubAssetDto("app.revanced.android.gms-250932005-signed.apk", 35_000_000L, "https://example/gms-pre")
+            )
+        )
+        val gmsStableRelease = com.example.data.remote.GitHubReleaseDto(
+            tagName = "v0.3.13.2.250932",
+            prerelease = false,
+            assets = listOf(
+                com.example.data.remote.GitHubAssetDto("app.revanced.android.gms-250932004-hw-signed.apk", 34_000_000L, "https://example/gms-hw"),
+                com.example.data.remote.GitHubAssetDto("app.revanced.android.gms-250932004-signed.apk", 34_500_000L, "https://example/gms-std")
+            )
+        )
+        assertFalse(
+            com.example.feature.store.ReleaseChannelFilter.isReleaseAllowedForPackage(
+                packageName = "app.revanced.android.gms",
+                tagName = gmsPreRelease.tagName,
+                releaseName = gmsPreRelease.name,
+                assetName = gmsPreRelease.assets.first().name,
+                extractedVersion = "0.3.13.3.250932",
+                prerelease = true,
+                draft = false,
+                allowBetaDev = false
+            )
+        )
+        val gmsBest = VersionComparator.selectBestApkAsset(
+            assets = gmsStableRelease.assets,
+            supportedAbis = arrayOf("arm64-v8a"),
+            assetNameRegex = catalogById.getValue("revanced-gmscore").assetNameRegex,
+            preferStable = true
+        )
+        assertEquals("app.revanced.android.gms-250932004-signed.apk", gmsBest?.name)
     }
 
     @Test
@@ -745,19 +875,25 @@ class ExampleUnitTest {
         val byId = catalog.associateBy { it.entity.id }
 
         assertTrue(com.example.feature.store.matchesAppDownloaderCategory(byId.getValue("morphe-youtube"), com.example.feature.store.AppDownloaderCategory.VIDEO))
+        assertTrue(com.example.feature.store.matchesAppDownloaderCategory(byId.getValue("vancedto-smarttube"), com.example.feature.store.AppDownloaderCategory.VIDEO))
+        assertTrue(com.example.feature.store.matchesAppDownloaderCategory(byId.getValue("reseam-twitch"), com.example.feature.store.AppDownloaderCategory.VIDEO))
         assertTrue(com.example.feature.store.matchesAppDownloaderCategory(byId.getValue("newpipe"), com.example.feature.store.AppDownloaderCategory.VIDEO))
         assertTrue(com.example.feature.store.matchesAppDownloaderCategory(byId.getValue("vlc"), com.example.feature.store.AppDownloaderCategory.VIDEO))
         assertFalse(com.example.feature.store.matchesAppDownloaderCategory(byId.getValue("termux"), com.example.feature.store.AppDownloaderCategory.VIDEO))
+        assertFalse(com.example.feature.store.matchesAppDownloaderCategory(byId.getValue("vancedto-manager-plus"), com.example.feature.store.AppDownloaderCategory.VIDEO))
 
         assertTrue(com.example.feature.store.matchesAppDownloaderCategory(byId.getValue("termux"), com.example.feature.store.AppDownloaderCategory.UTILITIES))
         assertTrue(com.example.feature.store.matchesAppDownloaderCategory(byId.getValue("droidify"), com.example.feature.store.AppDownloaderCategory.UTILITIES))
         assertTrue(com.example.feature.store.matchesAppDownloaderCategory(byId.getValue("vancedto-microg-re"), com.example.feature.store.AppDownloaderCategory.UTILITIES))
+        assertTrue(com.example.feature.store.matchesAppDownloaderCategory(byId.getValue("revanced-gmscore"), com.example.feature.store.AppDownloaderCategory.UTILITIES))
         assertTrue(com.example.feature.store.matchesAppDownloaderCategory(byId.getValue("vancedto-manager-plus"), com.example.feature.store.AppDownloaderCategory.UTILITIES))
 
         assertTrue(com.example.feature.store.matchesAppDownloaderCategory(byId.getValue("newpipe"), com.example.feature.store.AppDownloaderCategory.OPEN_SOURCE))
         assertTrue(com.example.feature.store.matchesAppDownloaderCategory(byId.getValue("bitwarden"), com.example.feature.store.AppDownloaderCategory.OPEN_SOURCE))
         assertFalse(com.example.feature.store.matchesAppDownloaderCategory(byId.getValue("morphe-youtube"), com.example.feature.store.AppDownloaderCategory.OPEN_SOURCE))
         assertFalse(com.example.feature.store.matchesAppDownloaderCategory(byId.getValue("vancedto-microg-re"), com.example.feature.store.AppDownloaderCategory.OPEN_SOURCE))
+        assertFalse(com.example.feature.store.matchesAppDownloaderCategory(byId.getValue("revanced-gmscore"), com.example.feature.store.AppDownloaderCategory.OPEN_SOURCE))
+        assertFalse(com.example.feature.store.matchesAppDownloaderCategory(byId.getValue("vancedto-smarttube"), com.example.feature.store.AppDownloaderCategory.OPEN_SOURCE))
     }
 
     @Test
@@ -1192,10 +1328,11 @@ class ExampleUnitTest {
             )
         )
 
-        // MicroG-RE aliases cover both legacy app.revanced.android.gms and v8+ app.morphe.android.gms
+        // MicroG-RE (app.morphe.android.gms) must NOT alias legacy app.revanced.android.gms
+        // so MicroG-RE can install side-by-side without marking legacy MicroG as already satisfying it.
         val microGAliases = com.example.feature.store.PackageAliasHelper.aliasesFor("app.morphe.android.gms")
-        assertTrue(microGAliases.contains("app.revanced.android.gms"))
-        assertTrue(microGAliases.contains("com.mgoogle.android.gms"))
+        assertFalse(microGAliases.contains("app.revanced.android.gms"))
+        assertFalse(com.example.feature.store.PackageAliasHelper.aliasesFor("app.revanced.android.gms").contains("app.morphe.android.gms"))
 
         // Obtainium F-Droid alias is covered
         assertTrue(
