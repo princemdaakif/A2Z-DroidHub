@@ -85,7 +85,8 @@ class ToolsDirectoryStructureTest {
     fun allRegisteredTools_areReachableInAtLeastOneHubGroupAndHaveUniqueIds() {
         val allIds = ToolRegistry.allTools.map { it.id }
         assertEquals(allIds.size, allIds.toSet().size)
-        assertEquals(132, ToolRegistry.allTools.size)
+        assertEquals(135, ToolRegistry.allTools.size)
+        assertNotNull(ToolRegistry.findById("vpn"))
 
         val coveredIds = DirectoryCatalog.hubGroups
             .flatMap { DirectoryCatalog.toolsForGroup(it.id) }

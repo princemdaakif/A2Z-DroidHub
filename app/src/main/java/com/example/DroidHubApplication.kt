@@ -105,7 +105,7 @@ class DroidHubApplication : Application(), Configuration.Provider, coil.ImageLoa
     override fun onCreate() {
         PerformanceMonitor.markAppProcessStart()
         super.onCreate()
-        if (GlobalCrashHandler.isCrashProcess()) {
+        if (GlobalCrashHandler.isCrashProcess() || isVpnChildProcess()) {
             return
         }
 
@@ -299,4 +299,9 @@ class DroidHubApplication : Application(), Configuration.Provider, coil.ImageLoa
             wifiCallbackRegistered = true
         }
     }
+
+    private fun isVpnChildProcess(): Boolean = runCatching {
+        val pname = Application.getProcessName()
+        pname.endsWith(":openvpn") || pname.contains(":openvpn")
+    }.getOrDefault(false)
 }

@@ -612,6 +612,7 @@ fun ToolRouteHost(
                     val dnsVm: DnsViewModel = hiltViewModel()
                     DnsScreen(viewModel = dnsVm, modifier = contentModifier)
                 }
+                "vpn" -> com.example.feature.vpn.GlobalVpnScreen(modifier = contentModifier)
                 "local_vpn_blocker" -> LocalAdBlockVpnSection(
                     settings = settings,
                     rules = dnsRules,

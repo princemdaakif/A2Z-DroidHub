@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.Password
 import androidx.compose.material.icons.rounded.PhonelinkSetup
 import androidx.compose.material.icons.rounded.PhotoSizeSelectLarge
 import androidx.compose.material.icons.rounded.PrivacyTip
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Route
@@ -357,6 +358,13 @@ object ToolRegistry {
             Icons.Rounded.Shield, ToolCategory.NETWORK_PRIVACY, "Firewall & DNS",
             tier = ToolTier.PRO, shortHint = "Block data",
             keywords = "firewall block internet wifi mobile data per app shizuku"
+        ),
+        ToolRegistryEntry(
+            "vpn", "Global VPN (Free)",
+            "Fast no-registration VPN across all countries with flags, notification toggle & quick tile",
+            Icons.Rounded.Public, ToolCategory.NETWORK_PRIVACY, "Firewall & DNS",
+            isPopular = true, shortHint = "Free VPN",
+            keywords = "vpn free proxy countries flag openvpn vpngate notification tile unblocker privacy bypass"
         ),
         ToolRegistryEntry(
             "local_vpn_blocker", "Local VPN & Ad Blocker",

@@ -722,6 +722,8 @@ fun beginnerGuideForTool(toolId: String): Pair<String, Color>? = when (toolId) {
         "Advanced Android system controls powered by Shizuku — no root access required." to ObsidianPalette.CatPro
     "private_dns" ->
         "Block ads & trackers system-wide across apps and browsers using Android's built-in Private DNS — no root or Shizuku needed." to ObsidianPalette.CatNetwork
+    "vpn" ->
+        "Connect free with zero registration across global countries. Enable the Notification Quick Toggle or Quick Settings Tile to connect without opening the app." to ObsidianPalette.CatNetwork
     "local_vpn_blocker" ->
         "Filters ads and trackers locally on your phone using a private on-device VPN — no external server or root needed." to ObsidianPalette.CatNetwork
     "automation_hub", "automation_builder", "automation_history" ->

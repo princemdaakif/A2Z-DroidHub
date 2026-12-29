@@ -207,6 +207,7 @@ dependencies {
   implementation(libs.androidx.metrics.performance)
   implementation(libs.commons.net)
   implementation(libs.apache.poi)
+  implementation(libs.tim06.openvpn)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)

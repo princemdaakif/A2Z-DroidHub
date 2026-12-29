@@ -557,6 +557,45 @@
             </intent-filter>
         </service>
 
+        <!-- 10f. Quick Settings Global VPN Tile (1-tap connect/disconnect without opening app) -->
+        <service
+            android:name=".feature.vpn.VpnQuickTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_qs_vpn"
+            android:label="@string/vpn_qs_tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.ACTIVE_TILE"
+                android:value="true" />
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="true" />
+        </service>
+
+        <!-- Transparent First-Time VPN Consent Trampoline for Tile / Notification -->
+        <activity
+            android:name=".feature.vpn.VpnPrepareTrampolineActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- Direct Notification Bar Action Receiver (Connect / Disconnect / Switch Country) -->
+        <receiver
+            android:name=".feature.vpn.VpnActionReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.example.feature.vpn.ACTION_CONNECT" />
+                <action android:name="com.example.feature.vpn.ACTION_DISCONNECT" />
+                <action android:name="com.example.feature.vpn.ACTION_SWITCH_COUNTRY" />
+                <action android:name="com.example.feature.vpn.ACTION_CYCLE_READY_COUNTRY" />
+                <action android:name="com.example.feature.vpn.ACTION_SERVICE_STOPPED" />
+            </intent-filter>
+        </receiver>
+
         <!-- Automation Exact Alarm Receiver -->
         <receiver
             android:name=".feature.automation.AutomationAlarmReceiver"

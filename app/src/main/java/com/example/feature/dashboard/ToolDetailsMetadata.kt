@@ -61,6 +61,7 @@ fun toolMicroTagsFor(tool: ToolRegistryEntry): List<ToolMicroTag> {
 
         // Network & Privacy
         "shizuku_firewall" -> "Per-App Rules"
+        "vpn" -> "No Signup"
         "local_vpn_blocker" -> "On-Device VPN"
         "private_dns" -> "No Root"
         "app_lock", "private_vault" -> "Encrypted"
@@ -198,6 +199,8 @@ fun toolQuickInfoFor(tool: ToolRegistryEntry): ToolQuickInfo {
             "Uses 'Display over other apps' permission when the floating overlay is toggled on."
         tool.id in setOf("junk_cleaner", "file_manager", "secure_delete", "private_vault", "apk_backup", "split_installer") ->
             "Uses standard Android Storage / Install Packages access only when you choose files or install APKs."
+        tool.id == "vpn" ->
+            "Uses Android VpnService to create an encrypted OpenVPN tunnel to free community servers with no account or signup. Grant notification permission to use direct Notification Bar toggles."
         tool.id == "local_vpn_blocker" ->
             "Creates a local on-device VPN interface to filter trackers—zero traffic leaves to third-party VPN servers."
         else ->

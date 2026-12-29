@@ -156,3 +156,12 @@
 -dontwarn org.apache.commons.logging.**
 -dontwarn java.awt.**
 -dontwarn javax.xml.stream.**
+
+# Keep VPN Manager, OpenVPN3 Notification Reflection & Engine Classes
+-keep class com.example.feature.vpn.** { *; }
+-keep class com.tim.openvpn.** { *; }
+-keep class com.tim.basevpn.** { *; }
+-keep class com.tim.notification.** { *; }
+-keep class net.openvpn.** { *; }
+-dontwarn com.tim.**
+-dontwarn net.openvpn.**

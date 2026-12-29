@@ -169,4 +169,7 @@
     <string name="title_usb_cloner">USB cloner</string>
     <string name="title_partition_viewer">Partition viewer</string>
     <string name="title_file_recovery">File recovery</string>
+    <string name="title_global_vpn">Free Global VPN</string>
+    <string name="vpn_qs_tile_label">A2Z VPN</string>
+    <string name="vpn_channel_name">A2Z VPN Tunnel</string>
 </resources>
