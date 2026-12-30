@@ -245,12 +245,23 @@ class DroidHubOpenVpnNotification(
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
 
+            val hidePi = PendingIntent.getBroadcast(
+                context,
+                8203,
+                Intent(context, VpnActionReceiver::class.java).apply {
+                    action = VpnActionReceiver.ACTION_HIDE_NOTIFICATION
+                    setPackage(context.packageName)
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
             return NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_qs_vpn)
                 .setContentTitle(title)
                 .setContentText(subtitle)
                 .setSubText("Quick Toggle")
-                .setOngoing(true)
+                .setOngoing(false)
+                .setAutoCancel(false)
                 .setOnlyAlertOnce(true)
                 .setSilent(true)
                 .setShowWhen(false)
@@ -258,6 +269,7 @@ class DroidHubOpenVpnNotification(
                 .setContentIntent(openIntent)
                 .addAction(0, "Connect", connectPi)
                 .addAction(0, "Next Country", cyclePi)
+                .addAction(0, "Hide", hidePi)
                 .build()
         }
     }

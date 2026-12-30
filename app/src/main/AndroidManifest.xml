@@ -440,6 +440,19 @@
                 android:value="User-enabled battery charge limit and temperature guard alarm" />
         </service>
 
+        <!-- Lock-screen Charging HUD & Target % Alarm Activity -->
+        <activity
+            android:name=".feature.tools.battery.ChargeGuardAlarmActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:showOnLockScreen="true"
+            android:showWhenLocked="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.A2ZDroidHub"
+            android:turnScreenOn="true" />
+
         <!-- 9c. Side Tools & Gestures Foreground Services (specialUse) -->
         <service
             android:name=".feature.tools.system.EdgePanelService"
@@ -634,6 +647,7 @@
                 <action android:name="com.example.feature.vpn.ACTION_SWITCH_COUNTRY" />
                 <action android:name="com.example.feature.vpn.ACTION_CYCLE_READY_COUNTRY" />
                 <action android:name="com.example.feature.vpn.ACTION_SERVICE_STOPPED" />
+                <action android:name="com.example.feature.vpn.ACTION_HIDE_NOTIFICATION" />
             </intent-filter>
         </receiver>
 

@@ -25,6 +25,9 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -362,8 +365,29 @@ fun WindDownToolScreen(
 internal fun PermissionInlineCard(
     reason: String,
     actionLabel: String,
+    permissionKind: com.example.core.permissions.ToolPermissionKind? = null,
     onClick: () -> Unit
 ) {
+    val context = LocalContext.current
+    var showGuide by remember { mutableStateOf(false) }
+    val inferredKind = remember(permissionKind, actionLabel, reason) {
+        permissionKind ?: when {
+            actionLabel.contains("Overlay", ignoreCase = true) || reason.contains("over other apps", ignoreCase = true) ->
+                com.example.core.permissions.ToolPermissionKind.OVERLAY
+            actionLabel.contains("DND", ignoreCase = true) || reason.contains("Do Not Disturb", ignoreCase = true) ->
+                com.example.core.permissions.ToolPermissionKind.DND_ACCESS
+            reason.contains("Notification access", ignoreCase = true) || reason.contains("Notification Listener", ignoreCase = true) ->
+                com.example.core.permissions.ToolPermissionKind.NOTIFICATION_LISTENER
+            reason.contains("Accessibility", ignoreCase = true) || actionLabel.contains("Accessibility", ignoreCase = true) ->
+                com.example.core.permissions.ToolPermissionKind.ACCESSIBILITY
+            reason.contains("Usage Access", ignoreCase = true) || actionLabel.contains("Usage", ignoreCase = true) ->
+                com.example.core.permissions.ToolPermissionKind.USAGE_ACCESS
+            reason.contains("Modify system settings", ignoreCase = true) ->
+                com.example.core.permissions.ToolPermissionKind.WRITE_SETTINGS
+            else -> null
+        }
+    }
+
     CleanCard {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -377,12 +401,49 @@ internal fun PermissionInlineCard(
                 modifier = Modifier.weight(1f)
             )
             Spacer(Modifier.width(10.dp))
-            FilledTonalButton(onClick = onClick) { Text(actionLabel) }
+            FilledTonalButton(
+                onClick = {
+                    if (inferredKind != null) showGuide = true else onClick()
+                }
+            ) { Text(actionLabel) }
         }
+    }
+
+    if (showGuide && inferredKind != null) {
+        val spec = remember(inferredKind, reason) {
+            com.example.core.permissions.ToolPermissionHelper.specFor(inferredKind, reason)
+        }
+        com.example.core.permissions.PermissionGuideSheet(
+            spec = spec,
+            onOpenSettings = {
+                showGuide = false
+                onClick()
+            },
+            onOpenAppInfoForRestricted = if (!spec.restrictedSettingsTip.isNullOrBlank()) {
+                {
+                    com.example.core.permissions.ToolPermissionHelper.openSettings(
+                        context,
+                        com.example.core.permissions.ToolPermissionKind.APP_INFO
+                    )
+                }
+            } else null,
+            onDismiss = { showGuide = false }
+        )
     }
 }
 
 internal fun openSystemSettings(context: Context, action: String) {
+    val kind = when (action) {
+        Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS -> com.example.core.permissions.ToolPermissionKind.DND_ACCESS
+        Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS -> com.example.core.permissions.ToolPermissionKind.NOTIFICATION_LISTENER
+        Settings.ACTION_ACCESSIBILITY_SETTINGS -> com.example.core.permissions.ToolPermissionKind.ACCESSIBILITY
+        Settings.ACTION_USAGE_ACCESS_SETTINGS -> com.example.core.permissions.ToolPermissionKind.USAGE_ACCESS
+        else -> null
+    }
+    if (kind != null) {
+        com.example.core.permissions.ToolPermissionHelper.openSettings(context, kind)
+        return
+    }
     runCatching {
         context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }.onFailure {
@@ -391,10 +452,8 @@ internal fun openSystemSettings(context: Context, action: String) {
 }
 
 internal fun openOverlaySettings(context: Context) {
-    runCatching {
-        context.startActivity(
-            Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        )
-    }
+    com.example.core.permissions.ToolPermissionHelper.openSettings(
+        context,
+        com.example.core.permissions.ToolPermissionKind.OVERLAY
+    )
 }

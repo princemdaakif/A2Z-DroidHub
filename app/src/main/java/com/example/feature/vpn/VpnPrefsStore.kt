@@ -50,27 +50,51 @@ class VpnPrefsStore @Inject constructor(
     fun readActiveMeta(): VpnActiveMeta = readMetaFromContext(context)
 
     fun isNotificationToggleEnabled(): Boolean {
-        return readSettingsJson().optBoolean("notificationToggleEnabled", true)
+        val json = readSettingsJson()
+        return if (json.has("notificationToggleEnabledV2")) {
+            json.optBoolean("notificationToggleEnabledV2", false)
+        } else {
+            false
+        }
     }
 
     fun setNotificationToggleEnabled(enabled: Boolean) {
-        updateSettings { put("notificationToggleEnabled", enabled) }
+        updateSettings {
+            put("notificationToggleEnabledV2", enabled)
+            put("notificationToggleEnabled", enabled)
+        }
     }
 
     fun isAutoFailoverEnabled(): Boolean {
-        return readSettingsJson().optBoolean("autoFailover", true)
+        val json = readSettingsJson()
+        return if (json.has("autoFailoverV2")) {
+            json.optBoolean("autoFailoverV2", false)
+        } else {
+            false
+        }
     }
 
     fun setAutoFailoverEnabled(enabled: Boolean) {
-        updateSettings { put("autoFailover", enabled) }
+        updateSettings {
+            put("autoFailoverV2", enabled)
+            put("autoFailover", enabled)
+        }
     }
 
     fun isAutoReconnectEnabled(): Boolean {
-        return readSettingsJson().optBoolean("autoReconnect", true)
+        val json = readSettingsJson()
+        return if (json.has("autoReconnectV2")) {
+            json.optBoolean("autoReconnectV2", false)
+        } else {
+            false
+        }
     }
 
     fun setAutoReconnectEnabled(enabled: Boolean) {
-        updateSettings { put("autoReconnect", enabled) }
+        updateSettings {
+            put("autoReconnectV2", enabled)
+            put("autoReconnect", enabled)
+        }
     }
 
     fun getSplitTunnelMode(): VpnSplitTunnelMode {

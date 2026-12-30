@@ -30,7 +30,10 @@ data class ChargeGuardConfig(
     val verifiedRootNodePath: String = "",
     val verifiedDisableValue: String = "",
     val verifiedEnableValue: String = "",
-    val verifiedOriginalValue: String = ""
+    val verifiedOriginalValue: String = "",
+    val liveChargingNotifEnabled: Boolean = true,
+    val lockScreenHudEnabled: Boolean = true,
+    val autoOpenLockScreenHud: Boolean = true
 )
 
 @Immutable
@@ -170,7 +173,10 @@ class SystemToolsPrefs @Inject constructor(
         verifiedRootNodePath = prefs.getString("cg_root_node", "").orEmpty(),
         verifiedDisableValue = prefs.getString("cg_root_dis", "").orEmpty(),
         verifiedEnableValue = prefs.getString("cg_root_en", "").orEmpty(),
-        verifiedOriginalValue = prefs.getString("cg_root_orig", "").orEmpty()
+        verifiedOriginalValue = prefs.getString("cg_root_orig", "").orEmpty(),
+        liveChargingNotifEnabled = prefs.getBoolean("cg_live_notif_on", true),
+        lockScreenHudEnabled = prefs.getBoolean("cg_lock_hud_on", true),
+        autoOpenLockScreenHud = prefs.getBoolean("cg_lock_hud_auto", true)
     )
 
     private fun saveChargeGuard(c: ChargeGuardConfig) {
@@ -194,6 +200,9 @@ class SystemToolsPrefs @Inject constructor(
             .putString("cg_root_dis", c.verifiedDisableValue)
             .putString("cg_root_en", c.verifiedEnableValue)
             .putString("cg_root_orig", c.verifiedOriginalValue)
+            .putBoolean("cg_live_notif_on", c.liveChargingNotifEnabled)
+            .putBoolean("cg_lock_hud_on", c.lockScreenHudEnabled)
+            .putBoolean("cg_lock_hud_auto", c.autoOpenLockScreenHud)
             .apply()
     }
 

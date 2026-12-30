@@ -1,9 +1,7 @@
 package com.example.feature.tools.battery
 
-import android.app.Activity
 import android.app.KeyguardManager
 import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
@@ -15,6 +13,7 @@ import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaPlayer
+import android.media.Ringtone
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.BatteryManager
@@ -25,36 +24,22 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.BatteryChargingFull
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.core.app.NotificationCompat
-import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.MainActivity
 import com.example.R
+import com.example.core.compat.AndroidCompatHelpers
 import com.example.data.local.ChargeGuardDao
 import com.example.data.local.ChargeGuardEventEntity
 import com.example.feature.automation.AutomationEngine
@@ -62,6 +47,7 @@ import com.example.feature.tools.system.ChargingAnimationOverlay
 import com.example.feature.tools.system.SystemToolsPrefs
 import com.example.ui.theme.DroidHubTheme
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -72,109 +58,132 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.Calendar
 import javax.inject.Inject
-import kotlin.math.abs
 
 /**
- * Full-screen alarm activity shown when Charge Guard target % is reached
- * (uses USE_FULL_SCREEN_INTENT on lock screen).
+ * Ultra-professional lock-screen Charging HUD & full-screen Charge Guard alarm activity.
+ * Displays live charging speed (W), current (mA), voltage (V), temperature (°C), Time to Full,
+ * Time to target % (e.g. 80%), interactive target limit pills, Disable button, and Stop/Snooze
+ * alarm controls directly over the lock screen.
  */
+@AndroidEntryPoint
 class ChargeGuardAlarmActivity : ComponentActivity() {
+
+    @Inject lateinit var systemToolsPrefs: SystemToolsPrefs
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        configureLockScreenWindow()
+
+        val initialAlarmMode = intent.getBooleanExtra(EXTRA_ALARM_MODE, true)
+        val initialTarget = intent.getIntExtra(EXTRA_TARGET, 80)
+
+        setContent {
+            DroidHubTheme {
+                val cfg by systemToolsPrefs.chargeGuard.collectAsStateWithLifecycle()
+                var alarmMode by remember { mutableStateOf(initialAlarmMode) }
+                var snapshot by remember {
+                    mutableStateOf(ChargingTelemetryFormatter.readLiveSnapshot(this, cfg.targetPct))
+                }
+                var peakWatts by remember { mutableFloatStateOf(snapshot.powerWatts) }
+                var peakTempC by remember { mutableFloatStateOf(snapshot.temperatureC) }
+
+                LaunchedEffect(cfg.targetPct) {
+                    while (isActive) {
+                        val next = ChargingTelemetryFormatter.readLiveSnapshot(this@ChargeGuardAlarmActivity, cfg.targetPct)
+                        snapshot = next
+                        if (next.powerWatts > peakWatts) peakWatts = next.powerWatts
+                        if (next.temperatureC > peakTempC) peakTempC = next.temperatureC
+                        if (alarmMode && !next.isPlugged) {
+                            alarmMode = false
+                        }
+                        delay(2_000L)
+                    }
+                }
+
+                ChargingLockScreenHudContent(
+                    snapshot = snapshot,
+                    targetPct = if (cfg.targetPct in 50..100) cfg.targetPct else initialTarget,
+                    alarmEnabled = cfg.enabled,
+                    vibrateEnabled = cfg.vibrateEnabled,
+                    rootHoldActive = cfg.rootChargeStopEnabled && cfg.verifiedRootNodePath.isNotBlank(),
+                    alarmMode = alarmMode,
+                    peakWatts = peakWatts,
+                    peakTempC = peakTempC,
+                    onSelectTargetPct = { newTarget ->
+                        systemToolsPrefs.updateChargeGuard {
+                            it.copy(targetPct = newTarget, enabled = true)
+                        }
+                        ChargeGuardService.start(this@ChargeGuardAlarmActivity)
+                    },
+                    onStopAlarm = {
+                        ChargeGuardService.sendAction(this@ChargeGuardAlarmActivity, ChargeGuardService.ACTION_STOP_ALARM)
+                        alarmMode = false
+                        finish()
+                    },
+                    onSnooze = { mins ->
+                        ChargeGuardService.sendSnooze(this@ChargeGuardAlarmActivity, mins)
+                        finish()
+                    },
+                    onOpenChargeGuard = {
+                        startActivity(
+                            Intent(this@ChargeGuardAlarmActivity, MainActivity::class.java).apply {
+                                putExtra(MainActivity.EXTRA_START_ROUTE, "tool/charge_guard")
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                            }
+                        )
+                        finish()
+                    },
+                    onDisableHudForever = {
+                        ChargeGuardService.sendAction(
+                            this@ChargeGuardAlarmActivity,
+                            ChargeGuardService.ACTION_DISABLE_CHARGING_HUD
+                        )
+                        Toast.makeText(
+                            this@ChargeGuardAlarmActivity,
+                            "Charging HUD & notification disabled",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        finish()
+                    },
+                    onClose = { finish() }
+                )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+    }
+
+    private fun configureLockScreenWindow() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
             setTurnScreenOn(true)
-            (getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager)?.requestDismissKeyguard(this, null)
         } else {
             @Suppress("DEPRECATION")
             window.addFlags(
                 WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
-                    WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
             )
         }
-
-        val level = intent.getIntExtra(EXTRA_LEVEL, 80)
-        val target = intent.getIntExtra(EXTRA_TARGET, 80)
-
-        setContent {
-            DroidHubTheme {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.background
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(28.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.BatteryChargingFull,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(84.dp)
-                        )
-                        Spacer(Modifier.height(20.dp))
-                        Text(
-                            text = "Battery reached $target%",
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.Bold,
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = "Current level: $level%. Unplug your charger now to protect battery health.",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(Modifier.height(32.dp))
-                        Button(
-                            onClick = {
-                                ChargeGuardService.sendAction(this@ChargeGuardAlarmActivity, ChargeGuardService.ACTION_STOP_ALARM)
-                                finish()
-                            },
-                            modifier = Modifier.fillMaxWidth().height(54.dp)
-                        ) {
-                            Text("Stop alarm")
-                        }
-                        Spacer(Modifier.height(12.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            FilledTonalButton(
-                                onClick = {
-                                    ChargeGuardService.sendSnooze(this@ChargeGuardAlarmActivity, 5)
-                                    finish()
-                                },
-                                modifier = Modifier.weight(1f).height(48.dp)
-                            ) { Text("Snooze 5 min") }
-                            OutlinedButton(
-                                onClick = {
-                                    ChargeGuardService.sendSnooze(this@ChargeGuardAlarmActivity, 10)
-                                    finish()
-                                },
-                                modifier = Modifier.weight(1f).height(48.dp)
-                            ) { Text("Snooze 10 min") }
-                        }
-                    }
-                }
-            }
-        }
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
     companion object {
         const val EXTRA_LEVEL = "extra_level"
         const val EXTRA_TARGET = "extra_target"
+        const val EXTRA_ALARM_MODE = "extra_alarm_mode"
     }
 }
 
 /**
- * Foreground service (specialUse) listening to ACTION_BATTERY_CHANGED for Charge Guard,
- * Smart Charging Reminders (overnight / >1h at 100%), and optional root charge-stop.
+ * Foreground service (specialUse) powering:
+ * - Rich lock-screen live charging notification (W, mA, V, °C, ETA to Full & target %, Disable button)
+ * - Auto lock-screen charging HUD when plugged in while locked (if enabled)
+ * - Automatic Charge Guard target % alarm (sound + repeating vibration) with Stop / Snooze
+ * - Optional root hardware charge-stop hysteresis
  */
 @AndroidEntryPoint
 class ChargeGuardService : Service() {
@@ -185,10 +194,12 @@ class ChargeGuardService : Service() {
     @Inject lateinit var automationEngine: AutomationEngine
 
     private val scope = CoroutineScope(
-        SupervisorJob() + Dispatchers.IO + kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> }
+        SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, _ -> }
     )
     private var alarmRepeatJob: Job? = null
+    private var liveTickerJob: Job? = null
     private var mediaPlayer: MediaPlayer? = null
+    private var fallbackRingtone: Ringtone? = null
 
     private var wasPlugged = false
     private var sessionReachedTargetAtMs: Long = 0L
@@ -201,6 +212,7 @@ class ChargeGuardService : Service() {
     private var reached100AtMs: Long = 0L
     private var sent100Over1hAlert = false
     private var overnightRemindedDay = -1
+    private var lastHudLaunchAtMs: Long = 0L
 
     private val batteryReceiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context, intent: Intent) {
@@ -228,15 +240,34 @@ class ChargeGuardService : Service() {
         when (intent?.action) {
             ACTION_STOP_SERVICE -> {
                 stopAlarmPlayback()
+                stopLiveTicker()
                 restoreRootChargingOnStop()
-                ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                AndroidCompatHelpers.stopForegroundCompat(this, removeNotification = true)
                 stopSelf()
                 return START_NOT_STICKY
+            }
+            ACTION_DISABLE_CHARGING_HUD -> {
+                systemToolsPrefs.updateChargeGuard {
+                    it.copy(
+                        liveChargingNotifEnabled = false,
+                        lockScreenHudEnabled = false,
+                        autoOpenLockScreenHud = false
+                    )
+                }
+                stopLiveTicker()
+                cancelMonitorNotification()
+                val cfgNow = systemToolsPrefs.getChargeGuardSnapshot()
+                if (!cfgNow.enabled) {
+                    AndroidCompatHelpers.stopForegroundCompat(this, removeNotification = true)
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
             }
             ACTION_STOP_ALARM -> {
                 stopAlarmPlayback()
                 alarmStoppedForSession = true
                 cancelAlarmNotification()
+                refreshMonitorNotificationNow()
                 scope.launch {
                     val cfg = systemToolsPrefs.getChargeGuardSnapshot()
                     chargeGuardDao.insert(
@@ -254,6 +285,7 @@ class ChargeGuardService : Service() {
                 stopAlarmPlayback()
                 snoozeUntilMs = System.currentTimeMillis() + mins * 60_000L
                 cancelAlarmNotification()
+                refreshMonitorNotificationNow()
                 scope.launch {
                     val cfg = systemToolsPrefs.getChargeGuardSnapshot()
                     chargeGuardDao.insert(
@@ -266,18 +298,58 @@ class ChargeGuardService : Service() {
                     )
                 }
             }
+            ACTION_POWER_CONNECTED_EVENT -> {
+                handlePowerConnected()
+            }
         }
 
         val cfg = systemToolsPrefs.getChargeGuardSnapshot()
         val toolsCfg = systemToolsPrefs.getToolsSnapshot()
-        if (!cfg.enabled && !toolsCfg.chargingAnimEnabled && !toolsCfg.smartOvernightReminderEnabled && !toolsCfg.smartFullOverOneHourAlert) {
-            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        val shouldStayRunning = cfg.enabled ||
+            cfg.liveChargingNotifEnabled ||
+            toolsCfg.chargingAnimEnabled ||
+            toolsCfg.smartOvernightReminderEnabled ||
+            toolsCfg.smartFullOverOneHourAlert
+
+        if (!shouldStayRunning) {
+            AndroidCompatHelpers.stopForegroundCompat(this, removeNotification = true)
             stopSelf()
             return START_NOT_STICKY
         }
 
-        ensureForeground(cfg.targetPct)
-        return START_STICKY
+        val snap = ChargingTelemetryFormatter.readLiveSnapshot(this, cfg.targetPct)
+        if (!cfg.enabled && !snap.isPlugged && !toolsCfg.smartOvernightReminderEnabled && !toolsCfg.smartFullOverOneHourAlert) {
+            AndroidCompatHelpers.stopForegroundCompat(this, removeNotification = true)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        ensureForeground(cfg, snap)
+        if (snap.isPlugged && cfg.liveChargingNotifEnabled) {
+            startLiveTicker()
+        } else {
+            stopLiveTicker()
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun startLiveTicker() {
+        if (liveTickerJob?.isActive == true) return
+        liveTickerJob = scope.launch {
+            while (isActive) {
+                delay(3_000L)
+                val cfg = systemToolsPrefs.getChargeGuardSnapshot()
+                if (!cfg.liveChargingNotifEnabled && !alarmActive) break
+                val snap = ChargingTelemetryFormatter.readLiveSnapshot(this@ChargeGuardService, cfg.targetPct)
+                if (!snap.isPlugged) break
+                postMonitorNotification(cfg, snap)
+            }
+        }
+    }
+
+    private fun stopLiveTicker() {
+        liveTickerJob?.cancel()
+        liveTickerJob = null
     }
 
     private fun handlePowerConnected() {
@@ -289,9 +361,36 @@ class ChargeGuardService : Service() {
         sent100Over1hAlert = false
         lowReminderSent = false
 
+        val cfg = systemToolsPrefs.getChargeGuardSnapshot()
         val toolsCfg = systemToolsPrefs.getToolsSnapshot()
         if (toolsCfg.chargingAnimEnabled) {
             ChargingAnimationOverlay.showBriefly(this, toolsCfg.chargingAnimStyle, toolsCfg.chargingAnimDurationSec)
+        }
+        if (cfg.liveChargingNotifEnabled) {
+            startLiveTicker()
+            refreshMonitorNotificationNow()
+        }
+        maybeOpenLockScreenHudOnPlugIn(cfg)
+    }
+
+    private fun maybeOpenLockScreenHudOnPlugIn(cfg: com.example.feature.tools.system.ChargeGuardConfig) {
+        if (!cfg.lockScreenHudEnabled || !cfg.autoOpenLockScreenHud) return
+        val now = System.currentTimeMillis()
+        if (now - lastHudLaunchAtMs < 6_000L) return
+        val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        val isLocked = km?.isKeyguardLocked == true
+        if (!isLocked) return
+        lastHudLaunchAtMs = now
+        val snap = ChargingTelemetryFormatter.readLiveSnapshot(this, cfg.targetPct)
+        runCatching {
+            startActivity(
+                Intent(this, ChargeGuardAlarmActivity::class.java).apply {
+                    putExtra(ChargeGuardAlarmActivity.EXTRA_LEVEL, snap.levelPct)
+                    putExtra(ChargeGuardAlarmActivity.EXTRA_TARGET, cfg.targetPct)
+                    putExtra(ChargeGuardAlarmActivity.EXTRA_ALARM_MODE, false)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                }
+            )
         }
     }
 
@@ -299,6 +398,7 @@ class ChargeGuardService : Service() {
         val wasTrackingPlugged = wasPlugged
         wasPlugged = false
         stopAlarmPlayback()
+        stopLiveTicker()
         cancelAlarmNotification()
 
         val cfg = systemToolsPrefs.getChargeGuardSnapshot()
@@ -332,6 +432,14 @@ class ChargeGuardService : Service() {
         snoozeUntilMs = 0L
         reached100AtMs = 0L
         sent100Over1hAlert = false
+
+        val toolsCfg = systemToolsPrefs.getToolsSnapshot()
+        if (!cfg.enabled && !toolsCfg.smartOvernightReminderEnabled && !toolsCfg.smartFullOverOneHourAlert) {
+            AndroidCompatHelpers.stopForegroundCompat(this, removeNotification = true)
+            stopSelf()
+        } else {
+            refreshMonitorNotificationNow()
+        }
     }
 
     private fun handleBatteryChanged(intent: Intent) {
@@ -352,6 +460,12 @@ class ChargeGuardService : Service() {
 
         val cfg = systemToolsPrefs.getChargeGuardSnapshot()
         val toolsCfg = systemToolsPrefs.getToolsSnapshot()
+
+        if (isPlugged && cfg.liveChargingNotifEnabled) {
+            val snap = ChargingTelemetryFormatter.readLiveSnapshot(this, cfg.targetPct, intent)
+            postMonitorNotification(cfg, snap)
+            startLiveTicker()
+        }
 
         // Smart Charging Reminder: 100% > 1 hour gentle alert & overnight reminder
         if (isPlugged) {
@@ -405,7 +519,6 @@ class ChargeGuardService : Service() {
             lowReminderSent = false
         }
 
-        // Check AC-only filter & active schedule
         if (cfg.acOnly && !isAc) return
         if (cfg.scheduleEnabled && !isWithinSchedule(cfg.scheduleStartHour, cfg.scheduleEndHour, cfg.scheduleDaysCsv)) {
             return
@@ -446,7 +559,7 @@ class ChargeGuardService : Service() {
             }
         }
 
-        // Alert mode trigger when charging and target reached
+        // Alert mode trigger when charging and target % reached
         val now = System.currentTimeMillis()
         if (isCharging && isPlugged && pct >= cfg.targetPct) {
             if (sessionReachedTargetAtMs == 0L) {
@@ -499,33 +612,58 @@ class ChargeGuardService : Service() {
                 am.setStreamVolume(AudioManager.STREAM_ALARM, targetVol, 0)
             }
 
-            mediaPlayer?.release()
+            stopAudioOnly()
             val uri = soundUriStr.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
                 ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
                 ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
 
-            val mp = MediaPlayer().apply {
-                setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ALARM)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build()
-                )
-                setDataSource(this@ChargeGuardService, uri)
-                isLooping = false
-                prepare()
-                start()
-            }
-            mediaPlayer = mp
-            scope.launch {
-                delay(8_000L)
-                runCatching { if (mp.isPlaying) mp.stop() }
-                runCatching { mp.release() }
-                if (mediaPlayer === mp) mediaPlayer = null
+            val playedWithMediaPlayer = runCatching {
+                val mp = MediaPlayer().apply {
+                    setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ALARM)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                    setDataSource(this@ChargeGuardService, uri)
+                    isLooping = false
+                    prepare()
+                    start()
+                }
+                mediaPlayer = mp
+                scope.launch {
+                    delay(8_000L)
+                    runCatching { if (mp.isPlaying) mp.stop() }
+                    runCatching { mp.release() }
+                    if (mediaPlayer === mp) mediaPlayer = null
+                }
+                true
+            }.getOrDefault(false)
+
+            if (!playedWithMediaPlayer) {
+                val defaultUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                    ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                val rt = RingtoneManager.getRingtone(this, defaultUri)
+                if (rt != null) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                        rt.audioAttributes = AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ALARM)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    }
+                    fallbackRingtone = rt
+                    rt.play()
+                    scope.launch {
+                        delay(8_000L)
+                        runCatching { rt.stop() }
+                        if (fallbackRingtone === rt) fallbackRingtone = null
+                    }
+                }
             }
         }
         if (vibrate) {
             runCatching {
+                val pattern = longArrayOf(0, 450, 220, 450, 220, 550)
                 val vib = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
                 } else {
@@ -533,19 +671,16 @@ class ChargeGuardService : Service() {
                     getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    vib.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 400, 200, 400, 200, 400), -1))
+                    vib.vibrate(VibrationEffect.createWaveform(pattern, -1))
                 } else {
                     @Suppress("DEPRECATION")
-                    vib.vibrate(longArrayOf(0, 400, 200, 400, 200, 400), -1)
+                    vib.vibrate(pattern, -1)
                 }
             }
         }
     }
 
-    private fun stopAlarmPlayback() {
-        alarmActive = false
-        alarmRepeatJob?.cancel()
-        alarmRepeatJob = null
+    private fun stopAudioOnly() {
         runCatching {
             mediaPlayer?.let {
                 if (it.isPlaying) it.stop()
@@ -553,6 +688,24 @@ class ChargeGuardService : Service() {
             }
         }
         mediaPlayer = null
+        runCatching { fallbackRingtone?.stop() }
+        fallbackRingtone = null
+    }
+
+    private fun stopAlarmPlayback() {
+        alarmActive = false
+        alarmRepeatJob?.cancel()
+        alarmRepeatJob = null
+        stopAudioOnly()
+        runCatching {
+            val vib = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+            }
+            vib.cancel()
+        }
     }
 
     private fun restoreRootChargingOnStop() {
@@ -569,19 +722,18 @@ class ChargeGuardService : Service() {
     }
 
     private fun postFullScreenAlarmNotification(levelPct: Int, targetPct: Int) {
+        AndroidCompatHelpers.ensureNotificationChannelCompat(
+            context = this,
+            channelId = CHANNEL_ALARM,
+            name = "Charge Guard Alarm",
+            importance = NotificationManager.IMPORTANCE_HIGH
+        )
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            nm.createNotificationChannel(
-                NotificationChannel(CHANNEL_ALARM, "Charge Guard Alarm", NotificationManager.IMPORTANCE_HIGH).apply {
-                    setSound(null, null)
-                    enableVibration(true)
-                }
-            )
-        }
 
         val fullScreenIntent = Intent(this, ChargeGuardAlarmActivity::class.java).apply {
             putExtra(ChargeGuardAlarmActivity.EXTRA_LEVEL, levelPct)
             putExtra(ChargeGuardAlarmActivity.EXTRA_TARGET, targetPct)
+            putExtra(ChargeGuardAlarmActivity.EXTRA_ALARM_MODE, true)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         }
         val fullScreenPi = PendingIntent.getActivity(
@@ -601,26 +753,36 @@ class ChargeGuardService : Service() {
             },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        val snooze10Pi = PendingIntent.getService(
-            this, 8513,
-            Intent(this, ChargeGuardService::class.java).apply {
-                action = ACTION_SNOOZE
-                putExtra(EXTRA_SNOOZE_MIN, 10)
-            },
+        val disablePi = PendingIntent.getService(
+            this, 8514,
+            Intent(this, ChargeGuardService::class.java).apply { action = ACTION_DISABLE_CHARGING_HUD },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
+        val snap = ChargingTelemetryFormatter.readLiveSnapshot(this, targetPct)
+        val copy = ChargingTelemetryFormatter.buildNotificationCopy(
+            snap = snap.copy(levelPct = levelPct),
+            targetPct = targetPct,
+            alarmEnabled = true,
+            alarmActive = true,
+            rootHoldActive = rootStoppedCharging
         )
 
         val notif = NotificationCompat.Builder(this, CHANNEL_ALARM)
             .setSmallIcon(R.drawable.ic_stat_droidhub)
-            .setContentTitle("Battery reached $targetPct%. Unplug now.")
-            .setContentText("Current level: $levelPct%. Alarm repeats every 30s until unplugged.")
+            .setContentTitle(copy.title)
+            .setContentText(copy.summaryLine)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(copy.expandedText))
+            .setSubText(copy.subText)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setFullScreenIntent(fullScreenPi, true)
+            .setContentIntent(fullScreenPi)
             .setOngoing(true)
-            .addAction(0, "Stop", stopPi)
+            .addAction(0, "Stop Alarm", stopPi)
             .addAction(0, "Snooze 5m", snooze5Pi)
-            .addAction(0, "Snooze 10m", snooze10Pi)
+            .addAction(0, "Disable", disablePi)
             .build()
 
         runCatching { nm.notify(NOTIF_ALARM_ID, notif) }
@@ -632,13 +794,20 @@ class ChargeGuardService : Service() {
         }
     }
 
-    private fun postGentleNotification(notifId: Int, title: String, body: String) {
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            nm.createNotificationChannel(
-                NotificationChannel(CHANNEL_REMINDER, "Charging Reminders", NotificationManager.IMPORTANCE_DEFAULT)
-            )
+    private fun cancelMonitorNotification() {
+        runCatching {
+            (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(NOTIF_MONITOR_ID)
         }
+    }
+
+    private fun postGentleNotification(notifId: Int, title: String, body: String) {
+        AndroidCompatHelpers.ensureNotificationChannelCompat(
+            context = this,
+            channelId = CHANNEL_REMINDER,
+            name = "Charging Reminders",
+            importance = NotificationManager.IMPORTANCE_DEFAULT
+        )
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val pi = PendingIntent.getActivity(
             this, notifId,
             Intent(this, MainActivity::class.java).apply {
@@ -652,22 +821,28 @@ class ChargeGuardService : Service() {
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setAutoCancel(true)
             .setContentIntent(pi)
             .build()
         runCatching { nm.notify(notifId, n) }
     }
 
-    private fun ensureForeground(targetPct: Int) {
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            nm.createNotificationChannel(
-                NotificationChannel(CHANNEL_MONITOR, "Charge Guard Monitor", NotificationManager.IMPORTANCE_LOW).apply {
-                    setShowBadge(false)
-                }
-            )
-        }
-        val openPi = PendingIntent.getActivity(
+    private fun buildMonitorNotification(
+        cfg: com.example.feature.tools.system.ChargeGuardConfig,
+        snap: LiveChargingSnapshot
+    ): Notification {
+        val openHudPi = PendingIntent.getActivity(
+            this, 8502,
+            Intent(this, ChargeGuardAlarmActivity::class.java).apply {
+                putExtra(ChargeGuardAlarmActivity.EXTRA_LEVEL, snap.levelPct)
+                putExtra(ChargeGuardAlarmActivity.EXTRA_TARGET, cfg.targetPct)
+                putExtra(ChargeGuardAlarmActivity.EXTRA_ALARM_MODE, false)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            },
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val openGuardPi = PendingIntent.getActivity(
             this, 8501,
             Intent(this, MainActivity::class.java).apply {
                 putExtra(MainActivity.EXTRA_START_ROUTE, "tool/charge_guard")
@@ -675,13 +850,82 @@ class ChargeGuardService : Service() {
             },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        val notif: Notification = NotificationCompat.Builder(this, CHANNEL_MONITOR)
+        val disablePi = PendingIntent.getService(
+            this, 8503,
+            Intent(this, ChargeGuardService::class.java).apply { action = ACTION_DISABLE_CHARGING_HUD },
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
+        val builder = NotificationCompat.Builder(this, CHANNEL_MONITOR)
             .setSmallIcon(R.drawable.ic_stat_droidhub)
-            .setContentTitle("Charge Guard active")
-            .setContentText("Watching battery target ($targetPct%)")
-            .setOngoing(true)
-            .setContentIntent(openPi)
-            .build()
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setOngoing(snap.isPlugged)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setContentIntent(if (snap.isPlugged && cfg.lockScreenHudEnabled) openHudPi else openGuardPi)
+
+        if (snap.isPlugged) {
+            val copy = ChargingTelemetryFormatter.buildNotificationCopy(
+                snap = snap,
+                targetPct = cfg.targetPct,
+                alarmEnabled = cfg.enabled,
+                alarmActive = alarmActive,
+                rootHoldActive = rootStoppedCharging
+            )
+            builder
+                .setContentTitle(copy.title)
+                .setContentText(copy.summaryLine)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(copy.expandedText))
+                .setSubText(copy.subText)
+                .setProgress(100, snap.levelPct.coerceIn(0, 100), false)
+                .addAction(0, "Lock HUD", openHudPi)
+                .addAction(0, "Disable", disablePi)
+        } else {
+            builder
+                .setContentTitle("Charge Guard armed (${cfg.targetPct}%)")
+                .setContentText("Watching battery target · plug in for live speed & temp")
+                .setSubText("Standby")
+                .addAction(0, "Open", openGuardPi)
+                .addAction(0, "Disable", disablePi)
+        }
+
+        return builder.build()
+    }
+
+    private fun refreshMonitorNotificationNow() {
+        val cfg = systemToolsPrefs.getChargeGuardSnapshot()
+        if (!cfg.liveChargingNotifEnabled && !cfg.enabled) return
+        val snap = ChargingTelemetryFormatter.readLiveSnapshot(this, cfg.targetPct)
+        postMonitorNotification(cfg, snap)
+    }
+
+    private fun postMonitorNotification(
+        cfg: com.example.feature.tools.system.ChargeGuardConfig,
+        snap: LiveChargingSnapshot
+    ) {
+        if (!cfg.liveChargingNotifEnabled && !cfg.enabled) return
+        AndroidCompatHelpers.ensureNotificationChannelCompat(
+            context = this,
+            channelId = CHANNEL_MONITOR,
+            name = "Live Charging Monitor",
+            importance = NotificationManager.IMPORTANCE_LOW
+        )
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        runCatching { nm.notify(NOTIF_MONITOR_ID, buildMonitorNotification(cfg, snap)) }
+    }
+
+    private fun ensureForeground(
+        cfg: com.example.feature.tools.system.ChargeGuardConfig,
+        snap: LiveChargingSnapshot
+    ) {
+        AndroidCompatHelpers.ensureNotificationChannelCompat(
+            context = this,
+            channelId = CHANNEL_MONITOR,
+            name = "Live Charging Monitor",
+            importance = NotificationManager.IMPORTANCE_LOW
+        )
+        val notif = buildMonitorNotification(cfg, snap)
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 startForeground(NOTIF_MONITOR_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
@@ -701,6 +945,7 @@ class ChargeGuardService : Service() {
     }
 
     override fun onDestroy() {
+        stopLiveTicker()
         stopAlarmPlayback()
         runCatching { unregisterReceiver(batteryReceiver) }
         if (rootStoppedCharging) restoreRootChargingOnStop()
@@ -717,11 +962,24 @@ class ChargeGuardService : Service() {
         const val ACTION_STOP_SERVICE = "com.example.chargeguard.STOP_SERVICE"
         const val ACTION_STOP_ALARM = "com.example.chargeguard.STOP_ALARM"
         const val ACTION_SNOOZE = "com.example.chargeguard.SNOOZE"
+        const val ACTION_DISABLE_CHARGING_HUD = "com.example.chargeguard.DISABLE_HUD"
+        const val ACTION_POWER_CONNECTED_EVENT = "com.example.chargeguard.POWER_CONNECTED"
         const val EXTRA_SNOOZE_MIN = "extra_snooze_min"
 
         fun start(context: Context) {
             runCatching {
                 ContextCompat.startForegroundService(context, Intent(context, ChargeGuardService::class.java))
+            }
+        }
+
+        fun onPowerConnected(context: Context) {
+            runCatching {
+                ContextCompat.startForegroundService(
+                    context,
+                    Intent(context, ChargeGuardService::class.java).apply {
+                        action = ACTION_POWER_CONNECTED_EVENT
+                    }
+                )
             }
         }
 

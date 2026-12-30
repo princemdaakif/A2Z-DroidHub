@@ -311,6 +311,20 @@ fun ChargeGuardScreen(
         contentPadding = PaddingValues(DsSpace.lg),
         verticalArrangement = Arrangement.spacedBy(DsSpace.lg)
     ) {
+        item(key = "cg_perm_notif") {
+            com.example.core.permissions.PermissionGuideBanner(
+                kind = com.example.core.permissions.ToolPermissionKind.NOTIFICATIONS,
+                customReason = "Required to display live charging speed, temperature, ETA, and the target % alarm notification."
+            )
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            item(key = "cg_perm_fullscreen") {
+                com.example.core.permissions.PermissionGuideBanner(
+                    kind = com.example.core.permissions.ToolPermissionKind.FULL_SCREEN_ALARM,
+                    customReason = "Lets the cobalt & emerald charging cockpit and target % alarm appear on your lock screen."
+                )
+            }
+        }
         // 1. Master Hero Card + Time to Target (Estimated)
         item(key = "cg_hero") {
             DsHeroCard {
@@ -485,6 +499,70 @@ fun ChargeGuardScreen(
                     ) {
                         Text("Allow full-screen alarm on lock screen")
                     }
+                }
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = DsSpace.md))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Live charging notification", style = DsType.body.copy(fontWeight = FontWeight.Medium))
+                        Text(
+                            "Shows watts, temp, ETA & 1-tap Disable button on plug-in",
+                            style = DsType.bodySecondary,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = cfg.liveChargingNotifEnabled,
+                        onCheckedChange = { on ->
+                            viewModel.updateConfig { it.copy(liveChargingNotifEnabled = on) }
+                            if (on) ChargeGuardService.start(context)
+                        }
+                    )
+                }
+                Spacer(Modifier.height(DsSpace.sm))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Lock screen charging HUD", style = DsType.body.copy(fontWeight = FontWeight.Medium))
+                        Text(
+                            "Full cobalt & emerald gauge on lock screen with target status",
+                            style = DsType.bodySecondary,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = cfg.lockScreenHudEnabled,
+                        onCheckedChange = { on ->
+                            viewModel.updateConfig {
+                                it.copy(lockScreenHudEnabled = on, autoOpenLockScreenHud = on)
+                            }
+                        }
+                    )
+                }
+                Spacer(Modifier.height(DsSpace.sm))
+                OutlinedButton(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(context, ChargeGuardAlarmActivity::class.java).apply {
+                                    putExtra(ChargeGuardAlarmActivity.EXTRA_LEVEL, bat.percentage)
+                                    putExtra(ChargeGuardAlarmActivity.EXTRA_TARGET, cfg.targetPct)
+                                    putExtra(ChargeGuardAlarmActivity.EXTRA_ALARM_MODE, false)
+                                }
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Preview Lock Screen Charging HUD")
                 }
             }
         }

@@ -104,6 +104,7 @@ fun EdgePanelStudioScreen(
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var showAppPicker by remember { mutableStateOf(false) }
     var showManualContactDialog by remember { mutableStateOf(false) }
+    var showOverlayGuide by remember { mutableStateOf(false) }
 
     LaunchedEffect(statusMessage) {
         statusMessage?.let { msg ->
@@ -179,14 +180,7 @@ fun EdgePanelStudioScreen(
                     ) {
                         if (!hasOverlay) {
                             Button(
-                                onClick = {
-                                    runCatching {
-                                        context.startActivity(
-                                            Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
-                                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        )
-                                    }
-                                },
+                                onClick = { showOverlayGuide = true },
                                 modifier = Modifier.weight(1f).testTag("edge_panel_allow_overlay_btn")
                             ) {
                                 Text("Allow Display Over Apps")
@@ -577,6 +571,25 @@ fun EdgePanelStudioScreen(
                 showManualContactDialog = false
             },
             onDismiss = { showManualContactDialog = false }
+        )
+    }
+
+    if (showOverlayGuide) {
+        val spec = remember {
+            com.example.core.permissions.ToolPermissionHelper.specFor(
+                com.example.core.permissions.ToolPermissionKind.OVERLAY,
+                "Edge Panel needs Display over other apps to keep its slide-out handle and floating tools available across apps."
+            )
+        }
+        com.example.core.permissions.PermissionGuideSheet(
+            spec = spec,
+            onOpenSettings = {
+                com.example.core.permissions.ToolPermissionHelper.openSettings(
+                    context,
+                    com.example.core.permissions.ToolPermissionKind.OVERLAY
+                )
+            },
+            onDismiss = { showOverlayGuide = false }
         )
     }
 }

@@ -173,6 +173,7 @@ fun ScreenTranslateScreen(
     }
 
     var debouncedQuery by remember { mutableStateOf("") }
+    var showA11yGuide by remember { mutableStateOf(false) }
     LaunchedEffect(searchQuery) {
         val q = searchQuery.trim().lowercase()
         if (q.isEmpty()) {
@@ -345,13 +346,7 @@ fun ScreenTranslateScreen(
                                     val msg = "Enable A2Z DroidHub in Accessibility Settings first so it can read & overlay screen text."
                                     feedbackBanner = msg
                                     onNotify(msg)
-                                    runCatching {
-                                        context.startActivity(
-                                            Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                            }
-                                        )
-                                    }
+                                    showA11yGuide = true
                                 } else {
                                     val ok = ScreenTranslateOverlayController.triggerBasedOnDefaultMode(180L)
                                     if (ok) {
@@ -497,15 +492,7 @@ fun ScreenTranslateScreen(
                         }
                         Spacer(modifier = Modifier.width(8.dp))
                         OutlinedButton(
-                            onClick = {
-                                runCatching {
-                                    context.startActivity(
-                                        Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        }
-                                    )
-                                }
-                            },
+                            onClick = { showA11yGuide = true },
                             shape = RoundedCornerShape(10.dp),
                             border = BorderStroke(
                                 1.dp,
@@ -2003,6 +1990,33 @@ fun ScreenTranslateScreen(
                 showLanguagePickerForSource = null
             },
             onDismiss = { showLanguagePickerForSource = null }
+        )
+    }
+
+    if (showA11yGuide) {
+        val spec = remember {
+            com.example.core.permissions.ToolPermissionHelper.specFor(
+                com.example.core.permissions.ToolPermissionKind.ACCESSIBILITY,
+                "Live Screen Translate uses Android Accessibility only when you trigger a scan, to read visible text and draw translated labels in place."
+            )
+        }
+        com.example.core.permissions.PermissionGuideSheet(
+            spec = spec,
+            onOpenSettings = {
+                com.example.core.permissions.ToolPermissionHelper.openSettings(
+                    context,
+                    com.example.core.permissions.ToolPermissionKind.ACCESSIBILITY
+                )
+            },
+            onOpenAppInfoForRestricted = if (!spec.restrictedSettingsTip.isNullOrBlank()) {
+                {
+                    com.example.core.permissions.ToolPermissionHelper.openSettings(
+                        context,
+                        com.example.core.permissions.ToolPermissionKind.APP_INFO
+                    )
+                }
+            } else null,
+            onDismiss = { showA11yGuide = false }
         )
     }
 }

@@ -263,6 +263,10 @@ class AutomationBootAndSystemReceiver : BroadcastReceiver() {
                     }
                     Intent.ACTION_POWER_CONNECTED -> {
                         ep.automationEngine().dispatchTriggerEvent("charging_state") { (it.params["state"] ?: "STARTED") == "STARTED" }
+                        val cg = sysPrefs.getChargeGuardSnapshot()
+                        if (cg.enabled || cg.liveChargingNotifEnabled || cg.lockScreenHudEnabled) {
+                            com.example.feature.tools.battery.ChargeGuardService.onPowerConnected(context.applicationContext)
+                        }
                         val t = sysPrefs.getToolsSnapshot()
                         if (t.chargingAnimEnabled) {
                             com.example.feature.tools.system.ChargingAnimationOverlay.showBriefly(

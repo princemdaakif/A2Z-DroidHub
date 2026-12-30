@@ -247,9 +247,12 @@ class VpnRepositoryAndParserTest {
     fun vpnPrefsStore_persistsAutoReconnectAndSplitTunneling() {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         val store = VpnPrefsStore(ctx)
-        assertTrue(store.isAutoReconnectEnabled())
+        assertFalse(store.isAutoReconnectEnabled())
         assertEquals(VpnSplitTunnelMode.ALL_APPS, store.getSplitTunnelMode())
         assertTrue(store.getSplitTunnelPackages().isEmpty())
+
+        store.setAutoReconnectEnabled(true)
+        assertTrue(store.isAutoReconnectEnabled())
 
         store.setAutoReconnectEnabled(false)
         store.setSplitTunnelMode(VpnSplitTunnelMode.BYPASS_SELECTED)

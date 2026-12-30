@@ -89,16 +89,14 @@ class VpnController @Inject constructor(
 
             if (_stage.value == VpnConnectionStage.CONNECTED && _autoReconnectEnabled.value && !userRequestedStop) {
                 VpnEngineBridge.notifyNetworkChanged()
-            } else if (_stage.value == VpnConnectionStage.ERROR && _autoReconnectEnabled.value && !userRequestedStop) {
-                val target = _activeServer.value
-                if (target != null && VpnService.prepare(context) == null) {
-                    scheduleAutoReconnect(target, lastFailoverPool, delayMs = 800L)
-                }
             }
         }
     }
 
     init {
+        if (!_standbyNotificationEnabled.value) {
+            cancelStandbyNotification()
+        }
         restoreLastSelectedOrMeta()
         observeEngineBridge()
     }
@@ -295,9 +293,9 @@ class VpnController @Inject constructor(
                     _statusBanner.value = "${current.displayCountry} relay slow — switching to ${backup.ip}"
                     connect(backup, backups.filterNot { it.id == current.id }, skipFastRace = true)
                 } else {
-                    disconnect(userInitiated = false)
+                    disconnect(userInitiated = true)
                     _stage.value = VpnConnectionStage.ERROR
-                    _statusBanner.value = "Connection timed out for ${current.displayCountry}. Try Fastest or another country."
+                    _statusBanner.value = "Connection timed out for ${current.displayCountry}. Tap Connect when ready."
                 }
             }
         }
@@ -336,6 +334,7 @@ class VpnController @Inject constructor(
 
     fun disconnect(userInitiated: Boolean = true) {
         userRequestedStop = userInitiated
+        reconnectAttemptCount = 0
         connectJob?.cancel()
         watchdogJob?.cancel()
         autoReconnectJob?.cancel()
@@ -504,6 +503,7 @@ class VpnController @Inject constructor(
 
             VpnConnectionStage.DISCONNECTED -> {
                 watchdogJob?.cancel()
+                if (userRequestedStop) autoReconnectJob?.cancel()
                 unregisterNetworkMonitor()
                 _traffic.value = VpnTrafficStats()
                 if (server != null) persistMeta(server, newStage, _traffic.value)
@@ -512,6 +512,7 @@ class VpnController @Inject constructor(
 
             VpnConnectionStage.ERROR -> {
                 watchdogJob?.cancel()
+                if (userRequestedStop) autoReconnectJob?.cancel()
                 unregisterNetworkMonitor()
                 _traffic.value = VpnTrafficStats()
                 if (server != null) persistMeta(server, newStage, _traffic.value)

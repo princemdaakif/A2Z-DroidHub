@@ -67,6 +67,10 @@ class VpnActionReceiver : BroadcastReceiver() {
                     ACTION_SERVICE_STOPPED -> {
                         controller.onServiceStoppedBroadcast()
                     }
+
+                    ACTION_HIDE_NOTIFICATION -> {
+                        controller.setNotificationToggleEnabled(false)
+                    }
                 }
             } catch (t: Throwable) {
                 Handler(Looper.getMainLooper()).post {
@@ -98,5 +102,6 @@ class VpnActionReceiver : BroadcastReceiver() {
         const val ACTION_SWITCH_COUNTRY = "com.example.feature.vpn.ACTION_SWITCH_COUNTRY"
         const val ACTION_CYCLE_READY_COUNTRY = "com.example.feature.vpn.ACTION_CYCLE_READY_COUNTRY"
         const val ACTION_SERVICE_STOPPED = "com.example.feature.vpn.ACTION_SERVICE_STOPPED"
+        const val ACTION_HIDE_NOTIFICATION = "com.example.feature.vpn.ACTION_HIDE_NOTIFICATION"
     }
 }

@@ -260,10 +260,13 @@ class DroidHubOpenVpnService : VpnService() {
                 }
 
                 startTunnelSession(ovpnConfig)
-                return START_STICKY
+                return START_NOT_STICKY
             }
 
-            else -> return START_NOT_STICKY
+            else -> {
+                stopSelfAndForeground()
+                return START_NOT_STICKY
+            }
         }
     }
 
