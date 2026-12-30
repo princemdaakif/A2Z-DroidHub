@@ -14,6 +14,7 @@ class ShareContentRouterTest {
             "https://amzn.to/3AbCdEf",
             "https://amzn.in/d/01234567",
             "Take a look at this on Flipkart https://dl.flipkart.com/s/xyz123",
+            "Adjustable Free Size Lock Date Function Working Analog https://dl.flipkart.com/dl/nijamrut-watch/p/itm123",
             "https://fktr.in/abc987",
             "https://www.myntra.com/shoes/nike/12345/buy",
             "Limited-time deal ₹999 https://coolshop.example.com/product/smart-watch"

@@ -155,6 +155,7 @@ fun PriceTrackerScreen(
     var deletingProduct by remember { mutableStateOf<TrackedProductEntity?>(null) }
     var prefillCalcProduct by remember { mutableStateOf<TrackedProductEntity?>(null) }
     var clipboardUrl by remember { mutableStateOf<String?>(null) }
+    var clipboardRawText by remember { mutableStateOf<String?>(null) }
     var hasNotifPerm by remember {
         mutableStateOf(
             Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
@@ -189,9 +190,13 @@ fun PriceTrackerScreen(
     LaunchedEffect(ui.selectedTab) {
         if (ui.selectedTab == PriceTrackerTab.DASHBOARD) {
             val rawClip = runCatching { clipboard.getText()?.text.orEmpty() }.getOrDefault("")
-            clipboardUrl = if (PriceParsingAndAlertRules.isShoppingUrl(rawClip)) {
-                PriceParsingAndAlertRules.extractFirstUrl(rawClip)
-            } else null
+            if (PriceParsingAndAlertRules.isShoppingUrl(rawClip)) {
+                clipboardUrl = PriceParsingAndAlertRules.extractFirstUrl(rawClip)
+                clipboardRawText = rawClip
+            } else {
+                clipboardUrl = null
+                clipboardRawText = null
+            }
         }
     }
 
@@ -478,6 +483,7 @@ fun PriceTrackerScreen(
                         onBack = { viewModel.closeAddProduct() },
                         onUrlChange = viewModel::updateAddInputUrl,
                         onFetchPreview = viewModel::previewProductUrl,
+                        onCancelFetch = viewModel::cancelPreview,
                         onOpenStoreSearch = { q, store -> openExternalUrl(viewModel.buildStoreSearchUrl(q, store)) },
                         onOpenExternalUrl = { url -> openExternalUrl(url) },
                         onSaveProduct = { url, title, manualPrice, targetPrice, alertMode, sigPct, watch, bis, inc, notes, css, wt, wtc, obs, guard, mins ->
@@ -577,12 +583,20 @@ fun PriceTrackerScreen(
                             watchlistedCount = watchlistedProducts.size,
                             activeAlertsCount = activeAlertsCount,
                             clipboardUrl = clipboardUrl,
-                            onDismissClipboard = { clipboardUrl = null },
-                            onTrackClipboard = { url ->
+                            onDismissClipboard = {
                                 clipboardUrl = null
-                                viewModel.openAddProduct(url, autoExtract = true)
+                                clipboardRawText = null
                             },
-                            onQuickPasteTrack = { url -> viewModel.openAddProduct(url, autoExtract = true) },
+                            onTrackClipboard = { url ->
+                                val raw = clipboardRawText?.ifBlank { url } ?: url
+                                clipboardUrl = null
+                                clipboardRawText = null
+                                viewModel.openAddProduct(prefillUrl = url, rawSharedText = raw, autoExtract = true)
+                            },
+                            onQuickPasteTrack = { raw ->
+                                val extracted = PriceParsingAndAlertRules.extractFirstUrl(raw) ?: raw
+                                viewModel.openAddProduct(prefillUrl = extracted, rawSharedText = raw, autoExtract = true)
+                            },
                             onOpenBrowseStores = { viewModel.selectTab(PriceTrackerTab.DEALS) },
                             onPlatformFilter = viewModel::setPlatformFilter,
                             onSearchChange = viewModel::updateSearchQuery,
@@ -843,16 +857,28 @@ private fun DashboardTabContent(
                 ) {
                     OutlinedTextField(
                         value = quickUrl,
-                        onValueChange = { quickUrl = it },
+                        onValueChange = { next ->
+                            quickUrl = next
+                            val pastedUrl = PriceParsingAndAlertRules.extractFirstUrl(next)
+                            if (pastedUrl != null && (pastedUrl.startsWith("https://", true) || pastedUrl.startsWith("http://", true)) &&
+                                next.length >= pastedUrl.length && next.contains("://")
+                            ) {
+                                // Only auto-jump on real paste (when string is an actual URL rather than typing)
+                                if (PriceParsingAndAlertRules.isShoppingUrl(next)) {
+                                    onQuickPasteTrack(next)
+                                    quickUrl = ""
+                                }
+                            }
+                        },
                         placeholder = { Text("Paste Amazon, Flipkart, Myntra, Croma… link") },
                         leadingIcon = { Icon(Icons.Rounded.Link, contentDescription = null, tint = PtPalette.Cyan) },
                         trailingIcon = {
                             IconButton(
                                 onClick = {
-                                    val clip = clipboard.getText()?.text.orEmpty()
-                                    val link = PriceParsingAndAlertRules.extractFirstUrl(clip) ?: clip.trim()
-                                    if (link.isNotBlank()) {
-                                        quickUrl = link
+                                    val clip = clipboard.getText()?.text.orEmpty().trim()
+                                    if (clip.isNotBlank()) {
+                                        quickUrl = ""
+                                        onQuickPasteTrack(clip)
                                     }
                                 }
                             ) {
@@ -1809,7 +1835,7 @@ private fun SettingsTabContent(
                 Text("Monitoring & Extraction Engine", style = DsType.sectionTitle, color = PtPalette.TextPrimary)
                 SettingSwitchRow(
                     title = "Auto-Use WebView Fallback",
-                    subtitle = "Render JS-only pages (Flipkart, Myntra, Croma, Reliance) silently with a 12s timeout when direct HTTP fails",
+                    subtitle = "Render JS-only pages (Flipkart, Myntra, Croma, Reliance) safely with a 7s timeout when direct HTTP fails",
                     checked = settings.priceAutoWebViewFallback,
                     onCheckedChange = onSetAutoWebViewFallback
                 )

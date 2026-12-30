@@ -183,7 +183,7 @@ class PriceAlertNotificationManager(private val context: Context) {
         ensureChannels()
         val openAppIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra("route", "tool/price_tracker")
+            putExtra(MainActivity.EXTRA_START_ROUTE, "tool/price_tracker")
         }
         val pi = PendingIntent.getActivity(
             context,
@@ -218,7 +218,7 @@ class PriceAlertNotificationManager(private val context: Context) {
     ) {
         val openAppIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra("route", "tool/price_tracker?productId=${Uri.encode(product.id)}")
+            putExtra(MainActivity.EXTRA_START_ROUTE, "tool/price_tracker?productId=${Uri.encode(product.id)}")
         }
         val openAppPi = PendingIntent.getActivity(
             context,
@@ -228,15 +228,22 @@ class PriceAlertNotificationManager(private val context: Context) {
         )
 
         val buyUrl = product.resolvedUrl.ifBlank { product.url }
-        val openStoreIntent = Intent(Intent.ACTION_VIEW, Uri.parse(buyUrl)).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        val safeBuyUri = runCatching {
+            val u = Uri.parse(buyUrl)
+            val s = u.scheme?.lowercase(Locale.US)
+            if (s == "http" || s == "https") u else null
+        }.getOrNull()
+        val openStorePi = safeBuyUri?.let { uri ->
+            val openStoreIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            }
+            PendingIntent.getActivity(
+                context,
+                notificationId + 1000,
+                openStoreIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
         }
-        val openStorePi = PendingIntent.getActivity(
-            context,
-            notificationId + 1000,
-            openStoreIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
 
         val largeIcon = product.imageUrl?.takeIf { it.startsWith("http") }?.let { imgUrl ->
             runCatching {
@@ -257,7 +264,9 @@ class PriceAlertNotificationManager(private val context: Context) {
             .setCategory(NotificationCompat.CATEGORY_PROMO)
             .setAutoCancel(true)
             .setContentIntent(openAppPi)
-            .addAction(0, "Open Store", openStorePi)
+            .apply {
+                if (openStorePi != null) addAction(0, "Open Store", openStorePi)
+            }
             .addAction(0, "Price Chart", openAppPi)
 
         if (largeIcon != null) builder.setLargeIcon(largeIcon)

@@ -21,7 +21,7 @@ import org.robolectric.annotation.Config
 import java.io.IOException
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [35])
 class PriceTrackerShareAndFetchTest {
 
     private val context: Context get() = RuntimeEnvironment.getApplication()
@@ -216,5 +216,88 @@ class PriceTrackerShareAndFetchTest {
         )
         assertEquals(5, calls)
         assertEquals(5, logs.size)
+    }
+
+    @Test
+    fun flipkartDlMirrorLink_rewritesDirectlyToWwwAndFetchesPriceWithoutHanging() = runBlocking {
+        val dlUrl = "https://dl.flipkart.com/dl/nijamrut-analog-watch-men/p/itm998877?pid=WAT123456"
+        val rewritten = GenericHtmlPriceProvider.rewriteFlipkartDeepLink(dlUrl)
+        assertEquals(
+            "https://www.flipkart.com/nijamrut-analog-watch-men/p/itm998877?pid=WAT123456",
+            rewritten
+        )
+
+        val urlsRequested = mutableListOf<String>()
+        val client = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val url = chain.request().url.toString()
+                urlsRequested += url
+                htmlResponse(
+                    url,
+                    200,
+                    """
+                    <html><head>
+                      <title>NIJAMRUT Analog Watch - Flipkart</title>
+                      <meta property="og:title" content="NIJAMRUT Analog Watch for Men" />
+                      <meta property="og:image" content="https://rukminim2.flixcart.com/image/watch.jpg" />
+                    </head><body>
+                      <div class="Nx9bqj CxhGGd">₹330</div>
+                      <div class="yRaY8j A6+E6v">₹999</div>
+                      ${"z".repeat(400)}
+                    </body></html>
+                    """.trimIndent()
+                )
+            })
+            .build()
+
+        val progress = mutableListOf<String>()
+        val start = System.currentTimeMillis()
+        val router = PriceProviderRouter(context, client)
+        val meta = router.resolveAndFetch(
+            rawInput = "Adjustable Free Size Lock Date Function Working Analog $dlUrl",
+            allowWebViewFallback = false,
+            forceRefresh = true,
+            onProgress = { progress += it }
+        )
+        val elapsedMs = System.currentTimeMillis() - start
+
+        assertNotNull(meta)
+        assertTrue("Expected fast fetch < 8s, got ${elapsedMs}ms", elapsedMs < 8_000L)
+        assertTrue("Should skip dl.flipkart.com host directly, got $urlsRequested",
+            urlsRequested.isNotEmpty() && urlsRequested.all { it.startsWith("https://www.flipkart.com/") }
+        )
+        assertEquals(ShoppingPlatform.FLIPKART, meta!!.platform)
+        assertEquals(330.0, meta.price!!, 0.01)
+        assertEquals(999.0, meta.originalPrice!!, 0.01)
+        assertFalse(meta.fetchFailed)
+        assertTrue(progress.contains("Found title and price"))
+    }
+
+    @Test
+    fun intentRedirect_extractsBrowserFallbackUrlSafely() {
+        val intentLoc = "intent://www.flipkart.com/demo/p/itm1#Intent;scheme=https;package=com.flipkart.android;S.browser_fallback_url=https%3A%2F%2Fwww.flipkart.com%2Fdemo%2Fp%2Fitm1;end"
+        assertEquals(
+            "https://www.flipkart.com/demo/p/itm1",
+            GenericHtmlPriceProvider.extractBrowserFallbackFromIntentUrl(intentLoc)
+        )
+        assertNull(GenericHtmlPriceProvider.extractBrowserFallbackFromIntentUrl("flipkart://open/home"))
+        assertNull(GenericHtmlPriceProvider.extractBrowserFallbackFromIntentUrl(null))
+    }
+
+    @Test
+    fun pdfToolkitAlias_doesNotAcceptPlainTextSendShares() {
+        val manifestFile = java.io.File("src/main/AndroidManifest.xml").let {
+            if (it.exists()) it else java.io.File("app/src/main/AndroidManifest.xml")
+        }
+        assertTrue("AndroidManifest.xml must exist", manifestFile.exists())
+        val xml = manifestFile.readText()
+        val aliasBlock = xml.substringAfter("android:name=\".PdfToolkitShareAlias\"")
+            .substringBefore("</activity-alias>")
+        val sendFilter = aliasBlock.substringAfter("android.intent.action.SEND")
+            .substringBefore("</intent-filter>")
+        assertFalse(
+            "PdfToolkitShareAlias SEND filter must NOT declare text/plain",
+            sendFilter.contains("android:mimeType=\"text/plain\"")
+        )
     }
 }

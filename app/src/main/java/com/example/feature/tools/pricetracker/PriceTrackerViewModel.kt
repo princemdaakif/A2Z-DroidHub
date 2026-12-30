@@ -16,11 +16,13 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -89,7 +91,8 @@ data class PriceTrackerUiState(
     val fetchLogs: List<PriceFetchLogEntry> = emptyList(),
     val sharedHintTitle: String = "",
     val sharedHintPriceText: String = "",
-    val fetchFailed: Boolean = false
+    val fetchFailed: Boolean = false,
+    val inputSessionSeq: Int = 0
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -143,24 +146,11 @@ class PriceTrackerViewModel @Inject constructor(
             runCatching { notifier.ensureChannels() }
             runCatching { refreshBatteryOptStatus() }
             runCatching {
-                val s = prefs.settingsFlow.valueOrFirst()
+                val s = prefs.settingsFlow.first()
                 PriceTrackerWorker.schedulePeriodic(appContext, s.priceCheckIntervalMinutes, s.priceWifiOnly)
             }
         }
     }
-
-    private suspend fun kotlinx.coroutines.flow.Flow<UserSettings>.valueOrFirst(): UserSettings {
-        var firstVal = UserSettings()
-        runCatching {
-            this.collect {
-                firstVal = it
-                throw CancellationMarker()
-            }
-        }
-        return firstVal
-    }
-
-    private class CancellationMarker : RuntimeException()
 
     fun refreshBatteryOptStatus() {
         val pm = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
@@ -179,37 +169,50 @@ class PriceTrackerViewModel @Inject constructor(
     }
 
     private var previewJob: kotlinx.coroutines.Job? = null
+    private var autoFetchDebounceJob: kotlinx.coroutines.Job? = null
+    private var lastAutoFetchedUrl: String = ""
 
     fun openAddProduct(
         prefillUrl: String = "",
         rawSharedText: String = prefillUrl,
         autoExtract: Boolean = false
     ) {
-        val hint = SharedProductTextParser.parseSharedText(rawSharedText.ifBlank { prefillUrl })
+        autoFetchDebounceJob?.cancel()
+        autoFetchDebounceJob = null
+        previewJob?.cancel()
+        previewJob = null
+        val combinedRaw = rawSharedText.ifBlank { prefillUrl }
+        val hint = SharedProductTextParser.parseSharedText(combinedRaw)
         val resolvedInput = hint?.url ?: prefillUrl
         val priceText = hint?.price?.let { formatEditablePrice(it) }.orEmpty()
+        lastAutoFetchedUrl = if (autoExtract) resolvedInput else ""
         _ui.update {
             it.copy(
                 showAddProductScreen = true,
                 selectedProductId = null,
-                addInputUrl = resolvedInput.ifBlank { it.addInputUrl },
+                addInputUrl = resolvedInput,
+                isPreviewLoading = false,
                 previewMeta = null,
                 previewError = null,
                 fetchProgressText = "",
                 fetchLogs = emptyList(),
                 sharedHintTitle = hint?.title.orEmpty(),
                 sharedHintPriceText = priceText,
-                fetchFailed = false
+                fetchFailed = false,
+                inputSessionSeq = it.inputSessionSeq + 1
             )
         }
         if (autoExtract && resolvedInput.isNotBlank()) {
-            previewProductUrl(rawSharedText.ifBlank { resolvedInput })
+            previewProductUrl(combinedRaw.ifBlank { resolvedInput })
         }
     }
 
     fun closeAddProduct() {
+        autoFetchDebounceJob?.cancel()
+        autoFetchDebounceJob = null
         previewJob?.cancel()
         previewJob = null
+        lastAutoFetchedUrl = ""
         _ui.update {
             it.copy(
                 showAddProductScreen = false,
@@ -225,16 +228,65 @@ class PriceTrackerViewModel @Inject constructor(
         }
     }
 
+    fun cancelPreview() {
+        autoFetchDebounceJob?.cancel()
+        autoFetchDebounceJob = null
+        previewJob?.cancel()
+        previewJob = null
+        _ui.update {
+            it.copy(
+                isPreviewLoading = false,
+                fetchProgressText = "",
+                previewError = null
+            )
+        }
+    }
+
     fun updateAddInputUrl(value: String) {
+        if (value.isBlank()) {
+            autoFetchDebounceJob?.cancel()
+            autoFetchDebounceJob = null
+            previewJob?.cancel()
+            previewJob = null
+            lastAutoFetchedUrl = ""
+            _ui.update {
+                it.copy(
+                    addInputUrl = "",
+                    isPreviewLoading = false,
+                    previewMeta = null,
+                    previewError = null,
+                    fetchProgressText = "",
+                    fetchLogs = emptyList(),
+                    sharedHintTitle = "",
+                    sharedHintPriceText = "",
+                    fetchFailed = false,
+                    inputSessionSeq = it.inputSessionSeq + 1
+                )
+            }
+            return
+        }
         val hint = SharedProductTextParser.parseSharedText(value)
+        val extractedUrl = hint?.url
+        val isNewUrl = !extractedUrl.isNullOrBlank() && extractedUrl != lastAutoFetchedUrl
         _ui.update {
             it.copy(
                 addInputUrl = value,
                 previewError = null,
                 fetchFailed = false,
-                sharedHintTitle = hint?.title?.ifBlank { null } ?: it.sharedHintTitle,
-                sharedHintPriceText = hint?.price?.let { p -> formatEditablePrice(p) } ?: it.sharedHintPriceText
+                sharedHintTitle = hint?.title?.ifBlank { null } ?: if (isNewUrl) "" else it.sharedHintTitle,
+                sharedHintPriceText = hint?.price?.let { p -> formatEditablePrice(p) } ?: if (isNewUrl) "" else it.sharedHintPriceText,
+                inputSessionSeq = if (isNewUrl) it.inputSessionSeq + 1 else it.inputSessionSeq
             )
+        }
+        // Automatically resolve & fetch whenever a new valid product link is pasted/typed
+        if (isNewUrl && extractedUrl != null &&
+            (extractedUrl.startsWith("https://", true) || extractedUrl.startsWith("http://", true))
+        ) {
+            autoFetchDebounceJob?.cancel()
+            autoFetchDebounceJob = viewModelScope.launch {
+                delay(350L)
+                previewProductUrl(value)
+            }
         }
     }
 
@@ -423,22 +475,30 @@ class PriceTrackerViewModel @Inject constructor(
             }
             return
         }
+        autoFetchDebounceJob?.cancel()
+        autoFetchDebounceJob = null
         previewJob?.cancel()
+        lastAutoFetchedUrl = url
+        val previousHintTitle = _ui.value.sharedHintTitle
+        val previousHintPrice = _ui.value.sharedHintPriceText
+        val effectiveHintTitle = hint?.title?.ifBlank { null } ?: previousHintTitle
+        val effectiveHintPrice = hint?.price?.let { p -> formatEditablePrice(p) } ?: previousHintPrice
         previewJob = viewModelScope.launch {
             _ui.update {
                 it.copy(
                     addInputUrl = url,
                     isPreviewLoading = true,
+                    previewMeta = null,
                     previewError = null,
                     fetchFailed = false,
                     fetchProgressText = "Resolving link",
                     fetchLogs = emptyList(),
-                    sharedHintTitle = hint?.title?.ifBlank { null } ?: it.sharedHintTitle,
-                    sharedHintPriceText = hint?.price?.let { p -> formatEditablePrice(p) } ?: it.sharedHintPriceText
+                    sharedHintTitle = effectiveHintTitle,
+                    sharedHintPriceText = effectiveHintPrice
                 )
             }
-            val meta = try {
-                kotlinx.coroutines.withTimeoutOrNull(36_000L) {
+            try {
+                val meta = kotlinx.coroutines.withTimeoutOrNull(22_000L) {
                     router.resolveAndFetch(
                         rawInput = rawInput,
                         allowWebViewFallback = settings.value.priceAutoWebViewFallback,
@@ -448,38 +508,58 @@ class PriceTrackerViewModel @Inject constructor(
                         }
                     )
                 }
+                val finalMeta = meta ?: ExtractedProductMetadata(
+                    resolvedUrl = GenericHtmlPriceProvider.rewriteFlipkartDeepLink(url),
+                    canonicalUrl = PriceParsingAndAlertRules.normalizeCanonicalUrl(GenericHtmlPriceProvider.rewriteFlipkartDeepLink(url)),
+                    canonicalKey = PriceParsingAndAlertRules.extractCanonicalProductKey(GenericHtmlPriceProvider.rewriteFlipkartDeepLink(url)),
+                    platform = PriceParsingAndAlertRules.detectPlatform(url),
+                    title = effectiveHintTitle.ifBlank {
+                        GenericHtmlPriceProvider.fallbackTitleFromUrl(url, PriceParsingAndAlertRules.detectPlatform(url))
+                    },
+                    price = hint?.price ?: PriceParsingAndAlertRules.parsePriceText(effectiveHintPrice),
+                    source = "timeout",
+                    statusMessage = PriceProviderRouter.FAILURE_USER_MESSAGE,
+                    confidenceLabel = "Estimated",
+                    fetchLogs = listOf(
+                        PriceFetchLogEntry("Timeout", SharedProductTextParser.hostOf(url), null, "Exceeded fetch timeout")
+                    ),
+                    fetchFailed = (hint?.price ?: PriceParsingAndAlertRules.parsePriceText(effectiveHintPrice)) == null
+                )
+                val failed = finalMeta.fetchFailed || finalMeta.price == null
+                _ui.update {
+                    it.copy(
+                        isPreviewLoading = false,
+                        previewMeta = finalMeta,
+                        fetchLogs = finalMeta.fetchLogs,
+                        fetchFailed = failed,
+                        fetchProgressText = if (!failed) "Found title and price" else "",
+                        previewError = if (failed) PriceProviderRouter.FAILURE_USER_MESSAGE else null
+                    )
+                }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
-            } catch (_: Throwable) {
-                null
-            }
-            val finalMeta = meta ?: ExtractedProductMetadata(
-                resolvedUrl = url,
-                canonicalUrl = PriceParsingAndAlertRules.normalizeCanonicalUrl(url),
-                canonicalKey = PriceParsingAndAlertRules.extractCanonicalProductKey(url),
-                platform = PriceParsingAndAlertRules.detectPlatform(url),
-                title = hint?.title ?: _ui.value.sharedHintTitle.ifBlank {
-                    GenericHtmlPriceProvider.fallbackTitleFromUrl(url, PriceParsingAndAlertRules.detectPlatform(url))
-                },
-                price = hint?.price ?: PriceParsingAndAlertRules.parsePriceText(_ui.value.sharedHintPriceText),
-                source = "timeout",
-                statusMessage = PriceProviderRouter.FAILURE_USER_MESSAGE,
-                confidenceLabel = "Estimated",
-                fetchLogs = listOf(
-                    PriceFetchLogEntry("Timeout", SharedProductTextParser.hostOf(url), null, "Exceeded step timeout")
-                ),
-                fetchFailed = true
-            )
-            val failed = finalMeta.fetchFailed || finalMeta.price == null
-            _ui.update {
-                it.copy(
-                    isPreviewLoading = false,
-                    previewMeta = finalMeta,
-                    fetchLogs = finalMeta.fetchLogs,
-                    fetchFailed = failed,
-                    fetchProgressText = if (!failed) "Found title and price" else "",
-                    previewError = if (failed) PriceProviderRouter.FAILURE_USER_MESSAGE else null
-                )
+            } catch (t: Throwable) {
+                val fallbackPrice = hint?.price ?: PriceParsingAndAlertRules.parsePriceText(effectiveHintPrice)
+                _ui.update {
+                    it.copy(
+                        isPreviewLoading = false,
+                        fetchProgressText = "",
+                        fetchFailed = fallbackPrice == null,
+                        fetchLogs = listOf(
+                            PriceFetchLogEntry(
+                                step = "Error",
+                                host = SharedProductTextParser.hostOf(url),
+                                detail = (t.javaClass.simpleName + ": " + (t.message ?: "")).take(80)
+                            )
+                        ),
+                        previewError = if (fallbackPrice == null) PriceProviderRouter.FAILURE_USER_MESSAGE else null
+                    )
+                }
+            } finally {
+                _ui.update { prev ->
+                    if (prev.isPreviewLoading) prev.copy(isPreviewLoading = false, fetchProgressText = "")
+                    else prev
+                }
             }
         }
     }

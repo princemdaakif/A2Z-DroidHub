@@ -1,10 +1,13 @@
 package com.example.feature.tools.pricetracker
 
 import android.annotation.SuppressLint
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -1029,23 +1032,30 @@ fun InAppBrowserVerifyDialog(
 
     DisposableEffect(Unit) {
         onDispose {
-            runCatching {
-                webViewRef?.evaluateJavascript(SmartPriceVerifier.VISUAL_PICKER_DISABLE_JS, null)
-                webViewRef?.removeJavascriptInterface("__a2zPickerBridge")
-                webViewRef?.stopLoading()
-                webViewRef?.destroy()
-                webViewRef = null
+            val wv = webViewRef
+            webViewRef = null
+            if (wv != null) {
+                runCatching {
+                    wv.evaluateJavascript(SmartPriceVerifier.VISUAL_PICKER_DISABLE_JS, null)
+                    wv.removeJavascriptInterface("__a2zPickerBridge")
+                    wv.stopLoading()
+                    wv.webViewClient = WebViewClient()
+                    wv.loadUrl("about:blank")
+                }
+                mainHandler.postDelayed({ runCatching { wv.destroy() } }, 180L)
             }
         }
     }
 
     LaunchedEffect(pickModeActive, webViewRef) {
         val wv = webViewRef ?: return@LaunchedEffect
-        wv.evaluateJavascript(
-            if (pickModeActive) SmartPriceVerifier.VISUAL_PICKER_ENABLE_JS
-            else SmartPriceVerifier.VISUAL_PICKER_DISABLE_JS,
-            null
-        )
+        runCatching {
+            wv.evaluateJavascript(
+                if (pickModeActive) SmartPriceVerifier.VISUAL_PICKER_ENABLE_JS
+                else SmartPriceVerifier.VISUAL_PICKER_DISABLE_JS,
+                null
+            )
+        }
         statusNote = if (pickModeActive) {
             "Tap the price or status text on the page to highlight & pin it."
         } else {
@@ -1155,27 +1165,75 @@ fun InAppBrowserVerifyDialog(
                                 "__a2zPickerBridge"
                             )
                             webViewClient = object : WebViewClient() {
+                                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                                    val reqUrl = request?.url?.toString().orEmpty()
+                                    if (reqUrl.startsWith("https://", true) || reqUrl.startsWith("http://", true)) {
+                                        val rewritten = GenericHtmlPriceProvider.rewriteFlipkartDeepLink(reqUrl)
+                                        if (rewritten != reqUrl) {
+                                            runCatching { view?.loadUrl(rewritten) }
+                                            return true
+                                        }
+                                        return false
+                                    }
+                                    val fallback = GenericHtmlPriceProvider.extractBrowserFallbackFromIntentUrl(reqUrl)
+                                    if (!fallback.isNullOrBlank()) {
+                                        runCatching { view?.loadUrl(GenericHtmlPriceProvider.rewriteFlipkartDeepLink(fallback)) }
+                                    }
+                                    return true
+                                }
+
+                                @Suppress("DEPRECATION")
+                                override fun shouldOverrideUrlLoading(view: WebView?, targetUrl: String?): Boolean {
+                                    val reqUrl = targetUrl.orEmpty()
+                                    if (reqUrl.startsWith("https://", true) || reqUrl.startsWith("http://", true)) {
+                                        val rewritten = GenericHtmlPriceProvider.rewriteFlipkartDeepLink(reqUrl)
+                                        if (rewritten != reqUrl) {
+                                            runCatching { view?.loadUrl(rewritten) }
+                                            return true
+                                        }
+                                        return false
+                                    }
+                                    val fallback = GenericHtmlPriceProvider.extractBrowserFallbackFromIntentUrl(reqUrl)
+                                    if (!fallback.isNullOrBlank()) {
+                                        runCatching { view?.loadUrl(GenericHtmlPriceProvider.rewriteFlipkartDeepLink(fallback)) }
+                                    }
+                                    return true
+                                }
+
                                 override fun onPageFinished(view: WebView?, loadedUrl: String?) {
                                     isLoading = false
                                     if (pickModeActive) {
-                                        view?.evaluateJavascript(SmartPriceVerifier.VISUAL_PICKER_ENABLE_JS, null)
+                                        runCatching { view?.evaluateJavascript(SmartPriceVerifier.VISUAL_PICKER_ENABLE_JS, null) }
                                     }
-                                    view?.evaluateJavascript(HiddenWebViewPriceExtractor.EXTRACTION_JS) { raw ->
-                                        val unquoted = runCatching { JSONObject("{\"v\":$raw}").optString("v") }.getOrDefault(raw.orEmpty())
-                                        runCatching { JSONObject(unquoted) }.getOrNull()?.let { obj ->
-                                            val p = PriceParsingAndAlertRules.parsePriceText(obj.optString("price"))
-                                            if (p != null && detectedPriceText.isBlank()) {
-                                                detectedPriceText = p.toInt().toString()
-                                                statusNote = "Detected live price ${formatInr(p, currencySymbol)} — confirm or tap another element."
+                                    runCatching {
+                                        view?.evaluateJavascript(HiddenWebViewPriceExtractor.EXTRACTION_JS) { raw ->
+                                            val unquoted = runCatching { JSONObject("{\"v\":$raw}").optString("v") }.getOrDefault(raw.orEmpty())
+                                            runCatching { JSONObject(unquoted) }.getOrNull()?.let { obj ->
+                                                val p = PriceParsingAndAlertRules.parsePriceText(obj.optString("price"))
+                                                if (p != null && detectedPriceText.isBlank()) {
+                                                    detectedPriceText = p.toInt().toString()
+                                                    statusNote = "Detected live price ${formatInr(p, currencySymbol)} — confirm or tap another element."
+                                                }
+                                                detectedMrp = PriceParsingAndAlertRules.parsePriceText(obj.optString("mrp"))
+                                                detectedTitle = obj.optString("title").takeIf { it.length >= 4 }
+                                                detectedInStock = obj.optBoolean("inStock", true)
                                             }
-                                            detectedMrp = PriceParsingAndAlertRules.parsePriceText(obj.optString("mrp"))
-                                            detectedTitle = obj.optString("title").takeIf { it.length >= 4 }
-                                            detectedInStock = obj.optBoolean("inStock", true)
                                         }
                                     }
                                 }
+
+                                override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+                                    isLoading = false
+                                    statusNote = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && detail?.didCrash() == true) {
+                                        "Browser view restarted safely — enter price below or tap Reload."
+                                    } else {
+                                        "Browser view stopped by system — enter price below."
+                                    }
+                                    webViewRef = null
+                                    return true
+                                }
                             }
-                            loadUrl(url)
+                            runCatching { loadUrl(GenericHtmlPriceProvider.rewriteFlipkartDeepLink(url)) }
                             webViewRef = this
                         }
                     },
@@ -1250,19 +1308,21 @@ fun InAppBrowserVerifyDialog(
                             )
                             OutlinedButton(
                                 onClick = {
-                                    webViewRef?.evaluateJavascript(HiddenWebViewPriceExtractor.EXTRACTION_JS) { raw ->
-                                        val unquoted = runCatching { JSONObject("{\"v\":$raw}").optString("v") }.getOrDefault(raw.orEmpty())
-                                        runCatching { JSONObject(unquoted) }.getOrNull()?.let { obj ->
-                                            val p = PriceParsingAndAlertRules.parsePriceText(obj.optString("price"))
-                                            if (p != null) {
-                                                detectedPriceText = p.toInt().toString()
-                                                statusNote = "Captured ${formatInr(p, currencySymbol)} from page"
-                                            } else {
-                                                statusNote = "No auto-price found — enable Tap Element or enter price manually."
+                                    runCatching {
+                                        webViewRef?.evaluateJavascript(HiddenWebViewPriceExtractor.EXTRACTION_JS) { raw ->
+                                            val unquoted = runCatching { JSONObject("{\"v\":$raw}").optString("v") }.getOrDefault(raw.orEmpty())
+                                            runCatching { JSONObject(unquoted) }.getOrNull()?.let { obj ->
+                                                val p = PriceParsingAndAlertRules.parsePriceText(obj.optString("price"))
+                                                if (p != null) {
+                                                    detectedPriceText = p.toInt().toString()
+                                                    statusNote = "Captured ${formatInr(p, currencySymbol)} from page"
+                                                } else {
+                                                    statusNote = "No auto-price found — enable Tap Element or enter price manually."
+                                                }
+                                                detectedMrp = PriceParsingAndAlertRules.parsePriceText(obj.optString("mrp"))
+                                                detectedTitle = obj.optString("title").takeIf { it.length >= 4 }
+                                                detectedInStock = obj.optBoolean("inStock", true)
                                             }
-                                            detectedMrp = PriceParsingAndAlertRules.parsePriceText(obj.optString("mrp"))
-                                            detectedTitle = obj.optString("title").takeIf { it.length >= 4 }
-                                            detectedInStock = obj.optBoolean("inStock", true)
                                         }
                                     }
                                 }

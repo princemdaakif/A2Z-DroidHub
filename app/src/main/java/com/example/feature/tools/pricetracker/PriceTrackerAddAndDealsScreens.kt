@@ -83,6 +83,7 @@ fun AddProductScreen(
     onBack: () -> Unit,
     onUrlChange: (String) -> Unit,
     onFetchPreview: (String) -> Unit,
+    onCancelFetch: () -> Unit = {},
     onOpenStoreSearch: (String, ShoppingPlatform) -> Unit,
     onOpenExternalUrl: (String) -> Unit = {},
     onSaveProduct: (
@@ -123,16 +124,16 @@ fun AddProductScreen(
     ) -> Unit = onSaveProduct
 ) {
     val clipboard = LocalClipboardManager.current
-    var titleOverride by remember(ui.previewMeta?.resolvedUrl, ui.sharedHintTitle) {
+    var titleOverride by remember(ui.inputSessionSeq) {
         mutableStateOf(ui.previewMeta?.title?.ifBlank { null } ?: ui.sharedHintTitle)
     }
-    var manualPrice by remember(ui.previewMeta?.resolvedUrl, ui.sharedHintPriceText) {
+    var manualPrice by remember(ui.inputSessionSeq) {
         val metaPrice = ui.previewMeta?.price?.let { p ->
             if (p % 1.0 == 0.0) p.toInt().toString() else String.format(java.util.Locale.US, "%.2f", p)
         }
         mutableStateOf(metaPrice ?: ui.sharedHintPriceText)
     }
-    var targetPrice by remember { mutableStateOf("") }
+    var targetPrice by remember(ui.inputSessionSeq) { mutableStateOf("") }
     var alertMode by remember { mutableStateOf(PriceAlertMode.ANY_DROP) }
     var significantPct by remember { mutableIntStateOf(10) }
     var addToWatchlist by remember { mutableStateOf(true) }
@@ -147,7 +148,7 @@ fun AddProductScreen(
     var customCheckMinutes by remember { mutableIntStateOf(0) }
     var storeSearchQuery by remember { mutableStateOf("") }
     var showVerifyBrowser by remember { mutableStateOf(false) }
-    var logCopied by remember { mutableStateOf(false) }
+    var logCopied by remember(ui.fetchLogs) { mutableStateOf(false) }
 
     LaunchedEffect(ui.sharedHintTitle, ui.sharedHintPriceText) {
         if (titleOverride.isBlank() && ui.sharedHintTitle.isNotBlank()) {
@@ -240,11 +241,11 @@ fun AddProductScreen(
                             }
                             IconButton(
                                 onClick = {
-                                    val clip = clipboard.getText()?.text.orEmpty()
-                                    val extracted = PriceParsingAndAlertRules.extractFirstUrl(clip) ?: clip.trim()
-                                    if (extracted.isNotBlank()) {
-                                        onUrlChange(extracted)
-                                        onFetchPreview(extracted)
+                                    val clip = clipboard.getText()?.text.orEmpty().trim()
+                                    if (clip.isNotBlank()) {
+                                        // Pass full raw share text so product title & ₹ price fill instantly
+                                        onUrlChange(clip)
+                                        onFetchPreview(clip)
                                     }
                                 },
                                 modifier = Modifier.testTag("pt_add_paste_btn")
@@ -288,7 +289,15 @@ fun AddProductScreen(
                             Text("Fetch Live Price", maxLines = 1, softWrap = false, fontWeight = FontWeight.SemiBold)
                         }
                     }
-                    if (ui.addInputUrl.isNotBlank()) {
+                    if (ui.isPreviewLoading) {
+                        OutlinedButton(
+                            onClick = onCancelFetch,
+                            border = BorderStroke(1.dp, PtPalette.Amber.copy(alpha = 0.55f)),
+                            modifier = Modifier.testTag("pt_cancel_fetch_btn")
+                        ) {
+                            Text("Cancel", color = PtPalette.Amber, maxLines = 1, softWrap = false)
+                        }
+                    } else if (ui.addInputUrl.isNotBlank()) {
                         OutlinedButton(
                             onClick = { showVerifyBrowser = true },
                             border = BorderStroke(1.dp, PtPalette.Emerald.copy(alpha = 0.5f))

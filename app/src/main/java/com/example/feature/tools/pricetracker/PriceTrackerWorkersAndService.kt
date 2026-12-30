@@ -454,7 +454,7 @@ class LivePriceMonitorService : Service() {
     private fun buildNotification(text: String): Notification {
         val openIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra("route", "tool/price_tracker")
+            putExtra(MainActivity.EXTRA_START_ROUTE, "tool/price_tracker")
         }
         val openPi = PendingIntent.getActivity(
             this, 8701, openIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
@@ -485,15 +485,19 @@ class LivePriceMonitorService : Service() {
 
         fun start(context: Context) {
             val intent = Intent(context, LivePriceMonitorService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
             }
         }
 
         fun stop(context: Context) {
-            context.stopService(Intent(context, LivePriceMonitorService::class.java))
+            runCatching {
+                context.stopService(Intent(context, LivePriceMonitorService::class.java))
+            }
         }
     }
 }
