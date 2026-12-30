@@ -259,6 +259,13 @@ fun ToolRouteHost(
         )
         return
     }
+    if (baseToolId == "game_controller_suite") {
+        com.example.feature.tools.game_controller_suite.GameControllerSuiteScreen(
+            onBack = onBack,
+            modifier = modifier
+        )
+        return
+    }
     if (baseToolId == "serial_terminal") {
         com.example.feature.tools.serial.SerialTerminalScreen(
             onBack = onBack,

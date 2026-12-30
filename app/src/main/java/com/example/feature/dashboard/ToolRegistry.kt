@@ -61,6 +61,7 @@ import androidx.compose.material.icons.rounded.Shortcut
 import androidx.compose.material.icons.rounded.SignalCellularAlt
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.TextFields
@@ -232,6 +233,13 @@ object ToolRegistry {
             Icons.Rounded.Keyboard, ToolCategory.TRANSFER_SHARE, "PC & Diagnostics",
             isPopular = true, shortHint = "PC remote",
             keywords = "pc keyboard mouse touchpad trackpad bluetooth hid remote media windows mac linux ctrl alt win"
+        ),
+        ToolRegistryEntry(
+            "game_controller_suite", "1v1 Game Controller",
+            "Play PC and Smart TV games solo or 1v1 over ultra-low latency Wi-Fi UDP, Bluetooth HID, or Wireless ADB",
+            Icons.Rounded.SportsEsports, ToolCategory.TRANSFER_SHARE, "PC & Diagnostics",
+            isPopular = true, shortHint = "1v1 Gamepad",
+            keywords = "game controller gamepad 1v1 multiplayer xbox gyro turbo udp bluetooth hid wireless adb smart tv crazygames"
         ),
         ToolRegistryEntry(
             "pc_monitor", "PC Monitor",

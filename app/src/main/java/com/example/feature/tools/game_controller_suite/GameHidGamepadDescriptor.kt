@@ -1,0 +1,252 @@
+package com.example.feature.tools.game_controller_suite
+
+/**
+ * Self-contained USB HID composite descriptor for native Bluetooth HID Gamepad + Keyboard + Mouse + Consumer Control.
+ * Zero dependency on any other module in the app.
+ *
+ * Report ID 1: Gamepad (7 bytes: [buttonsLow, buttonsHigh, hatAndPad, leftX, leftY, rightX, rightY, lt, rt] -> 9 bytes)
+ * Report ID 2: Keyboard (8 bytes: [modifier, reserved, k0..k5])
+ * Report ID 3: Relative Mouse (4 bytes: [buttons, dx, dy, wheel])
+ * Report ID 4: Consumer Media (2 bytes: [usageLow, usageHigh])
+ */
+object GameHidGamepadDescriptor {
+
+    const val REPORT_ID_GAMEPAD: Int = 1
+    const val REPORT_ID_KEYBOARD: Int = 2
+    const val REPORT_ID_MOUSE: Int = 3
+    const val REPORT_ID_CONSUMER: Int = 4
+
+    const val MEDIA_PLAY_PAUSE: Int = 0x00CD
+    const val MEDIA_MUTE: Int = 0x00E2
+    const val MEDIA_VOLUME_UP: Int = 0x00E9
+    const val MEDIA_VOLUME_DOWN: Int = 0x00EA
+
+    val DESCRIPTOR: ByteArray = byteArrayOf(
+        // =====================================================================
+        // Report ID 1: Standard Gamepad (16 buttons, 8-way Hat, LS X/Y, RS X/Y, LT/RT)
+        // =====================================================================
+        0x05.toByte(), 0x01.toByte(), // Usage Page (Generic Desktop)
+        0x09.toByte(), 0x05.toByte(), // Usage (Game Pad)
+        0xA1.toByte(), 0x01.toByte(), // Collection (Application)
+        0x85.toByte(), 0x01.toByte(), //   Report ID (1)
+        // 16 Buttons (2 bytes)
+        0x05.toByte(), 0x09.toByte(), //   Usage Page (Button)
+        0x19.toByte(), 0x01.toByte(), //   Usage Minimum (Button 1)
+        0x29.toByte(), 0x10.toByte(), //   Usage Maximum (Button 16)
+        0x15.toByte(), 0x00.toByte(), //   Logical Minimum (0)
+        0x25.toByte(), 0x01.toByte(), //   Logical Maximum (1)
+        0x75.toByte(), 0x01.toByte(), //   Report Size (1)
+        0x95.toByte(), 0x10.toByte(), //   Report Count (16)
+        0x81.toByte(), 0x02.toByte(), //   Input (Data, Var, Abs)
+        // Hat Switch (4 bits) + 4-bit padding (1 byte)
+        0x05.toByte(), 0x01.toByte(), //   Usage Page (Generic Desktop)
+        0x09.toByte(), 0x39.toByte(), //   Usage (Hat switch)
+        0x15.toByte(), 0x01.toByte(), //   Logical Minimum (1)
+        0x25.toByte(), 0x08.toByte(), //   Logical Maximum (8)
+        0x35.toByte(), 0x00.toByte(), //   Physical Minimum (0)
+        0x46.toByte(), 0x3B.toByte(), 0x01.toByte(), // Physical Maximum (315)
+        0x65.toByte(), 0x14.toByte(), //   Unit (Eng Rot: Angular Pos)
+        0x75.toByte(), 0x04.toByte(), //   Report Size (4)
+        0x95.toByte(), 0x01.toByte(), //   Report Count (1)
+        0x81.toByte(), 0x42.toByte(), //   Input (Data, Var, Abs, Null)
+        0x75.toByte(), 0x04.toByte(), //   Report Size (4)
+        0x95.toByte(), 0x01.toByte(), //   Report Count (1)
+        0x81.toByte(), 0x03.toByte(), //   Input (Const, Var, Abs)
+        // LS X/Y, RS X/Y (4 signed 8-bit axes: -127..127)
+        0x05.toByte(), 0x01.toByte(), //   Usage Page (Generic Desktop)
+        0x09.toByte(), 0x30.toByte(), //   Usage (X)
+        0x09.toByte(), 0x31.toByte(), //   Usage (Y)
+        0x09.toByte(), 0x32.toByte(), //   Usage (Z - Right Stick X)
+        0x09.toByte(), 0x35.toByte(), //   Usage (Rz - Right Stick Y)
+        0x15.toByte(), 0x81.toByte(), //   Logical Minimum (-127)
+        0x25.toByte(), 0x7F.toByte(), //   Logical Maximum (127)
+        0x75.toByte(), 0x08.toByte(), //   Report Size (8)
+        0x95.toByte(), 0x04.toByte(), //   Report Count (4)
+        0x81.toByte(), 0x02.toByte(), //   Input (Data, Var, Abs)
+        // Analog Triggers LT & RT (2 unsigned 8-bit axes: 0..255 -> Rx, Ry)
+        0x09.toByte(), 0x33.toByte(), //   Usage (Rx - Left Trigger)
+        0x09.toByte(), 0x34.toByte(), //   Usage (Ry - Right Trigger)
+        0x15.toByte(), 0x00.toByte(), //   Logical Minimum (0)
+        0x26.toByte(), 0xFF.toByte(), 0x00.toByte(), // Logical Maximum (255)
+        0x75.toByte(), 0x08.toByte(), //   Report Size (8)
+        0x95.toByte(), 0x02.toByte(), //   Report Count (2)
+        0x81.toByte(), 0x02.toByte(), //   Input (Data, Var, Abs)
+        0xC0.toByte(),                // End Collection
+
+        // =====================================================================
+        // Report ID 2: Standard Keyboard (for Unsupported Key-Map & Split Mode)
+        // =====================================================================
+        0x05.toByte(), 0x01.toByte(), // Usage Page (Generic Desktop)
+        0x09.toByte(), 0x06.toByte(), // Usage (Keyboard)
+        0xA1.toByte(), 0x01.toByte(), // Collection (Application)
+        0x85.toByte(), 0x02.toByte(), //   Report ID (2)
+        0x05.toByte(), 0x07.toByte(), //   Usage Page (Keyboard/Keypad)
+        0x19.toByte(), 0xE0.toByte(), //   Usage Minimum (Left Ctrl)
+        0x29.toByte(), 0xE7.toByte(), //   Usage Maximum (Right GUI)
+        0x15.toByte(), 0x00.toByte(), //   Logical Minimum (0)
+        0x25.toByte(), 0x01.toByte(), //   Logical Maximum (1)
+        0x75.toByte(), 0x01.toByte(), //   Report Size (1)
+        0x95.toByte(), 0x08.toByte(), //   Report Count (8)
+        0x81.toByte(), 0x02.toByte(), //   Input (Data, Var, Abs)
+        0x95.toByte(), 0x01.toByte(), //   Report Count (1)
+        0x75.toByte(), 0x08.toByte(), //   Report Size (8)
+        0x81.toByte(), 0x01.toByte(), //   Input (Const)
+        0x95.toByte(), 0x06.toByte(), //   Report Count (6)
+        0x75.toByte(), 0x08.toByte(), //   Report Size (8)
+        0x15.toByte(), 0x00.toByte(), //   Logical Minimum (0)
+        0x25.toByte(), 0x65.toByte(), //   Logical Maximum (101)
+        0x05.toByte(), 0x07.toByte(), //   Usage Page (Keyboard/Keypad)
+        0x19.toByte(), 0x00.toByte(), //   Usage Minimum (0)
+        0x29.toByte(), 0x65.toByte(), //   Usage Maximum (101)
+        0x81.toByte(), 0x00.toByte(), //   Input (Data, Array)
+        0xC0.toByte(),                // End Collection
+
+        // =====================================================================
+        // Report ID 3: Relative Mouse (Air-Mouse / Mouse Toggle mode)
+        // =====================================================================
+        0x05.toByte(), 0x01.toByte(), // Usage Page (Generic Desktop)
+        0x09.toByte(), 0x02.toByte(), // Usage (Mouse)
+        0xA1.toByte(), 0x01.toByte(), // Collection (Application)
+        0x85.toByte(), 0x03.toByte(), //   Report ID (3)
+        0x09.toByte(), 0x01.toByte(), //   Usage (Pointer)
+        0xA1.toByte(), 0x00.toByte(), //   Collection (Physical)
+        0x05.toByte(), 0x09.toByte(), //     Usage Page (Button)
+        0x19.toByte(), 0x01.toByte(), //     Usage Minimum (Button 1)
+        0x29.toByte(), 0x03.toByte(), //     Usage Maximum (Button 3)
+        0x15.toByte(), 0x00.toByte(), //     Logical Minimum (0)
+        0x25.toByte(), 0x01.toByte(), //     Logical Maximum (1)
+        0x95.toByte(), 0x03.toByte(), //     Report Count (3)
+        0x75.toByte(), 0x01.toByte(), //     Report Size (1)
+        0x81.toByte(), 0x02.toByte(), //     Input (Data, Var, Abs)
+        0x95.toByte(), 0x01.toByte(), //     Report Count (1)
+        0x75.toByte(), 0x05.toByte(), //     Report Size (5)
+        0x81.toByte(), 0x01.toByte(), //     Input (Const)
+        0x05.toByte(), 0x01.toByte(), //     Usage Page (Generic Desktop)
+        0x09.toByte(), 0x30.toByte(), //     Usage (X)
+        0x09.toByte(), 0x31.toByte(), //     Usage (Y)
+        0x09.toByte(), 0x38.toByte(), //     Usage (Wheel)
+        0x15.toByte(), 0x81.toByte(), //     Logical Minimum (-127)
+        0x25.toByte(), 0x7F.toByte(), //     Logical Maximum (127)
+        0x75.toByte(), 0x08.toByte(), //     Report Size (8)
+        0x95.toByte(), 0x03.toByte(), //     Report Count (3)
+        0x81.toByte(), 0x06.toByte(), //     Input (Data, Var, Rel)
+        0xC0.toByte(),                //   End Collection
+        0xC0.toByte(),                // End Collection
+
+        // =====================================================================
+        // Report ID 4: Consumer Media Controls (Vol-, Vol+, Mute)
+        // =====================================================================
+        0x05.toByte(), 0x0C.toByte(), // Usage Page (Consumer)
+        0x09.toByte(), 0x01.toByte(), // Usage (Consumer Control)
+        0xA1.toByte(), 0x01.toByte(), // Collection (Application)
+        0x85.toByte(), 0x04.toByte(), //   Report ID (4)
+        0x19.toByte(), 0x00.toByte(), //   Usage Minimum (0)
+        0x2A.toByte(), 0xFF.toByte(), 0x02.toByte(), // Usage Maximum (0x02FF)
+        0x15.toByte(), 0x00.toByte(), //   Logical Minimum (0)
+        0x26.toByte(), 0xFF.toByte(), 0x02.toByte(), // Logical Maximum (0x02FF)
+        0x75.toByte(), 0x10.toByte(), //   Report Size (16)
+        0x95.toByte(), 0x01.toByte(), //   Report Count (1)
+        0x81.toByte(), 0x00.toByte(), //   Input (Data, Array)
+        0xC0.toByte()                 // End Collection
+    )
+
+    fun buildGamepadReport(state: GamepadInputState): ByteArray {
+        val m = state.buttonsMask
+        var hidButtons = 0
+        if ((m and GamepadInputState.BTN_A) != 0) hidButtons = hidButtons or (1 shl 0)
+        if ((m and GamepadInputState.BTN_B) != 0) hidButtons = hidButtons or (1 shl 1)
+        if ((m and GamepadInputState.BTN_X) != 0) hidButtons = hidButtons or (1 shl 2)
+        if ((m and GamepadInputState.BTN_Y) != 0) hidButtons = hidButtons or (1 shl 3)
+        if ((m and GamepadInputState.BTN_LB) != 0) hidButtons = hidButtons or (1 shl 4)
+        if ((m and GamepadInputState.BTN_RB) != 0) hidButtons = hidButtons or (1 shl 5)
+        if ((m and GamepadInputState.BTN_VIEW) != 0) hidButtons = hidButtons or (1 shl 6)
+        if ((m and GamepadInputState.BTN_MENU) != 0) hidButtons = hidButtons or (1 shl 7)
+        if ((m and GamepadInputState.BTN_L3) != 0) hidButtons = hidButtons or (1 shl 8)
+        if ((m and GamepadInputState.BTN_R3) != 0) hidButtons = hidButtons or (1 shl 9)
+        if ((m and GamepadInputState.BTN_GUIDE) != 0) hidButtons = hidButtons or (1 shl 10)
+        if ((m and GamepadInputState.BTN_M1) != 0) hidButtons = hidButtons or (1 shl 11)
+
+        val up = (m and GamepadInputState.BTN_DPAD_UP) != 0
+        val down = (m and GamepadInputState.BTN_DPAD_DOWN) != 0
+        val left = (m and GamepadInputState.BTN_DPAD_LEFT) != 0
+        val right = (m and GamepadInputState.BTN_DPAD_RIGHT) != 0
+        val hat = when {
+            up && right -> 2
+            right && down -> 4
+            down && left -> 6
+            left && up -> 8
+            up -> 1
+            right -> 3
+            down -> 5
+            left -> 7
+            else -> 0
+        }
+
+        return byteArrayOf(
+            (hidButtons and 0xFF).toByte(),
+            ((hidButtons ushr 8) and 0xFF).toByte(),
+            (hat and 0x0F).toByte(),
+            (state.leftX.coerceIn(-1f, 1f) * 127f).toInt().coerceIn(-127, 127).toByte(),
+            (state.leftY.coerceIn(-1f, 1f) * 127f).toInt().coerceIn(-127, 127).toByte(),
+            (state.rightX.coerceIn(-1f, 1f) * 127f).toInt().coerceIn(-127, 127).toByte(),
+            (state.rightY.coerceIn(-1f, 1f) * 127f).toInt().coerceIn(-127, 127).toByte(),
+            (state.lt.coerceIn(0f, 1f) * 255f).toInt().coerceIn(0, 255).toByte(),
+            (state.rt.coerceIn(0f, 1f) * 255f).toInt().coerceIn(0, 255).toByte()
+        )
+    }
+
+    fun buildMouseReport(buttons: Int, dx: Int, dy: Int, wheel: Int = 0): ByteArray = byteArrayOf(
+        (buttons and 0x07).toByte(),
+        dx.coerceIn(-127, 127).toByte(),
+        dy.coerceIn(-127, 127).toByte(),
+        wheel.coerceIn(-127, 127).toByte()
+    )
+
+    fun buildConsumerReport(usage: Int): ByteArray = byteArrayOf(
+        (usage and 0xFF).toByte(),
+        ((usage ushr 8) and 0xFF).toByte()
+    )
+
+    fun buildKeyboardReport(modifierMask: Int, keys: IntArray): ByteArray {
+        val out = ByteArray(8)
+        out[0] = (modifierMask and 0xFF).toByte()
+        for (i in 0 until minOf(6, keys.size)) {
+            out[2 + i] = (keys[i] and 0xFF).toByte()
+        }
+        return out
+    }
+
+    fun keyLabelToHidUsage(label: String): Pair<Int, Int> {
+        val trimmed = label.trim()
+        return when (trimmed.uppercase()) {
+            "W" -> 0 to 0x1A
+            "A" -> 0 to 0x04
+            "S" -> 0 to 0x16
+            "D" -> 0 to 0x07
+            "E" -> 0 to 0x08
+            "F" -> 0 to 0x09
+            "G" -> 0 to 0x0A
+            "M" -> 0 to 0x10
+            "Q" -> 0 to 0x14
+            "R" -> 0 to 0x15
+            "C" -> 0 to 0x06
+            "SPACE" -> 0 to 0x2C
+            "ENTER" -> 0 to 0x28
+            "LEFT SHIFT", "SHIFT", "L-SHIFT" -> 0x02 to 0x00
+            "RIGHT SHIFT", "R-SHIFT" -> 0x20 to 0x00
+            "RIGHT CTRL", "R-CTRL" -> 0x10 to 0x00
+            "UP ARROW", "UP" -> 0 to 0x52
+            "DOWN ARROW", "DOWN" -> 0 to 0x51
+            "LEFT ARROW", "LEFT" -> 0 to 0x50
+            "RIGHT ARROW", "RIGHT" -> 0 to 0x4F
+            "/" -> 0 to 0x38
+            "ESC", "ESCAPE" -> 0 to 0x29
+            "TAB" -> 0 to 0x2B
+            else -> {
+                val c = trimmed.firstOrNull()?.uppercaseChar()
+                if (c != null && c in 'A'..'Z') 0 to (0x04 + (c - 'A'))
+                else 0 to 0x00
+            }
+        }
+    }
+}

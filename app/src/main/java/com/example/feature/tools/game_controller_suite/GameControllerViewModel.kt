@@ -1,0 +1,843 @@
+package com.example.feature.tools.game_controller_suite
+
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
+import android.os.Build
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
+import javax.inject.Inject
+
+@HiltViewModel
+class GameControllerViewModel @Inject constructor(
+    @ApplicationContext private val appContext: Context,
+    private val prefsRepo: GameControllerPreferencesRepository
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(buildInitialState())
+    val uiState: StateFlow<GameControllerUiState> = _uiState.asStateFlow()
+
+    private val seqCounter = AtomicInteger(0)
+    private var rawButtonsMask = 0
+    private var turboTargetMask = 0
+    private var turboPulseOn = true
+    private var turboJob: Job? = null
+
+    private var rawLeftX = 0f
+    private var rawLeftY = 0f
+    private var rawRightX = 0f
+    private var rawRightY = 0f
+    private var rawLt = 0f
+    private var rawRt = 0f
+
+    private val gyroEngine = GameGyroSensorEngine(appContext) { dx, dy ->
+        val s = _uiState.value
+        if (s.settings.gyroAimingEnabled) {
+            val combinedX = (rawRightX + dx).coerceIn(-1f, 1f)
+            val combinedY = (rawRightY + dy).coerceIn(-1f, 1f)
+            dispatchCurrentInput(overrideRightX = combinedX, overrideRightY = combinedY)
+        }
+    }
+
+    private val transport = GameControllerTransportEngine(
+        context = appContext,
+        onHostConnectionChanged = { connected, hostName, hostAddr, proto, isWs, statusText ->
+            _uiState.update { state ->
+                val updatedPlayers = buildPlayerRoster(
+                    selfSlot = state.activePlayerSlot,
+                    selfPing = state.latencyMs,
+                    protocolLabel = proto.label,
+                    isHost = state.isHostingRoom,
+                    remotePeers = state.connectedPlayers.filter { !it.isSelf }
+                )
+                state.copy(
+                    isConnecting = false,
+                    isConnected = connected,
+                    isFallbackWebSocket = isWs,
+                    connectedHostName = if (hostName.isNotBlank()) hostName else state.connectedHostName,
+                    connectedHostAddress = hostAddr,
+                    protocol = proto,
+                    statusBannerText = statusText,
+                    connectedPlayers = updatedPlayers,
+                    roomInvitePayload = buildInvitePayload(
+                        pin = state.roomPin,
+                        pcHost = hostAddr,
+                        pcPort = state.manualPortInput.toIntOrNull() ?: GameControllerTransportEngine.DEFAULT_UDP_PORT,
+                        split = state.settings.local1v1InputSplit
+                    )
+                )
+            }
+        },
+        onLatencyUpdated = { ping ->
+            _uiState.update { state ->
+                val updatedPlayers = state.connectedPlayers.map { player ->
+                    if (player.isSelf) player.copy(pingMs = ping) else player
+                }
+                val prefix = when (state.protocol) {
+                    ConnectionProtocol.WIFI_UDP -> if (state.isFallbackWebSocket) "Wi-Fi WS" else "Wi-Fi UDP"
+                    ConnectionProtocol.BLUETOOTH -> "Bluetooth"
+                    ConnectionProtocol.WIRELESS_ADB -> "Wireless ADB"
+                }
+                val statusText = if (state.isConnected) "$prefix • ${ping}ms" else "$prefix • Ready"
+                state.copy(
+                    latencyMs = ping,
+                    statusBannerText = statusText,
+                    connectedPlayers = updatedPlayers
+                )
+            }
+        },
+        onHostsDiscovered = { hosts ->
+            _uiState.update { it.copy(discoveredHosts = hosts, isScanning = false) }
+        },
+        onRoomPlayersUpdated = { remotePeers ->
+            _uiState.update { state ->
+                state.copy(
+                    connectedPlayers = buildPlayerRoster(
+                        selfSlot = state.activePlayerSlot,
+                        selfPing = state.latencyMs,
+                        protocolLabel = state.protocol.label,
+                        isHost = state.isHostingRoom,
+                        remotePeers = remotePeers
+                    )
+                )
+            }
+        },
+        onJoinedAsGuestSlot = { slot, hostName, pcHost, pcPort, splitMode ->
+            _uiState.update { state ->
+                val updatedSettings = if (splitMode != state.settings.local1v1InputSplit) {
+                    state.settings.copy(local1v1InputSplit = splitMode).also { prefsRepo.saveSettings(it) }
+                } else state.settings
+                val selfPlayer = ConnectedPlayerInfo(
+                    slot = slot,
+                    displayName = "Your Phone",
+                    isSelf = true,
+                    isHost = false,
+                    pingMs = 4,
+                    signalBars = 4,
+                    protocolLabel = "Wi-Fi UDP"
+                )
+                val hostPlayer = ConnectedPlayerInfo(
+                    slot = 1,
+                    displayName = hostName.ifBlank { "Host Phone" },
+                    isSelf = false,
+                    isHost = true,
+                    pingMs = 3,
+                    signalBars = 4,
+                    protocolLabel = "Wi-Fi UDP"
+                )
+                state.copy(
+                    activePlayerSlot = slot,
+                    isHostingRoom = false,
+                    isConnected = true,
+                    connectedHostName = if (pcHost.isNotBlank()) pcHost else hostName,
+                    connectedHostAddress = pcHost,
+                    manualPortInput = pcPort.toString(),
+                    settings = updatedSettings,
+                    connectedPlayers = listOf(hostPlayer, selfPlayer),
+                    infoMessage = "Joined 1v1 Room as Player $slot!"
+                )
+            }
+        },
+        onBluetoothStateChanged = { supported, registered, discoverable ->
+            _uiState.update {
+                it.copy(
+                    bluetoothSupported = supported,
+                    bluetoothRegistered = registered,
+                    bluetoothDiscoverable = discoverable
+                )
+            }
+        },
+        onTransportNotice = { msg ->
+            _uiState.update { it.copy(infoMessage = msg, isConnecting = false) }
+        }
+    )
+
+    init {
+        val initial = _uiState.value
+        transport.initEngine(initial.roomPin)
+        gyroEngine.setActive(initial.settings.gyroAimingEnabled, initial.settings.gyroSensitivity)
+        startTelemetryLoop()
+        scanHosts()
+    }
+
+    private fun buildInitialState(): GameControllerUiState {
+        val settings = prefsRepo.loadSettings()
+        val presets = prefsRepo.loadPresets()
+        val activePresetId = prefsRepo.loadActivePresetId()
+        val split = prefsRepo.loadSplitBindings()
+        val keyMap = prefsRepo.loadKeyMapConfig()
+        val protocol = prefsRepo.loadLastProtocol()
+        val lastHost = prefsRepo.loadLastHost()
+        val pin = prefsRepo.loadOrGenerateRoomPin()
+        val defaultPlayers = buildPlayerRoster(
+            selfSlot = 1,
+            selfPing = 3,
+            protocolLabel = protocol.label,
+            isHost = true,
+            remotePeers = emptyList()
+        )
+        return GameControllerUiState(
+            protocol = protocol,
+            lastPairedHost = lastHost,
+            connectedHostName = lastHost?.name ?: "No Host • Standalone Ready",
+            manualHostInput = lastHost?.address.orEmpty(),
+            manualPortInput = (lastHost?.port ?: GameControllerTransportEngine.DEFAULT_UDP_PORT).toString(),
+            roomPin = pin,
+            roomInvitePayload = GameQrCodec.buildRoomInvitePayload(
+                hostIp = "192.168.1.1",
+                roomPort = GameControllerTransportEngine.ROOM_RELAY_PORT,
+                pin = pin,
+                roomName = Build.MODEL ?: "DroidHub P1",
+                pcHost = lastHost?.address.orEmpty(),
+                pcPort = lastHost?.port ?: GameControllerTransportEngine.DEFAULT_UDP_PORT,
+                splitMode = settings.local1v1InputSplit
+            ),
+            connectedPlayers = defaultPlayers,
+            settings = settings,
+            splitBindings = split,
+            keyMapConfig = keyMap,
+            presets = presets,
+            activePresetId = activePresetId,
+            statusBannerText = "${protocol.label} • Ready"
+        )
+    }
+
+    private fun buildPlayerRoster(
+        selfSlot: Int,
+        selfPing: Int,
+        protocolLabel: String,
+        isHost: Boolean,
+        remotePeers: List<ConnectedPlayerInfo>
+    ): List<ConnectedPlayerInfo> {
+        val selfInfo = ConnectedPlayerInfo(
+            slot = selfSlot,
+            displayName = "Your Phone",
+            isSelf = true,
+            isHost = isHost,
+            pingMs = selfPing,
+            signalBars = 4,
+            protocolLabel = protocolLabel
+        )
+        return (listOf(selfInfo) + remotePeers.filter { it.slot != selfSlot }).sortedBy { it.slot }
+    }
+
+    private fun buildInvitePayload(
+        pin: String,
+        pcHost: String,
+        pcPort: Int,
+        split: Boolean
+    ): String {
+        val localIp = transport.getLocalIpv4Address().ifBlank { "192.168.1.1" }
+        return GameQrCodec.buildRoomInvitePayload(
+            hostIp = localIp,
+            roomPort = GameControllerTransportEngine.ROOM_RELAY_PORT,
+            pin = pin,
+            roomName = Build.MODEL ?: "DroidHub Room",
+            pcHost = pcHost,
+            pcPort = pcPort,
+            splitMode = split
+        )
+    }
+
+    private fun startTelemetryLoop() {
+        viewModelScope.launch {
+            val clockFmt = SimpleDateFormat("HH:mm", Locale.getDefault())
+            while (isActive) {
+                val batteryIntent = runCatching {
+                    appContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                }.getOrNull()
+                val level = batteryIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+                val scale = batteryIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+                val pct = if (level >= 0 && scale > 0) ((level * 100f) / scale).toInt().coerceIn(0, 100) else 85
+                val clock = clockFmt.format(Date())
+                val invite = buildInvitePayload(
+                    pin = _uiState.value.roomPin,
+                    pcHost = _uiState.value.connectedHostAddress,
+                    pcPort = _uiState.value.manualPortInput.toIntOrNull() ?: GameControllerTransportEngine.DEFAULT_UDP_PORT,
+                    split = _uiState.value.settings.local1v1InputSplit
+                )
+                _uiState.update {
+                    it.copy(
+                        telemetry = it.telemetry.copy(batteryPercent = pct, clockText = clock),
+                        roomInvitePayload = invite
+                    )
+                }
+                delay(15_000L)
+            }
+        }
+    }
+
+    // =========================================================================
+    // Navigation & Messages
+    // =========================================================================
+
+    fun navigateTo(screen: ControllerScreenRoute) {
+        _uiState.update { it.copy(currentScreen = screen) }
+        if (screen == ControllerScreenRoute.PAIRING) {
+            scanHosts()
+        }
+    }
+
+    fun clearMessages() {
+        _uiState.update { it.copy(infoMessage = null, errorMessage = null) }
+    }
+
+    fun showNotice(message: String) {
+        _uiState.update { it.copy(infoMessage = message) }
+    }
+
+    // =========================================================================
+    // Connection & Multiplayer Pairing
+    // =========================================================================
+
+    fun selectProtocol(protocol: ConnectionProtocol) {
+        prefsRepo.saveLastProtocol(protocol)
+        val defaultPort = when (protocol) {
+            ConnectionProtocol.WIFI_UDP -> "42100"
+            ConnectionProtocol.WIRELESS_ADB -> "5555"
+            ConnectionProtocol.BLUETOOTH -> "0"
+        }
+        _uiState.update {
+            it.copy(
+                protocol = protocol,
+                manualPortInput = defaultPort,
+                discoveredHosts = emptyList(),
+                statusBannerText = if (it.isConnected) it.statusBannerText else "${protocol.label} • Ready"
+            )
+        }
+        scanHosts()
+    }
+
+    fun setTargetPlatform(mode: TargetPlatformMode) {
+        _uiState.update { it.copy(targetPlatform = mode) }
+    }
+
+    fun scanHosts() {
+        _uiState.update { it.copy(isScanning = true) }
+        transport.scanForHosts(_uiState.value.protocol)
+        viewModelScope.launch {
+            delay(2200L)
+            _uiState.update { it.copy(isScanning = false) }
+        }
+    }
+
+    fun updateManualHost(value: String) {
+        _uiState.update { it.copy(manualHostInput = value) }
+    }
+
+    fun updateManualPort(value: String) {
+        val cleaned = value.filter { it.isDigit() }.take(5)
+        _uiState.update { it.copy(manualPortInput = cleaned) }
+    }
+
+    fun updateAdbPairingCode(value: String) {
+        val cleaned = value.filter { it.isDigit() }.take(6)
+        _uiState.update { it.copy(adbPairingCodeInput = cleaned) }
+    }
+
+    fun updateAdbPairingPort(value: String) {
+        val cleaned = value.filter { it.isDigit() }.take(5)
+        _uiState.update { it.copy(adbPairingPortInput = cleaned) }
+    }
+
+    fun toggleAdbPairingFields() {
+        _uiState.update { it.copy(showAdbPairingFields = !it.showAdbPairingFields) }
+    }
+
+    fun connectToHost(host: DiscoveredHost) {
+        prefsRepo.saveLastHost(host)
+        prefsRepo.saveLastProtocol(host.protocol)
+        _uiState.update {
+            it.copy(
+                protocol = host.protocol,
+                isConnecting = true,
+                lastPairedHost = host,
+                manualHostInput = host.address,
+                manualPortInput = host.port.toString()
+            )
+        }
+        transport.connect(host)
+    }
+
+    fun connectManualHost() {
+        val s = _uiState.value
+        val hostStr = s.manualHostInput.trim()
+        if (hostStr.isBlank()) {
+            showNotice("Enter a target IP address or hostname.")
+            return
+        }
+        val port = s.manualPortInput.toIntOrNull()
+            ?: if (s.protocol == ConnectionProtocol.WIRELESS_ADB) GameControllerTransportEngine.DEFAULT_ADB_PORT
+            else GameControllerTransportEngine.DEFAULT_UDP_PORT
+        val host = DiscoveredHost(
+            id = "manual_${s.protocol.name}_$hostStr:$port",
+            name = if (s.targetPlatform == TargetPlatformMode.SMART_TV) "Smart TV ($hostStr)" else hostStr,
+            address = hostStr,
+            port = port,
+            wsPort = port + 1,
+            protocol = s.protocol,
+            platform = s.targetPlatform
+        )
+        prefsRepo.saveLastHost(host)
+        _uiState.update { it.copy(isConnecting = true, lastPairedHost = host) }
+        transport.connect(
+            host = host,
+            pairingCode = s.adbPairingCodeInput,
+            pairingPort = s.adbPairingPortInput.toIntOrNull() ?: 0
+        )
+    }
+
+    fun reconnectLastHost() {
+        val last = _uiState.value.lastPairedHost ?: run {
+            navigateTo(ControllerScreenRoute.PAIRING)
+            return
+        }
+        connectToHost(last)
+    }
+
+    fun disconnect() {
+        transport.disconnect()
+    }
+
+    fun regenerateRoomPin() {
+        val newPin = prefsRepo.regenerateRoomPin()
+        transport.updateRoomPin(newPin)
+        _uiState.update {
+            it.copy(
+                roomPin = newPin,
+                roomInvitePayload = buildInvitePayload(
+                    pin = newPin,
+                    pcHost = it.connectedHostAddress,
+                    pcPort = it.manualPortInput.toIntOrNull() ?: GameControllerTransportEngine.DEFAULT_UDP_PORT,
+                    split = it.settings.local1v1InputSplit
+                ),
+                infoMessage = "New 1v1 Room PIN: $newPin"
+            )
+        }
+    }
+
+    fun joinRoomFromCode(rawInput: String) {
+        val parsed = GameQrCodec.parseInvitePayload(rawInput)
+        if (parsed == null) {
+            showNotice("Enter a valid 4-digit Room PIN, IP:Port, or scan a host QR.")
+            return
+        }
+        if (parsed.pin.isBlank() && parsed.hostIp.isNotBlank()) {
+            // Direct IP:Port PC/TV connect
+            connectToHost(
+                DiscoveredHost(
+                    id = "qr_${parsed.hostIp}:${parsed.port}",
+                    name = parsed.roomName,
+                    address = parsed.hostIp,
+                    port = parsed.port,
+                    wsPort = parsed.port + 1,
+                    protocol = ConnectionProtocol.WIFI_UDP
+                )
+            )
+            return
+        }
+        transport.joinFriendRoom(parsed, Build.MODEL ?: "Player 2 Phone")
+    }
+
+    fun switchLocalPlayerSlot() {
+        _uiState.update { state ->
+            val next = if (state.activePlayerSlot >= 4) 1 else state.activePlayerSlot + 1
+            val updatedPlayers = state.connectedPlayers.map { p ->
+                if (p.isSelf) p.copy(slot = next) else p
+            }
+            state.copy(
+                activePlayerSlot = next,
+                connectedPlayers = updatedPlayers,
+                infoMessage = "Switched active slot to P$next"
+            )
+        }
+        dispatchCurrentInput()
+    }
+
+    // =========================================================================
+    // Real-time 120Hz/144Hz Controller Input Dispatch
+    // =========================================================================
+
+    fun setButtonPressed(mask: Int, pressed: Boolean, actionLabel: String = "") {
+        val prev = rawButtonsMask
+        rawButtonsMask = if (pressed) rawButtonsMask or mask else rawButtonsMask and mask.inv()
+        if (pressed && _uiState.value.turboEnabled && isTurboEligible(mask)) {
+            turboTargetMask = turboTargetMask or mask
+            ensureTurboLoopRunning()
+        } else if (!pressed) {
+            turboTargetMask = turboTargetMask and mask.inv()
+        }
+        if (prev != rawButtonsMask) {
+            if (pressed) {
+                triggerButtonFeedback(actionLabel)
+            }
+            dispatchCurrentInput()
+        }
+    }
+
+    private fun isTurboEligible(mask: Int): Boolean {
+        val faceAndBumpers = GamepadInputState.BTN_A or
+            GamepadInputState.BTN_B or
+            GamepadInputState.BTN_X or
+            GamepadInputState.BTN_Y or
+            GamepadInputState.BTN_LB or
+            GamepadInputState.BTN_RB
+        return (mask and faceAndBumpers) != 0
+    }
+
+    private fun ensureTurboLoopRunning() {
+        if (turboJob?.isActive == true) return
+        turboJob = viewModelScope.launch {
+            while (isActive && _uiState.value.turboEnabled && turboTargetMask != 0) {
+                val hz = _uiState.value.settings.turboRateHz.coerceIn(5, 30)
+                val intervalMs = (1000L / (hz * 2)).coerceAtLeast(16L)
+                turboPulseOn = !turboPulseOn
+                dispatchCurrentInput()
+                delay(intervalMs)
+            }
+            turboPulseOn = true
+            dispatchCurrentInput()
+        }
+    }
+
+    fun setLeftStick(x: Float, y: Float) {
+        rawLeftX = x.coerceIn(-1f, 1f)
+        rawLeftY = y.coerceIn(-1f, 1f)
+        dispatchCurrentInput()
+    }
+
+    fun setRightStick(x: Float, y: Float) {
+        rawRightX = x.coerceIn(-1f, 1f)
+        rawRightY = y.coerceIn(-1f, 1f)
+        dispatchCurrentInput()
+    }
+
+    fun setLeftTrigger(value: Float) {
+        rawLt = value.coerceIn(0f, 1f)
+        dispatchCurrentInput()
+    }
+
+    fun setRightTrigger(value: Float) {
+        rawRt = value.coerceIn(0f, 1f)
+        dispatchCurrentInput()
+    }
+
+    fun triggerMacro(placement: ControlPlacement) {
+        val badge = "${placement.macroLabel}: ${placement.macroCommand.ifBlank { "Macro" }}"
+        triggerButtonFeedback(badge)
+        if (placement.id == GameControlId.EXTRA_TRIGGER_L) {
+            setLeftTrigger(1f)
+            viewModelScope.launch { delay(90L); setLeftTrigger(0f) }
+        } else if (placement.id == GameControlId.EXTRA_TRIGGER_R) {
+            setRightTrigger(1f)
+            viewModelScope.launch { delay(90L); setRightTrigger(0f) }
+        } else {
+            val mask = if (placement.id == GameControlId.MACRO_M1) GamepadInputState.BTN_M1 else GamepadInputState.BTN_GUIDE
+            rawButtonsMask = rawButtonsMask or mask
+            dispatchCurrentInput()
+            transport.sendUtilityCommand("MACRO|${placement.macroCommand}")
+            viewModelScope.launch {
+                delay(90L)
+                rawButtonsMask = rawButtonsMask and mask.inv()
+                dispatchCurrentInput()
+            }
+        }
+    }
+
+    fun toggleTurbo() {
+        val next = !_uiState.value.turboEnabled
+        _uiState.update {
+            it.copy(
+                turboEnabled = next,
+                telemetry = it.telemetry.copy(
+                    lastActionBadge = if (next) "Turbo ON (${it.settings.turboRateHz}Hz)" else "Turbo OFF"
+                )
+            )
+        }
+        if (!next) {
+            turboTargetMask = 0
+            turboPulseOn = true
+            dispatchCurrentInput()
+        }
+    }
+
+    fun toggleGyroAiming() {
+        val s = _uiState.value
+        val next = !s.settings.gyroAimingEnabled
+        val updated = s.settings.copy(gyroAimingEnabled = next)
+        prefsRepo.saveSettings(updated)
+        gyroEngine.setActive(next, updated.gyroSensitivity)
+        _uiState.update {
+            it.copy(
+                settings = updated,
+                telemetry = it.telemetry.copy(
+                    lastActionBadge = if (next) {
+                        if (gyroEngine.isAvailable) "Gyro Aim ON" else "Gyro Unavailable"
+                    } else "Gyro Aim OFF"
+                )
+            )
+        }
+    }
+
+    fun toggleMouseToggle() {
+        val next = !_uiState.value.mouseToggleEnabled
+        _uiState.update {
+            it.copy(
+                mouseToggleEnabled = next,
+                telemetry = it.telemetry.copy(
+                    lastActionBadge = if (next) "Air-Mouse ON (RS + Triggers)" else "Gamepad Mode"
+                )
+            )
+        }
+        dispatchCurrentInput()
+    }
+
+    fun handleUtilityAction(command: String, label: String) {
+        when (command) {
+            "MIC_MUTE" -> _uiState.update {
+                val next = !it.micMuted
+                it.copy(
+                    micMuted = next,
+                    telemetry = it.telemetry.copy(lastActionBadge = if (next) "Mic Muted" else "Mic Live")
+                )
+            }
+            "RECORD" -> _uiState.update {
+                val next = !it.recordingActive
+                it.copy(
+                    recordingActive = next,
+                    telemetry = it.telemetry.copy(lastActionBadge = if (next) "Clip Recording" else "Recording Saved")
+                )
+            }
+            else -> _uiState.update {
+                it.copy(telemetry = it.telemetry.copy(lastActionBadge = label))
+            }
+        }
+        transport.sendUtilityCommand(command)
+    }
+
+    private fun triggerButtonFeedback(label: String) {
+        val s = _uiState.value.settings
+        GameHapticEngine.triggerClick(
+            context = appContext,
+            fallback = null,
+            enabled = s.hapticRumbleEnabled,
+            intensity = s.hapticIntensity,
+            heavy = false
+        )
+        if (label.isNotBlank()) {
+            _uiState.update {
+                it.copy(telemetry = it.telemetry.copy(lastActionBadge = label))
+            }
+        }
+    }
+
+    private fun dispatchCurrentInput(
+        overrideRightX: Float? = null,
+        overrideRightY: Float? = null
+    ) {
+        val state = _uiState.value
+        val cfg = state.settings
+        val effectiveMask = if (state.turboEnabled && !turboPulseOn && turboTargetMask != 0) {
+            rawButtonsMask and turboTargetMask.inv()
+        } else {
+            rawButtonsMask
+        }
+
+        val (lx, ly) = GamepadInputState.applyStickCalibration(
+            rawLeftX, rawLeftY, cfg.stickDeadzone, cfg.sensitivityCurve, cfg.invertXYAxis
+        )
+        val (rx, ry) = GamepadInputState.applyStickCalibration(
+            overrideRightX ?: rawRightX,
+            overrideRightY ?: rawRightY,
+            cfg.stickDeadzone,
+            cfg.sensitivityCurve,
+            cfg.invertXYAxis
+        )
+        val ltCal = GamepadInputState.applyTriggerThreshold(rawLt, cfg.triggerThreshold)
+        val rtCal = GamepadInputState.applyTriggerThreshold(rawRt, cfg.triggerThreshold)
+
+        // Haptic dual-motor trigger rumble on heavy RT pull
+        if (rtCal > 0.85f && cfg.hapticRumbleEnabled) {
+            GameHapticEngine.triggerDualMotorRumble(appContext, true, cfg.hapticIntensity, pulseMs = 16L)
+        }
+
+        val frame = GamepadInputState(
+            buttonsMask = effectiveMask,
+            leftX = lx,
+            leftY = ly,
+            rightX = rx,
+            rightY = ry,
+            lt = ltCal,
+            rt = rtCal,
+            playerSlot = state.activePlayerSlot,
+            seq = seqCounter.incrementAndGet() and 0xFF
+        )
+
+        _uiState.update { it.copy(inputState = frame) }
+        transport.sendGamepadState(
+            state = frame,
+            settings = cfg,
+            mouseToggle = state.mouseToggleEnabled,
+            splitBindings = state.splitBindings,
+            keyMapConfig = state.keyMapConfig
+        )
+    }
+
+    // =========================================================================
+    // Settings, Split Bindings, Key-Map & Interactive Layout Editor
+    // =========================================================================
+
+    fun updateSettings(transform: (ControllerSettings) -> ControllerSettings) {
+        _uiState.update { state ->
+            val updated = transform(state.settings)
+            prefsRepo.saveSettings(updated)
+            gyroEngine.setActive(updated.gyroAimingEnabled, updated.gyroSensitivity)
+            state.copy(
+                settings = updated,
+                roomInvitePayload = buildInvitePayload(
+                    pin = state.roomPin,
+                    pcHost = state.connectedHostAddress,
+                    pcPort = state.manualPortInput.toIntOrNull() ?: GameControllerTransportEngine.DEFAULT_UDP_PORT,
+                    split = updated.local1v1InputSplit
+                )
+            )
+        }
+    }
+
+    fun updateSplitBindings(config: Split1v1BindingsConfig) {
+        prefsRepo.saveSplitBindings(config)
+        _uiState.update { it.copy(splitBindings = config, infoMessage = "Saved P1 + P2 split bindings") }
+    }
+
+    fun updateKeyMapConfig(config: KeyMapConfig) {
+        prefsRepo.saveKeyMapConfig(config)
+        _uiState.update { it.copy(keyMapConfig = config, infoMessage = "Saved Game Key-Map bindings") }
+    }
+
+    fun resetAllControllerSettings() {
+        prefsRepo.resetAllControllerSettings()
+        val defaults = ControllerSettings()
+        val defaultPresets = DefaultLayoutPresets.builtInPresets()
+        gyroEngine.setActive(defaults.gyroAimingEnabled, defaults.gyroSensitivity)
+        _uiState.update {
+            it.copy(
+                settings = defaults,
+                splitBindings = Split1v1BindingsConfig(),
+                keyMapConfig = KeyMapConfig(),
+                presets = defaultPresets,
+                activePresetId = "xbox_default",
+                infoMessage = "Controller settings & layouts reset to defaults."
+            )
+        }
+    }
+
+    fun selectEditorControl(id: GameControlId?) {
+        _uiState.update { it.copy(selectedEditorControlId = id) }
+    }
+
+    fun updateSelectedPlacement(transform: (ControlPlacement) -> ControlPlacement) {
+        val state = _uiState.value
+        val targetId = state.selectedEditorControlId ?: return
+        val preset = state.activePreset ?: return
+        val newPlacements = preset.placements.map { p ->
+            if (p.id == targetId) transform(p) else p
+        }
+        saveUpdatedPreset(preset.copy(placements = newPlacements))
+    }
+
+    fun moveControlPlacement(id: GameControlId, xFrac: Float, yFrac: Float) {
+        val state = _uiState.value
+        val preset = state.activePreset ?: return
+        val newPlacements = preset.placements.map { p ->
+            if (p.id == id) p.copy(
+                xFrac = xFrac.coerceIn(0.05f, 0.95f),
+                yFrac = yFrac.coerceIn(0.14f, 0.90f)
+            ) else p
+        }
+        saveUpdatedPreset(preset.copy(placements = newPlacements))
+    }
+
+    fun toggleControlVisibility(id: GameControlId) {
+        val state = _uiState.value
+        val preset = state.activePreset ?: return
+        val newPlacements = preset.placements.map { p ->
+            if (p.id == id) p.copy(visible = !p.visible) else p
+        }
+        saveUpdatedPreset(preset.copy(placements = newPlacements))
+    }
+
+    fun switchPreset(presetId: String) {
+        prefsRepo.saveActivePresetId(presetId)
+        _uiState.update { it.copy(activePresetId = presetId) }
+    }
+
+    fun createNewCustomPreset(name: String) {
+        val clean = name.trim().ifBlank { "Custom ${_uiState.value.presets.size + 1}" }
+        val basePlacements = _uiState.value.activePreset?.placements
+            ?: GameControlId.entries.map { ControlPlacement(it) }
+        val newPreset = ControllerLayoutPreset(
+            id = "custom_${System.currentTimeMillis()}",
+            name = clean,
+            isBuiltIn = false,
+            placements = basePlacements
+        )
+        val updated = _uiState.value.presets + newPreset
+        prefsRepo.savePresets(updated)
+        prefsRepo.saveActivePresetId(newPreset.id)
+        _uiState.update {
+            it.copy(
+                presets = updated,
+                activePresetId = newPreset.id,
+                infoMessage = "Saved preset \"$clean\""
+            )
+        }
+    }
+
+    fun renameActivePreset(newName: String) {
+        val clean = newName.trim().takeIf { it.isNotBlank() } ?: return
+        val preset = _uiState.value.activePreset ?: return
+        saveUpdatedPreset(preset.copy(name = clean))
+    }
+
+    fun resetActivePresetLayout() {
+        val preset = _uiState.value.activePreset ?: return
+        val resetVersion = DefaultLayoutPresets.builtInPresets()
+            .firstOrNull { it.id == preset.id }
+            ?: ControllerLayoutPreset(
+                id = preset.id,
+                name = preset.name,
+                isBuiltIn = preset.isBuiltIn,
+                placements = GameControlId.entries.map { ControlPlacement(it) }
+            )
+        saveUpdatedPreset(resetVersion)
+    }
+
+    private fun saveUpdatedPreset(updatedPreset: ControllerLayoutPreset) {
+        val updatedList = _uiState.value.presets.map {
+            if (it.id == updatedPreset.id) updatedPreset else it
+        }
+        prefsRepo.savePresets(updatedList)
+        _uiState.update { it.copy(presets = updatedList) }
+    }
+
+    override fun onCleared() {
+        gyroEngine.release()
+        transport.release()
+        super.onCleared()
+    }
+}

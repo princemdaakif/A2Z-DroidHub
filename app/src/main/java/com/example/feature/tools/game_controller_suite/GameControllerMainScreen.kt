@@ -1,0 +1,262 @@
+package com.example.feature.tools.game_controller_suite
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/**
+ * Screen 1 — 1v1 Game Controller (Auto-Landscape Main Screen)
+ * Dynamically auto-fits all phone aspect ratios (16:9 to 21:9), isolates every multi-touch zone,
+ * and honors custom placements, scale, opacity, and visibility from the Interactive Layout Editor.
+ */
+@Composable
+fun GameControllerMainScreen(
+    state: GameControllerUiState,
+    onBack: () -> Unit,
+    onOpenPairing: () -> Unit,
+    onOpenEditor: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onReconnectTap: () -> Unit,
+    onCyclePlayerSlot: () -> Unit,
+    onSelectPlatform: (TargetPlatformMode) -> Unit,
+    onSetButtonPressed: (Int, Boolean, String) -> Unit,
+    onSetLeftStick: (Float, Float) -> Unit,
+    onSetRightStick: (Float, Float) -> Unit,
+    onSetLeftTrigger: (Float) -> Unit,
+    onSetRightTrigger: (Float) -> Unit,
+    onTriggerMacro: (ControlPlacement) -> Unit,
+    onToggleTurbo: () -> Unit,
+    onToggleGyro: () -> Unit,
+    onToggleMouse: () -> Unit,
+    onUtilityAction: (String, String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+
+    fun tickHaptic() {
+        GameHapticEngine.triggerClick(
+            context = context,
+            fallback = haptic,
+            enabled = state.settings.hapticRumbleEnabled,
+            intensity = state.settings.hapticIntensity
+        )
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(GameCtrlPalette.BgDeepNavy)
+            .background(GameCtrlPalette.BackgroundMeshBrush)
+            .testTag("game_ctrl_main_screen")
+    ) {
+        GameControllerTopBar(
+            state = state,
+            onBack = onBack,
+            onReconnectTap = onReconnectTap,
+            onCyclePlayerSlot = onCyclePlayerSlot,
+            onSelectPlatform = onSelectPlatform,
+            onOpenPairing = onOpenPairing,
+            onOpenEditor = onOpenEditor,
+            onOpenSettings = onOpenSettings
+        )
+
+        BoxWithConstraints(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        ) {
+            val canvasWidthPx = with(density) { maxWidth.toPx() }
+            val canvasHeightPx = with(density) { maxHeight.toPx() }
+            val autoFitFactor = if (state.settings.autoFitAllScreens) {
+                min(maxWidth.value / 780f, maxHeight.value / 360f).coerceIn(0.68f, 1.32f)
+            } else 1.0f
+
+            val placements = state.activePreset?.placements
+                ?: GameControlId.entries.map { ControlPlacement(it) }
+
+            placements.filter { it.visible }.forEach { placement ->
+                var childSize by remember(placement.id) { mutableStateOf(IntSize.Zero) }
+                val effectiveScale = (placement.scale * autoFitFactor).coerceIn(0.55f, 1.65f)
+                val centerX = (placement.xFrac * canvasWidthPx).roundToInt()
+                val centerY = (placement.yFrac * canvasHeightPx).roundToInt()
+
+                Box(
+                    modifier = Modifier
+                        .offset {
+                            IntOffset(
+                                x = (centerX - childSize.width / 2).coerceIn(0, (canvasWidthPx - childSize.width).roundToInt().coerceAtLeast(0)),
+                                y = (centerY - childSize.height / 2).coerceIn(0, (canvasHeightPx - childSize.height).roundToInt().coerceAtLeast(0))
+                            )
+                        }
+                        .onSizeChanged { childSize = it }
+                        .alpha(placement.opacity.coerceIn(0.20f, 1.0f))
+                ) {
+                    when (placement.id) {
+                        GameControlId.LT -> AnalogTriggerPad(
+                            label = "LT",
+                            subLabel = "Left Trigger",
+                            value = state.inputState.lt,
+                            scale = effectiveScale,
+                            onValueChanged = onSetLeftTrigger,
+                            onHapticTick = ::tickHaptic
+                        )
+                        GameControlId.LB -> BumperButtonPad(
+                            label = "LB",
+                            subLabel = "Left Bumper",
+                            scale = effectiveScale,
+                            onPressedChanged = { onSetButtonPressed(GamepadInputState.BTN_LB, it, "LB") },
+                            onHapticTick = ::tickHaptic
+                        )
+                        GameControlId.LEFT_STICK -> AnalogThumbstickPad(
+                            label = "LS / L3",
+                            scale = effectiveScale,
+                            accentHalo = GameCtrlPalette.AccentIndigo,
+                            onAxisChanged = onSetLeftStick,
+                            onClickStick = { onSetButtonPressed(GamepadInputState.BTN_L3, it, "L3") },
+                            onHapticTick = ::tickHaptic
+                        )
+                        GameControlId.DPAD -> ChamferedDPadPad(
+                            activeMask = state.inputState.buttonsMask,
+                            scale = effectiveScale,
+                            onDirectionMaskChanged = { dpadBits ->
+                                val dpadAll = GamepadInputState.BTN_DPAD_UP or
+                                    GamepadInputState.BTN_DPAD_DOWN or
+                                    GamepadInputState.BTN_DPAD_LEFT or
+                                    GamepadInputState.BTN_DPAD_RIGHT
+                                val turnOn = dpadBits
+                                val turnOff = dpadAll and dpadBits.inv()
+                                if (turnOff != 0) onSetButtonPressed(turnOff, false, "")
+                                if (turnOn != 0) onSetButtonPressed(turnOn, true, "D-Pad")
+                            },
+                            onHapticTick = ::tickHaptic
+                        )
+                        GameControlId.CENTER_HUB -> CenterFrostedHubCluster(
+                            state = state,
+                            scale = effectiveScale,
+                            onPressSystem = onSetButtonPressed,
+                            onToggleTurbo = onToggleTurbo,
+                            onToggleGyro = onToggleGyro,
+                            onToggleMouse = onToggleMouse,
+                            onUtilityAction = onUtilityAction,
+                            onHapticTick = ::tickHaptic
+                        )
+                        GameControlId.RB -> BumperButtonPad(
+                            label = "RB",
+                            subLabel = "Right Bumper",
+                            scale = effectiveScale,
+                            onPressedChanged = { onSetButtonPressed(GamepadInputState.BTN_RB, it, "RB") },
+                            onHapticTick = ::tickHaptic
+                        )
+                        GameControlId.RT -> AnalogTriggerPad(
+                            label = "RT",
+                            subLabel = "Right Trigger",
+                            value = state.inputState.rt,
+                            scale = effectiveScale,
+                            onValueChanged = onSetRightTrigger,
+                            onHapticTick = ::tickHaptic
+                        )
+                        GameControlId.ABXY_CLUSTER -> CrystalAbxyClusterPad(
+                            activeMask = state.inputState.buttonsMask,
+                            scale = effectiveScale,
+                            onAbxyMaskChanged = { faceBits ->
+                                val allFace = GamepadInputState.BTN_A or
+                                    GamepadInputState.BTN_B or
+                                    GamepadInputState.BTN_X or
+                                    GamepadInputState.BTN_Y
+                                val turnOff = allFace and faceBits.inv()
+                                if (turnOff != 0) onSetButtonPressed(turnOff, false, "")
+                                if (faceBits != 0) {
+                                    val badge = buildString {
+                                        if ((faceBits and GamepadInputState.BTN_A) != 0) append("A")
+                                        if ((faceBits and GamepadInputState.BTN_B) != 0) append("B")
+                                        if ((faceBits and GamepadInputState.BTN_X) != 0) append("X")
+                                        if ((faceBits and GamepadInputState.BTN_Y) != 0) append("Y")
+                                    }
+                                    onSetButtonPressed(faceBits, true, badge)
+                                }
+                            },
+                            onHapticTick = ::tickHaptic
+                        )
+                        GameControlId.RIGHT_STICK -> AnalogThumbstickPad(
+                            label = "RS / R3",
+                            scale = effectiveScale,
+                            accentHalo = GameCtrlPalette.AccentCyan,
+                            onAxisChanged = onSetRightStick,
+                            onClickStick = { onSetButtonPressed(GamepadInputState.BTN_R3, it, "R3") },
+                            onHapticTick = ::tickHaptic
+                        )
+                        GameControlId.MACRO_M1,
+                        GameControlId.MACRO_M2,
+                        GameControlId.EXTRA_TRIGGER_L,
+                        GameControlId.EXTRA_TRIGGER_R -> ProgrammableMacroPad(
+                            placement = placement,
+                            scale = effectiveScale,
+                            onTrigger = {
+                                tickHaptic()
+                                onTriggerMacro(placement)
+                            }
+                        )
+                    }
+                }
+            }
+
+            // Subtle live feedback pill at bottom center when action triggers or Mouse/KeyMap active
+            val hudStatus = state.telemetry.lastActionBadge
+            androidx.compose.animation.AnimatedVisibility(
+                visible = hudStatus.isNotBlank(),
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 6.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = GameCtrlPalette.CardSlateGlass.copy(alpha = 0.85f),
+                    border = BorderStroke(1.dp, GameCtrlPalette.CardHairlineBorder)
+                ) {
+                    Text(
+                        text = hudStatus,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        color = GameCtrlPalette.AccentGlow,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                    )
+                }
+            }
+        }
+    }
+}

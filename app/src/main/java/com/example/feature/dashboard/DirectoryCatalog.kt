@@ -142,7 +142,8 @@ object DirectoryCatalog {
             items = listOf(
                 NumberedToolSpec(5, "pc_keyboard_mouse", "PC keyboard and mouse", "Over Bluetooth"),
                 NumberedToolSpec(6, "pc_monitor", "PC monitor", "CPU, RAM, temperature"),
-                NumberedToolSpec(7, "second_screen", "Second screen", "Extra display")
+                NumberedToolSpec(7, "second_screen", "Second screen", "Extra display"),
+                NumberedToolSpec(10, "game_controller_suite", "1v1 Game Controller", "PC & Smart TV gamepad")
             )
         ),
         PcToolSectionSpec(
