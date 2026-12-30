@@ -203,7 +203,7 @@ class QuickDownloadActivity : ComponentActivity() {
                                     forceAlternateClient = false,
                                     singleVideoOnly = false,
                                     onStatusUpdate = { msg ->
-                                        loadingMessage = msg
+                                        runOnUiThread { loadingMessage = msg }
                                     }
                                 )
                             }
@@ -364,12 +364,14 @@ class QuickDownloadActivity : ComponentActivity() {
                 reloadSeqState.intValue += 1
             } else {
                 Toast.makeText(this, "Copy a video link first — opening Downloader", Toast.LENGTH_SHORT).show()
-                startActivity(
-                    Intent(this, MainActivity::class.java).apply {
-                        putExtra(MainActivity.EXTRA_START_ROUTE, "downloader")
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                    }
-                )
+                runCatching {
+                    startActivity(
+                        Intent(this, MainActivity::class.java).apply {
+                            putExtra(MainActivity.EXTRA_START_ROUTE, "downloader")
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                        }
+                    )
+                }
                 finishQuietly()
             }
         }

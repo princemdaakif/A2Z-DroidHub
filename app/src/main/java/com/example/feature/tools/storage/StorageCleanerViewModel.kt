@@ -20,11 +20,13 @@ import com.example.feature.shizuku.ShizukuManager
 import com.example.feature.shizuku.ShizukuStatus
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -62,6 +64,7 @@ class StorageCleanerViewModel @Inject constructor(
 ) : ViewModel() {
 
     val settings = preferencesRepository.settingsFlow
+        .catch { emit(com.example.data.local.UserSettings()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), com.example.data.local.UserSettings())
 
     private val _uiState = MutableStateFlow(StorageCleanerUiState())
@@ -128,31 +131,45 @@ class StorageCleanerViewModel @Inject constructor(
     fun runFullScan(explicitDays: Int? = null) {
         viewModelScope.launch {
             _uiState.update { it.copy(isScanning = true) }
-            val days = explicitDays ?: preferencesRepository.getSnapshot().cleanerAgeThresholdDays
-            val extraFolders = _uiState.value.linkedFolderUris
-            val result = engine.scanAll(ageThresholdDays = days, extraTreeUris = extraFolders, quickOnly = false)
-            snapshotDao.upsert(engine.toSnapshotEntity(result))
-            WidgetRefreshWorker.updateAllWidgets(context)
+            try {
+                val (result, safeDefaultSelected) = withContext(Dispatchers.IO) {
+                    val days = explicitDays ?: runCatching { preferencesRepository.getSnapshot().cleanerAgeThresholdDays }.getOrDefault(30)
+                    val extraFolders = _uiState.value.linkedFolderUris
+                    val scanned = engine.scanAll(ageThresholdDays = days, extraTreeUris = extraFolders, quickOnly = false)
+                    runCatching { snapshotDao.upsert(engine.toSnapshotEntity(scanned)) }
+                    runCatching { WidgetRefreshWorker.updateAllWidgets(context) }
 
-            val safeDefaultSelected = result.items
-                .filter { item ->
-                    !item.isKeepOneProtected && item.category in setOf(
-                        CleanerItemCategory.APP_CACHE,
-                        CleanerItemCategory.JUNK_TEMP,
-                        CleanerItemCategory.EMPTY_FOLDER,
-                        CleanerItemCategory.DUPLICATE,
-                        CleanerItemCategory.OLD_APK
+                    val defaults = scanned.items
+                        .filter { item ->
+                            !item.isKeepOneProtected && item.category in setOf(
+                                CleanerItemCategory.APP_CACHE,
+                                CleanerItemCategory.JUNK_TEMP,
+                                CleanerItemCategory.EMPTY_FOLDER,
+                                CleanerItemCategory.DUPLICATE,
+                                CleanerItemCategory.OLD_APK
+                            )
+                        }
+                        .map { it.id }
+                        .toSet()
+                    scanned to defaults
+                }
+
+                _uiState.update {
+                    it.copy(
+                        isScanning = false,
+                        scanResult = result,
+                        selectedIds = safeDefaultSelected
                     )
                 }
-                .map { it.id }
-                .toSet()
-
-            _uiState.update {
-                it.copy(
-                    isScanning = false,
-                    scanResult = result,
-                    selectedIds = safeDefaultSelected
-                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                _uiState.update {
+                    it.copy(
+                        isScanning = false,
+                        bannerMessage = "Scan interrupted on this device. Tap Scan to retry."
+                    )
+                }
             }
         }
     }
@@ -160,8 +177,11 @@ class StorageCleanerViewModel @Inject constructor(
     fun refreshApps() {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingApps = true) }
-            val hasUsage = engine.hasUsageAccess()
-            val list = engine.loadInstalledApps(hasUsage)
+            val (hasUsage, list) = withContext(Dispatchers.IO) {
+                val usage = runCatching { engine.hasUsageAccess() }.getOrDefault(false)
+                val apps = runCatching { engine.loadInstalledApps(usage) }.getOrDefault(emptyList())
+                usage to apps
+            }
             _uiState.update {
                 it.copy(
                     isLoadingApps = false,
