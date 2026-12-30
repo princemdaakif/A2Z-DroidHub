@@ -85,6 +85,11 @@ fun PcConnectScreenContent(
     onOpenBluetoothSettings: () -> Unit,
     onToggleOtherDevices: () -> Unit,
     onToggleRepairHelp: () -> Unit,
+    onRunFixAndRepair: () -> Unit,
+    onStartNearbyScan: () -> Unit,
+    onPairNearbyPc: (PairedPcInfo) -> Unit,
+    onDismissExternalWarning: () -> Unit,
+    onOpenBtLogs: () -> Unit,
     onConnectPc: (PairedPcInfo) -> Unit,
     onOpenSwarm: () -> Unit
 ) {
@@ -166,6 +171,11 @@ fun PcConnectScreenContent(
                 onOpenBluetoothSettings = onOpenBluetoothSettings,
                 onToggleOtherDevices = onToggleOtherDevices,
                 onToggleRepairHelp = onToggleRepairHelp,
+                onRunFixAndRepair = onRunFixAndRepair,
+                onStartNearbyScan = onStartNearbyScan,
+                onPairNearbyPc = onPairNearbyPc,
+                onDismissExternalWarning = onDismissExternalWarning,
+                onOpenBtLogs = onOpenBtLogs,
                 onConnectPc = onConnectPc
             )
         }
@@ -243,6 +253,11 @@ private fun BluetoothConnectSection(
     onOpenBluetoothSettings: () -> Unit,
     onToggleOtherDevices: () -> Unit,
     onToggleRepairHelp: () -> Unit,
+    onRunFixAndRepair: () -> Unit,
+    onStartNearbyScan: () -> Unit,
+    onPairNearbyPc: (PairedPcInfo) -> Unit,
+    onDismissExternalWarning: () -> Unit,
+    onOpenBtLogs: () -> Unit,
     onConnectPc: (PairedPcInfo) -> Unit
 ) {
     val controlsEnabled = state.isHidReady
@@ -258,24 +273,77 @@ private fun BluetoothConnectSection(
                     .fillMaxWidth()
                     .testTag("pc_hid_status_banner")
             ) {
-                Row(
+                Column(
                     modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.BluetoothDisabled,
+                            contentDescription = null,
+                            tint = warnColor,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            text = if (state.supportStatus == HidSupportStatus.UNSUPPORTED) {
+                                "This phone does not support Bluetooth keyboard mode"
+                            } else {
+                                state.statusDetail.ifBlank {
+                                    "This phone does not support Bluetooth keyboard mode"
+                                }
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.textPrimary
+                        )
+                    }
+                    if (state.supportStatus == HidSupportStatus.UNSUPPORTED) {
+                        Button(
+                            onClick = onSwitchToWifi,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = colors.primary,
+                                contentColor = colors.onPrimary
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("pc_hid_unsupported_switch_wifi_btn")
+                        ) {
+                            Text("Switch to Wi-Fi Ultra", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (state.btExternalSettingsWarning) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = warnColor.copy(alpha = 0.12f),
+                border = BorderStroke(1.dp, warnColor.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("pc_bt_external_warning_card")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.BluetoothDisabled,
-                        contentDescription = null,
-                        tint = warnColor,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Spacer(Modifier.width(12.dp))
                     Text(
-                        text = state.statusDetail.ifBlank {
-                            "This phone does not support Bluetooth keyboard and mouse mode."
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.textPrimary
+                        text = "Pairing was started from Android Bluetooth settings. Windows may bind calls/contacts instead of keyboard & mouse. Remove the PC and use \"Pair new PC\" here.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textPrimary,
+                        modifier = Modifier.weight(1f)
                     )
+                    TextButton(
+                        onClick = onDismissExternalWarning,
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                    ) {
+                        Text("OK", color = warnColor, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }
@@ -423,12 +491,13 @@ private fun BluetoothConnectSection(
             }
         }
 
-        val primaryLabel = when (state.supportStatus) {
-            HidSupportStatus.PERMISSION_REQUIRED -> "Allow Bluetooth"
-            HidSupportStatus.BLUETOOTH_DISABLED -> "Turn on Bluetooth"
+        val primaryLabel = when {
+            state.supportStatus == HidSupportStatus.PERMISSION_REQUIRED -> "Allow Bluetooth"
+            state.supportStatus == HidSupportStatus.BLUETOOTH_DISABLED -> "Turn on Bluetooth"
+            state.supportStatus == HidSupportStatus.SUPPORTED && !state.btAppRegistered -> "Registering keyboard & mouse..."
             else -> "Pair new PC"
         }
-        val primaryEnabled = state.supportStatus == HidSupportStatus.SUPPORTED ||
+        val primaryEnabled = (state.supportStatus == HidSupportStatus.SUPPORTED && state.btAppRegistered) ||
             state.supportStatus == HidSupportStatus.PERMISSION_REQUIRED ||
             state.supportStatus == HidSupportStatus.BLUETOOTH_DISABLED
 
@@ -457,6 +526,112 @@ private fun BluetoothConnectSection(
                 text = primaryLabel,
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
             )
+        }
+
+        // Live pairing steps card
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = colors.cardBg,
+            border = BorderStroke(1.dp, colors.cardBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("pc_bt_pairing_steps_card")
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "Live pairing steps",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = colors.textPrimary
+                )
+                val activeIdx = state.btPairingStep.index
+                listOf(
+                    1 to "1. Phone discoverable for 5 minutes",
+                    2 to "2. On your PC: Settings > Bluetooth & devices > Add device > Bluetooth > choose this phone",
+                    3 to "3. Auto-confirm pairing request & watch bond state",
+                    4 to "4. Connect HID profile & send test key to confirm"
+                ).forEach { (stepNo, label) ->
+                    val done = activeIdx > stepNo && state.btPairingStep != BtPairingStep.FAILED
+                    val current = activeIdx == stepNo || (stepNo == 4 && (state.btPairingStep == BtPairingStep.CONNECTING_HID || state.btPairingStep == BtPairingStep.TESTING_KEY))
+                    Text(
+                        text = if (done) "✓ $label" else if (current) "→ $label" else label,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontWeight = if (current || done) FontWeight.SemiBold else FontWeight.Normal
+                        ),
+                        color = when {
+                            done -> colors.connectedGreen
+                            current -> colors.primary
+                            else -> colors.textSecondary
+                        }
+                    )
+                }
+                if (state.btPairingStepMessage.isNotBlank()) {
+                    Text(
+                        text = state.btPairingStepMessage,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = if (state.btPairingStep == BtPairingStep.FAILED) warnColor else colors.primary
+                    )
+                }
+            }
+        }
+
+        // Pair from this phone: scan nearby PCs & HID connect directly
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = colors.cardBg,
+            border = BorderStroke(1.dp, colors.cardBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("pc_bt_pair_from_phone_card")
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Pair from this phone",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = colors.textPrimary
+                        )
+                        Text(
+                            text = "Find nearby PCs without opening Android Bluetooth settings",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textSecondary
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onStartNearbyScan,
+                        enabled = !state.btScanningNearby && state.supportStatus != HidSupportStatus.UNSUPPORTED,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, colors.cardBorder),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("pc_bt_scan_nearby_btn")
+                    ) {
+                        Text(if (state.btScanningNearby) "Scanning..." else "Scan")
+                    }
+                }
+                if (state.btNearbyPcs.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        state.btNearbyPcs.forEach { pc ->
+                            ComputerRowCard(
+                                pc = pc,
+                                controlsEnabled = state.supportStatus == HidSupportStatus.SUPPORTED && state.btAppRegistered,
+                                colors = colors,
+                                onClick = { onPairNearbyPc(pc) }
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         Text(
@@ -555,15 +730,19 @@ private fun BluetoothConnectSection(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        OutlinedButton(
-                            onClick = onMakeVisible,
+                        Button(
+                            onClick = onRunFixAndRepair,
                             shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, colors.cardBorder),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = colors.primary,
+                                contentColor = colors.onPrimary
+                            ),
                             modifier = Modifier
                                 .weight(1f)
                                 .defaultMinSize(minHeight = 48.dp)
+                                .testTag("pc_hid_fix_repair_btn")
                         ) {
-                            Text("Make visible", maxLines = 1)
+                            Text("Remove old bond", maxLines = 1, fontWeight = FontWeight.Bold)
                         }
                         OutlinedButton(
                             onClick = onOpenBluetoothSettings,
@@ -575,6 +754,13 @@ private fun BluetoothConnectSection(
                         ) {
                             Text("BT settings", maxLines = 1)
                         }
+                    }
+                    if (BluetoothPairingFormatter.shouldSuggestWifiUltra(state.btFailureCount, state.supportStatus != HidSupportStatus.UNSUPPORTED)) {
+                        Text(
+                            text = "Multiple pairing failures (${state.btFailureCount}) — Wi-Fi Ultra is recommended for this PC/phone pair.",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = warnColor
+                        )
                     }
                     Button(
                         onClick = onSwitchToWifi,
@@ -591,6 +777,22 @@ private fun BluetoothConnectSection(
                     }
                 }
             }
+        }
+
+        OutlinedButton(
+            onClick = onOpenBtLogs,
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, colors.cardBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 48.dp)
+                .testTag("pc_open_bt_logs_btn")
+        ) {
+            Text(
+                text = "Bluetooth logs & diagnostics (${state.btLogs.size})",
+                fontWeight = FontWeight.SemiBold,
+                color = colors.textPrimary
+            )
         }
 
         if (state.otherPairedDevices.isNotEmpty()) {

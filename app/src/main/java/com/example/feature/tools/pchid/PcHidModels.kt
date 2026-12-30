@@ -20,7 +20,8 @@ enum class PcHidSubScreen(val title: String) {
     AIR_MOUSE("Air mouse"),
     LOCK_SLEEP("Lock or sleep PC"),
     MY_BUTTONS("My buttons"),
-    SETTINGS("Settings")
+    SETTINGS("Settings"),
+    BT_LOG("Bluetooth logs")
 }
 
 enum class HidSupportStatus {
@@ -130,7 +131,19 @@ data class PcHidUiState(
     val presentationTimerRunning: Boolean = false,
     val localDeviceName: String = "",
     val errorMessage: String? = null,
-    val infoMessage: String? = null
+    val infoMessage: String? = null,
+    val btAppRegistered: Boolean = false,
+    val btDiscoverableActive: Boolean = false,
+    val btInAppPairingActive: Boolean = false,
+    val btPairingStep: BtPairingStep = BtPairingStep.IDLE,
+    val btPairingStepMessage: String = "",
+    val btExternalSettingsWarning: Boolean = false,
+    val btFailureCount: Int = 0,
+    val btTestKeyConfirmed: Boolean = false,
+    val btScanningNearby: Boolean = false,
+    val btNearbyPcs: List<PairedPcInfo> = emptyList(),
+    val btLogs: List<BtLogEntry> = emptyList(),
+    val btDiagnostics: BtDiagnosticsSnapshot? = null
 ) {
     val isConnected: Boolean
         get() = connectedAddress != null
@@ -141,7 +154,7 @@ data class PcHidUiState(
             otherPairedDevices.any { it.isConnecting }
 
     val isHidReady: Boolean
-        get() = supportStatus == HidSupportStatus.SUPPORTED
+        get() = supportStatus == HidSupportStatus.SUPPORTED && btAppRegistered
 
     val activeSubScreen: PcHidSubScreen?
         get() = subScreenStack.lastOrNull()

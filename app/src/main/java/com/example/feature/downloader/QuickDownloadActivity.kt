@@ -76,7 +76,11 @@ class QuickDownloadActivity : ComponentActivity() {
                     val shopUrl = classified.extractedUrl
                     if (!shopUrl.isNullOrBlank()) {
                         SharedLinkBus.consumeLatest()
-                        com.example.feature.tools.pricetracker.SharedPriceLinkBus.emit(shopUrl)
+                        val rawCombined = listOfNotNull(
+                            intent.getStringExtra(Intent.EXTRA_SUBJECT),
+                            intent.getStringExtra(Intent.EXTRA_TEXT)
+                        ).map { it.trim() }.filter { it.isNotBlank() }.joinToString(" ").ifBlank { shopUrl }
+                        com.example.feature.tools.pricetracker.SharedPriceLinkBus.emit(shopUrl, rawText = rawCombined)
                         runCatching {
                             startActivity(
                                 Intent(this, MainActivity::class.java).apply {

@@ -91,23 +91,43 @@ enum class PriceHistoryRange(val label: String) {
     }
 }
 
+data class SharedPricePayload(
+    val url: String,
+    val rawText: String = url
+)
+
 /**
  * In-memory shared shopping link bus so sharing from Amazon, Flipkart, Myntra, etc.
- * auto-fills Price Tracker -> Add Product on both cold start and warm onNewIntent.
+ * auto-fills Price Tracker -> Add Product with BOTH the URL and the raw shared text
+ * (instant title & ₹ price fill) on cold start and warm onNewIntent.
  */
 object SharedPriceLinkBus {
     private val _pendingUrl = MutableStateFlow<String?>(null)
     val pendingUrl: StateFlow<String?> = _pendingUrl.asStateFlow()
 
-    fun emit(url: String) {
-        val cleaned = PriceParsingAndAlertRules.extractFirstUrl(url) ?: url.trim()
+    private val _pendingPayload = MutableStateFlow<SharedPricePayload?>(null)
+    val pendingPayload: StateFlow<SharedPricePayload?> = _pendingPayload.asStateFlow()
+
+    fun emit(url: String, rawText: String = url) {
+        val cleaned = PriceParsingAndAlertRules.extractFirstUrl(url)
+            ?: PriceParsingAndAlertRules.extractFirstUrl(rawText)
+            ?: url.trim()
         if (cleaned.isNotBlank()) {
             _pendingUrl.value = cleaned
+            _pendingPayload.value = SharedPricePayload(url = cleaned, rawText = rawText.ifBlank { cleaned })
         }
     }
 
     fun consume(): String? {
         val current = _pendingUrl.value
+        _pendingUrl.value = null
+        _pendingPayload.value = null
+        return current
+    }
+
+    fun consumePayload(): SharedPricePayload? {
+        val current = _pendingPayload.value
+        _pendingPayload.value = null
         _pendingUrl.value = null
         return current
     }
@@ -138,7 +158,9 @@ data class ExtractedProductMetadata(
     val canonicalUrl: String = resolvedUrl,
     val canonicalKey: String = "",
     val confidenceLabel: String = "Verified", // "Verified" or "Estimated"
-    val observedText: String = ""
+    val observedText: String = "",
+    val fetchLogs: List<PriceFetchLogEntry> = emptyList(),
+    val fetchFailed: Boolean = false
 )
 
 data class StoreDealResult(
@@ -440,23 +462,7 @@ object PriceParsingAndAlertRules {
         return found.take(4).toList()
     }
 
-    fun parsePriceText(raw: String?): Double? {
-        if (raw.isNullOrBlank()) return null
-        val cleaned = raw
-            .replace("₹", "")
-            .replace("Rs.", "", ignoreCase = true)
-            .replace("Rs", "", ignoreCase = true)
-            .replace("INR", "", ignoreCase = true)
-            .replace("$", "")
-            .replace("€", "")
-            .replace("£", "")
-            .replace(",", "")
-            .replace("\u00A0", "")
-            .trim()
-        val match = Regex("""(\d+(?:\.\d{1,2})?)""").find(cleaned)?.groupValues?.getOrNull(1) ?: return null
-        val value = match.toDoubleOrNull() ?: return null
-        return if (value in 1.0..2_500_000.0) value else null
-    }
+    fun parsePriceText(raw: String?): Double? = SharedProductTextParser.parseIndianPrice(raw)
 
     fun computeDropPercent(previousPrice: Double, currentPrice: Double): Int {
         if (previousPrice <= 0.0 || currentPrice >= previousPrice) return 0
@@ -652,12 +658,20 @@ class GenericHtmlPriceProvider(
     override fun supports(platform: ShoppingPlatform): Boolean = true
 
     override suspend fun fetch(url: String, platform: ShoppingPlatform): ExtractedProductMetadata? =
+        fetchWithLog(url, platform, onLog = null)
+
+    suspend fun fetchWithLog(
+        url: String,
+        platform: ShoppingPlatform,
+        onLog: ((PriceFetchLogEntry) -> Unit)? = null
+    ): ExtractedProductMetadata? =
         withContext(Dispatchers.IO) {
+            val host = SharedProductTextParser.hostOf(url)
             val req = Request.Builder()
                 .url(url)
                 .header("User-Agent", MOBILE_UA)
                 .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8")
-                .header("Accept-Language", "en-IN,en-GB;q=0.9,en-US;q=0.8,en;q=0.7")
+                .header("Accept-Language", ACCEPT_LANGUAGE_IN)
                 .header("Cache-Control", "no-cache")
                 .header("Sec-CH-UA-Mobile", "?1")
                 .header("Sec-Fetch-Dest", "document")
@@ -665,9 +679,16 @@ class GenericHtmlPriceProvider(
                 .header("Upgrade-Insecure-Requests", "1")
                 .build()
 
-            val response = runCatching { httpClient.newCall(req).execute() }.getOrNull() ?: return@withContext null
+            val callResult = runCatching { httpClient.newCall(req).execute() }
+            val response = callResult.getOrNull()
+            if (response == null) {
+                val errMsg = callResult.exceptionOrNull()?.let { it.javaClass.simpleName + ": " + (it.message ?: "") }.orEmpty().take(80)
+                onLog?.invoke(PriceFetchLogEntry(step = "Reading page", host = host, httpCode = null, detail = errMsg.ifBlank { "Network error" }))
+                return@withContext null
+            }
             response.use { resp ->
                 val finalUrl = resp.request.url.toString()
+                val finalHost = SharedProductTextParser.hostOf(finalUrl)
                 val detected = PriceParsingAndAlertRules.detectPlatform(finalUrl).let {
                     if (it == ShoppingPlatform.OTHER) platform else it
                 }
@@ -675,6 +696,7 @@ class GenericHtmlPriceProvider(
                 val canonicalKey = PriceParsingAndAlertRules.extractCanonicalProductKey(canonicalUrl, detected)
 
                 if (!resp.isSuccessful) {
+                    onLog?.invoke(PriceFetchLogEntry(step = "Reading page", host = finalHost, httpCode = resp.code, detail = "HTTP ${resp.code}"))
                     return@withContext ExtractedProductMetadata(
                         resolvedUrl = finalUrl,
                         canonicalUrl = canonicalUrl,
@@ -684,20 +706,33 @@ class GenericHtmlPriceProvider(
                         price = null,
                         source = "http_${resp.code}",
                         statusMessage = "Store blocked direct fetch (HTTP ${resp.code})",
-                        confidenceLabel = "Estimated"
+                        confidenceLabel = "Estimated",
+                        fetchFailed = true
                     )
                 }
 
                 val html = runCatching { resp.body?.string().orEmpty() }.getOrDefault("")
-                if (html.length < 300) return@withContext null
+                if (html.length < 300) {
+                    onLog?.invoke(PriceFetchLogEntry(step = "Reading page", host = finalHost, httpCode = resp.code, detail = "Empty body (${html.length}B)"))
+                    return@withContext null
+                }
 
-                parseHtmlDocument(
+                val parsed = parseHtmlDocument(
                     html = html,
                     finalUrl = finalUrl,
                     canonicalUrl = canonicalUrl,
                     canonicalKey = canonicalKey,
                     detected = detected
                 )
+                onLog?.invoke(
+                    PriceFetchLogEntry(
+                        step = "Reading page",
+                        host = finalHost,
+                        httpCode = resp.code,
+                        detail = if (parsed.price != null) "Price ${parsed.price} (${parsed.source})" else "No price in HTML"
+                    )
+                )
+                parsed
             }
         }
 
@@ -1138,14 +1173,113 @@ class GenericHtmlPriceProvider(
     companion object {
         const val MOBILE_UA =
             "Mozilla/5.0 (Linux; Android 15; Pixel 9 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Mobile Safari/537.36"
+        const val ACCEPT_LANGUAGE_IN = "en-IN,en-GB;q=0.9,en-US;q=0.8,en;q=0.7"
+        const val STEP_TIMEOUT_MS = 12_000L
+        const val MAX_REDIRECT_HOPS = 5
 
         fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
             .followRedirects(true)
             .followSslRedirects(true)
             .cookieJar(InMemoryCookieJar())
             .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
+            .callTimeout(12, TimeUnit.SECONDS)
             .build()
+
+        /**
+         * Resolves short links (dl.flipkart.com, amzn.in, fkrt.it, etc.) by following up to [maxRedirects]
+         * HTTP redirects with OkHttp while logging every hop (host, HTTP code, step).
+         */
+        fun resolveShortLink(
+            startUrl: String,
+            baseClient: OkHttpClient = defaultHttpClient(),
+            maxRedirects: Int = MAX_REDIRECT_HOPS,
+            onLog: ((PriceFetchLogEntry) -> Unit)? = null
+        ): Pair<String, Int?> {
+            val noRedirectClient = baseClient.newBuilder()
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .connectTimeout(12, TimeUnit.SECONDS)
+                .readTimeout(12, TimeUnit.SECONDS)
+                .callTimeout(12, TimeUnit.SECONDS)
+                .build()
+
+            var currentUrl = startUrl
+            var lastCode: Int? = null
+            var hops = 0
+
+            while (hops < maxRedirects) {
+                val host = SharedProductTextParser.hostOf(currentUrl)
+                val req = runCatching {
+                    Request.Builder()
+                        .url(currentUrl)
+                        .header("User-Agent", MOBILE_UA)
+                        .header("Accept", "text/html,application/xhtml+xml,*/*;q=0.8")
+                        .header("Accept-Language", ACCEPT_LANGUAGE_IN)
+                        .build()
+                }.getOrNull() ?: break
+
+                val resp = runCatching { noRedirectClient.newCall(req).execute() }
+                    .onFailure { err ->
+                        onLog?.invoke(
+                            PriceFetchLogEntry(
+                                step = "Resolving link",
+                                host = host,
+                                httpCode = null,
+                                detail = err.javaClass.simpleName
+                            )
+                        )
+                    }.getOrNull() ?: break
+
+                val code: Int
+                val location: String?
+                resp.use { r ->
+                    code = r.code
+                    lastCode = code
+                    location = r.header("Location")
+                }
+
+                val isRedirect = code in setOf(301, 302, 303, 307, 308)
+                if (!isRedirect || location.isNullOrBlank()) {
+                    onLog?.invoke(
+                        PriceFetchLogEntry(
+                            step = "Resolving link",
+                            host = host,
+                            httpCode = code,
+                            detail = if (hops == 0) "Direct URL" else "Final URL after $hops hop(s)"
+                        )
+                    )
+                    break
+                }
+
+                val nextUrl = runCatching {
+                    resp.request.url.resolve(location)?.toString()
+                }.getOrNull()
+                if (nextUrl.isNullOrBlank() || (!nextUrl.startsWith("http://") && !nextUrl.startsWith("https://"))) {
+                    onLog?.invoke(
+                        PriceFetchLogEntry(
+                            step = "Resolving link",
+                            host = host,
+                            httpCode = code,
+                            detail = "Stopped at non-HTTP redirect"
+                        )
+                    )
+                    break
+                }
+
+                hops++
+                onLog?.invoke(
+                    PriceFetchLogEntry(
+                        step = "Resolving link",
+                        host = host,
+                        httpCode = code,
+                        detail = "Hop $hops -> ${SharedProductTextParser.hostOf(nextUrl)}"
+                    )
+                )
+                currentUrl = nextUrl
+            }
+            return currentUrl to lastCode
+        }
 
         fun fallbackTitleFromUrl(url: String, platform: ShoppingPlatform): String {
             val seg = runCatching { Uri.parse(url).pathSegments.orEmpty() }.getOrDefault(emptyList())
@@ -1174,21 +1308,25 @@ class HiddenWebViewPriceExtractor(private val appContext: Context) {
     suspend fun extract(
         url: String,
         platform: ShoppingPlatform,
-        timeoutMs: Long = 12_000L,
-        customCssSelector: String = ""
+        timeoutMs: Long = 8_000L,
+        customCssSelector: String = "",
+        onLog: ((PriceFetchLogEntry) -> Unit)? = null
     ): ExtractedProductMetadata? {
-        return withTimeoutOrNull(timeoutMs) {
+        val host = SharedProductTextParser.hostOf(url)
+        val result = withTimeoutOrNull(timeoutMs) {
             withContext(Dispatchers.Main) {
                 suspendCancellableCoroutine { cont ->
                     val mainHandler = Handler(Looper.getMainLooper())
                     var finished = false
+                    var pollCount = 0
                     val webView = runCatching { WebView(appContext) }.getOrNull()
                     if (webView == null) {
+                        onLog?.invoke(PriceFetchLogEntry(step = "Reading page (WebView)", host = host, detail = "WebView unavailable"))
                         if (cont.isActive) cont.resume(null)
                         return@suspendCancellableCoroutine
                     }
 
-                    fun cleanupAndResume(result: ExtractedProductMetadata?) {
+                    fun cleanupAndResume(meta: ExtractedProductMetadata?) {
                         if (finished) return
                         finished = true
                         mainHandler.removeCallbacksAndMessages(null)
@@ -1199,7 +1337,7 @@ class HiddenWebViewPriceExtractor(private val appContext: Context) {
                             webView.clearHistory()
                             webView.destroy()
                         }
-                        if (cont.isActive) cont.resume(result)
+                        if (cont.isActive) cont.resume(meta)
                     }
 
                     cont.invokeOnCancellation {
@@ -1220,43 +1358,55 @@ class HiddenWebViewPriceExtractor(private val appContext: Context) {
                         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
                     }
 
-                    val scrapeRunnable = Runnable {
-                        if (finished) return@Runnable
-                        webView.evaluateJavascript(EXTRACTION_JS) { rawJson ->
-                            val base = parseJsResult(rawJson, webView.url ?: url, platform)
-                            if (customCssSelector.isBlank()) {
-                                cleanupAndResume(base)
-                            } else {
-                                webView.evaluateJavascript(
-                                    SmartPriceVerifier.buildSelectorExtractionJs(customCssSelector)
-                                ) { rawSel ->
-                                    val selUnquoted = runCatching { JSONObject("{\"v\":$rawSel}").optString("v") }.getOrDefault(rawSel.orEmpty())
-                                    val selObj = runCatching { JSONObject(selUnquoted) }.getOrNull()
-                                    val found = selObj?.optBoolean("found", false) == true
-                                    val obsText = selObj?.optString("text", "").orEmpty()
-                                    val selPrice = PriceParsingAndAlertRules.parsePriceText(selObj?.optString("price").orEmpty())
-                                    val merged = when {
-                                        base != null && found -> base.copy(
-                                            price = selPrice ?: base.price,
-                                            observedText = obsText,
-                                            confidenceLabel = if (selPrice != null) "Verified" else base.confidenceLabel,
-                                            statusMessage = if (selPrice != null) "Captured from picked element" else base.statusMessage
-                                        )
-                                        found -> ExtractedProductMetadata(
-                                            resolvedUrl = webView.url ?: url,
-                                            canonicalUrl = PriceParsingAndAlertRules.normalizeCanonicalUrl(webView.url ?: url, platform),
-                                            canonicalKey = PriceParsingAndAlertRules.extractCanonicalProductKey(webView.url ?: url, platform),
-                                            platform = platform,
-                                            title = GenericHtmlPriceProvider.fallbackTitleFromUrl(url, platform),
-                                            price = selPrice,
-                                            source = "css_selector",
-                                            statusMessage = if (selPrice != null) "Captured from picked element" else "Watched text updated",
-                                            confidenceLabel = if (selPrice != null) "Verified" else "Estimated",
-                                            observedText = obsText
-                                        )
-                                        else -> base
+                    var evaluateAttempt: (() -> Unit)? = null
+                    val scrapeRunnable = Runnable { evaluateAttempt?.invoke() }
+
+                    evaluateAttempt = {
+                        if (!finished) {
+                            pollCount++
+                            val isFinalAttempt = pollCount >= 3
+                            webView.evaluateJavascript(EXTRACTION_JS) { rawJson ->
+                                if (finished) return@evaluateJavascript
+                                val base = parseJsResult(rawJson, webView.url ?: url, platform)
+                                if (base?.price == null && !isFinalAttempt && customCssSelector.isBlank()) {
+                                    // Wait briefly for JS hydration before trying again (still capped at 8s total)
+                                    mainHandler.postDelayed(scrapeRunnable, 1_400L)
+                                    return@evaluateJavascript
+                                }
+                                if (customCssSelector.isBlank()) {
+                                    cleanupAndResume(base)
+                                } else {
+                                    webView.evaluateJavascript(
+                                        SmartPriceVerifier.buildSelectorExtractionJs(customCssSelector)
+                                    ) { rawSel ->
+                                        val selUnquoted = runCatching { JSONObject("{\"v\":$rawSel}").optString("v") }.getOrDefault(rawSel.orEmpty())
+                                        val selObj = runCatching { JSONObject(selUnquoted) }.getOrNull()
+                                        val found = selObj?.optBoolean("found", false) == true
+                                        val obsText = selObj?.optString("text", "").orEmpty()
+                                        val selPrice = PriceParsingAndAlertRules.parsePriceText(selObj?.optString("price").orEmpty())
+                                        val merged = when {
+                                            base != null && found -> base.copy(
+                                                price = selPrice ?: base.price,
+                                                observedText = obsText,
+                                                confidenceLabel = if (selPrice != null) "Verified" else base.confidenceLabel,
+                                                statusMessage = if (selPrice != null) "Captured from picked element" else base.statusMessage
+                                            )
+                                            found -> ExtractedProductMetadata(
+                                                resolvedUrl = webView.url ?: url,
+                                                canonicalUrl = PriceParsingAndAlertRules.normalizeCanonicalUrl(webView.url ?: url, platform),
+                                                canonicalKey = PriceParsingAndAlertRules.extractCanonicalProductKey(webView.url ?: url, platform),
+                                                platform = platform,
+                                                title = GenericHtmlPriceProvider.fallbackTitleFromUrl(url, platform),
+                                                price = selPrice,
+                                                source = "css_selector",
+                                                statusMessage = if (selPrice != null) "Captured from picked element" else "Watched text updated",
+                                                confidenceLabel = if (selPrice != null) "Verified" else "Estimated",
+                                                observedText = obsText
+                                            )
+                                            else -> base
+                                        }
+                                        cleanupAndResume(merged)
                                     }
-                                    cleanupAndResume(merged)
                                 }
                             }
                         }
@@ -1265,7 +1415,7 @@ class HiddenWebViewPriceExtractor(private val appContext: Context) {
                     webView.webViewClient = object : WebViewClient() {
                         override fun onPageFinished(view: WebView?, loadedUrl: String?) {
                             mainHandler.removeCallbacks(scrapeRunnable)
-                            mainHandler.postDelayed(scrapeRunnable, 1_900L)
+                            mainHandler.postDelayed(scrapeRunnable, 800L)
                         }
 
                         override fun onReceivedError(
@@ -1274,16 +1424,29 @@ class HiddenWebViewPriceExtractor(private val appContext: Context) {
                             error: WebResourceError?
                         ) {
                             if (request?.isForMainFrame == true) {
+                                onLog?.invoke(PriceFetchLogEntry(step = "Reading page (WebView)", host = host, detail = "Load error ${error?.errorCode ?: ""}"))
                                 cleanupAndResume(null)
                             }
                         }
                     }
 
-                    mainHandler.postDelayed(scrapeRunnable, 8_500L)
+                    mainHandler.postDelayed(scrapeRunnable, (timeoutMs - 600L).coerceAtLeast(2_500L))
                     runCatching { webView.loadUrl(url) }.onFailure { cleanupAndResume(null) }
                 }
             }
         }
+        onLog?.invoke(
+            PriceFetchLogEntry(
+                step = "Reading page (WebView)",
+                host = host,
+                detail = when {
+                    result?.price != null -> "Price ${result.price} (${result.confidenceLabel})"
+                    result != null -> "Loaded, no price visible"
+                    else -> "Timed out after ${timeoutMs / 1000}s"
+                }
+            )
+        )
+        return result
     }
 
     private fun parseJsResult(rawJson: String?, fallbackUrl: String, fallbackPlatform: ShoppingPlatform): ExtractedProductMetadata? {
@@ -1377,6 +1540,23 @@ class HiddenWebViewPriceExtractor(private val appContext: Context) {
                     }
                   } catch(e) {}
                   if (price) break;
+                }
+
+                // 1B. Meta tag prices (Open Graph & schema)
+                if (!price) {
+                  var metaSelectors = [
+                    'meta[property="product:price:amount"]',
+                    'meta[property="og:price:amount"]',
+                    'meta[name="twitter:data1"]',
+                    'meta[itemprop="price"]'
+                  ];
+                  for (var ms = 0; ms < metaSelectors.length; ms++) {
+                    var mel = document.querySelector(metaSelectors[ms]);
+                    if (mel) {
+                      var mp = parseInr(mel.getAttribute('content') || '');
+                      if (mp) { price = mp; break; }
+                    }
+                  }
                 }
 
                 // 2. Primary Buy-Box selectors across Indian stores
@@ -1501,9 +1681,12 @@ class PriceProviderRouter(
     )
 
     /**
-     * 3-Stage accurate price fetch pipeline:
-     * Stage 1 (Structured JSON-LD / Embedded State) -> Stage 2 (Buy-Box Selectors) ->
-     * Stage 3 (Optional Offscreen WebView JS Fallback, 12s timeout) + Sanity Guard retry!
+     * Deterministic, timeout-bounded fetch pipeline (12s max per step):
+     * 0) Instant title/price extraction from shared text (Amazon/Flipkart)
+     * 1) Resolve short links (up to 5 redirects via OkHttp)
+     * 2a) OkHttp mobile-browser GET (Accept-Language: en-IN) -> JSON-LD, OG, meta tags, buy-box
+     * 2b) Hidden WebView JS fallback (up to 8s) -> JSON-LD, meta tags, visible ₹ price
+     * 2c) On failure, preserve shared-text title/price and return detailed log + editable fallback message.
      */
     suspend fun resolveAndFetch(
         rawInput: String,
@@ -1511,131 +1694,222 @@ class PriceProviderRouter(
         allowWebViewFallback: Boolean = true,
         forceRefresh: Boolean = false,
         customCssSelector: String = "",
-        watchTextEnabled: Boolean = false
+        watchTextEnabled: Boolean = false,
+        onProgress: ((String) -> Unit)? = null
     ): ExtractedProductMetadata? {
-        val extractedUrl = PriceParsingAndAlertRules.extractFirstUrl(rawInput) ?: return null
+        val logs = mutableListOf<PriceFetchLogEntry>()
+        val sharedHint = SharedProductTextParser.parseSharedText(rawInput)
+        val extractedUrl = sharedHint?.url ?: PriceParsingAndAlertRules.extractFirstUrl(rawInput) ?: return null
         val initialPlatform = PriceParsingAndAlertRules.detectPlatform(extractedUrl)
         val initialCanonical = PriceParsingAndAlertRules.normalizeCanonicalUrl(extractedUrl, initialPlatform)
 
         if (!forceRefresh && customCssSelector.isBlank() && !watchTextEnabled) {
             metadataCache.get(initialCanonical)?.let { cached ->
                 if (!PriceParsingAndAlertRules.isPriceSanityOutlier(cached.price, previousKnownPrice)) {
-                    return cached.copy(statusMessage = "${cached.statusMessage} (cached)")
+                    onProgress?.invoke("Found title and price")
+                    return cached.copy(
+                        statusMessage = "${cached.statusMessage} (cached)",
+                        fetchLogs = cached.fetchLogs + PriceFetchLogEntry("Cache", SharedProductTextParser.hostOf(initialCanonical), 200, "Hit")
+                    )
                 }
             }
         }
 
-        if (storeCircuitBreaker.isOpen(initialPlatform.name)) {
-            val rem = storeCircuitBreaker.remainingCooldownSec(initialPlatform.name)
+        // Step 1: Resolve short links (dl.flipkart.com, amzn.in, fkrt.it, etc.) up to 5 redirects (12s cap)
+        onProgress?.invoke("Resolving link")
+        val needsResolve = extractedUrl.contains("dl.flipkart.com", true) ||
+            extractedUrl.contains("amzn.in", true) ||
+            extractedUrl.contains("amzn.to", true) ||
+            extractedUrl.contains("fkrt.", true) ||
+            extractedUrl.contains("fktr.", true) ||
+            extractedUrl.contains("a.co/", true) ||
+            extractedUrl.contains("myntr.it", true) ||
+            extractedUrl.contains("msho.in", true) ||
+            extractedUrl.contains("bit.ly", true) ||
+            extractedUrl.contains("tinyurl", true)
+
+        val resolvedUrl = if (needsResolve) {
+            val furthestUrl = java.util.concurrent.atomic.AtomicReference(extractedUrl)
+            withTimeoutOrNull(GenericHtmlPriceProvider.STEP_TIMEOUT_MS) {
+                withContext(Dispatchers.IO) {
+                    val result = GenericHtmlPriceProvider.resolveShortLink(
+                        startUrl = extractedUrl,
+                        baseClient = httpClient,
+                        maxRedirects = GenericHtmlPriceProvider.MAX_REDIRECT_HOPS,
+                        onLog = { entry -> logs += entry }
+                    ).first
+                    furthestUrl.set(result)
+                    result
+                }
+            } ?: run {
+                logs += PriceFetchLogEntry("Resolving link", SharedProductTextParser.hostOf(extractedUrl), null, "Timed out (12s)")
+                furthestUrl.get()
+            }
+        } else {
+            logs += PriceFetchLogEntry("Resolving link", SharedProductTextParser.hostOf(extractedUrl), null, "Direct link")
+            extractedUrl
+        }
+
+        val resolvedInitialPlatform = PriceParsingAndAlertRules.detectPlatform(resolvedUrl).let {
+            if (it == ShoppingPlatform.OTHER) initialPlatform else it
+        }
+        val resolvedCanonical = PriceParsingAndAlertRules.normalizeCanonicalUrl(resolvedUrl, resolvedInitialPlatform)
+
+        if (storeCircuitBreaker.isOpen(resolvedInitialPlatform.name) && !forceRefresh) {
+            val rem = storeCircuitBreaker.remainingCooldownSec(resolvedInitialPlatform.name)
+            logs += PriceFetchLogEntry("Reading page", SharedProductTextParser.hostOf(resolvedCanonical), null, "Cooldown ${rem}s")
             return ExtractedProductMetadata(
-                resolvedUrl = extractedUrl,
-                canonicalUrl = initialCanonical,
-                canonicalKey = PriceParsingAndAlertRules.extractCanonicalProductKey(initialCanonical, initialPlatform),
-                platform = initialPlatform,
-                title = GenericHtmlPriceProvider.fallbackTitleFromUrl(initialCanonical, initialPlatform),
-                price = null,
+                resolvedUrl = resolvedUrl,
+                canonicalUrl = resolvedCanonical,
+                canonicalKey = PriceParsingAndAlertRules.extractCanonicalProductKey(resolvedCanonical, resolvedInitialPlatform),
+                platform = resolvedInitialPlatform,
+                title = sharedHint?.title ?: GenericHtmlPriceProvider.fallbackTitleFromUrl(resolvedCanonical, resolvedInitialPlatform),
+                price = sharedHint?.price,
                 source = "circuit_open",
-                statusMessage = "${initialPlatform.displayName} temporarily unavailable (${rem}s) — tap Retry",
-                confidenceLabel = "Estimated"
+                statusMessage = FAILURE_USER_MESSAGE,
+                confidenceLabel = "Estimated",
+                fetchLogs = logs.toList(),
+                fetchFailed = sharedHint?.price == null
             )
         }
 
-        // If the user pinned a custom CSS selector or enabled text watch, prefer live WebView selector extraction first
+        // If user pinned a custom CSS selector or text watch, prefer WebView selector extraction first
         if (allowWebViewFallback && (customCssSelector.isNotBlank() || watchTextEnabled)) {
-            val selMeta = runCatching {
-                webViewExtractor.extract(
-                    url = extractedUrl,
-                    platform = initialPlatform,
-                    timeoutMs = 12_000L,
-                    customCssSelector = customCssSelector
-                )
-            }.getOrNull()
+            onProgress?.invoke("Reading page")
+            val selMeta = withTimeoutOrNull(GenericHtmlPriceProvider.STEP_TIMEOUT_MS) {
+                runCatching {
+                    webViewExtractor.extract(
+                        url = resolvedUrl,
+                        platform = resolvedInitialPlatform,
+                        timeoutMs = 8_000L,
+                        customCssSelector = customCssSelector,
+                        onLog = { logs += it }
+                    )
+                }.getOrNull()
+            }
             if (selMeta != null && (selMeta.price != null || selMeta.observedText.isNotBlank())) {
                 storeCircuitBreaker.recordSuccess(selMeta.platform.name)
-                return selMeta
+                if (selMeta.price != null) onProgress?.invoke("Found title and price")
+                return selMeta.copy(fetchLogs = logs.toList(), fetchFailed = selMeta.price == null)
             }
         }
 
-        val httpAttempt = runCatching { httpProvider.fetch(extractedUrl, initialPlatform) }
-        val httpMeta = httpAttempt.getOrNull()
-        val resolvedTarget = httpMeta?.canonicalUrl ?: httpMeta?.resolvedUrl ?: extractedUrl
-        val resolvedPlatform = httpMeta?.platform ?: initialPlatform
+        // Step 2a: OkHttp mobile-browser GET (12s cap)
+        onProgress?.invoke("Reading page")
+        val httpMeta = withTimeoutOrNull(GenericHtmlPriceProvider.STEP_TIMEOUT_MS) {
+            runCatching {
+                httpProvider.fetchWithLog(resolvedUrl, resolvedInitialPlatform) { logs += it }
+            }.getOrNull()
+        } ?: run {
+            if (logs.none { it.step == "Reading page" }) {
+                logs += PriceFetchLogEntry("Reading page", SharedProductTextParser.hostOf(resolvedUrl), null, "Timed out (12s)")
+            }
+            null
+        }
+        val resolvedTarget = httpMeta?.canonicalUrl ?: httpMeta?.resolvedUrl ?: resolvedCanonical
+        val resolvedPlatform = httpMeta?.platform ?: resolvedInitialPlatform
 
-        // Check if Stage 1+2 succeeded with a clean, verified, non-outlier price
         val httpPriceValid = httpMeta?.price != null &&
             !PriceParsingAndAlertRules.isPriceSanityOutlier(httpMeta.price, previousKnownPrice) &&
             httpMeta.confidenceLabel == "Verified"
 
         if (httpPriceValid && httpMeta != null) {
             storeCircuitBreaker.recordSuccess(resolvedPlatform.name)
-            metadataCache.put(initialCanonical, httpMeta)
-            return httpMeta
+            val enriched = applySharedTitleFallback(httpMeta, sharedHint).copy(
+                fetchLogs = logs.toList(),
+                fetchFailed = false
+            )
+            metadataCache.put(initialCanonical, enriched)
+            metadataCache.put(resolvedCanonical, enriched)
+            onProgress?.invoke("Found title and price")
+            return enriched
         }
 
-        // Stage 3: Offscreen WebView JS fallback when enabled
-        val webAttempt = if (allowWebViewFallback) {
-            runCatching {
-                webViewExtractor.extract(
-                    url = resolvedTarget,
-                    platform = resolvedPlatform,
-                    timeoutMs = 12_000L,
-                    customCssSelector = customCssSelector
-                )
+        // Step 2b: Hidden WebView JS fallback (up to 8s, hard capped at 12s)
+        val webMeta = if (allowWebViewFallback) {
+            onProgress?.invoke("Reading page")
+            withTimeoutOrNull(GenericHtmlPriceProvider.STEP_TIMEOUT_MS) {
+                runCatching {
+                    webViewExtractor.extract(
+                        url = resolvedTarget,
+                        platform = resolvedPlatform,
+                        timeoutMs = 8_000L,
+                        customCssSelector = customCssSelector,
+                        onLog = { logs += it }
+                    )
+                }.getOrNull()
             }
         } else {
             null
         }
-        val webMeta = webAttempt?.getOrNull()
 
         val candidate = chooseBestCandidate(httpMeta, webMeta, previousKnownPrice)
         if (candidate?.price != null && PriceParsingAndAlertRules.isPriceSanityOutlier(candidate.price, previousKnownPrice)) {
-            // Sanity guard: retry once via WebView to verify sudden >90% drop before trusting it
-            val retry = if (allowWebViewFallback) {
-                runCatching { webViewExtractor.extract(resolvedTarget, resolvedPlatform, timeoutMs = 12_000L) }.getOrNull()
-            } else {
-                runCatching { httpProvider.fetch(resolvedTarget, resolvedPlatform) }.getOrNull()
-            }
-            if (retry?.price != null && abs(retry.price - candidate.price) / max(1.0, candidate.price) < 0.05) {
-                val confirmed = retry.copy(confidenceLabel = "Verified", statusMessage = "Confirmed on retry")
-                storeCircuitBreaker.recordSuccess(resolvedPlatform.name)
-                metadataCache.put(initialCanonical, confirmed)
-                return confirmed
-            }
-            // Reject unconfirmed glitch drop — preserve metadata but null out corrupted price
-            return candidate.copy(
-                price = null,
+            return applySharedTitleFallback(candidate, sharedHint).copy(
+                price = sharedHint?.price,
                 confidenceLabel = "Estimated",
-                statusMessage = "Unusual price spike/drop ignored — verify on store"
+                statusMessage = FAILURE_USER_MESSAGE,
+                fetchLogs = logs.toList(),
+                fetchFailed = sharedHint?.price == null
             )
         }
 
         if (candidate != null) {
-            if (candidate.price != null) {
+            val merged = applySharedTitleFallback(candidate, sharedHint)
+            val finalPrice = merged.price ?: sharedHint?.price
+            val failed = finalPrice == null
+            val result = merged.copy(
+                price = finalPrice,
+                confidenceLabel = if (merged.price != null) merged.confidenceLabel else "Estimated",
+                statusMessage = if (failed) FAILURE_USER_MESSAGE else merged.statusMessage,
+                fetchLogs = logs.toList(),
+                fetchFailed = failed
+            )
+            if (!failed) {
                 storeCircuitBreaker.recordSuccess(resolvedPlatform.name)
-                metadataCache.put(initialCanonical, candidate)
+                metadataCache.put(initialCanonical, result)
+                metadataCache.put(resolvedCanonical, result)
+                onProgress?.invoke("Found title and price")
             }
-            return candidate
+            return result
         }
 
-        val timedOut = httpAttempt.exceptionOrNull() is SocketTimeoutException ||
-            webAttempt?.exceptionOrNull() is SocketTimeoutException
-        storeCircuitBreaker.recordFailure(initialPlatform.name, httpAttempt.exceptionOrNull()?.message)
-
+        // Step 2c: Both failed — preserve shared-text title and price if available
+        storeCircuitBreaker.recordFailure(resolvedInitialPlatform.name, "Both HTTP and WebView failed")
         return ExtractedProductMetadata(
-            resolvedUrl = extractedUrl,
-            canonicalUrl = initialCanonical,
-            canonicalKey = PriceParsingAndAlertRules.extractCanonicalProductKey(initialCanonical, initialPlatform),
-            platform = initialPlatform,
-            title = GenericHtmlPriceProvider.fallbackTitleFromUrl(initialCanonical, initialPlatform),
-            price = null,
-            source = if (timedOut) "timeout" else "unresolved",
-            statusMessage = if (timedOut) {
-                "Request timed out — check network & tap Retry"
-            } else {
-                "Could not extract price automatically — tap Verify in Browser"
-            },
-            confidenceLabel = "Estimated"
+            resolvedUrl = resolvedUrl,
+            canonicalUrl = resolvedCanonical,
+            canonicalKey = PriceParsingAndAlertRules.extractCanonicalProductKey(resolvedCanonical, resolvedInitialPlatform),
+            platform = resolvedInitialPlatform,
+            title = sharedHint?.title ?: GenericHtmlPriceProvider.fallbackTitleFromUrl(resolvedCanonical, resolvedInitialPlatform),
+            price = sharedHint?.price,
+            source = if (sharedHint?.title != null) "shared_text_fallback" else "unresolved",
+            statusMessage = FAILURE_USER_MESSAGE,
+            confidenceLabel = "Estimated",
+            fetchLogs = logs.toList(),
+            fetchFailed = sharedHint?.price == null
         )
+    }
+
+    private fun applySharedTitleFallback(
+        meta: ExtractedProductMetadata,
+        hint: SharedProductHint?
+    ): ExtractedProductMetadata {
+        if (hint == null) return meta
+        val looksGeneric = meta.title.isBlank() ||
+            meta.title.endsWith(" Product") ||
+            meta.title.equals("Amazon.in", ignoreCase = true) ||
+            meta.title.equals("Flipkart.com", ignoreCase = true) ||
+            meta.title.length < 6
+        return if (looksGeneric && !hint.title.isNullOrBlank()) {
+            meta.copy(title = hint.title)
+        } else {
+            meta
+        }
+    }
+
+    companion object {
+        const val FAILURE_USER_MESSAGE = "Couldn't read the price automatically. Enter the current price or tap Open page"
     }
 
     private fun chooseBestCandidate(

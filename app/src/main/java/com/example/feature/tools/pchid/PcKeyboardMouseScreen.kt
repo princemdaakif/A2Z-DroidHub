@@ -67,6 +67,16 @@ fun PcKeyboardMouseScreen(
         viewModel.refreshDevices()
     }
 
+    val scanPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        if (viewModel.hasScanPermission() && viewModel.hasConnectPermission()) {
+            viewModel.startNearbyPcScan()
+        } else {
+            viewModel.showInfo("Allow nearby scan permission to find PCs from this phone.")
+        }
+    }
+
     val advertiseLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -75,6 +85,7 @@ fun PcKeyboardMouseScreen(
                 val intent = Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE).apply {
                     putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 300)
                 }
+                viewModel.onDiscoverableStarted(300)
                 discoverableLauncher.launch(intent)
                 val name = state.localDeviceName.ifBlank { "this phone" }
                 viewModel.showInfo("Visible for 5 min as \"$name\". Add it on your PC.")
@@ -122,6 +133,7 @@ fun PcKeyboardMouseScreen(
 
     val activeSub = state.activeSubScreen
     val showingSwarm = activeSub == PcHidSubScreen.SWARM || (!state.isConnected && state.swarmOpenStandalone)
+    val showingBtLog = activeSub == PcHidSubScreen.BT_LOG
 
     val sharePcLauncherScript: () -> Unit = {
         val shareIntent = PcReceiverScript.buildShareIntent(context)
@@ -136,8 +148,10 @@ fun PcKeyboardMouseScreen(
         }
     }
 
-    BackHandler(enabled = state.isConnected || state.swarmOpenStandalone) {
-        if (!state.isConnected && state.swarmOpenStandalone) {
+    BackHandler(enabled = state.isConnected || state.swarmOpenStandalone || showingBtLog) {
+        if (showingBtLog) {
+            viewModel.navigateSubScreenBack()
+        } else if (!state.isConnected && state.swarmOpenStandalone) {
             viewModel.closeSwarmStandalone()
         } else if (!viewModel.navigateSubScreenBack()) {
             viewModel.disconnect()
@@ -153,6 +167,11 @@ fun PcKeyboardMouseScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             when {
+                showingBtLog -> PcHidSubScreenHeader(
+                    title = PcHidSubScreen.BT_LOG.title,
+                    colors = colors,
+                    onBack = { viewModel.navigateSubScreenBack() }
+                )
                 showingSwarm -> PcHidSubScreenHeader(
                     title = PcHidSubScreen.SWARM.title,
                     colors = colors,
@@ -217,6 +236,12 @@ fun PcKeyboardMouseScreen(
                     .fillMaxSize()
             ) { (connected, sub, tab) ->
                 when {
+                    sub == PcHidSubScreen.BT_LOG -> BluetoothLogAndDiagnosticsScreen(
+                        state = state,
+                        colors = colors,
+                        onClearLogs = viewModel::clearBtLogs
+                    )
+
                     sub == PcHidSubScreen.SWARM -> PcSwarmControllerScreen(
                         state = state,
                         colors = colors,
@@ -268,6 +293,7 @@ fun PcKeyboardMouseScreen(
                                     val intent = Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE).apply {
                                         putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 300)
                                     }
+                                    viewModel.onDiscoverableStarted(300)
                                     discoverableLauncher.launch(intent)
                                     val name = state.localDeviceName.ifBlank { "this phone" }
                                     viewModel.showInfo("Visible for 5 min as \"$name\". Add it on your PC.")
@@ -286,6 +312,35 @@ fun PcKeyboardMouseScreen(
                         },
                         onToggleOtherDevices = viewModel::toggleOtherDevices,
                         onToggleRepairHelp = viewModel::toggleRepairHelp,
+                        onRunFixAndRepair = {
+                            val removed = viewModel.runFixAndRepair(null)
+                            if (!removed) {
+                                runCatching {
+                                    context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+                                }
+                            }
+                        },
+                        onStartNearbyScan = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                if (!viewModel.hasScanPermission() || !viewModel.hasConnectPermission()) {
+                                    scanPermissionLauncher.launch(
+                                        arrayOf(
+                                            Manifest.permission.BLUETOOTH_SCAN,
+                                            Manifest.permission.BLUETOOTH_CONNECT
+                                        )
+                                    )
+                                } else {
+                                    viewModel.startNearbyPcScan()
+                                }
+                            } else if (!viewModel.hasScanPermission()) {
+                                scanPermissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION))
+                            } else {
+                                viewModel.startNearbyPcScan()
+                            }
+                        },
+                        onPairNearbyPc = viewModel::pairNearbyPc,
+                        onDismissExternalWarning = viewModel::dismissExternalSettingsWarning,
+                        onOpenBtLogs = viewModel::openBtLogs,
                         onConnectPc = viewModel::connectTo,
                         onOpenSwarm = viewModel::openSwarmStandalone
                     )

@@ -27,6 +27,17 @@ import androidx.core.content.ContextCompat
 class BluetoothHidController(
     private val context: Context,
     private val onNumLockChanged: (Boolean?) -> Unit = {},
+    private val onLog: (BtLogEntry) -> Unit = {},
+    private val onPairingEvent: (
+        step: BtPairingStep,
+        message: String,
+        externalWarning: Boolean,
+        failureCount: Int,
+        testKeyConfirmed: Boolean,
+        appRegistered: Boolean,
+        discoverableActive: Boolean
+    ) -> Unit = { _, _, _, _, _, _, _ -> },
+    private val onNearbyChanged: (scanning: Boolean, pcs: List<PairedPcInfo>) -> Unit = { _, _ -> },
     private val onStateChanged: (
         status: HidSupportStatus,
         detail: String,
@@ -44,6 +55,17 @@ class BluetoothHidController(
 
     @Volatile private var hidDevice: BluetoothHidDevice? = null
     @Volatile private var appRegistered = false
+    @Volatile private var hidSupportedFlag = false
+    @Volatile private var discoverableActive = false
+    @Volatile private var inAppPairingActive = false
+    @Volatile private var externalSettingsWarning = false
+    @Volatile private var testKeyConfirmed = false
+    @Volatile private var pairingStep = BtPairingStep.IDLE
+    private var pairingStepMessage = ""
+    private var bondFailureCount = 0
+    private var pendingBondConnectAddress: String? = null
+    private val discoveredDevicesMap = LinkedHashMap<String, PairedPcInfo>()
+    @Volatile private var scanningNearby = false
     @Volatile private var usingCompatDescriptor = false
     @Volatile private var intentionalReregister = false
     private var pendingReconnectAddress: String? = null
@@ -60,6 +82,74 @@ class BluetoothHidController(
     private var pollRunnable: Runnable? = null
     private var autoRetriedAddress: String? = null
     private var reregisterFallbackRunnable: Runnable? = null
+
+    private fun log(category: String, message: String) {
+        mainHandler.post {
+            onLog(BtLogEntry(category = category, message = message))
+        }
+    }
+
+    private fun emitPairingState(
+        step: BtPairingStep = pairingStep,
+        message: String = pairingStepMessage
+    ) {
+        pairingStep = step
+        pairingStepMessage = message
+        mainHandler.post {
+            onPairingEvent(
+                step,
+                message,
+                externalSettingsWarning,
+                bondFailureCount,
+                testKeyConfirmed,
+                appRegistered,
+                discoverableActive
+            )
+        }
+    }
+
+    fun isAppRegistered(): Boolean = appRegistered
+    fun isHidSupported(): Boolean = hidSupportedFlag
+
+    fun buildDiagnostics(): BtDiagnosticsSnapshot = BtDiagnosticsSnapshot(
+        androidRelease = Build.VERSION.RELEASE ?: "Unknown",
+        sdkInt = Build.VERSION.SDK_INT,
+        brand = (Build.MANUFACTURER ?: Build.BRAND ?: "Unknown").replaceFirstChar { it.uppercase() },
+        model = Build.MODEL ?: "",
+        hidSupported = hidSupportedFlag,
+        appRegistered = appRegistered,
+        discoverableActive = discoverableActive
+    )
+
+    fun clearExternalSettingsWarning() {
+        externalSettingsWarning = false
+        emitPairingState()
+    }
+
+    fun markDiscoverableStarted(durationSec: Int = 300) {
+        discoverableActive = true
+        inAppPairingActive = true
+        externalSettingsWarning = false
+        log("DISCOVERABLE", "Phone made visible for ${durationSec}s as \"${localPhoneName()}\"")
+        emitPairingState(
+            step = BtPairingStep.WAITING_PC,
+            message = "On your PC: Settings > Bluetooth & devices > Add device > Bluetooth > choose \"${localPhoneName()}\""
+        )
+    }
+
+    fun hasScanPermission(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ContextCompat.checkSelfPermission(
+                context,
+                android.Manifest.permission.BLUETOOTH_SCAN
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            ContextCompat.checkSelfPermission(
+                context,
+                android.Manifest.permission.ACCESS_FINE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+        }
+    }
 
     @SuppressLint("MissingPermission")
     fun localPhoneName(): String {
@@ -114,21 +204,138 @@ class BluetoothHidController(
                         }
                     }
                 }
+                BluetoothAdapter.ACTION_SCAN_MODE_CHANGED -> {
+                    val scanMode = intent.getIntExtra(BluetoothAdapter.EXTRA_SCAN_MODE, BluetoothAdapter.SCAN_MODE_NONE)
+                    discoverableActive = scanMode == BluetoothAdapter.SCAN_MODE_CONNECTABLE_DISCOVERABLE
+                    log("SCAN_MODE", if (discoverableActive) "Discoverable ACTIVE" else "Discoverable OFF")
+                    emitPairingState()
+                }
+                BluetoothDevice.ACTION_FOUND -> {
+                    val foundDev: BluetoothDevice? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+                    }
+                    if (foundDev != null && hasConnectPermission()) {
+                        val addr = foundDev.address ?: return
+                        val major = runCatching { foundDev.bluetoothClass?.majorDeviceClass }
+                            .getOrDefault(BluetoothClass.Device.Major.UNCATEGORIZED)
+                        val isPc = major == BluetoothClass.Device.Major.COMPUTER ||
+                            major == BluetoothClass.Device.Major.MISC
+                        if (isPc) {
+                            val label = runCatching { foundDev.name }.getOrNull()?.takeIf { it.isNotBlank() } ?: "PC ($addr)"
+                            discoveredDevicesMap[addr] = PairedPcInfo(
+                                name = label,
+                                address = addr,
+                                isConnected = currentConnected?.address == addr,
+                                isConnecting = connectingAddress == addr,
+                                isComputerClass = true
+                            )
+                            onNearbyChanged(scanningNearby, discoveredDevicesMap.values.toList())
+                            log("DISCOVERY", "Found nearby PC: $label")
+                        }
+                    }
+                }
+                BluetoothAdapter.ACTION_DISCOVERY_FINISHED -> {
+                    scanningNearby = false
+                    onNearbyChanged(false, discoveredDevicesMap.values.toList())
+                    log("DISCOVERY", "Scan finished (${discoveredDevicesMap.size} PC(s) found)")
+                }
+                BluetoothDevice.ACTION_PAIRING_REQUEST -> {
+                    val dev: BluetoothDevice? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+                    }
+                    val variant = intent.getIntExtra(BluetoothDevice.EXTRA_PAIRING_VARIANT, -1)
+                    val passkey = intent.getIntExtra(BluetoothDevice.EXTRA_PAIRING_KEY, -1)
+                    val variantLabel = BluetoothPairingFormatter.formatPairingVariant(variant)
+                    val devName = if (hasConnectPermission()) runCatching { dev?.name }.getOrNull() ?: "PC" else "PC"
+                    log("PAIRING_REQ", "Request from $devName: $variantLabel" + if (passkey >= 0) " (code $passkey)" else "")
+                    if (!inAppPairingActive) {
+                        externalSettingsWarning = true
+                    }
+                    emitPairingState(
+                        step = BtPairingStep.PAIRING_REQUEST,
+                        message = "Pairing request ($variantLabel) from $devName"
+                    )
+                    if (dev != null && hasConnectPermission()) {
+                        when (variant) {
+                            BluetoothDevice.PAIRING_VARIANT_PASSKEY_CONFIRMATION,
+                            3 /* PAIRING_VARIANT_CONSENT */ -> {
+                                val confirmed = runCatching { dev.setPairingConfirmation(true) }
+                                if (confirmed.isSuccess) {
+                                    log("PAIRING_REQ", "Auto-confirmed numeric match/consent for $devName")
+                                } else {
+                                    log("PAIRING_REQ", "Android requires manual tap on dialog (${confirmed.exceptionOrNull()?.javaClass?.simpleName})")
+                                }
+                            }
+                            BluetoothDevice.PAIRING_VARIANT_PIN -> {
+                                val pinOk = runCatching { dev.setPin("0000".toByteArray()) }
+                                log("PAIRING_REQ", if (pinOk.isSuccess) "Submitted default PIN" else "PIN requires user/system dialog (${pinOk.exceptionOrNull()?.javaClass?.simpleName})")
+                            }
+                        }
+                    }
+                }
                 BluetoothDevice.ACTION_BOND_STATE_CHANGED -> {
                     val bondState = intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.BOND_NONE)
+                    val prevBondState = intent.getIntExtra(BluetoothDevice.EXTRA_PREVIOUS_BOND_STATE, BluetoothDevice.BOND_NONE)
+                    val bondedDev: BluetoothDevice? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+                    }
+                    val devLabel = if (hasConnectPermission()) runCatching { bondedDev?.name }.getOrNull() ?: "device" else "device"
+                    log(
+                        "BOND",
+                        "$devLabel: ${BluetoothPairingFormatter.formatBondState(prevBondState)} -> ${BluetoothPairingFormatter.formatBondState(bondState)}"
+                    )
+                    if (BluetoothPairingFormatter.isExternalSettingsPairing(inAppPairingActive, bondState)) {
+                        externalSettingsWarning = true
+                        log("WARNING", "Pairing started outside this screen (Windows may bind calls/contacts instead of HID).")
+                    }
                     if (hasConnectPermission()) {
-                        if (bondState == BluetoothDevice.BOND_BONDED) {
-                            val bondedDev: BluetoothDevice? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
-                            } else {
-                                @Suppress("DEPRECATION")
-                                intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+                        when (bondState) {
+                            BluetoothDevice.BOND_BONDING -> {
+                                emitPairingState(
+                                    step = BtPairingStep.PAIRING_REQUEST,
+                                    message = "Bonding with $devLabel..."
+                                )
                             }
-                            bondedDev?.let { dev -> runCatching { dev.fetchUuidsWithSdp() } }
-                            // Re-verify HID SDP record after fresh pairing on Vivo/MediaTek/Windows stacks
-                            val hid = hidDevice
-                            if (hid != null && !appRegistered) {
-                                registerHidApp(hid, compatMode = usingCompatDescriptor)
+                            BluetoothDevice.BOND_BONDED -> {
+                                bondFailureCount = 0
+                                bondedDev?.let { dev -> runCatching { dev.fetchUuidsWithSdp() } }
+                                val hid = hidDevice
+                                if (hid != null && !appRegistered) {
+                                    registerHidApp(hid, compatMode = usingCompatDescriptor)
+                                }
+                                if (bondedDev != null && (inAppPairingActive || pendingBondConnectAddress == bondedDev.address)) {
+                                    pendingBondConnectAddress = null
+                                    emitPairingState(
+                                        step = BtPairingStep.CONNECTING_HID,
+                                        message = "Bonded! Connecting keyboard & mouse..."
+                                    )
+                                    mainHandler.postDelayed({ connect(bondedDev.address) }, 450L)
+                                }
+                            }
+                            BluetoothDevice.BOND_NONE -> {
+                                if (prevBondState == BluetoothDevice.BOND_BONDING) {
+                                    bondFailureCount++
+                                    pendingBondConnectAddress = null
+                                    val suggestWifi = BluetoothPairingFormatter.shouldSuggestWifiUltra(bondFailureCount, hidSupportedFlag)
+                                    val errText = if (suggestWifi) {
+                                        "Bonding failed ($bondFailureCount times). Remove phone from Windows & try Wi-Fi Ultra."
+                                    } else {
+                                        "Incorrect PIN/passkey or bonding refused. Tap Fix & re-pair to remove old bond & retry."
+                                    }
+                                    log("ERROR", errText)
+                                    emitPairingState(step = BtPairingStep.FAILED, message = errText)
+                                    emit(HidSupportStatus.SUPPORTED, errText, suggestRepairHelp = true)
+                                    return
+                                }
                             }
                         }
                         syncAlreadyConnectedFromProxy(hidDevice)
@@ -161,10 +368,15 @@ class BluetoothHidController(
             proxyRequested = false
             val hid = proxy as? BluetoothHidDevice
             if (hid == null) {
-                emit(HidSupportStatus.UNSUPPORTED, "This phone does not provide Bluetooth HID device support.")
+                hidSupportedFlag = false
+                log("HID_PROXY", "Phone returned null HID Device proxy")
+                emitPairingState(step = BtPairingStep.FAILED, message = "This phone does not support Bluetooth keyboard mode")
+                emit(HidSupportStatus.UNSUPPORTED, "This phone does not support Bluetooth keyboard mode")
                 return
             }
+            hidSupportedFlag = true
             hidDevice = hid
+            log("HID_PROXY", "BluetoothHidDevice profile proxy acquired")
             if (!hasConnectPermission()) {
                 emit(HidSupportStatus.PERMISSION_REQUIRED, "Allow Bluetooth permission to connect to your computer.")
                 return
@@ -189,6 +401,8 @@ class BluetoothHidController(
         @SuppressLint("MissingPermission")
         override fun onAppStatusChanged(pluggedDevice: BluetoothDevice?, registered: Boolean) {
             appRegistered = registered
+            log("REGISTER", "onAppStatusChanged registered=$registered (compat=$usingCompatDescriptor)")
+            emitPairingState()
             if (registered) {
                 intentionalReregister = false
                 val hid = hidDevice
@@ -292,11 +506,22 @@ class BluetoothHidController(
 
     @SuppressLint("MissingPermission")
     private fun handleHidConnectionTransition(device: BluetoothDevice, state: Int) {
+        log("HID_STATE", "${BluetoothPairingFormatter.formatHidConnectionState(state)} (${device.address})")
         when (state) {
             BluetoothProfile.STATE_CONNECTED -> {
                 cancelConnectTimeout()
                 currentConnected = device
                 connectingAddress = null
+                inAppPairingActive = false
+                bondFailureCount = 0
+                emitPairingState(step = BtPairingStep.TESTING_KEY, message = "Sending test key to confirm...")
+                val testOk = sendHarmlessTestKey(device)
+                testKeyConfirmed = testOk
+                log("TEST_KEY", if (testOk) "Test key sent (HID verified)" else "Test key send returned false")
+                emitPairingState(
+                    step = BtPairingStep.CONNECTED,
+                    message = if (testOk) "Connected & test key verified" else "Connected"
+                )
                 emit(HidSupportStatus.SUPPORTED, "Connected")
             }
             BluetoothProfile.STATE_CONNECTING -> {
@@ -325,12 +550,21 @@ class BluetoothHidController(
                         triggerCompatDescriptorReconnect(hid, device)
                         return
                     }
+                    bondFailureCount++
                     connectingAddress = null
                     autoRetriedAddress = null
                     pendingReconnectAddress = null
+                    val suggestWifi = BluetoothPairingFormatter.shouldSuggestWifiUltra(bondFailureCount, hidSupportedFlag)
+                    val msg = if (suggestWifi) {
+                        "PC refused Bluetooth input ($bondFailureCount times). Switch to Wi-Fi Ultra."
+                    } else {
+                        "PC refused Bluetooth input. Add this phone FROM Windows Bluetooth settings while visible, or use Wi-Fi Ultra."
+                    }
+                    log("ERROR", msg)
+                    emitPairingState(step = BtPairingStep.FAILED, message = msg)
                     emit(
                         HidSupportStatus.SUPPORTED,
-                        "PC refused Bluetooth input. Add this phone FROM Windows Bluetooth settings while visible, or use Wi-Fi Ultra.",
+                        msg,
                         suggestRepairHelp = true
                     )
                     return
@@ -489,6 +723,10 @@ class BluetoothHidController(
         if (receiverRegistered) return
         val filter = IntentFilter().apply {
             addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
+            addAction(BluetoothAdapter.ACTION_SCAN_MODE_CHANGED)
+            addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED)
+            addAction(BluetoothDevice.ACTION_FOUND)
+            addAction(BluetoothDevice.ACTION_PAIRING_REQUEST)
             addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
             addAction(BluetoothHidDevice.ACTION_CONNECTION_STATE_CHANGED)
         }
@@ -496,6 +734,91 @@ class BluetoothHidController(
             ContextCompat.registerReceiver(context, btReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
             receiverRegistered = true
         }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun startNearbyScan(): Boolean {
+        val adapter = bluetoothAdapter ?: return false
+        if (!hasScanPermission() || !hasConnectPermission() || !adapter.isEnabled) {
+            log("DISCOVERY", "Cannot scan: missing scan/connect permission or BT off")
+            return false
+        }
+        ensureReceiverRegistered()
+        discoveredDevicesMap.clear()
+        runCatching { if (adapter.isDiscovering) adapter.cancelDiscovery() }
+        val started = runCatching { adapter.startDiscovery() }.getOrDefault(false)
+        scanningNearby = started
+        onNearbyChanged(started, emptyList())
+        log("DISCOVERY", if (started) "Started nearby PC scan" else "Failed to start discovery")
+        return started
+    }
+
+    @SuppressLint("MissingPermission")
+    fun stopNearbyScan() {
+        scanningNearby = false
+        runCatching {
+            if (hasScanPermission() && bluetoothAdapter?.isDiscovering == true) {
+                bluetoothAdapter.cancelDiscovery()
+            }
+        }
+        onNearbyChanged(false, discoveredDevicesMap.values.toList())
+    }
+
+    @SuppressLint("MissingPermission")
+    fun pairAndConnect(address: String): Boolean {
+        val adapter = bluetoothAdapter ?: return false
+        if (!hasConnectPermission()) return false
+        stopNearbyScan()
+        inAppPairingActive = true
+        externalSettingsWarning = false
+        val alreadyBonded = adapter.bondedDevices?.firstOrNull { it.address == address }
+        if (alreadyBonded != null) {
+            log("PAIRING", "Already bonded to ${alreadyBonded.name ?: address}, connecting HID...")
+            return connect(address)
+        }
+        val dev = runCatching { adapter.getRemoteDevice(address) }.getOrNull() ?: return false
+        pendingBondConnectAddress = address
+        emitPairingState(step = BtPairingStep.PAIRING_REQUEST, message = "Starting pairing with ${dev.name ?: address}...")
+        val ok = runCatching { dev.createBond() }.getOrDefault(false)
+        log("PAIRING", "createBond(${dev.name ?: address}) -> $ok")
+        if (!ok) {
+            pendingBondConnectAddress = null
+            bondFailureCount++
+            emitPairingState(step = BtPairingStep.FAILED, message = "Could not start pairing from phone.")
+        }
+        return ok
+    }
+
+    /**
+     * Attempts safe bond removal via hidden BluetoothDevice.removeBond() API.
+     * Returns false when OEM/Android blocks it so caller falls back to opening Bluetooth settings.
+     */
+    @SuppressLint("MissingPermission")
+    fun removeBond(address: String): Boolean {
+        val adapter = bluetoothAdapter ?: return false
+        if (!hasConnectPermission()) return false
+        val dev = adapter.bondedDevices?.firstOrNull { it.address == address } ?: return false
+        return runCatching {
+            val method = dev.javaClass.getMethod("removeBond")
+            val result = method.invoke(dev) as? Boolean ?: false
+            log("REPAIR", "removeBond(${dev.name ?: address}) -> $result")
+            result
+        }.onFailure { err ->
+            log("REPAIR", "removeBond blocked (${err.javaClass.simpleName}); fallback to BT settings")
+        }.getOrDefault(false)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun sendHarmlessTestKey(device: BluetoothDevice): Boolean {
+        val hid = hidDevice ?: return false
+        if (!hasConnectPermission()) return false
+        val id = if (activeProtocol == BluetoothHidDevice.PROTOCOL_BOOT_MODE) 0 else HidReportDescriptor.REPORT_ID_KEYBOARD
+        return runCatching {
+            // Brief Left-Shift press + release verifies L2CAP interrupt channel without typing any character
+            val down = hid.sendReport(device, id, HidReportDescriptor.buildKeyboardReport(HidReportDescriptor.MOD_LEFT_SHIFT, emptyList()))
+            val up = hid.sendReport(device, id, HidReportDescriptor.emptyKeyboardReport())
+            down || up
+        }.getOrDefault(false)
     }
 
     @SuppressLint("MissingPermission")
@@ -533,9 +856,12 @@ class BluetoothHidController(
         }.getOrDefault(false)
         if (!ok) {
             proxyRequested = false
+            hidSupportedFlag = false
+            log("HID_PROXY", "getProfileProxy(HID_DEVICE) returned false")
+            emitPairingState(step = BtPairingStep.FAILED, message = "This phone does not support Bluetooth keyboard mode")
             emit(
                 HidSupportStatus.UNSUPPORTED,
-                "This phone does not support Bluetooth keyboard and mouse mode (HID Device)."
+                "This phone does not support Bluetooth keyboard mode"
             )
         }
     }

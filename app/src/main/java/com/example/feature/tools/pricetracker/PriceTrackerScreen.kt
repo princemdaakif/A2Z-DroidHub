@@ -149,7 +149,7 @@ fun PriceTrackerScreen(
     val recentHistory by viewModel.recentHistoryEvents.collectAsStateWithLifecycle()
     val selectedProduct by viewModel.selectedProduct.collectAsStateWithLifecycle()
     val selectedPoints by viewModel.selectedProductPoints.collectAsStateWithLifecycle()
-    val busSharedUrl by SharedPriceLinkBus.pendingUrl.collectAsStateWithLifecycle()
+    val busSharedPayload by SharedPriceLinkBus.pendingPayload.collectAsStateWithLifecycle()
 
     var editingProduct by remember { mutableStateOf<TrackedProductEntity?>(null) }
     var deletingProduct by remember { mutableStateOf<TrackedProductEntity?>(null) }
@@ -198,16 +198,21 @@ fun PriceTrackerScreen(
     // Direct share-to-app routing (cold start + warm onNewIntent via SharedPriceLinkBus)
     LaunchedEffect(initialSharedUrl) {
         if (!initialSharedUrl.isNullOrBlank()) {
-            val extracted = PriceParsingAndAlertRules.extractFirstUrl(initialSharedUrl) ?: initialSharedUrl
-            SharedPriceLinkBus.consume()
-            viewModel.openAddProduct(extracted, autoExtract = true)
+            val payload = SharedPriceLinkBus.consumePayload()
+            val rawText = payload?.rawText?.ifBlank { initialSharedUrl } ?: initialSharedUrl
+            val extracted = payload?.url ?: PriceParsingAndAlertRules.extractFirstUrl(rawText) ?: initialSharedUrl
+            viewModel.openAddProduct(prefillUrl = extracted, rawSharedText = rawText, autoExtract = true)
         }
     }
-    LaunchedEffect(busSharedUrl) {
-        if (!busSharedUrl.isNullOrBlank()) {
-            val consumed = SharedPriceLinkBus.consume()
-            if (!consumed.isNullOrBlank()) {
-                viewModel.openAddProduct(consumed, autoExtract = true)
+    LaunchedEffect(busSharedPayload) {
+        if (busSharedPayload != null) {
+            val consumed = SharedPriceLinkBus.consumePayload()
+            if (consumed != null && consumed.url.isNotBlank()) {
+                viewModel.openAddProduct(
+                    prefillUrl = consumed.url,
+                    rawSharedText = consumed.rawText,
+                    autoExtract = true
+                )
             }
         }
     }
@@ -474,7 +479,17 @@ fun PriceTrackerScreen(
                         onUrlChange = viewModel::updateAddInputUrl,
                         onFetchPreview = viewModel::previewProductUrl,
                         onOpenStoreSearch = { q, store -> openExternalUrl(viewModel.buildStoreSearchUrl(q, store)) },
-                        onSaveProduct = viewModel::saveProductFromAddFlow
+                        onOpenExternalUrl = { url -> openExternalUrl(url) },
+                        onSaveProduct = { url, title, manualPrice, targetPrice, alertMode, sigPct, watch, bis, inc, notes, css, wt, wtc, obs, guard, mins ->
+                            viewModel.saveProductFromAddFlow(
+                                url, title, manualPrice, targetPrice, alertMode, sigPct, watch, bis, inc, notes, css, wt, wtc, obs, guard, mins, skipRefetch = false
+                            )
+                        },
+                        onSaveAnyway = { url, title, manualPrice, targetPrice, alertMode, sigPct, watch, bis, inc, notes, css, wt, wtc, obs, guard, mins ->
+                            viewModel.saveProductFromAddFlow(
+                                url, title, manualPrice, targetPrice, alertMode, sigPct, watch, bis, inc, notes, css, wt, wtc, obs, guard, mins, skipRefetch = true
+                            )
+                        }
                     )
                 }
                 selectedProduct != null -> {

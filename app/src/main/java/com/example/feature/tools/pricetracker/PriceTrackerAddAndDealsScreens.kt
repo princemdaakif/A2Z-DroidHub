@@ -84,6 +84,7 @@ fun AddProductScreen(
     onUrlChange: (String) -> Unit,
     onFetchPreview: (String) -> Unit,
     onOpenStoreSearch: (String, ShoppingPlatform) -> Unit,
+    onOpenExternalUrl: (String) -> Unit = {},
     onSaveProduct: (
         url: String,
         title: String,
@@ -101,12 +102,35 @@ fun AddProductScreen(
         lastObservedText: String,
         smartVerifyGuard: Boolean,
         customCheckMinutes: Int
-    ) -> Unit
+    ) -> Unit,
+    onSaveAnyway: (
+        url: String,
+        title: String,
+        manualPrice: String,
+        targetPrice: String,
+        alertMode: PriceAlertMode,
+        significantPct: Int,
+        addToWatchlist: Boolean,
+        backInStockAlert: Boolean,
+        priceIncreaseAlert: Boolean,
+        notes: String,
+        customCssSelector: String,
+        watchTextEnabled: Boolean,
+        watchTextContains: String,
+        lastObservedText: String,
+        smartVerifyGuard: Boolean,
+        customCheckMinutes: Int
+    ) -> Unit = onSaveProduct
 ) {
     val clipboard = LocalClipboardManager.current
-    var titleOverride by remember(ui.previewMeta?.resolvedUrl) { mutableStateOf(ui.previewMeta?.title.orEmpty()) }
-    var manualPrice by remember(ui.previewMeta?.resolvedUrl) {
-        mutableStateOf(ui.previewMeta?.price?.toInt()?.toString().orEmpty())
+    var titleOverride by remember(ui.previewMeta?.resolvedUrl, ui.sharedHintTitle) {
+        mutableStateOf(ui.previewMeta?.title?.ifBlank { null } ?: ui.sharedHintTitle)
+    }
+    var manualPrice by remember(ui.previewMeta?.resolvedUrl, ui.sharedHintPriceText) {
+        val metaPrice = ui.previewMeta?.price?.let { p ->
+            if (p % 1.0 == 0.0) p.toInt().toString() else String.format(java.util.Locale.US, "%.2f", p)
+        }
+        mutableStateOf(metaPrice ?: ui.sharedHintPriceText)
     }
     var targetPrice by remember { mutableStateOf("") }
     var alertMode by remember { mutableStateOf(PriceAlertMode.ANY_DROP) }
@@ -123,11 +147,26 @@ fun AddProductScreen(
     var customCheckMinutes by remember { mutableIntStateOf(0) }
     var storeSearchQuery by remember { mutableStateOf("") }
     var showVerifyBrowser by remember { mutableStateOf(false) }
+    var logCopied by remember { mutableStateOf(false) }
+
+    LaunchedEffect(ui.sharedHintTitle, ui.sharedHintPriceText) {
+        if (titleOverride.isBlank() && ui.sharedHintTitle.isNotBlank()) {
+            titleOverride = ui.sharedHintTitle
+        }
+        if (manualPrice.isBlank() && ui.sharedHintPriceText.isNotBlank()) {
+            manualPrice = ui.sharedHintPriceText
+        }
+    }
 
     LaunchedEffect(ui.previewMeta) {
         ui.previewMeta?.let { meta ->
-            if (titleOverride.isBlank() || meta.title.isNotBlank()) titleOverride = meta.title
-            if (meta.price != null) manualPrice = meta.price.toInt().toString()
+            if (meta.title.isNotBlank() && (!meta.title.endsWith(" Product") || titleOverride.isBlank())) {
+                titleOverride = meta.title
+            }
+            if (meta.price != null) {
+                manualPrice = if (meta.price % 1.0 == 0.0) meta.price.toInt().toString()
+                else String.format(java.util.Locale.US, "%.2f", meta.price)
+            }
         }
     }
 
@@ -236,7 +275,13 @@ fun AddProductScreen(
                         if (ui.isPreviewLoading) {
                             CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = if (com.example.core.ui.droidHubTokens().isDark) Color(0xFF041421) else Color.White)
                             Spacer(Modifier.width(6.dp))
-                            Text("Fetching…", maxLines = 1, softWrap = false, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text = ui.fetchProgressText.ifBlank { "Resolving link" },
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         } else {
                             Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
@@ -255,8 +300,122 @@ fun AddProductScreen(
                     }
                 }
 
-                ui.previewError?.let { err ->
-                    Text(err, style = DsType.bodySecondary, color = PtPalette.Rose)
+                if (ui.fetchProgressText == "Found title and price" && !ui.isPreviewLoading && !ui.fetchFailed) {
+                    Text(
+                        text = "Found title and price",
+                        style = DsType.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = PtPalette.Emerald
+                    )
+                }
+
+                if (ui.fetchFailed || ui.previewError != null) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = PtPalette.AmberContainer.copy(alpha = 0.45f),
+                        border = BorderStroke(1.dp, PtPalette.Amber.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth().testTag("pt_fetch_fallback_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = ui.previewError ?: PriceProviderRouter.FAILURE_USER_MESSAGE,
+                                style = DsType.bodySecondary,
+                                color = PtPalette.TextPrimary
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        val target = PriceParsingAndAlertRules.extractFirstUrl(ui.previewMeta?.resolvedUrl ?: ui.addInputUrl)
+                                            ?: ui.addInputUrl
+                                        onOpenExternalUrl(target)
+                                    },
+                                    modifier = Modifier.testTag("pt_open_page_btn")
+                                ) {
+                                    Text("Open page", maxLines = 1, softWrap = false)
+                                }
+                                OutlinedButton(
+                                    onClick = { onFetchPreview(ui.addInputUrl) },
+                                    modifier = Modifier.testTag("pt_retry_fetch_btn")
+                                ) {
+                                    Text("Retry", maxLines = 1, softWrap = false)
+                                }
+                                Button(
+                                    onClick = {
+                                        onSaveAnyway(
+                                            ui.previewMeta?.resolvedUrl?.ifBlank { ui.addInputUrl } ?: ui.addInputUrl,
+                                            titleOverride,
+                                            manualPrice,
+                                            targetPrice,
+                                            alertMode,
+                                            significantPct,
+                                            addToWatchlist,
+                                            backInStockAlert,
+                                            priceIncreaseAlert,
+                                            notes,
+                                            customCssSelector,
+                                            watchTextEnabled,
+                                            watchTextContains,
+                                            lastObservedText,
+                                            smartVerifyGuard,
+                                            customCheckMinutes
+                                        )
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = PtPalette.EmeraldDeep),
+                                    modifier = Modifier.testTag("pt_save_anyway_btn")
+                                ) {
+                                    Text("Save anyway", maxLines = 1, softWrap = false)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (ui.fetchLogs.isNotEmpty()) {
+                    val formattedLog = remember(ui.fetchLogs) { SharedProductTextParser.formatFetchLog(ui.fetchLogs) }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = PtPalette.SurfaceAlt,
+                        border = BorderStroke(1.dp, PtPalette.TextSecondary.copy(alpha = 0.25f)),
+                        modifier = Modifier.fillMaxWidth().testTag("pt_fetch_log_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Fetch log (${ui.fetchLogs.size})",
+                                    style = DsType.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = PtPalette.TextSecondary
+                                )
+                                androidx.compose.material3.TextButton(
+                                    onClick = {
+                                        clipboard.setText(androidx.compose.ui.text.AnnotatedString(formattedLog))
+                                        logCopied = true
+                                    },
+                                    modifier = Modifier.testTag("pt_copy_fetch_log_btn")
+                                ) {
+                                    Text(if (logCopied) "Copied" else "Copy", style = DsType.labelSmall, color = PtPalette.Cyan)
+                                }
+                            }
+                            Text(
+                                text = formattedLog,
+                                style = DsType.labelSmall.copy(fontFamily = DsType.mono.fontFamily),
+                                color = PtPalette.TextSecondary,
+                                maxLines = 8,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
 
                 ui.previewMeta?.let { meta ->

@@ -330,7 +330,11 @@ class MainActivity : FragmentActivity() {
                     if (!url.isNullOrBlank()) {
                         // Never let a stale SharedLinkBus event bounce Price Tracker back to Downloader
                         com.example.feature.downloader.SharedLinkBus.consumeLatest()
-                        com.example.feature.tools.pricetracker.SharedPriceLinkBus.emit(url)
+                        val rawCombined = listOf(extraSubject, extraText)
+                            .filter { it.isNotBlank() }
+                            .joinToString(" ")
+                            .ifBlank { url }
+                        com.example.feature.tools.pricetracker.SharedPriceLinkBus.emit(url, rawText = rawCombined)
                         pendingRouteFlow.value = "tool/price_tracker?url=${Uri.encode(url)}"
                     } else {
                         pendingRouteFlow.value = "tool/price_tracker"

@@ -84,7 +84,12 @@ data class PriceTrackerUiState(
     val dealsError: String? = null,
     val compareQuery: String = "",
     val isComparing: Boolean = false,
-    val compareItems: List<CrossStoreCompareItem> = emptyList()
+    val compareItems: List<CrossStoreCompareItem> = emptyList(),
+    val fetchProgressText: String = "",
+    val fetchLogs: List<PriceFetchLogEntry> = emptyList(),
+    val sharedHintTitle: String = "",
+    val sharedHintPriceText: String = "",
+    val fetchFailed: Boolean = false
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -173,33 +178,68 @@ class PriceTrackerViewModel @Inject constructor(
         }
     }
 
-    fun openAddProduct(prefillUrl: String = "", autoExtract: Boolean = false) {
+    private var previewJob: kotlinx.coroutines.Job? = null
+
+    fun openAddProduct(
+        prefillUrl: String = "",
+        rawSharedText: String = prefillUrl,
+        autoExtract: Boolean = false
+    ) {
+        val hint = SharedProductTextParser.parseSharedText(rawSharedText.ifBlank { prefillUrl })
+        val resolvedInput = hint?.url ?: prefillUrl
+        val priceText = hint?.price?.let { formatEditablePrice(it) }.orEmpty()
         _ui.update {
             it.copy(
                 showAddProductScreen = true,
                 selectedProductId = null,
-                addInputUrl = prefillUrl.ifBlank { it.addInputUrl },
+                addInputUrl = resolvedInput.ifBlank { it.addInputUrl },
                 previewMeta = null,
-                previewError = null
+                previewError = null,
+                fetchProgressText = "",
+                fetchLogs = emptyList(),
+                sharedHintTitle = hint?.title.orEmpty(),
+                sharedHintPriceText = priceText,
+                fetchFailed = false
             )
         }
-        if (autoExtract && prefillUrl.isNotBlank()) {
-            previewProductUrl(prefillUrl)
+        if (autoExtract && resolvedInput.isNotBlank()) {
+            previewProductUrl(rawSharedText.ifBlank { resolvedInput })
         }
     }
 
     fun closeAddProduct() {
+        previewJob?.cancel()
+        previewJob = null
         _ui.update {
             it.copy(
                 showAddProductScreen = false,
+                isPreviewLoading = false,
                 previewMeta = null,
-                previewError = null
+                previewError = null,
+                fetchProgressText = "",
+                fetchLogs = emptyList(),
+                sharedHintTitle = "",
+                sharedHintPriceText = "",
+                fetchFailed = false
             )
         }
     }
 
     fun updateAddInputUrl(value: String) {
-        _ui.update { it.copy(addInputUrl = value, previewError = null) }
+        val hint = SharedProductTextParser.parseSharedText(value)
+        _ui.update {
+            it.copy(
+                addInputUrl = value,
+                previewError = null,
+                fetchFailed = false,
+                sharedHintTitle = hint?.title?.ifBlank { null } ?: it.sharedHintTitle,
+                sharedHintPriceText = hint?.price?.let { p -> formatEditablePrice(p) } ?: it.sharedHintPriceText
+            )
+        }
+    }
+
+    private fun formatEditablePrice(price: Double): String {
+        return if (price % 1.0 == 0.0) price.toInt().toString() else String.format(Locale.US, "%.2f", price)
     }
 
     fun openProduct(productId: String?) {
@@ -371,22 +411,74 @@ class PriceTrackerViewModel @Inject constructor(
     }
 
     fun previewProductUrl(rawInput: String) {
-        val url = PriceParsingAndAlertRules.extractFirstUrl(rawInput)
+        val hint = SharedProductTextParser.parseSharedText(rawInput)
+        val url = hint?.url ?: PriceParsingAndAlertRules.extractFirstUrl(rawInput)
         if (url == null) {
-            _ui.update { it.copy(previewError = "Paste a valid Indian shopping link (Amazon, Flipkart, Myntra, Croma, Reliance, Tata CLiQ, Ajio, Meesho, JioMart).") }
-            return
-        }
-        viewModelScope.launch {
-            _ui.update { it.copy(addInputUrl = url, isPreviewLoading = true, previewError = null) }
-            val meta = router.resolveAndFetch(
-                rawInput = url,
-                allowWebViewFallback = settings.value.priceAutoWebViewFallback
-            )
             _ui.update {
                 it.copy(
                     isPreviewLoading = false,
-                    previewMeta = meta,
-                    previewError = if (meta == null) "Could not inspect this link. Check connection or verify in browser." else null
+                    fetchProgressText = "",
+                    previewError = "Paste a valid Indian shopping link (Amazon, Flipkart, Myntra, Croma, Reliance, Tata CLiQ, Ajio, Meesho, JioMart)."
+                )
+            }
+            return
+        }
+        previewJob?.cancel()
+        previewJob = viewModelScope.launch {
+            _ui.update {
+                it.copy(
+                    addInputUrl = url,
+                    isPreviewLoading = true,
+                    previewError = null,
+                    fetchFailed = false,
+                    fetchProgressText = "Resolving link",
+                    fetchLogs = emptyList(),
+                    sharedHintTitle = hint?.title?.ifBlank { null } ?: it.sharedHintTitle,
+                    sharedHintPriceText = hint?.price?.let { p -> formatEditablePrice(p) } ?: it.sharedHintPriceText
+                )
+            }
+            val meta = try {
+                kotlinx.coroutines.withTimeoutOrNull(36_000L) {
+                    router.resolveAndFetch(
+                        rawInput = rawInput,
+                        allowWebViewFallback = settings.value.priceAutoWebViewFallback,
+                        forceRefresh = true,
+                        onProgress = { step ->
+                            _ui.update { prev -> prev.copy(fetchProgressText = step) }
+                        }
+                    )
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                null
+            }
+            val finalMeta = meta ?: ExtractedProductMetadata(
+                resolvedUrl = url,
+                canonicalUrl = PriceParsingAndAlertRules.normalizeCanonicalUrl(url),
+                canonicalKey = PriceParsingAndAlertRules.extractCanonicalProductKey(url),
+                platform = PriceParsingAndAlertRules.detectPlatform(url),
+                title = hint?.title ?: _ui.value.sharedHintTitle.ifBlank {
+                    GenericHtmlPriceProvider.fallbackTitleFromUrl(url, PriceParsingAndAlertRules.detectPlatform(url))
+                },
+                price = hint?.price ?: PriceParsingAndAlertRules.parsePriceText(_ui.value.sharedHintPriceText),
+                source = "timeout",
+                statusMessage = PriceProviderRouter.FAILURE_USER_MESSAGE,
+                confidenceLabel = "Estimated",
+                fetchLogs = listOf(
+                    PriceFetchLogEntry("Timeout", SharedProductTextParser.hostOf(url), null, "Exceeded step timeout")
+                ),
+                fetchFailed = true
+            )
+            val failed = finalMeta.fetchFailed || finalMeta.price == null
+            _ui.update {
+                it.copy(
+                    isPreviewLoading = false,
+                    previewMeta = finalMeta,
+                    fetchLogs = finalMeta.fetchLogs,
+                    fetchFailed = failed,
+                    fetchProgressText = if (!failed) "Found title and price" else "",
+                    previewError = if (failed) PriceProviderRouter.FAILURE_USER_MESSAGE else null
                 )
             }
         }
@@ -411,7 +503,8 @@ class PriceTrackerViewModel @Inject constructor(
         watchTextContains: String = "",
         lastObservedText: String = "",
         smartVerifyGuard: Boolean = true,
-        customCheckMinutes: Int = 0
+        customCheckMinutes: Int = 0,
+        skipRefetch: Boolean = false
     ) {
         val url = PriceParsingAndAlertRules.extractFirstUrl(rawUrl)
         if (url == null) {
@@ -419,13 +512,19 @@ class PriceTrackerViewModel @Inject constructor(
             return
         }
         viewModelScope.launch {
-            _ui.update { it.copy(isPreviewLoading = true, previewError = null) }
-            val meta = _ui.value.previewMeta?.takeIf {
-                it.resolvedUrl == url || it.canonicalUrl == url || _ui.value.addInputUrl.trim() == rawUrl.trim()
-            } ?: router.resolveAndFetch(
-                rawInput = url,
-                allowWebViewFallback = settings.value.priceAutoWebViewFallback
-            )
+            _ui.update { it.copy(isPreviewLoading = !skipRefetch, previewError = null) }
+            val meta = if (skipRefetch) {
+                _ui.value.previewMeta
+            } else {
+                _ui.value.previewMeta?.takeIf {
+                    it.resolvedUrl == url || it.canonicalUrl == url || _ui.value.addInputUrl.trim() == rawUrl.trim()
+                } ?: kotlinx.coroutines.withTimeoutOrNull(20_000L) {
+                    router.resolveAndFetch(
+                        rawInput = rawUrl,
+                        allowWebViewFallback = settings.value.priceAutoWebViewFallback
+                    )
+                }
+            }
 
             val platform = meta?.platform ?: PriceParsingAndAlertRules.detectPlatform(url)
             val canonicalUrl = meta?.canonicalUrl?.ifBlank { null }

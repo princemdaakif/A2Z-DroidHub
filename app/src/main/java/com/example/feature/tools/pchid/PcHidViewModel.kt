@@ -128,6 +128,44 @@ class PcHidViewModel @Inject constructor(
                 _uiState.update { it.copy(numLockState = numLock) }
             }
         },
+        onLog = { entry ->
+            _uiState.update { prev ->
+                val trimmed = (prev.btLogs + entry).takeLast(200)
+                prev.copy(
+                    btLogs = trimmed,
+                    btDiagnostics = btController.buildDiagnostics()
+                )
+            }
+        },
+        onPairingEvent = { step, message, externalWarning, failureCount, testKeyConfirmed, appRegistered, discoverableActive ->
+            _uiState.update { prev ->
+                prev.copy(
+                    btAppRegistered = appRegistered,
+                    btDiscoverableActive = discoverableActive,
+                    btInAppPairingActive = step == BtPairingStep.DISCOVERABLE ||
+                        step == BtPairingStep.WAITING_PC ||
+                        step == BtPairingStep.PAIRING_REQUEST ||
+                        step == BtPairingStep.CONNECTING_HID ||
+                        step == BtPairingStep.TESTING_KEY,
+                    btPairingStep = step,
+                    btPairingStepMessage = message,
+                    btExternalSettingsWarning = externalWarning,
+                    btFailureCount = failureCount,
+                    btTestKeyConfirmed = testKeyConfirmed,
+                    btLastFailed = if (step == BtPairingStep.CONNECTED) false else (prev.btLastFailed || step == BtPairingStep.FAILED),
+                    showRepairHelp = if (step == BtPairingStep.CONNECTED) false else (prev.showRepairHelp || step == BtPairingStep.FAILED),
+                    btDiagnostics = btController.buildDiagnostics()
+                )
+            }
+        },
+        onNearbyChanged = { scanning, pcs ->
+            _uiState.update { prev ->
+                prev.copy(
+                    btScanningNearby = scanning,
+                    btNearbyPcs = pcs
+                )
+            }
+        },
         onStateChanged = { status, detail, computers, otherDevices, connected, suggestRepairHelp ->
             var shouldTryAutoConnectAddress: String? = null
             _uiState.update { prev ->
@@ -163,36 +201,47 @@ class PcHidViewModel @Inject constructor(
                     clearInputTracking()
                 }
 
-                prev.copy(
-                    supportStatus = status,
-                    statusDetail = detail,
-                    pairedComputers = computers,
-                    otherPairedDevices = otherDevices,
-                    localDeviceName = localPhoneNameSafe(),
-                    connectedTransport = when {
-                        lanActive -> PcConnectionMode.WIFI
-                        connected != null -> PcConnectionMode.BLUETOOTH
-                        else -> null
-                    },
-                    connectedAddress = when {
-                        lanActive -> prev.connectedAddress
-                        else -> connected?.address
-                    },
-                    connectedName = when {
-                        lanActive -> prev.connectedName
-                        else -> connected?.name
-                    },
-                    activeModifiers = if (disconnectedBt) 0 else prev.activeModifiers,
-                    numLockState = if (lanActive || connected == null) prev.numLockState else prev.numLockState,
-                    subScreenStack = if (disconnectedBt) emptyList() else prev.subScreenStack,
-                    isSendingText = if (disconnectedBt) false else prev.isSendingText,
-                    presentationTimerRunning = if (disconnectedBt) false else prev.presentationTimerRunning,
-                    settings = updatedSettings,
-                    btLastFailed = if (connected != null) false else (prev.btLastFailed || suggestRepairHelp),
-                    showRepairHelp = if (connected != null) false else (prev.showRepairHelp || suggestRepairHelp),
-                    errorMessage = if (!lanActive && suggestRepairHelp && detail.isNotBlank()) detail else prev.errorMessage
-                )
-            }
+                    val unsupportedFallbackToWifi = status == HidSupportStatus.UNSUPPORTED &&
+                        prev.connectedTransport == null &&
+                        prev.connectionMode == PcConnectionMode.BLUETOOTH
+                    prev.copy(
+                        connectionMode = if (unsupportedFallbackToWifi) PcConnectionMode.WIFI else prev.connectionMode,
+                        supportStatus = status,
+                        statusDetail = detail,
+                        pairedComputers = computers,
+                        otherPairedDevices = otherDevices,
+                        localDeviceName = localPhoneNameSafe(),
+                        connectedTransport = when {
+                            lanActive -> PcConnectionMode.WIFI
+                            connected != null -> PcConnectionMode.BLUETOOTH
+                            else -> null
+                        },
+                        connectedAddress = when {
+                            lanActive -> prev.connectedAddress
+                            else -> connected?.address
+                        },
+                        connectedName = when {
+                            lanActive -> prev.connectedName
+                            else -> connected?.name
+                        },
+                        activeModifiers = if (disconnectedBt) 0 else prev.activeModifiers,
+                        numLockState = if (lanActive || connected == null) prev.numLockState else prev.numLockState,
+                        subScreenStack = if (disconnectedBt) emptyList() else prev.subScreenStack,
+                        isSendingText = if (disconnectedBt) false else prev.isSendingText,
+                        presentationTimerRunning = if (disconnectedBt) false else prev.presentationTimerRunning,
+                        settings = updatedSettings,
+                        btAppRegistered = btController.isAppRegistered(),
+                        btDiagnostics = btController.buildDiagnostics(),
+                        btLastFailed = if (connected != null) false else (prev.btLastFailed || suggestRepairHelp),
+                        showRepairHelp = if (connected != null) false else (prev.showRepairHelp || suggestRepairHelp),
+                        errorMessage = if (!lanActive && suggestRepairHelp && detail.isNotBlank()) detail else prev.errorMessage,
+                        infoMessage = if (unsupportedFallbackToWifi) {
+                            "This phone does not support Bluetooth keyboard mode. Switched to Wi-Fi Ultra."
+                        } else {
+                            prev.infoMessage
+                        }
+                    )
+                }
             if (connected == null && _uiState.value.connectedTransport == null) {
                 if (textSendJob?.isActive == true || timerJob?.isActive == true) {
                     textSendJob?.cancel()
@@ -272,9 +321,93 @@ class PcHidViewModel @Inject constructor(
 
     fun hasConnectPermission(): Boolean = btController.hasConnectPermission()
     fun hasAdvertisePermission(): Boolean = btController.hasAdvertisePermission()
+    fun hasScanPermission(): Boolean = btController.hasScanPermission()
+
+    fun onDiscoverableStarted(durationSec: Int = 300) {
+        btController.markDiscoverableStarted(durationSec)
+    }
+
+    fun startNearbyPcScan() {
+        btController.startNearbyScan()
+    }
+
+    fun stopNearbyPcScan() {
+        btController.stopNearbyScan()
+    }
+
+    fun pairNearbyPc(pc: PairedPcInfo) {
+        val started = btController.pairAndConnect(pc.address)
+        if (!started) {
+            _uiState.update {
+                it.copy(
+                    btLastFailed = true,
+                    showRepairHelp = true,
+                    errorMessage = "Could not pair with ${pc.name}. Try Pair new PC from Windows or use Wi-Fi Ultra."
+                )
+            }
+        }
+    }
+
+    /**
+     * Guided Fix & re-pair: removes stale bond via safe reflection when possible,
+     * refreshes diagnostics, and reports whether caller should open Bluetooth settings.
+     */
+    fun runFixAndRepair(targetAddress: String?): Boolean {
+        val address = targetAddress ?: _uiState.value.pairedComputers.firstOrNull()?.address
+        val removed = if (!address.isNullOrBlank()) {
+            btController.removeBond(address)
+        } else {
+            false
+        }
+        val suggestWifi = BluetoothPairingFormatter.shouldSuggestWifiUltra(
+            _uiState.value.btFailureCount,
+            btController.isHidSupported()
+        )
+        _uiState.update { prev ->
+            prev.copy(
+                showRepairHelp = true,
+                btLastFailed = prev.btLastFailed || suggestWifi,
+                btDiagnostics = btController.buildDiagnostics(),
+                infoMessage = when {
+                    removed -> "Old bond removed. Now remove this phone from Windows and tap Pair new PC."
+                    suggestWifi -> "Repeated failures detected. Remove phone from Windows or switch to Wi-Fi Ultra."
+                    else -> "Open BT settings to unpair the PC, remove this phone from Windows, then retry."
+                }
+            )
+        }
+        btController.refreshPairedComputers()
+        return removed
+    }
+
+    fun dismissExternalSettingsWarning() {
+        btController.clearExternalSettingsWarning()
+    }
+
+    fun openBtLogs() {
+        _uiState.update { state ->
+            state.copy(
+                btDiagnostics = btController.buildDiagnostics(),
+                subScreenStack = if (state.subScreenStack.lastOrNull() == PcHidSubScreen.BT_LOG) {
+                    state.subScreenStack
+                } else {
+                    state.subScreenStack + PcHidSubScreen.BT_LOG
+                }
+            )
+        }
+    }
+
+    fun clearBtLogs() {
+        _uiState.update { it.copy(btLogs = emptyList(), btDiagnostics = btController.buildDiagnostics()) }
+    }
 
     fun refreshDevices() {
-        _uiState.update { it.copy(localDeviceName = localPhoneNameSafe()) }
+        _uiState.update {
+            it.copy(
+                localDeviceName = localPhoneNameSafe(),
+                btAppRegistered = btController.isAppRegistered(),
+                btDiagnostics = btController.buildDiagnostics()
+            )
+        }
         btController.start()
         btController.refreshPairedComputers()
         if (_uiState.value.connectionMode == PcConnectionMode.WIFI && !_uiState.value.isConnected) {
