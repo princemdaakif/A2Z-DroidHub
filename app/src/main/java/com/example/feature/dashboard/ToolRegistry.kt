@@ -705,6 +705,13 @@ object ToolRegistry {
             keywords = "remove background cutout transparent png sticker photo edit"
         ),
         ToolRegistryEntry(
+            "ai_photo_studio", "AI Photo Studio",
+            "33-tool offline AI photo editor with layers, upscale, inpainting, cutout, portrait & ONNX/TFLite models",
+            Icons.Rounded.AutoAwesome, ToolCategory.MEDIA_DOWNLOADER, "Download & Edit",
+            isPopular = true, shortHint = "33 AI tools",
+            keywords = "ai photo studio shop extender enhance background object eraser upscale restoration colorize unblur face portrait inpaint outpaint crop resize retouch blur sky relight shadow watermark text compression collage sticker text2img img2img onnx tflite"
+        ),
+        ToolRegistryEntry(
             "image_compressor", "Image Compressor",
             "Shrink photo file sizes in batches while keeping sharp image quality",
             Icons.Rounded.PhotoSizeSelectLarge, ToolCategory.MEDIA_DOWNLOADER, "Download & Edit",

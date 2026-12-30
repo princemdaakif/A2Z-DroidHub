@@ -266,6 +266,13 @@ fun ToolRouteHost(
         )
         return
     }
+    if (baseToolId == "ai_photo_studio") {
+        com.example.feature.tools.aiphotostudio.AiPhotoStudioRootScreen(
+            onBack = onBack,
+            modifier = modifier
+        )
+        return
+    }
     if (baseToolId == "serial_terminal") {
         com.example.feature.tools.serial.SerialTerminalScreen(
             onBack = onBack,

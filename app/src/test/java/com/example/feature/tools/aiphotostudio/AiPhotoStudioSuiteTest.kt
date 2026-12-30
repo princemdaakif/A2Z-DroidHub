@@ -1,0 +1,225 @@
+package com.example.feature.tools.aiphotostudio
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.net.Uri
+import androidx.test.core.app.ApplicationProvider
+import com.example.feature.dashboard.ToolRegistry
+import java.io.File
+import java.io.FileOutputStream
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class AiPhotoStudioSuiteTest {
+
+    private lateinit var context: Context
+    private lateinit var modelRepo: AiModelManagerRepository
+    private lateinit var runtimeRunner: AiNeuralRuntimeRunner
+    private lateinit var coordinator: AiPhotoInferenceCoordinator
+
+    @Before
+    fun setUp() {
+        context = ApplicationProvider.getApplicationContext()
+        context.getSharedPreferences(AiModelManagerRepository.PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().clear().commit()
+        modelRepo = AiModelManagerRepository(context)
+        runtimeRunner = AiNeuralRuntimeRunner(context, modelRepo)
+        coordinator = AiPhotoInferenceCoordinator(modelRepo, runtimeRunner)
+    }
+
+    @Test
+    fun `all 9 sections and all 33 required tools are registered cleanly`() {
+        assertEquals(9, AiStudioSection.entries.size)
+        val expectedToolNames = listOf(
+            "AI Photo Shop",
+            "AI Photo Extender",
+            "AI Photo Enhance",
+            "AI Background Remover",
+            "AI Background Changer",
+            "AI Object Remover",
+            "AI Object Eraser",
+            "AI Magic Eraser",
+            "AI Image Upscaler",
+            "AI Image Restoration",
+            "AI Photo Colorizer",
+            "AI Photo Unblur",
+            "AI Face Enhance",
+            "AI Portrait Editor",
+            "AI Image Inpainting",
+            "AI Image Outpainting",
+            "AI Smart Crop",
+            "AI Resize",
+            "AI Expand Canvas",
+            "AI Photo Retouch",
+            "AI Blur Background",
+            "AI Photo Filters",
+            "AI Effects",
+            "AI Sky Replacement",
+            "AI Relight",
+            "AI Shadow Remover",
+            "AI Watermark Remover",
+            "AI Text Removal",
+            "AI Image Compression",
+            "AI Photo Collage",
+            "AI Sticker Maker",
+            "AI Text to Image",
+            "AI Image to Image"
+        )
+        assertEquals(33, AiToolId.entries.size)
+        val actualNames = AiToolId.entries.map { it.displayName }.toSet()
+        expectedToolNames.forEach { expected ->
+            assertTrue("Missing tool: $expected", expected in actualNames)
+        }
+    }
+
+    @Test
+    fun `all 10 offline AI models are cataloged and isolated in ToolRegistry`() {
+        assertEquals(10, AiModelId.entries.size)
+        val expectedFamilies = listOf(
+            "MI-GAN", "AOT-GAN", "Real-ESRGAN", "SwinIR", "GFPGAN",
+            "CodeFormer", "MODNet", "U²-Net", "LaMa", "MobileNet Segmentation"
+        )
+        expectedFamilies.forEach { prefix ->
+            assertTrue(
+                "Missing offline model matching $prefix",
+                AiModelId.entries.any { it.displayName.startsWith(prefix) }
+            )
+        }
+        assertEquals("ai_photo_studio_prefs", AiModelManagerRepository.PREFS_NAME)
+        assertNotNull(ToolRegistry.findById("ai_photo_studio"))
+        assertNotNull(ToolRegistry.findById("bg_remover"))
+        assertNotNull(ToolRegistry.findById("game_controller_suite"))
+    }
+
+    @Test
+    fun `tiled processor preserves dimensions and supports 2x scaling without OOM`() {
+        val src = createSamplePhoto(300, 220)
+        val out1x = TiledBitmapProcessor.processTiled(src, tileSize = 128, overlap = 16, scaleFactor = 1) { tile ->
+            AiImageKernels.enhancePhoto(tile, 0.7f, 0.5f)
+        }
+        assertEquals(300, out1x.width)
+        assertEquals(220, out1x.height)
+
+        val out2x = TiledBitmapProcessor.processTiled(src, tileSize = 128, overlap = 16, scaleFactor = 2) { tile ->
+            Bitmap.createScaledBitmap(tile, tile.width * 2, tile.height * 2, true)
+        }
+        assertEquals(600, out2x.width)
+        assertEquals(440, out2x.height)
+
+        src.recycle()
+        out1x.recycle()
+        out2x.recycle()
+    }
+
+    @Test
+    fun allCoordinatorTools_produceValidOutputBitmapsOffline(): Unit = runBlocking {
+        val sample = createSamplePhoto(96, 96)
+        val extra = createSamplePhoto(96, 96)
+        val stroke = BrushStroke(
+            points = listOf(BrushPoint(0.25f, 0.25f), BrushPoint(0.65f, 0.65f)),
+            radiusNorm = 0.08f
+        )
+
+        for (tool in AiToolId.entries) {
+            val res = coordinator.executeTool(
+                tool = tool,
+                source = sample,
+                intensity = tool.defaultIntensity,
+                secondaryParam = tool.defaultSecondaryParam,
+                maskStrokes = if (tool.requiresMaskBrush) listOf(stroke) else emptyList(),
+                prompt = "Neon sunset mountains",
+                extraBitmaps = listOf(extra),
+                exportFormat = ExportFormat.WEBP
+            )
+            assertTrue("Zero width for ${tool.displayName}", res.bitmap.width > 0)
+            assertTrue("Zero height for ${tool.displayName}", res.bitmap.height > 0)
+            assertTrue("Missing engine label for ${tool.displayName}", res.engineUsed.isNotBlank())
+            if (tool == AiToolId.AI_IMAGE_COMPRESSION) {
+                assertNotNull(res.compressedBytes)
+                assertTrue((res.compressedBytes ?: 0L) > 0L)
+            }
+            res.bitmap.recycle()
+        }
+
+        sample.recycle()
+        extra.recycle()
+    }
+
+    @Test
+    fun viewModel_undoRedoLayerManagementAndReset_keepOriginalIntact() {
+        val vm = AiPhotoStudioViewModel(context, modelRepo, coordinator)
+        val original = createSamplePhoto(120, 90)
+        vm.loadBitmapIntoStudio(original, AiToolId.AI_PHOTO_ENHANCE)
+
+        val initialState = vm.uiState.value
+        assertNotNull(initialState.originalBitmap)
+        assertEquals(1, initialState.layers.size)
+        assertFalse(initialState.canUndo)
+
+        vm.addTextLayer("Hello Studio", Color.WHITE)
+        val afterText = vm.uiState.value
+        assertEquals(2, afterText.layers.size)
+        assertTrue(afterText.canUndo)
+
+        vm.addSolidBackdropLayer(Color.BLUE)
+        assertEquals(3, vm.uiState.value.layers.size)
+
+        vm.undo()
+        assertEquals(2, vm.uiState.value.layers.size)
+        assertTrue(vm.uiState.value.canRedo)
+
+        vm.redo()
+        assertEquals(3, vm.uiState.value.layers.size)
+
+        vm.resetToOriginal()
+        assertEquals(1, vm.uiState.value.layers.size)
+        assertFalse(vm.uiState.value.canUndo)
+    }
+
+    @Test
+    fun themePreferenceAndLocalModelImportDelete_persistCleanly(): Unit = runBlocking {
+        assertEquals(AiStudioThemeMode.DARK, modelRepo.themeMode.value)
+        modelRepo.toggleThemeMode()
+        assertEquals(AiStudioThemeMode.LIGHT, modelRepo.themeMode.value)
+
+        // Simulate local .onnx file import via Uri
+        val tmpSource = File(context.cacheDir, "fake_u2net.onnx")
+        FileOutputStream(tmpSource).use { out ->
+            out.write(ByteArray(32_768) { 0x42 })
+        }
+        val importRes = modelRepo.importLocalModel(AiModelId.U2NET, Uri.fromFile(tmpSource))
+        assertTrue(importRes.isSuccess)
+        assertEquals(ModelInstallStatus.INSTALLED, modelRepo.modelsState.value[AiModelId.U2NET]?.status)
+        assertNotNull(modelRepo.installedModelFile(AiModelId.U2NET))
+
+        assertTrue(modelRepo.deleteModel(AiModelId.U2NET))
+        assertNull(modelRepo.installedModelFile(AiModelId.U2NET))
+        assertEquals(ModelInstallStatus.NOT_INSTALLED, modelRepo.modelsState.value[AiModelId.U2NET]?.status)
+        tmpSource.delete()
+        Unit
+    }
+
+    private fun createSamplePhoto(w: Int, h: Int): Bitmap {
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        canvas.drawColor(Color.rgb(90, 145, 220))
+        val paint = android.graphics.Paint().apply { color = Color.rgb(240, 110, 90) }
+        canvas.drawCircle(w * 0.5f, h * 0.5f, w * 0.25f, paint)
+        return bmp
+    }
+}

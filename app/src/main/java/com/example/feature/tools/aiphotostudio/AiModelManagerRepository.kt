@@ -1,0 +1,435 @@
+package com.example.feature.tools.aiphotostudio
+
+import android.app.ActivityManager
+import android.content.Context
+import android.net.Uri
+import android.os.Build
+import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.File
+import java.io.FileOutputStream
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.tensorflow.lite.gpu.CompatibilityList
+
+@Singleton
+class AiModelManagerRepository @Inject constructor(
+    @ApplicationContext private val context: Context
+) {
+    companion object {
+        const val PREFS_NAME = "ai_photo_studio_prefs"
+        private const val KEY_THEME_MODE = "ai_photo_studio_theme_mode"
+        private const val KEY_ACCEL_MODE = "ai_photo_studio_accel_mode"
+        private const val KEY_MODEL_VER_PREFIX = "ai_photo_studio_model_ver_"
+        private const val KEY_MODEL_CUSTOM_PREFIX = "ai_photo_studio_model_custom_"
+        private const val KEY_MODEL_REMOTE_VER_PREFIX = "ai_photo_studio_model_remote_ver_"
+        private const val MODELS_DIR_NAME = "ai_photo_studio_models"
+        private const val MINIMUM_VALID_MODEL_BYTES = 16_384L
+    }
+
+    private val prefs by lazy {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val activeDownloads = ConcurrentHashMap<AiModelId, Job>()
+
+    private val client: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(45, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+    }
+
+    val modelsDir: File
+        get() = File(context.filesDir, MODELS_DIR_NAME).apply { mkdirs() }
+
+    private val _modelsState = MutableStateFlow<Map<AiModelId, AiModelState>>(emptyMap())
+    val modelsState: StateFlow<Map<AiModelId, AiModelState>> = _modelsState.asStateFlow()
+
+    private val _themeMode = MutableStateFlow(readSavedTheme())
+    val themeMode: StateFlow<AiStudioThemeMode> = _themeMode.asStateFlow()
+
+    private val _accelerationMode = MutableStateFlow(readSavedAccelMode())
+    val accelerationMode: StateFlow<AccelerationMode> = _accelerationMode.asStateFlow()
+
+    private val _hardwareCapabilities = MutableStateFlow(buildHardwareCapabilities())
+    val hardwareCapabilities: StateFlow<HardwareCapabilities> = _hardwareCapabilities.asStateFlow()
+
+    init {
+        refreshInstalledModels()
+    }
+
+    private fun readSavedTheme(): AiStudioThemeMode {
+        val raw = prefs.getString(KEY_THEME_MODE, AiStudioThemeMode.DARK.name)
+        return runCatching { AiStudioThemeMode.valueOf(raw ?: AiStudioThemeMode.DARK.name) }
+            .getOrDefault(AiStudioThemeMode.DARK)
+    }
+
+    private fun readSavedAccelMode(): AccelerationMode {
+        val raw = prefs.getString(KEY_ACCEL_MODE, AccelerationMode.AUTO.name)
+        return runCatching { AccelerationMode.valueOf(raw ?: AccelerationMode.AUTO.name) }
+            .getOrDefault(AccelerationMode.AUTO)
+    }
+
+    fun setThemeMode(mode: AiStudioThemeMode) {
+        prefs.edit().putString(KEY_THEME_MODE, mode.name).apply()
+        _themeMode.value = mode
+    }
+
+    fun toggleThemeMode() {
+        val next = if (_themeMode.value == AiStudioThemeMode.DARK) {
+            AiStudioThemeMode.LIGHT
+        } else {
+            AiStudioThemeMode.DARK
+        }
+        setThemeMode(next)
+    }
+
+    fun setAccelerationMode(mode: AccelerationMode) {
+        prefs.edit().putString(KEY_ACCEL_MODE, mode.name).apply()
+        _accelerationMode.value = mode
+    }
+
+    fun inspectHardwareCapabilities(): HardwareCapabilities {
+        val caps = buildHardwareCapabilities()
+        _hardwareCapabilities.value = caps
+        return caps
+    }
+
+    private fun buildHardwareCapabilities(): HardwareCapabilities {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val memInfo = ActivityManager.MemoryInfo()
+        am?.getMemoryInfo(memInfo)
+        val totalMb = (memInfo.totalMem / (1024L * 1024L)).coerceAtLeast(1024L)
+        val availMb = (memInfo.availMem / (1024L * 1024L)).coerceAtLeast(256L)
+        val isLowRam = (am?.isLowRamDevice == true) || totalMb <= 6400L
+
+        val abis = Build.SUPPORTED_ABIS?.toList().orEmpty()
+        val nnapiOk = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+        val gpuOk = runCatching { CompatibilityList().isDelegateSupportedOnThisDevice }.getOrDefault(false)
+        val onnxOk = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
+
+        val recommendedPreview = when {
+            availMb < 800L -> 1080
+            isLowRam -> 1440
+            else -> 1920
+        }
+        val recommendedTile = when {
+            availMb < 900L -> 256
+            isLowRam -> 384
+            else -> 512
+        }
+
+        return HardwareCapabilities(
+            totalRamMb = totalMb,
+            availRamMb = availMb,
+            isLowRamDevice = isLowRam,
+            supportedAbis = abis,
+            nnapiAvailable = nnapiOk,
+            tfliteGpuAvailable = gpuOk,
+            onnxAvailable = onnxOk,
+            recommendedMaxPreviewPx = recommendedPreview,
+            recommendedTileSize = recommendedTile
+        )
+    }
+
+    fun refreshInstalledModels() {
+        inspectHardwareCapabilities()
+        val updated = AiModelId.entries.associateWith { spec ->
+            val file = modelFileFor(spec)
+            val existing = _modelsState.value[spec]
+            if (activeDownloads[spec]?.isActive == true && existing != null) {
+                existing
+            } else if (file.exists() && file.length() >= MINIMUM_VALID_MODEL_BYTES) {
+                val installedVer = prefs.getString(KEY_MODEL_VER_PREFIX + spec.name, spec.version) ?: spec.version
+                val remoteVer = prefs.getString(KEY_MODEL_REMOTE_VER_PREFIX + spec.name, spec.version) ?: spec.version
+                val isCustom = prefs.getBoolean(KEY_MODEL_CUSTOM_PREFIX + spec.name, false)
+                val status = if (!isCustom && remoteVer != installedVer) {
+                    ModelInstallStatus.UPDATE_AVAILABLE
+                } else {
+                    ModelInstallStatus.INSTALLED
+                }
+                AiModelState(
+                    spec = spec,
+                    status = status,
+                    progress = 1f,
+                    installedVersion = installedVer,
+                    actualSizeBytes = file.length(),
+                    filePath = file.absolutePath,
+                    lastError = null,
+                    isCustomImported = isCustom
+                )
+            } else {
+                AiModelState(
+                    spec = spec,
+                    status = ModelInstallStatus.NOT_INSTALLED,
+                    progress = 0f
+                )
+            }
+        }
+        _modelsState.value = updated
+    }
+
+    fun modelFileFor(spec: AiModelId): File = File(modelsDir, spec.fileName)
+
+    fun installedModelFile(spec: AiModelId): File? {
+        val file = modelFileFor(spec)
+        return if (file.exists() && file.length() >= MINIMUM_VALID_MODEL_BYTES) file else null
+    }
+
+    fun totalDiskUsageBytes(): Long =
+        modelsDir.listFiles()?.filter { it.isFile && !it.name.endsWith(".tmp") }?.sumOf { it.length() } ?: 0L
+
+    fun findBestInstalledModel(candidates: List<AiModelId>): AiModelId? {
+        val caps = inspectHardwareCapabilities()
+        return candidates.firstOrNull { spec ->
+            installedModelFile(spec) != null && caps.availRamMb >= (spec.minFreeRamMb / 2)
+        }
+    }
+
+    fun downloadOrUpdateModel(spec: AiModelId) {
+        if (activeDownloads[spec]?.isActive == true) return
+        val caps = inspectHardwareCapabilities()
+        if (spec.runtime == AiModelRuntime.ONNX && !caps.onnxAvailable) {
+            updateModelState(spec) {
+                it.copy(
+                    status = ModelInstallStatus.ERROR,
+                    lastError = "ONNX Runtime requires Android 7.0+ (API 24)."
+                )
+            }
+            return
+        }
+
+        val job = scope.launch {
+            val destFile = modelFileFor(spec)
+            val tmpFile = File(modelsDir, "${spec.fileName}.tmp")
+            updateModelState(spec) {
+                it.copy(
+                    status = ModelInstallStatus.DOWNLOADING,
+                    progress = 0.02f,
+                    lastError = null
+                )
+            }
+            try {
+                val urlsToTry = listOfNotNull(spec.downloadUrl, spec.mirrorUrl)
+                var downloaded = false
+                var lastErrMsg = "Network error downloading ${spec.displayName}"
+
+                for (url in urlsToTry) {
+                    val outcome = streamDownload(url, tmpFile) { fraction ->
+                        updateModelState(spec) { cur ->
+                            cur.copy(
+                                status = ModelInstallStatus.DOWNLOADING,
+                                progress = fraction.coerceIn(0.02f, 0.99f)
+                            )
+                        }
+                    }
+                    if (outcome.isSuccess) {
+                        downloaded = true
+                        break
+                    } else {
+                        lastErrMsg = outcome.exceptionOrNull()?.message ?: lastErrMsg
+                    }
+                }
+
+                if (!downloaded) {
+                    tmpFile.delete()
+                    updateModelState(spec) {
+                        it.copy(
+                            status = if (destFile.exists()) ModelInstallStatus.INSTALLED else ModelInstallStatus.ERROR,
+                            progress = if (destFile.exists()) 1f else 0f,
+                            lastError = lastErrMsg
+                        )
+                    }
+                    return@launch
+                }
+
+                if (tmpFile.length() < MINIMUM_VALID_MODEL_BYTES) {
+                    tmpFile.delete()
+                    updateModelState(spec) {
+                        it.copy(
+                            status = ModelInstallStatus.ERROR,
+                            progress = 0f,
+                            lastError = "Downloaded file was incomplete or invalid."
+                        )
+                    }
+                    return@launch
+                }
+
+                if (destFile.exists()) destFile.delete()
+                if (!tmpFile.renameTo(destFile)) {
+                    tmpFile.copyTo(destFile, overwrite = true)
+                    tmpFile.delete()
+                }
+
+                val targetVer = prefs.getString(KEY_MODEL_REMOTE_VER_PREFIX + spec.name, spec.version) ?: spec.version
+                prefs.edit()
+                    .putString(KEY_MODEL_VER_PREFIX + spec.name, targetVer)
+                    .putBoolean(KEY_MODEL_CUSTOM_PREFIX + spec.name, false)
+                    .apply()
+
+                updateModelState(spec) {
+                    it.copy(
+                        status = ModelInstallStatus.INSTALLED,
+                        progress = 1f,
+                        installedVersion = targetVer,
+                        actualSizeBytes = destFile.length(),
+                        filePath = destFile.absolutePath,
+                        lastError = null,
+                        isCustomImported = false
+                    )
+                }
+            } catch (_: CancellationException) {
+                tmpFile.delete()
+                refreshInstalledModels()
+            } catch (t: Throwable) {
+                tmpFile.delete()
+                updateModelState(spec) {
+                    it.copy(
+                        status = ModelInstallStatus.ERROR,
+                        progress = 0f,
+                        lastError = t.message ?: "Download failed"
+                    )
+                }
+            } finally {
+                activeDownloads.remove(spec)
+            }
+        }
+        activeDownloads[spec] = job
+    }
+
+    private fun streamDownload(
+        url: String,
+        tmpFile: File,
+        onProgress: (Float) -> Unit
+    ): Result<Unit> = runCatching {
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", "A2Z-DroidHub-AiPhotoStudio/1.0")
+            .build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                throw IllegalStateException("HTTP ${resp.code} (${resp.message.ifBlank { "Server error" }})")
+            }
+            val body = resp.body ?: throw IllegalStateException("Empty response body")
+            val total = body.contentLength()
+            body.byteStream().use { input ->
+                FileOutputStream(tmpFile).use { output ->
+                    val buf = ByteArray(32 * 1024)
+                    var copied = 0L
+                    var lastEmit = 0L
+                    while (true) {
+                        val read = input.read(buf)
+                        if (read <= 0) break
+                        output.write(buf, 0, read)
+                        copied += read
+                        if (total > 0 && copied - lastEmit >= 128 * 1024) {
+                            lastEmit = copied
+                            onProgress(copied.toFloat() / total.toFloat())
+                        }
+                    }
+                    output.flush()
+                }
+            }
+        }
+    }
+
+    fun cancelDownload(spec: AiModelId) {
+        activeDownloads.remove(spec)?.cancel()
+        File(modelsDir, "${spec.fileName}.tmp").delete()
+        refreshInstalledModels()
+    }
+
+    fun deleteModel(spec: AiModelId): Boolean {
+        cancelDownload(spec)
+        val file = modelFileFor(spec)
+        val deleted = !file.exists() || file.delete()
+        prefs.edit()
+            .remove(KEY_MODEL_VER_PREFIX + spec.name)
+            .remove(KEY_MODEL_CUSTOM_PREFIX + spec.name)
+            .apply()
+        refreshInstalledModels()
+        return deleted
+    }
+
+    suspend fun importLocalModel(spec: AiModelId, uri: Uri): Result<AiModelState> = withContext(Dispatchers.IO) {
+        runCatching {
+            val dest = modelFileFor(spec)
+            val tmp = File(modelsDir, "${spec.fileName}.tmp")
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(tmp).use { output ->
+                    input.copyTo(output, bufferSize = 32 * 1024)
+                }
+            } ?: throw IllegalStateException("Could not read selected model file")
+
+            if (tmp.length() < MINIMUM_VALID_MODEL_BYTES) {
+                tmp.delete()
+                throw IllegalStateException("Selected file is too small to be a valid ONNX/TFLite model")
+            }
+            if (dest.exists()) dest.delete()
+            if (!tmp.renameTo(dest)) {
+                tmp.copyTo(dest, overwrite = true)
+                tmp.delete()
+            }
+            prefs.edit()
+                .putString(KEY_MODEL_VER_PREFIX + spec.name, "Local")
+                .putBoolean(KEY_MODEL_CUSTOM_PREFIX + spec.name, true)
+                .apply()
+
+            refreshInstalledModels()
+            _modelsState.value[spec] ?: AiModelState(spec = spec, status = ModelInstallStatus.INSTALLED)
+        }
+    }
+
+    suspend fun checkForModelUpdates(): Result<Int> = withContext(Dispatchers.IO) {
+        runCatching {
+            var updatesFound = 0
+            for (spec in AiModelId.entries) {
+                val installed = installedModelFile(spec) ?: continue
+                if (prefs.getBoolean(KEY_MODEL_CUSTOM_PREFIX + spec.name, false)) continue
+                val req = Request.Builder().url(spec.downloadUrl).head().build()
+                runCatching {
+                    client.newCall(req).execute().use { resp ->
+                        if (resp.isSuccessful) {
+                            val remoteLen = resp.header("Content-Length")?.toLongOrNull() ?: -1L
+                            val remoteTag = resp.header("ETag")?.trim('"')?.take(8)
+                            if (remoteLen > MINIMUM_VALID_MODEL_BYTES &&
+                                kotlin.math.abs(remoteLen - installed.length()) > 64 * 1024L
+                            ) {
+                                val nextVer = if (!remoteTag.isNullOrBlank()) "${spec.version}-$remoteTag" else "${spec.version}-new"
+                                prefs.edit().putString(KEY_MODEL_REMOTE_VER_PREFIX + spec.name, nextVer).apply()
+                                updatesFound++
+                            }
+                        }
+                    }
+                }
+            }
+            refreshInstalledModels()
+            updatesFound
+        }
+    }
+
+    private fun updateModelState(spec: AiModelId, transform: (AiModelState) -> AiModelState) {
+        _modelsState.update { current ->
+            val old = current[spec] ?: AiModelState(spec)
+            current + (spec to transform(old))
+        }
+    }
+}

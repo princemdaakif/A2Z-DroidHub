@@ -47,6 +47,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Dns
@@ -653,6 +654,80 @@ fun DashboardScreen(
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+
+                // 3b) Standalone Add-On Entry: AI Photo Studio
+                item(key = "home_ai_photo_studio") {
+                    val (studioInteraction, studioScale) = rememberSpringPressInteraction(
+                        reduceAnimations = reduceAnimations,
+                        pressedScale = 0.985f
+                    )
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .scale(studioScale)
+                            .clip(RoundedCornerShape(20.dp))
+                            .clickable(
+                                interactionSource = studioInteraction,
+                                indication = androidx.compose.material3.ripple(),
+                                role = Role.Button,
+                                onClick = {
+                                    ToolRegistry.findById("ai_photo_studio")?.let { entry ->
+                                        viewModel.recordToolOpened(entry.id)
+                                        onOpenTool(entry)
+                                    }
+                                }
+                            )
+                            .testTag("dashboard_ai_photo_studio_btn"),
+                        shape = RoundedCornerShape(20.dp),
+                        color = ObsidianPalette.Surface,
+                        border = BorderStroke(1.dp, Color(0xFFFF2E93).copy(alpha = 0.35f)),
+                        tonalElevation = 0.dp,
+                        shadowElevation = 0.dp
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            HomeFlagshipIconBadge(
+                                icon = Icons.Rounded.AutoAwesome,
+                                accent = Color(0xFFFF2E93),
+                                accentSecondary = Color(0xFF7B2FF7),
+                                containerSize = 46.dp,
+                                iconSize = 22.dp,
+                                cornerRadius = 14.dp
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "AI Photo Studio",
+                                    style = MaterialTheme.typography.titleSmall.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 15.5.sp
+                                    ),
+                                    color = ObsidianPalette.TextPrimary
+                                )
+                                Text(
+                                    text = "33 offline AI photo tools, layers, upscale, erase & ONNX/TFLite models",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.2.sp),
+                                    color = ObsidianPalette.TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = "Open AI Photo Studio",
+                                tint = Color(0xFFFF2E93),
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
                     }
                 }
