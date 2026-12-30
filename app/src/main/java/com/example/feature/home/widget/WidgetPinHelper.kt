@@ -5,6 +5,7 @@ import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import com.example.data.local.WidgetConfigEntity
 
 /**
@@ -20,18 +21,26 @@ object WidgetPinHelper {
 
     /**
      * Requests the home screen launcher to pin [definition] using [AppWidgetManager.requestPinAppWidget].
-     * When unsupported by third-party or OEM launchers, returns clear manual placement instructions.
+     * Safely guards API 26+ pinning calls for Android 6-7 (API 23-25) and returns clear manual steps.
      */
     fun requestPin(
         context: Context,
         definition: WidgetDefinition,
         stylePreset: WidgetConfigEntity? = null
     ): WidgetPinOutcome {
+        val manual = "Long-press an empty spot on your home screen -> tap Widgets -> find A2Z DroidHub -> drag \"${definition.name}\" to your screen."
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            return WidgetPinOutcome(
+                pinnedRequestSent = false,
+                message = "Automatic pinning requires Android 8.0 or newer.",
+                manualSteps = manual
+            )
+        }
         val awm = AppWidgetManager.getInstance(context)
         val provider = ComponentName(context, definition.receiverClass)
-        val manual = "Long-press an empty spot on your home screen -> tap Widgets -> find A2Z DroidHub -> drag \"${definition.name}\" to your screen."
 
-        if (!awm.isRequestPinAppWidgetSupported) {
+        val supportsPin = runCatching { awm.isRequestPinAppWidgetSupported }.getOrDefault(false)
+        if (!supportsPin) {
             return WidgetPinOutcome(
                 pinnedRequestSent = false,
                 message = "Your launcher doesn't allow automatic widget pinning.",

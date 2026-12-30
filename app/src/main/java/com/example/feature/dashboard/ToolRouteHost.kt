@@ -159,8 +159,7 @@ fun ToolRouteHost(
     initialPdfToolId: String? = null,
     onBack: () -> Unit,
     onOpenToolRoute: (String) -> Unit = {},
-    modifier: Modifier = Modifier,
-    toolsViewModel: ToolsViewModel = hiltViewModel()
+    modifier: Modifier = Modifier
 ) {
     val baseToolId = remember(toolId) { toolId.substringBefore("?") }
     var subRoute by remember(baseToolId) { mutableStateOf<String?>(null) }
@@ -345,6 +344,37 @@ fun ToolRouteHost(
         }
         return
     }
+    StandardToolRouteHost(
+        baseToolId = baseToolId,
+        subRoute = subRoute,
+        onSubRouteChange = { subRoute = it },
+        initialTab = initialTab,
+        initialUrl = initialUrl,
+        initialProductId = initialProductId,
+        initialRefresh = initialRefresh,
+        initialPdfToolId = initialPdfToolId,
+        onBack = onBack,
+        onOpenToolRoute = onOpenToolRoute,
+        modifier = modifier
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun StandardToolRouteHost(
+    baseToolId: String,
+    subRoute: String?,
+    onSubRouteChange: (String?) -> Unit,
+    initialTab: Int,
+    initialUrl: String?,
+    initialProductId: String?,
+    initialRefresh: Boolean,
+    initialPdfToolId: String?,
+    onBack: () -> Unit,
+    onOpenToolRoute: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    toolsViewModel: ToolsViewModel = hiltViewModel()
+) {
     val entry = remember(baseToolId) { ToolRegistry.findById(baseToolId) }
     val resolvedTitle = remember(baseToolId, entry) {
         entry?.name ?: when (baseToolId) {
@@ -740,11 +770,11 @@ fun ToolRouteHost(
 
                 "video_downloader" -> {
                     if (subRoute == "downloader_diagnostics") {
-                        DownloaderDiagnosticsScreen(onBack = { subRoute = null }, modifier = contentModifier)
+                        DownloaderDiagnosticsScreen(onBack = { onSubRouteChange(null) }, modifier = contentModifier)
                     } else {
                         DownloaderScreen(
                             onSendToTransfer = { onBack() },
-                            onOpenDiagnostics = { subRoute = "downloader_diagnostics" },
+                            onOpenDiagnostics = { onSubRouteChange("downloader_diagnostics") },
                             modifier = contentModifier
                         )
                     }

@@ -13,12 +13,14 @@ import com.example.data.local.WallpaperDao
 import com.example.data.local.WallpaperEntity
 import com.example.data.local.WallpaperHistoryEntity
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -89,6 +91,7 @@ class WallpaperViewModel @Inject constructor(
     }
 
     val settings: StateFlow<UserSettings> = preferencesRepository.settingsFlow
+        .catch { emit(UserSettings()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UserSettings())
 
     val allWallpapers: StateFlow<List<WallpaperEntity>> = combine(
@@ -98,14 +101,16 @@ class WallpaperViewModel @Inject constructor(
     ) { list, cfg, favOverrides ->
         list.filter { !WallpaperSfwGuard.shouldPurgeCachedEntity(it, cfg.wallpaperReportedIds) }
             .withOptimisticFavorites(favOverrides)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    }.catch { emit(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val favorites: StateFlow<List<WallpaperEntity>> = combine(
         allWallpapers,
         wallpaperDao.observeFavorites()
     ) { all, _ ->
         all.filter { it.isFavorite }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    }.catch { emit(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val recentlyViewed: StateFlow<List<WallpaperEntity>> = combine(
         wallpaperDao.observeRecentlyViewed(),
@@ -114,7 +119,8 @@ class WallpaperViewModel @Inject constructor(
     ) { list, cfg, favOverrides ->
         list.filter { !WallpaperSfwGuard.shouldPurgeCachedEntity(it, cfg.wallpaperReportedIds) }
             .withOptimisticFavorites(favOverrides)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    }.catch { emit(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val downloadedWallpapers: StateFlow<List<WallpaperEntity>> = combine(
         wallpaperDao.observeDownloaded(),
@@ -123,12 +129,15 @@ class WallpaperViewModel @Inject constructor(
     ) { list, cfg, favOverrides ->
         list.filter { !WallpaperSfwGuard.shouldPurgeCachedEntity(it, cfg.wallpaperReportedIds) }
             .withOptimisticFavorites(favOverrides)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    }.catch { emit(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val collections: StateFlow<List<WallpaperCollectionEntity>> = wallpaperDao.observeCollections()
+        .catch { emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val historyEvents: StateFlow<List<WallpaperHistoryEntity>> = wallpaperDao.observeHistory()
+        .catch { emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val downloadProgress: StateFlow<Map<String, Float>> = managerHelper.downloadProgress
@@ -190,6 +199,7 @@ class WallpaperViewModel @Inject constructor(
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
+            try {
             notificationManager.ensureChannel()
             val snap = runCatching { preferencesRepository.getSnapshot() }.getOrNull()
             val reportedIds = snap?.wallpaperReportedIds ?: emptySet()
@@ -273,11 +283,16 @@ class WallpaperViewModel @Inject constructor(
 
             if (snap?.offlineModeEnabled != true) {
                 if (shouldRefreshSpotlight) {
-                    launch { refreshDailySpotlightSilent(snap?.wallpaperLowDataMode ?: true, today) }
+                    launch { runCatching { refreshDailySpotlightSilent(snap?.wallpaperLowDataMode ?: true, today) } }
                 }
                 if (shouldRefreshFeed) {
                     refreshFeed(resetPage = true, silent = roomItems.isNotEmpty())
                 }
+            }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                _uiState.value = _uiState.value.copy(isLoading = false)
             }
         }
     }

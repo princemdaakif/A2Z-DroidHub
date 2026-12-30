@@ -195,6 +195,77 @@ object HidReportDescriptor {
         0xC0.toByte()                 // End Collection
     )
 
+    /**
+     * Strict Windows 10/11 compatibility descriptor (Keyboard + Mouse only, no Consumer Control).
+     * Used automatically when a PC rejects the full composite SDP descriptor on initial connect.
+     */
+    val COMPAT_COMBO_DESCRIPTOR: ByteArray = byteArrayOf(
+        // Keyboard (Report ID 1) — standard 8-byte boot-layout input + 1-byte LED output
+        0x05.toByte(), 0x01.toByte(), // Usage Page (Generic Desktop)
+        0x09.toByte(), 0x06.toByte(), // Usage (Keyboard)
+        0xA1.toByte(), 0x01.toByte(), // Collection (Application)
+        0x85.toByte(), 0x01.toByte(), //   Report ID (1)
+        0x05.toByte(), 0x07.toByte(), //   Usage Page (Keyboard/Keypad)
+        0x19.toByte(), 0xE0.toByte(), //   Usage Minimum (Left Control)
+        0x29.toByte(), 0xE7.toByte(), //   Usage Maximum (Right GUI)
+        0x15.toByte(), 0x00.toByte(), //   Logical Minimum (0)
+        0x25.toByte(), 0x01.toByte(), //   Logical Maximum (1)
+        0x75.toByte(), 0x01.toByte(), //   Report Size (1)
+        0x95.toByte(), 0x08.toByte(), //   Report Count (8)
+        0x81.toByte(), 0x02.toByte(), //   Input (Data, Variable, Absolute)
+        0x95.toByte(), 0x01.toByte(), //   Report Count (1)
+        0x75.toByte(), 0x08.toByte(), //   Report Size (8)
+        0x81.toByte(), 0x01.toByte(), //   Input (Constant)
+        0x95.toByte(), 0x05.toByte(), //   Report Count (5)
+        0x75.toByte(), 0x01.toByte(), //   Report Size (1)
+        0x05.toByte(), 0x08.toByte(), //   Usage Page (LEDs)
+        0x19.toByte(), 0x01.toByte(), //   Usage Minimum (Num Lock)
+        0x29.toByte(), 0x05.toByte(), //   Usage Maximum (Kana)
+        0x91.toByte(), 0x02.toByte(), //   Output (Data, Variable, Absolute)
+        0x95.toByte(), 0x01.toByte(), //   Report Count (1)
+        0x75.toByte(), 0x03.toByte(), //   Report Size (3)
+        0x91.toByte(), 0x01.toByte(), //   Output (Constant)
+        0x95.toByte(), 0x06.toByte(), //   Report Count (6)
+        0x75.toByte(), 0x08.toByte(), //   Report Size (8)
+        0x15.toByte(), 0x00.toByte(), //   Logical Minimum (0)
+        0x25.toByte(), 0x65.toByte(), //   Logical Maximum (101)
+        0x05.toByte(), 0x07.toByte(), //   Usage Page (Keyboard/Keypad)
+        0x19.toByte(), 0x00.toByte(), //   Usage Minimum (0)
+        0x29.toByte(), 0x65.toByte(), //   Usage Maximum (101)
+        0x81.toByte(), 0x00.toByte(), //   Input (Data, Array)
+        0xC0.toByte(),                // End Collection
+
+        // Relative Mouse (Report ID 2) — standard 4-byte input report
+        0x05.toByte(), 0x01.toByte(), // Usage Page (Generic Desktop)
+        0x09.toByte(), 0x02.toByte(), // Usage (Mouse)
+        0xA1.toByte(), 0x01.toByte(), // Collection (Application)
+        0x85.toByte(), 0x02.toByte(), //   Report ID (2)
+        0x09.toByte(), 0x01.toByte(), //   Usage (Pointer)
+        0xA1.toByte(), 0x00.toByte(), //   Collection (Physical)
+        0x05.toByte(), 0x09.toByte(), //     Usage Page (Button)
+        0x19.toByte(), 0x01.toByte(), //     Usage Minimum (Button 1)
+        0x29.toByte(), 0x03.toByte(), //     Usage Maximum (Button 3)
+        0x15.toByte(), 0x00.toByte(), //     Logical Minimum (0)
+        0x25.toByte(), 0x01.toByte(), //     Logical Maximum (1)
+        0x95.toByte(), 0x03.toByte(), //     Report Count (3)
+        0x75.toByte(), 0x01.toByte(), //     Report Size (1)
+        0x81.toByte(), 0x02.toByte(), //     Input (Data, Variable, Absolute)
+        0x95.toByte(), 0x01.toByte(), //     Report Count (1)
+        0x75.toByte(), 0x05.toByte(), //     Report Size (5)
+        0x81.toByte(), 0x01.toByte(), //     Input (Constant)
+        0x05.toByte(), 0x01.toByte(), //     Usage Page (Generic Desktop)
+        0x09.toByte(), 0x30.toByte(), //     Usage (X)
+        0x09.toByte(), 0x31.toByte(), //     Usage (Y)
+        0x09.toByte(), 0x38.toByte(), //     Usage (Wheel)
+        0x15.toByte(), 0x81.toByte(), //     Logical Minimum (-127)
+        0x25.toByte(), 0x7F.toByte(), //     Logical Maximum (127)
+        0x75.toByte(), 0x08.toByte(), //     Report Size (8)
+        0x95.toByte(), 0x03.toByte(), //     Report Count (3)
+        0x81.toByte(), 0x06.toByte(), //     Input (Data, Variable, Relative)
+        0xC0.toByte(),                //   End Collection
+        0xC0.toByte()                 // End Collection
+    )
+
     fun usageForLetter(ch: Char): Int {
         val upper = ch.uppercaseChar()
         return if (upper in 'A'..'Z') 0x04 + (upper - 'A') else 0

@@ -148,24 +148,26 @@ class ToolsRepository @Inject constructor(
 
     suspend fun loadTopBatteryUsageApps(): List<AppUsageRecord> = withContext(Dispatchers.IO) {
         if (!hasUsageStatsPermission()) return@withContext emptyList()
-        val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
-            ?: return@withContext emptyList()
-        val end = System.currentTimeMillis()
-        val start = end - 24L * 3600_000L
-        val pm = context.packageManager
-        val stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, start, end).orEmpty()
-        stats.filter { it.totalTimeInForeground > 0L }
-            .groupBy { it.packageName }
-            .map { (pkg, entries) ->
-                val totalMs = entries.sumOf { it.totalTimeInForeground }
-                val label = runCatching {
-                    val info = pm.getApplicationInfo(pkg, 0)
-                    pm.getApplicationLabel(info).toString()
-                }.getOrDefault(pkg)
-                AppUsageRecord(label, pkg, totalMs)
-            }
-            .sortedByDescending { it.totalForegroundMs }
-            .take(12)
+        runCatching {
+            val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
+                ?: return@withContext emptyList()
+            val end = System.currentTimeMillis()
+            val start = end - 24L * 3600_000L
+            val pm = context.packageManager
+            val stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, start, end).orEmpty()
+            stats.filter { it.totalTimeInForeground > 0L }
+                .groupBy { it.packageName }
+                .map { (pkg, entries) ->
+                    val totalMs = entries.sumOf { it.totalTimeInForeground }
+                    val label = runCatching {
+                        val info = pm.getApplicationInfo(pkg, 0)
+                        pm.getApplicationLabel(info).toString()
+                    }.getOrDefault(pkg)
+                    AppUsageRecord(label, pkg, totalMs)
+                }
+                .sortedByDescending { it.totalForegroundMs }
+                .take(12)
+        }.getOrDefault(emptyList())
     }
 
     suspend fun fetchPublicIpInfo(): Result<IpWhoIsDto> = withContext(Dispatchers.IO) {

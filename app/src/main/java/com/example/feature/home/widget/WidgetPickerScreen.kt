@@ -83,13 +83,13 @@ fun WidgetPickerScreen(
 
     LaunchedEffect(Unit) {
         snapshot = withContext(Dispatchers.IO) {
-            val db = runCatching {
+            val ep = runCatching {
                 EntryPointAccessors.fromApplication(
                     context.applicationContext,
                     WidgetHiltEntryPoint::class.java
-                ).database()
+                )
             }.getOrNull()
-            WidgetRegistry.collectSnapshot(context, db = db)
+            WidgetRegistry.collectSnapshot(context, db = ep?.database(), prefs = ep?.preferences())
         }
     }
 
@@ -254,6 +254,7 @@ fun WidgetPickerScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LiveWidgetPreviewFrame(
     definition: WidgetDefinition,
@@ -510,6 +511,71 @@ private fun LiveWidgetPreviewFrame(
                                 color = subTextColor,
                                 maxLines = 1
                             )
+                        }
+                    }
+
+                    WidgetRegistry.ID_USEFUL_TOOLS -> {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Useful Tools", style = MaterialTheme.typography.labelSmall, color = subTextColor)
+                            if (tier != WidgetSizeTier.SMALL) SubtleStatusChip("Editable")
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        val limit = when (tier) {
+                            WidgetSizeTier.SMALL -> 3
+                            WidgetSizeTier.MEDIUM -> 6
+                            WidgetSizeTier.LARGE -> 9
+                        }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            snapshot.usefulTools.take(limit).forEach { tool ->
+                                SubtleStatusChip(tool.label)
+                            }
+                        }
+                    }
+
+                    WidgetRegistry.ID_CHARGE_GUARD -> {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Charge Guard HUD", style = MaterialTheme.typography.labelSmall, color = subTextColor)
+                            SubtleStatusChip(if (snapshot.chargeGuardEnabled) "${snapshot.chargeGuardTargetPct}% ON" else "OFF")
+                        }
+                        Text("${snapshot.batteryPct}% · ${snapshot.chargeSpeedLabel}", style = MaterialTheme.typography.titleMedium, color = textOverride, fontWeight = FontWeight.Bold)
+                        val tempTxt = if (snapshot.batteryTempC > 0f) String.format(Locale.US, "%.1f°C", snapshot.batteryTempC) else "N/A"
+                        Text("${snapshot.chargeWattsLabel} · ${snapshot.chargeCurrentMaLabel} · $tempTxt", style = MaterialTheme.typography.labelSmall, color = subTextColor, maxLines = 1)
+                    }
+
+                    WidgetRegistry.ID_VPN_DNS -> {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("VPN & Private DNS", style = MaterialTheme.typography.labelSmall, color = subTextColor)
+                            SubtleStatusChip(snapshot.vpnStageLabel.uppercase(Locale.US))
+                        }
+                        Text(snapshot.vpnCountryLabel, style = MaterialTheme.typography.titleSmall, color = textOverride, fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text("DNS: ${snapshot.privateDnsHost}", style = MaterialTheme.typography.labelSmall, color = subTextColor, maxLines = 1)
+                    }
+
+                    WidgetRegistry.ID_DOWNLOADER_QUEUE -> {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Downloader Queue", style = MaterialTheme.typography.labelSmall, color = subTextColor)
+                            SubtleStatusChip(if (snapshot.activeDownloadsCount > 0) "${snapshot.activeDownloadsCount} active" else "Idle")
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        if (snapshot.recentDownloads.isEmpty()) {
+                            Text("Tap Paste to save a link fast", style = MaterialTheme.typography.labelSmall, color = subTextColor)
+                        } else {
+                            snapshot.recentDownloads.take(if (tier == WidgetSizeTier.SMALL) 1 else 2).forEach { dl ->
+                                Text("${dl.title} · ${dl.statusLabel}", style = MaterialTheme.typography.labelSmall, color = textOverride, maxLines = 1)
+                            }
+                        }
+                    }
+
+                    WidgetRegistry.ID_REMOTE_TRANSFER -> {
+                        Text("TV Remote & Transfer", style = MaterialTheme.typography.labelSmall, color = subTextColor)
+                        Spacer(Modifier.height(6.dp))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            SubtleStatusChip("TV Remote")
+                            SubtleStatusChip("Send")
+                            if (tier != WidgetSizeTier.SMALL) {
+                                SubtleStatusChip("Receive")
+                                SubtleStatusChip("Clone")
+                            }
                         }
                     }
                 }

@@ -86,7 +86,8 @@ class SettingsViewModel @Inject constructor(
     private val qrHistoryDao: QrHistoryDao,
     private val recentSearchDao: RecentSearchDao,
     private val selfUpdateManager: com.example.feature.selfupdate.SelfUpdateManager,
-    private val migrationBackupManager: com.example.feature.selfupdate.MigrationBackupManager
+    private val migrationBackupManager: com.example.feature.selfupdate.MigrationBackupManager,
+    private val autoBackupManager: com.example.feature.settings.backup.AutoBackupManager
 ) : ViewModel() {
 
     val settings: StateFlow<UserSettings> = preferencesRepository.settingsFlow
@@ -119,6 +120,10 @@ class SettingsViewModel @Inject constructor(
         collectNotificationDiagnostics(userSettings, workInfos, pendingCount)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), NotificationDiagnostics())
 
+    private val _autoBackupUiState = MutableStateFlow(com.example.feature.settings.backup.AutoBackupUiState())
+    val autoBackupUiState: StateFlow<com.example.feature.settings.backup.AutoBackupUiState> =
+        _autoBackupUiState.asStateFlow()
+
     init {
         viewModelScope.launch {
             RefreshRateManager.observeRefreshInfo(context).collect { info ->
@@ -127,6 +132,7 @@ class SettingsViewModel @Inject constructor(
         }
         refreshCacheSize()
         refreshNotificationDiagnostics()
+        refreshAutoBackups()
     }
 
     fun refreshNotificationDiagnostics() {
@@ -465,6 +471,92 @@ class SettingsViewModel @Inject constructor(
                 onSuccess = { it.formatMessage() },
                 onFailure = { "Restore failed: ${it.localizedMessage}" }
             )
+        }
+    }
+
+    fun refreshAutoBackups() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val cfg = autoBackupManager.getConfig()
+            val snaps = autoBackupManager.listSnapshots()
+            _autoBackupUiState.value = _autoBackupUiState.value.copy(
+                config = cfg,
+                snapshots = snaps
+            )
+        }
+    }
+
+    fun setAutoBackupFrequency(frequency: com.example.feature.settings.backup.AutoBackupFrequency) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val updated = autoBackupManager.saveConfig { it.copy(frequency = frequency) }
+            com.example.feature.settings.backup.AutoBackupWorker.schedule(workManager, updated)
+            refreshAutoBackups()
+            _statusMessage.value = if (frequency == com.example.feature.settings.backup.AutoBackupFrequency.OFF) {
+                "Automatic backups paused"
+            } else {
+                "Automatic backups scheduled: ${frequency.label}"
+            }
+        }
+    }
+
+    fun setAutoBackupRetention(count: Int) {
+        viewModelScope.launch(Dispatchers.IO) {
+            autoBackupManager.saveConfig { it.copy(retentionCount = count) }
+            autoBackupManager.enforceRetention(count)
+            refreshAutoBackups()
+            _statusMessage.value = "Keeping last $count automatic backups"
+        }
+    }
+
+    fun setAutoBackupChargingOnly(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val updated = autoBackupManager.saveConfig { it.copy(onlyWhileCharging = enabled) }
+            if (updated.enabled) {
+                com.example.feature.settings.backup.AutoBackupWorker.schedule(workManager, updated)
+            }
+            refreshAutoBackups()
+        }
+    }
+
+    fun runAutoBackupNow() {
+        if (_autoBackupUiState.value.isBusy) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _autoBackupUiState.value = _autoBackupUiState.value.copy(isBusy = true)
+            val json = runCatching { migrationBackupManager.buildBackupJsonSuspend() }
+            val result = json.mapCatching { payload ->
+                autoBackupManager.saveBackupJson(payload).getOrThrow()
+            }
+            _autoBackupUiState.value = _autoBackupUiState.value.copy(
+                isBusy = false,
+                config = autoBackupManager.getConfig(),
+                snapshots = autoBackupManager.listSnapshots()
+            )
+            _statusMessage.value = result.fold(
+                onSuccess = { "Saved local backup snapshot" },
+                onFailure = { "Backup failed: ${it.localizedMessage}" }
+            )
+        }
+    }
+
+    fun restoreAutoBackup(fileName: String) {
+        if (_autoBackupUiState.value.isBusy) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _autoBackupUiState.value = _autoBackupUiState.value.copy(isBusy = true)
+            val res = autoBackupManager.readSnapshotJson(fileName).mapCatching { raw ->
+                migrationBackupManager.importFromJsonString(raw)
+            }
+            _autoBackupUiState.value = _autoBackupUiState.value.copy(isBusy = false)
+            _statusMessage.value = res.fold(
+                onSuccess = { it.formatMessage() },
+                onFailure = { "Restore failed: ${it.localizedMessage}" }
+            )
+        }
+    }
+
+    fun deleteAutoBackup(fileName: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val deleted = autoBackupManager.deleteSnapshot(fileName)
+            refreshAutoBackups()
+            _statusMessage.value = if (deleted) "Deleted backup snapshot" else "Could not delete snapshot"
         }
     }
 

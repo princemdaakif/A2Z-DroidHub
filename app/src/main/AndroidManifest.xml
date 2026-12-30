@@ -164,7 +164,7 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <intent-filter android:label="Download with A2Z DroidHub">
+            <intent-filter android:label="Share to A2Z DroidHub">
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
@@ -248,6 +248,20 @@
                 <data android:mimeType="application/vnd.openxmlformats-officedocument.presentationml.presentation" />
                 <data android:mimeType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" />
                 <data android:mimeType="application/vnd.ms-excel" />
+            </intent-filter>
+        </activity-alias>
+
+        <!-- Direct Android Share target for Price Tracker -->
+        <activity-alias
+            android:name=".PriceTrackerShareAlias"
+            android:enabled="true"
+            android:exported="true"
+            android:label="Track Price (Price Tracker)"
+            android:targetActivity=".MainActivity">
+            <intent-filter android:label="Track Price">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
             </intent-filter>
         </activity-alias>
 
@@ -867,6 +881,216 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_responsive_info" />
         </receiver>
+
+        <!-- Useful Tools Editable Launcher Glance Widget -->
+        <receiver
+            android:name=".feature.home.widget.UsefulToolsWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_useful_tools_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_responsive_info" />
+        </receiver>
+
+        <!-- Live Charge Guard HUD Glance Widget -->
+        <receiver
+            android:name=".feature.home.widget.ChargeGuardWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_charge_guard_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_responsive_info" />
+        </receiver>
+
+        <!-- VPN & Private DNS Glance Widget -->
+        <receiver
+            android:name=".feature.home.widget.VpnDnsWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_vpn_dns_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_responsive_info" />
+        </receiver>
+
+        <!-- Video Downloader Queue Glance Widget -->
+        <receiver
+            android:name=".feature.home.widget.DownloaderQueueWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_downloader_queue_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_responsive_info" />
+        </receiver>
+
+        <!-- TV Remote & File Transfer Glance Widget -->
+        <receiver
+            android:name=".feature.home.widget.RemoteTransferWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_remote_transfer_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_responsive_info" />
+        </receiver>
+
+        <!-- 5 New Hub Quick Settings Tiles -->
+        <service
+            android:name=".feature.tools.system.FileTransferTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_stat_droidhub"
+            android:label="@string/qs_tile_file_transfer"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".feature.tools.system.QuickDownloadTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_stat_droidhub"
+            android:label="@string/qs_tile_quick_download"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".feature.tools.system.TvRemoteTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_stat_droidhub"
+            android:label="@string/qs_tile_tv_remote"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".feature.tools.system.PriceTrackerCheckTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_stat_droidhub"
+            android:label="@string/qs_tile_price_check"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".feature.tools.system.AppUpdatesCheckTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_stat_droidhub"
+            android:label="@string/qs_tile_app_updates"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <!-- 8 Previously Unregistered System Quick Settings Tiles (now hardened for API 24-37) -->
+        <service
+            android:name=".feature.tools.system.ChargeGuardTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_stat_droidhub"
+            android:label="@string/qs_tile_charge_guard"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".feature.tools.system.FocusModeTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_stat_droidhub"
+            android:label="@string/qs_tile_focus_mode"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".feature.tools.system.ScreenFilterTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_stat_droidhub"
+            android:label="@string/qs_tile_screen_filter"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".feature.tools.system.LiveOverlayTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_stat_droidhub"
+            android:label="@string/qs_tile_live_overlay"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".feature.tools.system.FlashlightTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_stat_droidhub"
+            android:label="@string/qs_tile_flashlight"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".feature.tools.system.PrivateDnsGuideTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_dns_tile"
+            android:label="@string/qs_tile_private_dns"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".feature.tools.system.JunkCleanerTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_stat_droidhub"
+            android:label="@string/qs_tile_junk_cleaner"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".feature.tools.system.ClipboardTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_stat_droidhub"
+            android:label="@string/qs_tile_clipboard"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
 
         <!-- Audio Toolbox Home Screen Widget -->
         <receiver

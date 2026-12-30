@@ -174,4 +174,22 @@
     <string name="vpn_channel_name">A2Z VPN Tunnel</string>
     <string name="title_audio_toolbox">Audio Toolbox</string>
     <string name="widget_audio_toolbox_name">DroidHub Audio Toolbox</string>
+    <string name="widget_useful_tools_name">DroidHub Useful Tools</string>
+    <string name="widget_charge_guard_name">DroidHub Charge Guard HUD</string>
+    <string name="widget_vpn_dns_name">DroidHub VPN &amp; DNS</string>
+    <string name="widget_downloader_queue_name">DroidHub Downloader Queue</string>
+    <string name="widget_remote_transfer_name">DroidHub TV Remote &amp; Transfer</string>
+    <string name="qs_tile_file_transfer">File Share</string>
+    <string name="qs_tile_quick_download">Quick Save</string>
+    <string name="qs_tile_tv_remote">TV Remote</string>
+    <string name="qs_tile_price_check">Price Check</string>
+    <string name="qs_tile_app_updates">App Updates</string>
+    <string name="qs_tile_charge_guard">Charge Guard</string>
+    <string name="qs_tile_focus_mode">Focus Mode</string>
+    <string name="qs_tile_screen_filter">Screen Filter</string>
+    <string name="qs_tile_live_overlay">Live Overlay</string>
+    <string name="qs_tile_flashlight">Flashlight</string>
+    <string name="qs_tile_private_dns">Private DNS</string>
+    <string name="qs_tile_junk_cleaner">Junk Cleaner</string>
+    <string name="qs_tile_clipboard">Clipboard</string>
 </resources>

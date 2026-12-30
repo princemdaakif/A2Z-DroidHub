@@ -15,12 +15,22 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
 import com.example.data.local.AppDatabase
+import com.example.data.local.PreferencesRepository
 import com.example.data.local.TrackedProductEntity
+import com.example.feature.dashboard.HomeQuickToolsCatalog
+import com.example.feature.dashboard.ToolRegistry
 import com.example.feature.home.DeviceStatsCollector
 import com.example.feature.home.formatBytes
 import com.example.feature.store.PackageSignatureHelper
 import com.example.feature.store.VersionComparator
 import com.example.feature.store.VersionDecision
+import com.example.feature.tools.battery.ChargingTelemetryFormatter
+import com.example.feature.tools.system.SystemToolsPrefs
+import com.example.feature.vpn.VpnConnectionStage
+import com.example.feature.vpn.VpnPrefsStore
+import com.example.feature.vpn.VpnQuickTileService
+import dagger.hilt.android.EntryPointAccessors
+import kotlinx.coroutines.flow.first
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -51,6 +61,22 @@ data class WidgetDefinition(
 data class WidgetAppUsageEntry(
     val appName: String,
     val durationLabel: String
+)
+
+@Immutable
+data class WidgetShortcutItem(
+    val id: String,
+    val label: String,
+    val route: String
+)
+
+@Immutable
+data class WidgetDownloadEntry(
+    val id: String,
+    val title: String,
+    val statusLabel: String,
+    val progressFraction: Float,
+    val metaLabel: String
 )
 
 @Immutable
@@ -94,7 +120,22 @@ data class WidgetSnapshot(
     val edgePanelSide: String = "Right",
     val edgePanelPinnedCount: Int = 0,
     val edgePanelContactsCount: Int = 0,
-    val edgePanelClipsCount: Int = 0
+    val edgePanelClipsCount: Int = 0,
+    // v2.1 additions for Useful Tools, Charge Guard HUD, VPN & DNS, Downloader Queue, Remote & Transfer
+    val usefulTools: List<WidgetShortcutItem> = emptyList(),
+    val chargeGuardEnabled: Boolean = false,
+    val chargeGuardTargetPct: Int = 80,
+    val chargeSpeedLabel: String = "On Battery",
+    val chargeWattsLabel: String = "—",
+    val chargeCurrentMaLabel: String = "—",
+    val chargeEtaFullLabel: String = "—",
+    val chargeEtaTargetLabel: String = "—",
+    val chargeIsPlugged: Boolean = false,
+    val vpnStageLabel: String = "Off",
+    val vpnConnected: Boolean = false,
+    val vpnCountryLabel: String = "Auto Fastest",
+    val activeDownloadsCount: Int = 0,
+    val recentDownloads: List<WidgetDownloadEntry> = emptyList()
 )
 
 /**
@@ -115,6 +156,11 @@ object WidgetRegistry {
     const val ID_SCAN_PDF = "scan_pdf"
     const val ID_PRICE_TRACKER = "price_tracker"
     const val ID_EDGE_PANEL = "edge_panel"
+    const val ID_USEFUL_TOOLS = "useful_tools"
+    const val ID_CHARGE_GUARD = "charge_guard"
+    const val ID_VPN_DNS = "vpn_dns"
+    const val ID_DOWNLOADER_QUEUE = "downloader_queue"
+    const val ID_REMOTE_TRANSFER = "remote_transfer"
 
     val allWidgets: List<WidgetDefinition> = listOf(
         WidgetDefinition(
@@ -207,6 +253,41 @@ object WidgetRegistry {
             description = "Status of your 100% offline Edge Panel handle, pinned apps, favorite contacts & floating tools.",
             targetRoute = "tool/edge_panel",
             receiverClass = EdgePanelWidgetReceiver::class.java
+        ),
+        WidgetDefinition(
+            id = ID_USEFUL_TOOLS,
+            name = "Top Useful Tools",
+            description = "Your editable Home Top 9 big tools as one-tap launcher shortcuts.",
+            targetRoute = "dashboard",
+            receiverClass = UsefulToolsWidgetReceiver::class.java
+        ),
+        WidgetDefinition(
+            id = ID_CHARGE_GUARD,
+            name = "Live Charge Guard HUD",
+            description = "Charging speed (W / mA), temperature, ETA to full/limit and Charge Guard status.",
+            targetRoute = "tool/charge_guard",
+            receiverClass = ChargeGuardWidgetReceiver::class.java
+        ),
+        WidgetDefinition(
+            id = ID_VPN_DNS,
+            name = "VPN & Private DNS",
+            description = "Real VPN connection status, selected country and active Private DNS host.",
+            targetRoute = "tool/vpn",
+            receiverClass = VpnDnsWidgetReceiver::class.java
+        ),
+        WidgetDefinition(
+            id = ID_DOWNLOADER_QUEUE,
+            name = "Video Downloader Queue",
+            description = "Live download progress, active queue count and one-tap floating Quick Paste.",
+            targetRoute = "downloader",
+            receiverClass = DownloaderQueueWidgetReceiver::class.java
+        ),
+        WidgetDefinition(
+            id = ID_REMOTE_TRANSFER,
+            name = "TV Remote & Transfer",
+            description = "One-tap shortcuts for Wi-Fi TV Remote, Send, Receive and Clone Phone.",
+            targetRoute = "transfer_hub",
+            receiverClass = RemoteTransferWidgetReceiver::class.java
         )
     )
 
@@ -221,7 +302,11 @@ object WidgetRegistry {
     /**
      * Collects a complete, crash-safe snapshot of live system stats for Glance rendering or in-app previews.
      */
-    suspend fun collectSnapshot(context: Context, db: AppDatabase? = null): WidgetSnapshot {
+    suspend fun collectSnapshot(
+        context: Context,
+        db: AppDatabase? = null,
+        prefs: PreferencesRepository? = null
+    ): WidgetSnapshot {
         val collector = DeviceStatsCollector(context)
         val snap = runCatching { collector.collectSnapshot() }.getOrNull()
         val battery = snap?.battery
@@ -367,12 +452,83 @@ object WidgetRegistry {
         val epContacts = if (db != null) runCatching { db.edgePanelDao().getFavoriteContacts().size }.getOrDefault(0) else 0
         val epClips = if (db != null) runCatching { db.edgePanelDao().getClipItems().size }.getOrDefault(0) else 0
 
+        // v2.1: Editable Home Top 9 Useful Tools
+        val quickIds = runCatching {
+            prefs?.settingsFlow?.first()?.quickAccessIds
+        }.getOrNull().takeUnless { it.isNullOrEmpty() } ?: HomeQuickToolsCatalog.DEFAULT_TOP_9_IDS
+        val usefulToolEntries = quickIds
+            .mapNotNull { id ->
+                val tool = ToolRegistry.allTools.firstOrNull { it.id == id } ?: return@mapNotNull null
+                WidgetShortcutItem(
+                    id = tool.id,
+                    label = tool.name.substringBefore(" &").take(14),
+                    route = tool.route
+                )
+            }
+            .take(HomeQuickToolsCatalog.MAX_USEFUL_TOOLS)
+
+        // v2.1: Charge Guard Live HUD snapshot
+        val guardCfg = runCatching { SystemToolsPrefs(context.applicationContext).getChargeGuardSnapshot() }.getOrNull()
+        val guardTarget = guardCfg?.targetPct ?: 80
+        val guardEnabled = guardCfg?.enabled == true
+        val liveCharge = runCatching {
+            ChargingTelemetryFormatter.readLiveSnapshot(context.applicationContext, guardTarget)
+        }.getOrNull()
+
+        // v2.1: VPN status snapshot
+        val vpnStage = runCatching {
+            EntryPointAccessors.fromApplication(
+                context.applicationContext,
+                VpnQuickTileService.VpnTileEntryPoint::class.java
+            ).vpnController().stage.value
+        }.getOrDefault(VpnConnectionStage.DISCONNECTED)
+        val vpnMeta = runCatching { VpnPrefsStore.readMetaFromContext(context.applicationContext) }.getOrNull()
+        val vpnCountry = if (vpnMeta != null && vpnMeta.countryName.isNotBlank()) {
+            "${vpnMeta.flagEmoji} ${vpnMeta.countryName}".trim()
+        } else {
+            "Auto Fastest"
+        }
+        val vpnStageLabel = when (vpnStage) {
+            VpnConnectionStage.CONNECTED -> "Connected"
+            VpnConnectionStage.PREPARING, VpnConnectionStage.CONNECTING -> "Connecting"
+            VpnConnectionStage.DISCONNECTING -> "Stopping"
+            VpnConnectionStage.ERROR -> "Error"
+            VpnConnectionStage.DISCONNECTED -> "Off"
+        }
+
+        // v2.1: Video Downloader queue snapshot
+        val allDownloads = if (db != null) {
+            runCatching { db.downloadItemDao().observeAll().first() }.getOrDefault(emptyList())
+        } else emptyList()
+        val activeDownloadsCount = allDownloads.count { it.status == "QUEUED" || it.status == "DOWNLOADING" }
+        val recentDownloads = allDownloads.take(4).map { item ->
+            val progress = if (item.totalBytes > 0L) {
+                (item.downloadedBytes.toFloat() / item.totalBytes.toFloat()).coerceIn(0f, 1f)
+            } else 0f
+            val statusLabel = when (item.status) {
+                "DOWNLOADING" -> if (progress > 0f) "${(progress * 100).toInt()}%" else "Active"
+                "QUEUED" -> "Queued"
+                "PAUSED" -> "Paused"
+                "COMPLETED" -> "Done"
+                "FAILED" -> "Failed"
+                "CANCELLED" -> "Cancelled"
+                else -> item.status
+            }
+            WidgetDownloadEntry(
+                id = item.id,
+                title = item.title.ifBlank { item.fileName }.take(28),
+                statusLabel = statusLabel,
+                progressFraction = progress,
+                metaLabel = formatDownloadMeta(item.downloadedBytes, item.totalBytes, item.speedBytesPerSec)
+            )
+        }
+
         return WidgetSnapshot(
-            batteryPct = battery?.percentage ?: 0,
+            batteryPct = liveCharge?.levelPct ?: battery?.percentage ?: 0,
             batteryStatus = battery?.statusText ?: "Unknown",
-            batteryPlugType = battery?.plugTypeText ?: "Battery",
-            batteryTempC = battery?.temperatureC ?: 0f,
-            batteryHealth = battery?.healthText ?: "Unknown",
+            batteryPlugType = liveCharge?.plugTypeLabel ?: battery?.plugTypeText ?: "Battery",
+            batteryTempC = liveCharge?.temperatureC?.takeIf { it > 0f } ?: battery?.temperatureC ?: 0f,
+            batteryHealth = liveCharge?.healthLabel ?: battery?.healthText ?: "Unknown",
             batteryTimeEstimate = timeEst,
             recentBatteryLevels = emptyList(),
             ramUsedBytes = ram?.usedBytes ?: 0L,
@@ -406,7 +562,21 @@ object WidgetRegistry {
             edgePanelSide = epSnap?.handleSide?.label ?: "Right",
             edgePanelPinnedCount = epPinned,
             edgePanelContactsCount = epContacts,
-            edgePanelClipsCount = epClips
+            edgePanelClipsCount = epClips,
+            usefulTools = usefulToolEntries,
+            chargeGuardEnabled = guardEnabled,
+            chargeGuardTargetPct = guardTarget,
+            chargeSpeedLabel = liveCharge?.speedLabel ?: "On Battery",
+            chargeWattsLabel = liveCharge?.let { ChargingTelemetryFormatter.formatWatts(it.powerWatts) } ?: "—",
+            chargeCurrentMaLabel = liveCharge?.let { ChargingTelemetryFormatter.formatCurrentMa(it.currentMa) } ?: "—",
+            chargeEtaFullLabel = liveCharge?.let { ChargingTelemetryFormatter.formatEtaMinutes(it.etaToFullMinutes) } ?: "—",
+            chargeEtaTargetLabel = liveCharge?.let { ChargingTelemetryFormatter.formatEtaMinutes(it.etaToTargetMinutes) } ?: "—",
+            chargeIsPlugged = liveCharge?.isPlugged ?: (battery?.isCharging == true),
+            vpnStageLabel = vpnStageLabel,
+            vpnConnected = vpnStage == VpnConnectionStage.CONNECTED,
+            vpnCountryLabel = vpnCountry,
+            activeDownloadsCount = activeDownloadsCount,
+            recentDownloads = recentDownloads
         )
     }
 
@@ -479,21 +649,27 @@ object WidgetRegistry {
                 set(Calendar.DAY_OF_MONTH, 1); set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
             }.timeInMillis
 
-            fun queryBytes(type: Int, from: Long): Long = runCatching {
+            fun queryBytes(type: Int, from: Long): Long? = runCatching {
                 val bucket = nsm.querySummaryForDevice(type, null, from, now)
                 (bucket.rxBytes + bucket.txBytes).coerceAtLeast(0L)
-            }.getOrDefault(0L)
+            }.getOrNull()
 
             @Suppress("DEPRECATION")
             val mobileType = ConnectivityManager.TYPE_MOBILE
             @Suppress("DEPRECATION")
             val wifiType = ConnectivityManager.TYPE_WIFI
 
+            val todayMob = queryBytes(mobileType, startOfDay)
+            val todayWifi = queryBytes(wifiType, startOfDay)
+            val monthMob = queryBytes(mobileType, startOfMonth)
+            val monthWifi = queryBytes(wifiType, startOfMonth)
+
+            // On API 23-28, mobile data query requires READ_PHONE_STATE; gracefully show N/A instead of crashing
             DataUsageQuad(
-                todayMobile = formatBytes(queryBytes(mobileType, startOfDay)),
-                todayWifi = formatBytes(queryBytes(wifiType, startOfDay)),
-                monthMobile = formatBytes(queryBytes(mobileType, startOfMonth)),
-                monthWifi = formatBytes(queryBytes(wifiType, startOfMonth))
+                todayMobile = todayMob?.let(::formatBytes) ?: "N/A",
+                todayWifi = todayWifi?.let(::formatBytes) ?: "N/A",
+                monthMobile = monthMob?.let(::formatBytes) ?: "N/A",
+                monthWifi = monthWifi?.let(::formatBytes) ?: "N/A"
             )
         }.getOrNull()
     }

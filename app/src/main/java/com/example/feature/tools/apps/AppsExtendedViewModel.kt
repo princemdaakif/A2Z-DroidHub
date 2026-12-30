@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -89,13 +90,14 @@ class AppsExtendedViewModel @Inject constructor(
     val screenTime: StateFlow<List<DailyScreenTimeItem>> = _screenTime.asStateFlow()
 
     val usageLimits: StateFlow<List<AppUsageLimitEntity>> = appUsageLimitDao.observeAll()
+        .catch { emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val lanShare: StateFlow<LanShareState> = ApkLanShareController.state
 
     fun loadUserApps() {
         viewModelScope.launch {
-            val all = toolsRepository.loadInstalledApps()
+            val all = runCatching { toolsRepository.loadInstalledApps() }.getOrDefault(emptyList())
             _userApps.value = all.filterNot { it.isSystemApp }
         }
     }
@@ -103,22 +105,24 @@ class AppsExtendedViewModel @Inject constructor(
     fun loadTimeline() {
         viewModelScope.launch {
             _timeline.value = withContext(Dispatchers.IO) {
-                val pm = context.packageManager
-                val fmt = SimpleDateFormat("EEE, MMM d, yyyy", Locale.US)
-                pm.getInstalledPackages(0).mapNotNull { pkg ->
-                    val ai = pkg.applicationInfo ?: return@mapNotNull null
-                    if ((ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0) return@mapNotNull null
-                    val updated = pkg.lastUpdateTime > pkg.firstInstallTime + 60_000L
-                    val ts = maxOf(pkg.firstInstallTime, pkg.lastUpdateTime)
-                    TimelineAppItem(
-                        packageName = pkg.packageName,
-                        name = pm.getApplicationLabel(ai).toString(),
-                        versionName = pkg.versionName ?: "—",
-                        eventType = if (updated) "Updated" else "Installed",
-                        timestampMs = ts,
-                        dateGroup = fmt.format(Date(ts))
-                    )
-                }.sortedByDescending { it.timestampMs }
+                runCatching {
+                    val pm = context.packageManager
+                    val fmt = SimpleDateFormat("EEE, MMM d, yyyy", Locale.US)
+                    pm.getInstalledPackages(0).mapNotNull { pkg ->
+                        val ai = pkg.applicationInfo ?: return@mapNotNull null
+                        if ((ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0) return@mapNotNull null
+                        val updated = pkg.lastUpdateTime > pkg.firstInstallTime + 60_000L
+                        val ts = maxOf(pkg.firstInstallTime, pkg.lastUpdateTime)
+                        TimelineAppItem(
+                            packageName = pkg.packageName,
+                            name = runCatching { pm.getApplicationLabel(ai).toString() }.getOrDefault(pkg.packageName),
+                            versionName = pkg.versionName ?: "—",
+                            eventType = if (updated) "Updated" else "Installed",
+                            timestampMs = ts,
+                            dateGroup = fmt.format(Date(ts))
+                        )
+                    }.sortedByDescending { it.timestampMs }
+                }.getOrDefault(emptyList())
             }
         }
     }
@@ -126,16 +130,18 @@ class AppsExtendedViewModel @Inject constructor(
     fun loadDisabledApps() {
         viewModelScope.launch {
             _disabledApps.value = withContext(Dispatchers.IO) {
-                val pm = context.packageManager
-                pm.getInstalledApplications(PackageManager.MATCH_DISABLED_COMPONENTS)
-                    .filter { !it.enabled }
-                    .map { ai ->
-                        DisabledAppItem(
-                            packageName = ai.packageName,
-                            name = pm.getApplicationLabel(ai).toString(),
-                            isSystem = (ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0
-                        )
-                    }.sortedBy { it.name.lowercase() }
+                runCatching {
+                    val pm = context.packageManager
+                    pm.getInstalledApplications(PackageManager.MATCH_DISABLED_COMPONENTS)
+                        .filter { !it.enabled }
+                        .map { ai ->
+                            DisabledAppItem(
+                                packageName = ai.packageName,
+                                name = runCatching { pm.getApplicationLabel(ai).toString() }.getOrDefault(ai.packageName),
+                                isSystem = (ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+                            )
+                        }.sortedBy { it.name.lowercase() }
+                }.getOrDefault(emptyList())
             }
         }
     }
@@ -143,25 +149,27 @@ class AppsExtendedViewModel @Inject constructor(
     fun loadScreenTimeToday() {
         viewModelScope.launch {
             _screenTime.value = withContext(Dispatchers.IO) {
-                val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
-                    ?: return@withContext emptyList()
-                val now = System.currentTimeMillis()
-                val startOfDay = now - 24L * 3600_000L
-                val pm = context.packageManager
-                usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, startOfDay, now)
-                    .orEmpty()
-                    .groupBy { it.packageName }
-                    .mapNotNull { (pkg, stats) ->
-                        val totalMs = stats.sumOf { it.totalTimeInForeground }
-                        val mins = (totalMs / 60_000L).toInt()
-                        if (mins <= 0) return@mapNotNull null
-                        val label = runCatching {
-                            pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
-                        }.getOrDefault(pkg)
+                runCatching {
+                    val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
+                        ?: return@withContext emptyList()
+                    val now = System.currentTimeMillis()
+                    val startOfDay = now - 24L * 3600_000L
+                    val pm = context.packageManager
+                    usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, startOfDay, now)
+                        .orEmpty()
+                        .groupBy { it.packageName }
+                        .mapNotNull { (pkg, stats) ->
+                            val totalMs = stats.sumOf { it.totalTimeInForeground }
+                            val mins = (totalMs / 60_000L).toInt()
+                            if (mins <= 0) return@mapNotNull null
+                            val label = runCatching {
+                                pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+                            }.getOrDefault(pkg)
                         DailyScreenTimeItem(pkg, label, mins)
                     }
                     .sortedByDescending { it.minutesToday }
                     .take(30)
+                }.getOrDefault(emptyList())
             }
         }
     }

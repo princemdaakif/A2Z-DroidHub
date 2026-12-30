@@ -115,6 +115,7 @@ internal fun SettingsCategorySubScreen(
     onImportJson: () -> Unit
 ) {
     val context = LocalContext.current
+    val autoBackupState by viewModel.autoBackupUiState.collectAsStateWithLifecycle()
 
     LazyColumn(
         contentPadding = PaddingValues(DsSpace.lg),
@@ -784,6 +785,17 @@ internal fun SettingsCategorySubScreen(
                             }
                         }
                     }
+                }
+                item(key = "stor_auto_backup") {
+                    com.example.feature.settings.backup.AutoBackupSettingsSection(
+                        uiState = autoBackupState,
+                        onSelectFrequency = viewModel::setAutoBackupFrequency,
+                        onSelectRetention = viewModel::setAutoBackupRetention,
+                        onToggleChargingOnly = viewModel::setAutoBackupChargingOnly,
+                        onRunBackupNow = viewModel::runAutoBackupNow,
+                        onRestoreSnapshot = viewModel::restoreAutoBackup,
+                        onDeleteSnapshot = viewModel::deleteAutoBackup
+                    )
                 }
                 item(key = "stor_cleaner_pdf_price_prefs") {
                     DsSectionHeader("Cleaner, PDF & Price Tracker defaults")

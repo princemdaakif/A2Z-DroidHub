@@ -68,7 +68,9 @@ class StorageCleanerViewModel @Inject constructor(
     val uiState: StateFlow<StorageCleanerUiState> = _uiState.asStateFlow()
 
     init {
-        loadPersistedSafFolders()
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { loadPersistedSafFolders() }
+        }
         refreshShizukuStatus()
         runFullScan()
         refreshApps()

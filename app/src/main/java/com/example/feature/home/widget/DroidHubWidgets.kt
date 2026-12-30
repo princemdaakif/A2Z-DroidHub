@@ -104,7 +104,7 @@ open class DroidHubResponsiveWidget(
             textColorMode = prefs.getString("text_$widgetTypeId", "AUTO") ?: "AUTO",
             cornerRadiusDp = prefs.getInt("radius_$widgetTypeId", 20)
         )
-        val snapshot = WidgetRegistry.collectSnapshot(context, db)
+        val snapshot = WidgetRegistry.collectSnapshot(context, db, entryPoint?.preferences())
         val def = WidgetRegistry.findById(widgetTypeId)
 
         provideContent {
@@ -249,6 +249,11 @@ private fun ResponsiveWidgetHost(
                 WidgetRegistry.ID_SCAN_PDF -> ScanPdfWidgetBody(context, tier, snapshot, primaryText, secondaryText, accentText, chipBg)
                 WidgetRegistry.ID_PRICE_TRACKER -> PriceTrackerWidgetBody(context, tier, snapshot, primaryText, secondaryText, accentText, chipBg)
                 WidgetRegistry.ID_EDGE_PANEL -> EdgePanelWidgetBody(context, tier, snapshot, primaryText, secondaryText, accentText, chipBg)
+                WidgetRegistry.ID_USEFUL_TOOLS -> UsefulToolsWidgetBody(context, tier, snapshot, primaryText, secondaryText, accentText, chipBg)
+                WidgetRegistry.ID_CHARGE_GUARD -> ChargeGuardWidgetBody(context, tier, snapshot, primaryText, secondaryText, accentText, chipBg)
+                WidgetRegistry.ID_VPN_DNS -> VpnDnsWidgetBody(context, tier, snapshot, primaryText, secondaryText, accentText, chipBg)
+                WidgetRegistry.ID_DOWNLOADER_QUEUE -> DownloaderQueueWidgetBody(context, tier, snapshot, primaryText, secondaryText, accentText, chipBg)
+                WidgetRegistry.ID_REMOTE_TRANSFER -> RemoteTransferWidgetBody(context, tier, primaryText, secondaryText, accentText, chipBg)
                 else -> BatteryWidgetBody(tier, snapshot, primaryText, secondaryText, accentText)
             }
         }
@@ -879,7 +884,12 @@ class WidgetRefreshWorker @AssistedInject constructor(
                 StorageCleanerResponsiveWidget(),
                 ScanPdfResponsiveWidget(),
                 PriceTrackerResponsiveWidget(),
-                EdgePanelResponsiveWidget()
+                EdgePanelResponsiveWidget(),
+                UsefulToolsResponsiveWidget(),
+                ChargeGuardResponsiveWidget(),
+                VpnDnsResponsiveWidget(),
+                DownloaderQueueResponsiveWidget(),
+                RemoteTransferResponsiveWidget()
             )
             all.forEach { widget ->
                 runCatching { widget.updateAll(context) }

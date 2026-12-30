@@ -292,39 +292,10 @@ class MainActivity : FragmentActivity() {
             return
         }
         val isPdfToolkitAlias = intent.component?.className?.endsWith("PdfToolkitShareAlias") == true
-        if (action == Intent.ACTION_SEND) {
+        val isPriceTrackerAlias = intent.component?.className?.endsWith("PriceTrackerShareAlias") == true
+        if (action == Intent.ACTION_SEND || action == Intent.ACTION_SEND_MULTIPLE) {
             val extraText = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty().trim()
             val extraSubject = intent.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty().trim()
-            val combinedText = listOf(extraText, extraSubject).filter { it.isNotBlank() }.joinToString(" ")
-            val singleStream = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
-            } else {
-                intent.getParcelableExtra(Intent.EXTRA_STREAM)
-            }
-            if (isPdfToolkitAlias && singleStream == null && combinedText.isNotBlank() && intent.type?.startsWith("text/") == true) {
-                com.example.feature.tools.scanner.PendingPdfToolkitHolder.offer(
-                    uris = emptyList(),
-                    mimeType = intent.type,
-                    suggestedToolId = "text_to_pdf",
-                    rawText = extraText.ifBlank { extraSubject }
-                )
-                pendingRouteFlow.value = "tool/document_scanner?pdfTool=text_to_pdf"
-                return
-            }
-            val extractedUrl = com.example.feature.downloader.SharedLinkBus.extractUrl(extraText)
-                ?: com.example.feature.downloader.SharedLinkBus.extractUrl(extraSubject)
-            if (!isPdfToolkitAlias && !extractedUrl.isNullOrBlank()) {
-                if (com.example.feature.tools.pricetracker.PriceParsingAndAlertRules.isShoppingUrl(extractedUrl)) {
-                    com.example.feature.tools.pricetracker.SharedPriceLinkBus.emit(extractedUrl)
-                    pendingRouteFlow.value = "tool/price_tracker?url=${Uri.encode(extractedUrl)}"
-                } else {
-                    com.example.feature.downloader.SharedLinkBus.emit(extractedUrl)
-                    pendingRouteFlow.value = "downloader"
-                }
-                return
-            }
-        }
-        if (action == Intent.ACTION_SEND || action == Intent.ACTION_SEND_MULTIPLE) {
             val uris = mutableListOf<Uri>()
             if (action == Intent.ACTION_SEND) {
                 val single = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -341,20 +312,83 @@ class MainActivity : FragmentActivity() {
                 }
                 if (multi != null) uris += multi
             }
-            if (uris.isNotEmpty()) {
-                if (isPdfToolkitAlias || com.example.feature.tools.scanner.PendingPdfToolkitHolder.isDocumentIntent(uris, intent.type)) {
-                    val suggested = com.example.feature.tools.scanner.PendingPdfToolkitHolder.suggestToolIdFor(uris, intent.type)
-                    com.example.feature.tools.scanner.PendingPdfToolkitHolder.offer(uris, intent.type, suggested)
+
+            val classified = com.example.core.share.ShareContentRouter.classifyUris(
+                mimeType = intent.type,
+                extraText = extraText,
+                extraSubject = extraSubject,
+                dataUri = intent.data,
+                streamUris = uris,
+                explicitPdfAlias = isPdfToolkitAlias,
+                explicitPriceAlias = isPriceTrackerAlias,
+                strictVideoOnly = false
+            )
+
+            when (classified.target) {
+                com.example.core.share.ShareRouteTarget.PRICE_TRACKER -> {
+                    val url = classified.extractedUrl
+                    if (!url.isNullOrBlank()) {
+                        // Never let a stale SharedLinkBus event bounce Price Tracker back to Downloader
+                        com.example.feature.downloader.SharedLinkBus.consumeLatest()
+                        com.example.feature.tools.pricetracker.SharedPriceLinkBus.emit(url)
+                        pendingRouteFlow.value = "tool/price_tracker?url=${Uri.encode(url)}"
+                    } else {
+                        pendingRouteFlow.value = "tool/price_tracker"
+                    }
+                    return
+                }
+                com.example.core.share.ShareRouteTarget.PDF_TOOLKIT -> {
+                    com.example.feature.downloader.SharedLinkBus.consumeLatest()
+                    val suggested = classified.suggestedPdfToolId
+                        ?: com.example.feature.tools.scanner.PendingPdfToolkitHolder.suggestToolIdFor(uris, intent.type)
+                    com.example.feature.tools.scanner.PendingPdfToolkitHolder.offer(
+                        uris = uris,
+                        mimeType = intent.type,
+                        suggestedToolId = suggested,
+                        rawText = classified.rawText?.takeIf { uris.isEmpty() }
+                    )
                     pendingRouteFlow.value = if (suggested != null) {
                         "tool/document_scanner?pdfTool=$suggested"
                     } else {
                         "tool/document_scanner"
                     }
-                } else {
-                    PendingQuickShareHolder.offer(uris)
-                    pendingRouteFlow.value = "transfer"
+                    return
                 }
-                return
+                com.example.core.share.ShareRouteTarget.VIDEO_DOWNLOADER -> {
+                    val url = classified.extractedUrl
+                    if (!url.isNullOrBlank()) {
+                        com.example.feature.downloader.SharedLinkBus.emit(url)
+                        pendingRouteFlow.value = "downloader"
+                    }
+                    return
+                }
+                com.example.core.share.ShareRouteTarget.TRANSFER -> {
+                    if (uris.isNotEmpty()) {
+                        PendingQuickShareHolder.offer(uris)
+                        pendingRouteFlow.value = "transfer"
+                    }
+                    return
+                }
+                com.example.core.share.ShareRouteTarget.IGNORE_NON_MEDIA -> {
+                    if (isPriceTrackerAlias) {
+                        android.widget.Toast.makeText(
+                            this,
+                            "No product link found to track",
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                        pendingRouteFlow.value = "tool/price_tracker"
+                    } else if (uris.isNotEmpty()) {
+                        PendingQuickShareHolder.offer(uris)
+                        pendingRouteFlow.value = "transfer"
+                    } else {
+                        android.widget.Toast.makeText(
+                            this,
+                            "No downloadable video or shopping link found",
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                    return
+                }
             }
         }
         val incomingUri = intent.data

@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -55,24 +56,31 @@ class SystemToolsViewModel @Inject constructor(
     val chargeGuardConfig: StateFlow<ChargeGuardConfig> = prefs.chargeGuard
 
     val notificationLogs = notifDao.observeAll()
+        .catch { emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val blockedNotifCount = notifDao.observeBlockedCount()
+        .catch { emit(0) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     val perfSessions = perfDao.observeRecent()
+        .catch { emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val hapticPatterns = hapticDao.observeAll()
+        .catch { emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val soundProfiles = soundProfileDao.observeAll()
+        .catch { emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val chargeSessions = chargeSessionDao.observeSessions()
+        .catch { emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val chargeGuardEvents = chargeGuardDao.observeHistory()
+        .catch { emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _installedApps = MutableStateFlow<List<InstalledAppBrief>>(emptyList())
@@ -96,31 +104,35 @@ class SystemToolsViewModel @Inject constructor(
 
     private fun seedDefaultSoundProfiles() {
         viewModelScope.launch(Dispatchers.IO) {
-            if (soundProfileDao.findByIdOrName("home") == null) {
-                soundProfileDao.upsertAll(
-                    listOf(
-                        SoundProfileEntity("home", "Home", "NORMAL", 70, 75, 85, 65),
-                        SoundProfileEntity("work", "Work", "VIBRATE", 0, 35, 80, 0),
-                        SoundProfileEntity("night", "Night", "SILENT", 0, 20, 90, 0)
+            runCatching {
+                if (soundProfileDao.findByIdOrName("home") == null) {
+                    soundProfileDao.upsertAll(
+                        listOf(
+                            SoundProfileEntity("home", "Home", "NORMAL", 70, 75, 85, 65),
+                            SoundProfileEntity("work", "Work", "VIBRATE", 0, 35, 80, 0),
+                            SoundProfileEntity("night", "Night", "SILENT", 0, 20, 90, 0)
+                        )
                     )
-                )
+                }
             }
         }
     }
 
     fun loadInstalledApps() {
         viewModelScope.launch(Dispatchers.IO) {
-            val pm = context.packageManager
-            val launchIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-            val resolved = pm.queryIntentActivities(launchIntent, 0)
-            val items = resolved.mapNotNull { ri ->
-                val pkg = ri.activityInfo?.packageName ?: return@mapNotNull null
-                val label = ri.loadLabel(pm).toString().ifBlank { pkg }
-                val ai = runCatching { pm.getApplicationInfo(pkg, 0) }.getOrNull()
-                val pi = runCatching { pm.getPackageInfo(pkg, 0) }.getOrNull()
-                val cat = classifyApp(pkg, label, ai)
-                InstalledAppBrief(pkg, label, cat, pi?.lastUpdateTime ?: 0L)
-            }.distinctBy { it.packageName }.sortedBy { it.label.lowercase() }
+            val items = runCatching {
+                val pm = context.packageManager
+                val launchIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                val resolved = pm.queryIntentActivities(launchIntent, 0)
+                resolved.mapNotNull { ri ->
+                    val pkg = ri.activityInfo?.packageName ?: return@mapNotNull null
+                    val label = runCatching { ri.loadLabel(pm).toString() }.getOrDefault(pkg).ifBlank { pkg }
+                    val ai = runCatching { pm.getApplicationInfo(pkg, 0) }.getOrNull()
+                    val pi = runCatching { pm.getPackageInfo(pkg, 0) }.getOrNull()
+                    val cat = classifyApp(pkg, label, ai)
+                    InstalledAppBrief(pkg, label, cat, pi?.lastUpdateTime ?: 0L)
+                }.distinctBy { it.packageName }.sortedBy { it.label.lowercase() }
+            }.getOrDefault(emptyList())
             _installedApps.value = items
         }
     }

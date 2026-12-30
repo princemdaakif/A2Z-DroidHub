@@ -539,13 +539,15 @@ private fun BluetoothConnectSection(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
-                        text = "Quick re-pair (2 steps)",
+                        text = "Windows fix (3 steps)",
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                         color = colors.textPrimary
                     )
                     Text(
-                        text = "1. Remove \"$phoneLabel\" in your PC's Bluetooth settings.\n" +
-                            "2. Tap Make visible below, then add it again on your PC.",
+                        text = "1. Remove \"$phoneLabel\" in Windows Settings → Bluetooth & devices, and unpair the PC on this phone.\n" +
+                            "2. Tap Make visible below first (stay on this screen).\n" +
+                            "3. On Windows, click Add device → Bluetooth and select \"$phoneLabel\".\n" +
+                            "Do NOT initiate pairing from Android Bluetooth settings — Windows pairs phones for calls/contacts instead of keyboard & mouse.",
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.textSecondary
                     )
@@ -573,6 +575,19 @@ private fun BluetoothConnectSection(
                         ) {
                             Text("BT settings", maxLines = 1)
                         }
+                    }
+                    Button(
+                        onClick = onSwitchToWifi,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.primary,
+                            contentColor = colors.onPrimary
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                    ) {
+                        Text("Use Wi-Fi Ultra instead", maxLines = 1, fontWeight = FontWeight.Bold)
                     }
                 }
             }

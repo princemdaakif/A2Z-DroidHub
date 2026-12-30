@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -160,20 +161,25 @@ class ToolsViewModel @Inject constructor(
     val uiState: StateFlow<ToolsUiState> = _uiState.asStateFlow()
 
     val settings: StateFlow<UserSettings> = preferencesRepository.settingsFlow
+        .catch { emit(UserSettings()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserSettings())
 
     val clipboardEntries: StateFlow<List<ClipboardEntryEntity>> = clipboardDao.observeAll()
+        .catch { emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val thermalLogs: StateFlow<List<ThermalLogEntity>> = thermalLogDao
         .observeSince(System.currentTimeMillis() - 24L * 3600_000L)
+        .catch { emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val hottestThermalLogs: StateFlow<List<ThermalLogEntity>> = thermalLogDao
         .observeHottestMoments()
+        .catch { emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val dnsRules: StateFlow<List<DnsRuleEntity>> = dnsRuleDao.observeAll()
+        .catch { emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     fun updateHubSearch(q: String) {
@@ -214,7 +220,11 @@ class ToolsViewModel @Inject constructor(
     fun refreshApps() {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingApps = true) }
-            val list = toolsRepository.loadInstalledApps()
+            val list = runCatching {
+                kotlinx.coroutines.withTimeoutOrNull(18_000L) {
+                    toolsRepository.loadInstalledApps()
+                }.orEmpty()
+            }.getOrDefault(emptyList())
             _uiState.update { it.copy(apps = list, isLoadingApps = false) }
         }
     }
@@ -334,7 +344,11 @@ class ToolsViewModel @Inject constructor(
     fun refreshPublicIp() {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingIp = true) }
-            val res = toolsRepository.fetchPublicIpInfo()
+            val res = runCatching {
+                kotlinx.coroutines.withTimeoutOrNull(12_000L) {
+                    toolsRepository.fetchPublicIpInfo()
+                } ?: Result.failure(java.net.SocketTimeoutException("Request timed out"))
+            }.getOrElse { Result.failure(it) }
             res.onSuccess { dto -> _uiState.update { it.copy(ipInfo = dto, isLoadingIp = false) } }
                 .onFailure { _uiState.update { it.copy(isLoadingIp = false, statusBanner = "Public IP lookup unavailable offline.") } }
         }
@@ -343,15 +357,19 @@ class ToolsViewModel @Inject constructor(
     fun scanStorage() {
         viewModelScope.launch {
             _uiState.update { it.copy(isScanningStorage = true) }
-            val summary = toolsRepository.scanStorage()
+            val summary = runCatching {
+                kotlinx.coroutines.withTimeoutOrNull(25_000L) {
+                    toolsRepository.scanStorage()
+                } ?: StorageScanSummary()
+            }.getOrDefault(StorageScanSummary())
             _uiState.update { it.copy(storageSummary = summary, isScanningStorage = false) }
         }
     }
 
     fun clearAppCache() {
         viewModelScope.launch {
-            val freed = toolsRepository.clearAppCache()
-            val summary = toolsRepository.scanStorage()
+            val freed = runCatching { toolsRepository.clearAppCache() }.getOrDefault(0L)
+            val summary = runCatching { toolsRepository.scanStorage() }.getOrDefault(StorageScanSummary())
             _uiState.update { it.copy(storageSummary = summary, statusBanner = "Cleared ${formatBytes(freed)} from app cache.") }
         }
     }
@@ -360,7 +378,7 @@ class ToolsViewModel @Inject constructor(
         viewModelScope.launch {
             val ok = runCatching { file.delete() }.getOrDefault(false)
             if (ok) {
-                val summary = toolsRepository.scanStorage()
+                val summary = runCatching { toolsRepository.scanStorage() }.getOrDefault(StorageScanSummary())
                 _uiState.update { it.copy(storageSummary = summary, statusBanner = "Deleted ${file.name}") }
             }
         }
@@ -368,11 +386,13 @@ class ToolsViewModel @Inject constructor(
 
     fun captureCurrentClipboard() {
         viewModelScope.launch {
-            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return@launch
-            val text = cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim()
-            if (!text.isNullOrBlank()) {
-                val existingTop = clipboardEntries.value.firstOrNull()?.content
-                if (existingTop != text) clipboardDao.insert(ClipboardEntryEntity(content = text))
+            runCatching {
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return@runCatching
+                val text = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()?.trim()
+                if (!text.isNullOrBlank()) {
+                    val existingTop = clipboardEntries.value.firstOrNull()?.content
+                    if (existingTop != text) clipboardDao.insert(ClipboardEntryEntity(content = text))
+                }
             }
         }
     }
@@ -381,15 +401,17 @@ class ToolsViewModel @Inject constructor(
         val clean = text.trim()
         if (clean.isBlank()) return
         viewModelScope.launch {
-            clipboardDao.insert(ClipboardEntryEntity(content = clean))
+            runCatching { clipboardDao.insert(ClipboardEntryEntity(content = clean)) }
             copyToSystemClipboard(clean)
         }
     }
 
     fun copyToSystemClipboard(text: String) {
-        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-        cm.setPrimaryClip(ClipData.newPlainText("A2Z DroidHub", text))
-        postBanner("Copied to clipboard")
+        runCatching {
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+            cm.setPrimaryClip(ClipData.newPlainText("A2Z DroidHub", text))
+            postBanner("Copied to clipboard")
+        }
     }
 
     fun togglePinClipboard(entry: ClipboardEntryEntity) {

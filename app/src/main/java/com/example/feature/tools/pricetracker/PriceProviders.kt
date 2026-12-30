@@ -316,8 +316,8 @@ object PriceParsingAndAlertRules {
     }
 
     fun isShoppingUrl(rawText: String?): Boolean {
-        val url = extractFirstUrl(rawText)?.lowercase(Locale.US) ?: return false
-        return shoppingHostTokens.any { url.contains(it) }
+        val url = extractFirstUrl(rawText) ?: return false
+        return com.example.core.share.ShareContentRouter.isShoppingShare(url, rawText)
     }
 
     fun detectPlatform(url: String): ShoppingPlatform {

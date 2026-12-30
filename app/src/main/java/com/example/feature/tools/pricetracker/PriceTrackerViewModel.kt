@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -101,37 +102,45 @@ class PriceTrackerViewModel @Inject constructor(
     val ui: StateFlow<PriceTrackerUiState> = _ui.asStateFlow()
 
     val settings: StateFlow<UserSettings> = prefs.settingsFlow
+        .catch { emit(UserSettings()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UserSettings())
 
     val products: StateFlow<List<TrackedProductEntity>> = dao.observeProducts()
+        .catch { emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val allPricePointsByProduct: StateFlow<Map<String, List<PricePointEntity>>> = dao.observeAllPricePoints()
         .map { all -> all.groupBy { it.productId } }
+        .catch { emit(emptyMap()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
     val productExtras: StateFlow<Map<String, ProductExtraConfig>> = PriceProductExtrasStore.configs
 
     val recentHistoryEvents: StateFlow<List<PriceHistoryEventRow>> = dao.observeRecentPriceEvents(250)
+        .catch { emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private val selectedIdFlow = MutableStateFlow<String?>(null)
 
     val selectedProduct: StateFlow<TrackedProductEntity?> = selectedIdFlow
         .flatMapLatest { id -> if (id == null) flowOf(null) else dao.observeProduct(id) }
+        .catch { emit(null) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     val selectedProductPoints: StateFlow<List<PricePointEntity>> = selectedIdFlow
         .flatMapLatest { id -> if (id == null) flowOf(emptyList()) else dao.observePricePoints(id) }
+        .catch { emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     init {
-        PriceProductExtrasStore.ensureLoaded(appContext)
-        notifier.ensureChannels()
-        refreshBatteryOptStatus()
-        viewModelScope.launch {
-            val s = prefs.settingsFlow.valueOrFirst()
-            PriceTrackerWorker.schedulePeriodic(appContext, s.priceCheckIntervalMinutes, s.priceWifiOnly)
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { PriceProductExtrasStore.ensureLoaded(appContext) }
+            runCatching { notifier.ensureChannels() }
+            runCatching { refreshBatteryOptStatus() }
+            runCatching {
+                val s = prefs.settingsFlow.valueOrFirst()
+                PriceTrackerWorker.schedulePeriodic(appContext, s.priceCheckIntervalMinutes, s.priceWifiOnly)
+            }
         }
     }
 

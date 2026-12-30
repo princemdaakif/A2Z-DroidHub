@@ -1,6 +1,7 @@
 package com.example.feature.downloader
 
 import android.app.Activity
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
@@ -45,18 +46,94 @@ class QuickDownloadActivity : ComponentActivity() {
 
     private var activeUrlState = mutableStateOf("")
     private var reloadSeqState = mutableIntStateOf(0)
+    private var awaitClipboardOnFocus = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        val initialUrl = extractUrlFromIntent(intent)
-        if (initialUrl.isNullOrBlank()) {
-            Toast.makeText(this, "No valid link found to download", Toast.LENGTH_SHORT).show()
+        val autoPaste = intent.getBooleanExtra(EXTRA_AUTO_PASTE_CLIPBOARD, false)
+        val explicitUrl = intent.getStringExtra(EXTRA_URL)
+        val initialUrl = if (!explicitUrl.isNullOrBlank()) {
+            SharedLinkBus.extractUrl(explicitUrl) ?: explicitUrl.takeIf { MediaPlatformDetector.isValidHttpUrl(it) }
+        } else {
+            val streamUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableExtra(Intent.EXTRA_STREAM, android.net.Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(Intent.EXTRA_STREAM)
+            }
+            val classified = com.example.core.share.ShareContentRouter.classifyUris(
+                mimeType = intent.type,
+                extraText = intent.getStringExtra(Intent.EXTRA_TEXT),
+                extraSubject = intent.getStringExtra(Intent.EXTRA_SUBJECT),
+                dataUri = intent.data,
+                streamUris = listOfNotNull(streamUri),
+                strictVideoOnly = true
+            )
+            when (classified.target) {
+                com.example.core.share.ShareRouteTarget.PRICE_TRACKER -> {
+                    val shopUrl = classified.extractedUrl
+                    if (!shopUrl.isNullOrBlank()) {
+                        SharedLinkBus.consumeLatest()
+                        com.example.feature.tools.pricetracker.SharedPriceLinkBus.emit(shopUrl)
+                        runCatching {
+                            startActivity(
+                                Intent(this, MainActivity::class.java).apply {
+                                    putExtra(MainActivity.EXTRA_START_ROUTE, "tool/price_tracker?url=${android.net.Uri.encode(shopUrl)}")
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                                }
+                            )
+                        }
+                        Toast.makeText(this, "Opened in Price Tracker", Toast.LENGTH_SHORT).show()
+                        finishQuietly()
+                        return
+                    }
+                    null
+                }
+                com.example.core.share.ShareRouteTarget.PDF_TOOLKIT -> {
+                    val docUris = listOfNotNull(streamUri)
+                    com.example.feature.tools.scanner.PendingPdfToolkitHolder.offer(
+                        uris = docUris,
+                        mimeType = intent.type,
+                        suggestedToolId = classified.suggestedPdfToolId,
+                        rawText = classified.rawText?.takeIf { docUris.isEmpty() }
+                    )
+                    val route = classified.suggestedPdfToolId?.let { "tool/document_scanner?pdfTool=$it" } ?: "tool/document_scanner"
+                    runCatching {
+                        startActivity(
+                            Intent(this, MainActivity::class.java).apply {
+                                putExtra(MainActivity.EXTRA_START_ROUTE, route)
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                            }
+                        )
+                    }
+                    Toast.makeText(this, "Document opened in PDF Toolkit", Toast.LENGTH_SHORT).show()
+                    finishQuietly()
+                    return
+                }
+                com.example.core.share.ShareRouteTarget.VIDEO_DOWNLOADER -> classified.extractedUrl
+                com.example.core.share.ShareRouteTarget.TRANSFER,
+                com.example.core.share.ShareRouteTarget.IGNORE_NON_MEDIA -> {
+                    if (!autoPaste) {
+                        Toast.makeText(this, "Share a video link for Quick Download", Toast.LENGTH_SHORT).show()
+                        finishQuietly()
+                        return
+                    }
+                    null
+                }
+            }
+        }
+        if (initialUrl.isNullOrBlank() && !autoPaste) {
+            Toast.makeText(this, "No valid video link found to download", Toast.LENGTH_SHORT).show()
             finishQuietly()
             return
         }
-        activeUrlState.value = initialUrl
+        if (!initialUrl.isNullOrBlank()) {
+            activeUrlState.value = initialUrl
+        } else {
+            awaitClipboardOnFocus = true
+        }
 
         val prefs = getSharedPreferences("a2z_downloader_prefs", Context.MODE_PRIVATE)
         val defaultQuality = prefs.getString("default_quality", "best") ?: "best"
@@ -231,11 +308,24 @@ class QuickDownloadActivity : ComponentActivity() {
         if (!explicit.isNullOrBlank()) {
             return SharedLinkBus.extractUrl(explicit) ?: explicit.takeIf { MediaPlatformDetector.isValidHttpUrl(it) }
         }
-        val text = intent.getStringExtra(Intent.EXTRA_TEXT)
-        val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)
-        return SharedLinkBus.extractUrl(text)
-            ?: SharedLinkBus.extractUrl(subject)
-            ?: intent.dataString?.let { SharedLinkBus.extractUrl(it) }
+        val streamUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM, android.net.Uri::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra(Intent.EXTRA_STREAM)
+        }
+        val classified = com.example.core.share.ShareContentRouter.classifyUris(
+            mimeType = intent.type,
+            extraText = intent.getStringExtra(Intent.EXTRA_TEXT),
+            extraSubject = intent.getStringExtra(Intent.EXTRA_SUBJECT),
+            dataUri = intent.data,
+            streamUris = listOfNotNull(streamUri),
+            strictVideoOnly = true
+        )
+        return when (classified.target) {
+            com.example.core.share.ShareRouteTarget.VIDEO_DOWNLOADER -> classified.extractedUrl
+            else -> null
+        }
     }
 
     private fun isNetworkOnline(): Boolean {
@@ -260,7 +350,33 @@ class QuickDownloadActivity : ComponentActivity() {
         }
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && awaitClipboardOnFocus) {
+            awaitClipboardOnFocus = false
+            val clipText = runCatching {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
+            }.getOrNull()
+            val url = SharedLinkBus.extractUrl(clipText)
+            if (!url.isNullOrBlank()) {
+                activeUrlState.value = url
+                reloadSeqState.intValue += 1
+            } else {
+                Toast.makeText(this, "Copy a video link first — opening Downloader", Toast.LENGTH_SHORT).show()
+                startActivity(
+                    Intent(this, MainActivity::class.java).apply {
+                        putExtra(MainActivity.EXTRA_START_ROUTE, "downloader")
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    }
+                )
+                finishQuietly()
+            }
+        }
+    }
+
     companion object {
         const val EXTRA_URL = "extra_quick_download_url"
+        const val EXTRA_AUTO_PASTE_CLIPBOARD = "extra_auto_paste_clipboard"
     }
 }

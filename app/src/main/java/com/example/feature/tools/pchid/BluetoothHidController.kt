@@ -44,6 +44,9 @@ class BluetoothHidController(
 
     @Volatile private var hidDevice: BluetoothHidDevice? = null
     @Volatile private var appRegistered = false
+    @Volatile private var usingCompatDescriptor = false
+    @Volatile private var intentionalReregister = false
+    private var pendingReconnectAddress: String? = null
     private var proxyRequested = false
     private var receiverRegistered = false
     @Volatile private var currentConnected: BluetoothDevice? = null
@@ -56,6 +59,7 @@ class BluetoothHidController(
     private var retryActionRunnable: Runnable? = null
     private var pollRunnable: Runnable? = null
     private var autoRetriedAddress: String? = null
+    private var reregisterFallbackRunnable: Runnable? = null
 
     @SuppressLint("MissingPermission")
     fun localPhoneName(): String {
@@ -111,7 +115,22 @@ class BluetoothHidController(
                     }
                 }
                 BluetoothDevice.ACTION_BOND_STATE_CHANGED -> {
+                    val bondState = intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.BOND_NONE)
                     if (hasConnectPermission()) {
+                        if (bondState == BluetoothDevice.BOND_BONDED) {
+                            val bondedDev: BluetoothDevice? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                            } else {
+                                @Suppress("DEPRECATION")
+                                intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+                            }
+                            bondedDev?.let { dev -> runCatching { dev.fetchUuidsWithSdp() } }
+                            // Re-verify HID SDP record after fresh pairing on Vivo/MediaTek/Windows stacks
+                            val hid = hidDevice
+                            if (hid != null && !appRegistered) {
+                                registerHidApp(hid, compatMode = usingCompatDescriptor)
+                            }
+                        }
                         syncAlreadyConnectedFromProxy(hidDevice)
                     }
                     emit(lastStatus, lastDetail)
@@ -171,17 +190,47 @@ class BluetoothHidController(
         override fun onAppStatusChanged(pluggedDevice: BluetoothDevice?, registered: Boolean) {
             appRegistered = registered
             if (registered) {
+                intentionalReregister = false
                 val hid = hidDevice
                 if (pluggedDevice != null && hid != null && hasConnectPermission()) {
                     val st = runCatching { hid.getConnectionState(pluggedDevice) }
                         .getOrDefault(BluetoothProfile.STATE_DISCONNECTED)
                     if (st == BluetoothProfile.STATE_CONNECTED) {
                         cancelConnectTimeout()
+                        pendingReconnectAddress = null
                         currentConnected = pluggedDevice
                         connectingAddress = null
                         emit(HidSupportStatus.SUPPORTED, "Connected")
                         return
                     }
+                }
+                val retryAddr = pendingReconnectAddress
+                if (!retryAddr.isNullOrBlank() && hid != null && hasConnectPermission()) {
+                    pendingReconnectAddress = null
+                    mainHandler.postDelayed({
+                        if (currentConnected == null && appRegistered) {
+                            val target = runCatching {
+                                bluetoothAdapter?.bondedDevices?.firstOrNull { it.address == retryAddr }
+                            }.getOrNull()
+                            if (target != null) {
+                                runCatching { bluetoothAdapter?.cancelDiscovery() }
+                                connectingAddress = target.address
+                                scheduleConnectTimeout(target)
+                                emit(HidSupportStatus.SUPPORTED, "Retrying (Windows compat mode)...")
+                                val ok = runCatching { hid.connect(target) }.getOrDefault(false)
+                                if (!ok) {
+                                    cancelConnectTimeout()
+                                    connectingAddress = null
+                                    emit(
+                                        HidSupportStatus.SUPPORTED,
+                                        "Pair from Windows Add device while phone is visible, or use Wi-Fi Ultra.",
+                                        suggestRepairHelp = true
+                                    )
+                                }
+                            }
+                        }
+                    }, 350L)
+                    return
                 }
                 syncAlreadyConnectedFromProxy(hid)
                 emit(
@@ -189,7 +238,12 @@ class BluetoothHidController(
                     if (currentConnected != null) "Connected" else "Ready to connect"
                 )
             } else {
+                if (intentionalReregister) {
+                    // Expected transient unregister during compatibility descriptor switch
+                    return
+                }
                 cancelConnectTimeout()
+                pendingReconnectAddress = null
                 currentConnected = null
                 connectingAddress = null
                 onNumLockChanged(null)
@@ -264,11 +318,19 @@ class BluetoothHidController(
                     onNumLockChanged(null)
                 }
                 if (wasConnectingThis) {
+                    val hid = hidDevice
+                    // Attempt ONE automatic fallback using Windows-safe Keyboard+Mouse-only descriptor
+                    if (autoRetriedAddress != device.address && hid != null && hasConnectPermission() && !usingCompatDescriptor) {
+                        autoRetriedAddress = device.address
+                        triggerCompatDescriptorReconnect(hid, device)
+                        return
+                    }
                     connectingAddress = null
                     autoRetriedAddress = null
+                    pendingReconnectAddress = null
                     emit(
                         HidSupportStatus.SUPPORTED,
-                        "PC refused Bluetooth input. Try Wi-Fi Ultra or re-pair.",
+                        "PC refused Bluetooth input. Add this phone FROM Windows Bluetooth settings while visible, or use Wi-Fi Ultra.",
                         suggestRepairHelp = true
                     )
                     return
@@ -399,6 +461,28 @@ class BluetoothHidController(
         retryActionRunnable = null
         pollRunnable?.let { mainHandler.removeCallbacks(it) }
         pollRunnable = null
+        reregisterFallbackRunnable?.let { mainHandler.removeCallbacks(it) }
+        reregisterFallbackRunnable = null
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun triggerCompatDescriptorReconnect(hid: BluetoothHidDevice, device: BluetoothDevice) {
+        cancelConnectTimeout()
+        usingCompatDescriptor = true
+        intentionalReregister = true
+        pendingReconnectAddress = device.address
+        connectingAddress = device.address
+        emit(HidSupportStatus.SUPPORTED, "Retrying (Windows compat mode)...")
+        runCatching { bluetoothAdapter?.cancelDiscovery() }
+        runCatching { hid.disconnect(device) }
+        runCatching { hid.unregisterApp() }
+        val r = Runnable {
+            if (pendingReconnectAddress == device.address && currentConnected == null) {
+                registerHidApp(hid, compatMode = true)
+            }
+        }
+        reregisterFallbackRunnable = r
+        mainHandler.postDelayed(r, 400L)
     }
 
     private fun ensureReceiverRegistered() {
@@ -408,8 +492,10 @@ class BluetoothHidController(
             addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
             addAction(BluetoothHidDevice.ACTION_CONNECTION_STATE_CHANGED)
         }
-        ContextCompat.registerReceiver(context, btReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
-        receiverRegistered = true
+        runCatching {
+            ContextCompat.registerReceiver(context, btReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+            receiverRegistered = true
+        }
     }
 
     @SuppressLint("MissingPermission")
@@ -468,18 +554,22 @@ class BluetoothHidController(
     }
 
     @SuppressLint("MissingPermission")
-    private fun registerHidApp(hid: BluetoothHidDevice) {
+    private fun registerHidApp(hid: BluetoothHidDevice, compatMode: Boolean = usingCompatDescriptor) {
         try {
             val sdpName = buildUniqueSdpName(localPhoneName())
+            val descriptor = if (compatMode) {
+                HidReportDescriptor.COMPAT_COMBO_DESCRIPTOR
+            } else {
+                HidReportDescriptor.DESCRIPTOR
+            }
             val sdp = BluetoothHidDeviceAppSdpSettings(
                 sdpName,
                 "Wireless keyboard & mouse",
                 "A2Z DroidHub",
                 BluetoothHidDevice.SUBCLASS1_COMBO,
-                HidReportDescriptor.DESCRIPTOR
+                descriptor
             )
-            // Pass null QoS settings so phone Bluetooth HAL & Windows negotiate default L2CAP MTU reliably
-            // even when up to 5 phones are connected to the same PC simultaneously.
+            // Pass null QoS settings so phone Bluetooth HAL & Windows negotiate default L2CAP MTU reliably.
             var registered = hid.registerApp(sdp, null, null, mainExecutor, hidCallback)
             if (!registered) {
                 // Clean up any stale prior app registration and try once more
@@ -487,14 +577,20 @@ class BluetoothHidController(
                 registered = hid.registerApp(sdp, null, null, mainExecutor, hidCallback)
             }
             if (!registered) {
+                intentionalReregister = false
+                pendingReconnectAddress = null
                 emit(
                     HidSupportStatus.REGISTER_FAILED,
                     "This phone could not start Bluetooth keyboard and mouse mode."
                 )
             }
         } catch (_: SecurityException) {
+            intentionalReregister = false
+            pendingReconnectAddress = null
             emit(HidSupportStatus.PERMISSION_REQUIRED, "Allow Bluetooth permission to start controlling.")
         } catch (_: Throwable) {
+            intentionalReregister = false
+            pendingReconnectAddress = null
             emit(
                 HidSupportStatus.UNSUPPORTED,
                 "This phone does not support Bluetooth keyboard and mouse mode (HID Device)."
@@ -625,6 +721,7 @@ class BluetoothHidController(
 
     @SuppressLint("MissingPermission")
     fun sendConsumerReport(usageCode: Int): Boolean {
+        if (usingCompatDescriptor) return false
         val hid = hidDevice ?: return false
         val device = currentConnected ?: return false
         if (!hasConnectPermission()) return false
@@ -651,8 +748,10 @@ class BluetoothHidController(
         runCatching {
             hid.sendReport(device, mouseId, HidReportDescriptor.emptyMouseReport())
         }
-        runCatching {
-            hid.sendReport(device, HidReportDescriptor.REPORT_ID_CONSUMER, HidReportDescriptor.emptyConsumerReport())
+        if (!usingCompatDescriptor) {
+            runCatching {
+                hid.sendReport(device, HidReportDescriptor.REPORT_ID_CONSUMER, HidReportDescriptor.emptyConsumerReport())
+            }
         }
     }
 
