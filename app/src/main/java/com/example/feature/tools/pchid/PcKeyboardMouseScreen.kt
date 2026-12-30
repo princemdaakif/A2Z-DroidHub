@@ -28,7 +28,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -49,11 +51,14 @@ fun PcKeyboardMouseScreen(
     viewModel: PcHidViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val colors = rememberPcHidColors()
+    val forceDark = state.isConnected && (state.activeSubScreen == null || state.activeSubScreen == PcHidSubScreen.SETTINGS)
+    val colors = rememberPcHidColors(forceDarkRemote = forceDark)
     val context = LocalContext.current
     val view = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val snackbarHostState = remember { SnackbarHostState() }
+    var showFavoritesSheet by remember { mutableStateOf(false) }
+    var favoritesEditMode by remember { mutableStateOf(false) }
 
     val discoverableLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -191,6 +196,11 @@ fun PcKeyboardMouseScreen(
                     },
                     onRefresh = viewModel::refreshDevices
                 )
+                activeSub == PcHidSubScreen.SETTINGS -> PcHidDeviceSettingsHeader(
+                    colors = colors,
+                    onBack = { viewModel.navigateSubScreenBack() },
+                    onDone = { viewModel.navigateSubScreenBack() }
+                )
                 activeSub != null -> PcHidSubScreenHeader(
                     title = activeSub.title,
                     colors = colors,
@@ -198,8 +208,8 @@ fun PcKeyboardMouseScreen(
                 )
                 else -> {
                     val statusText = when (state.connectedTransport) {
-                        PcConnectionMode.WIFI -> state.lanLatencyMs?.let { "Wi-Fi Ultra · $it ms" } ?: "Wi-Fi Ultra"
-                        PcConnectionMode.BLUETOOTH -> "Bluetooth"
+                        PcConnectionMode.WIFI -> state.lanLatencyMs?.let { "Connected (Wi-Fi Ultra · $it ms)" } ?: "Connected (Wi-Fi Ultra)"
+                        PcConnectionMode.BLUETOOTH -> "Connected (Bluetooth)"
                         null -> "Connected"
                     }
                     PcHidConnectedHeader(
@@ -208,6 +218,7 @@ fun PcKeyboardMouseScreen(
                         statusLabel = statusText,
                         onBack = { viewModel.disconnect() },
                         onDisconnect = { viewModel.disconnect() },
+                        onOpenSettings = { viewModel.openSubScreen(PcHidSubScreen.SETTINGS) },
                         onOpenMore = { viewModel.openSubScreen(PcHidSubScreen.MORE_OPTIONS) }
                     )
                 }
@@ -221,11 +232,7 @@ fun PcKeyboardMouseScreen(
                 .navigationBarsPadding(),
             contentAlignment = Alignment.TopCenter
         ) {
-            val containerMaxWidth = if (state.isConnected && activeSub == null && state.activeTab == HidControlTab.KEYBOARD) {
-                760.dp
-            } else {
-                600.dp
-            }
+            val containerMaxWidth = if (state.isConnected && activeSub == null) 680.dp else 600.dp
 
             AnimatedContent(
                 targetState = Triple(state.isConnected, if (showingSwarm) PcHidSubScreen.SWARM else activeSub, state.activeTab),
@@ -407,58 +414,74 @@ fun PcKeyboardMouseScreen(
                         onDeleteButton = viewModel::deleteCustomButton
                     )
 
-                    sub == PcHidSubScreen.SETTINGS -> PcHidSettingsScreen(
-                        settings = state.settings,
-                        colors = colors,
-                        onUpdateSettings = viewModel::updateSettings
-                    )
-
-                    else -> Column(modifier = Modifier.fillMaxSize()) {
-                        PcHidTabBar(
-                            activeTab = tab,
-                            colors = colors,
-                            onSelectTab = viewModel::selectTab
-                        )
-                        when (tab) {
-                            HidControlTab.MOUSE -> MouseTabContent(
-                                state = state,
-                                colors = colors,
-                                onMoveScaled = viewModel::moveMouseScaled,
-                                onMotionEnd = viewModel::resetMotionAccumulators,
-                                onScrollSmooth = viewModel::scrollMouseSmooth,
-                                onScrollStep = { step ->
-                                    val directed = if (state.settings.naturalScrolling) step else -step
-                                    viewModel.scrollMouse(directed)
-                                },
-                                onZoomWheel = viewModel::zoomWheel,
-                                onLeftClick = { viewModel.clickMouse(HidReportDescriptor.MOUSE_LEFT) },
-                                onRightClick = { viewModel.clickMouse(HidReportDescriptor.MOUSE_RIGHT) },
-                                onMouseButtonDown = { mask -> viewModel.setMouseButton(mask, true) },
-                                onMouseButtonUp = { mask -> viewModel.setMouseButton(mask, false) },
-                                onTypeTextChunk = viewModel::sendUsText,
-                                onTapKey = { viewModel.tapKey(it) }
-                            )
-                            HidControlTab.KEYBOARD -> KeyboardTabContent(
-                                state = state,
-                                colors = colors,
-                                onPressKey = viewModel::pressKey,
-                                onReleaseKey = viewModel::releaseKey,
-                                onTapKey = { viewModel.tapKey(it) },
-                                onToggleModifier = viewModel::toggleModifier,
-                                onSetHeldModifier = viewModel::setHeldModifier,
-                                onTapShortcut = viewModel::tapShortcut,
-                                onTypeTextChunk = viewModel::sendUsText
-                            )
-                            HidControlTab.MEDIA -> MediaTabContent(
-                                colors = colors,
-                                vibrate = state.settings.vibrateOnTap,
-                                onTapMedia = viewModel::tapMedia,
-                                onTapKey = { viewModel.tapKey(it) }
-                            )
+                    sub == PcHidSubScreen.SETTINGS -> {
+                        val transportLabel = when (state.connectedTransport) {
+                            PcConnectionMode.WIFI -> state.lanLatencyMs?.let { "Connected (Wi-Fi Ultra · $it ms)" } ?: "Connected (Wi-Fi Ultra)"
+                            PcConnectionMode.BLUETOOTH -> "Connected (Bluetooth)"
+                            null -> "Disconnected"
                         }
+                        PcHidDeviceSettingsScreen(
+                            deviceName = state.connectedName ?: "PC Device",
+                            transportLabel = transportLabel,
+                            settings = state.settings,
+                            favoriteApps = state.favoriteApps,
+                            colors = colors,
+                            onUpdateSettings = viewModel::updateSettings,
+                            onOpenFavoriteAppsManager = {
+                                favoritesEditMode = true
+                                showFavoritesSheet = true
+                            },
+                            onResetSizeAndSensitivity = viewModel::resetSizeAndSensitivityToDefaults,
+                            onFactoryResetAll = viewModel::factoryResetAllSettings
+                        )
                     }
+
+                    else -> PcHidMainRemoteScreen(
+                        state = state,
+                        colors = colors,
+                        onLaunchFavorite = viewModel::launchFavoriteApp,
+                        onOpenAddFavorite = {
+                            favoritesEditMode = false
+                            showFavoritesSheet = true
+                        },
+                        onOpenEditFavorites = {
+                            favoritesEditMode = true
+                            showFavoritesSheet = true
+                        },
+                        onPressKey = viewModel::pressKey,
+                        onReleaseKey = viewModel::releaseKey,
+                        onTapKey = { viewModel.tapKey(it) },
+                        onToggleModifier = viewModel::toggleModifier,
+                        onTapShortcut = viewModel::tapShortcut,
+                        onTapMedia = viewModel::tapMedia,
+                        onSendImeText = viewModel::sendImeText,
+                        onMoveScaled = viewModel::moveMouseScaled,
+                        onMotionEnd = viewModel::resetMotionAccumulators,
+                        onScrollSmooth = viewModel::scrollMouseSmooth,
+                        onScrollStep = { step ->
+                            val directed = if (state.settings.naturalScrolling) step else -step
+                            viewModel.scrollMouse(directed)
+                        },
+                        onZoomWheel = viewModel::zoomWheel,
+                        onLeftClick = { viewModel.clickMouse(HidReportDescriptor.MOUSE_LEFT) },
+                        onRightClick = { viewModel.clickMouse(HidReportDescriptor.MOUSE_RIGHT) },
+                        onMouseButtonDown = { mask -> viewModel.setMouseButton(mask, true) },
+                        onMouseButtonUp = { mask -> viewModel.setMouseButton(mask, false) }
+                    )
                 }
             }
         }
+    }
+
+    if (showFavoritesSheet) {
+        FavoriteAppsManagerSheet(
+            pinnedApps = state.favoriteApps,
+            colors = rememberPcHidColors(forceDarkRemote = true),
+            initialModeEdit = favoritesEditMode,
+            onDismiss = { showFavoritesSheet = false },
+            onSaveApp = viewModel::saveFavoriteApp,
+            onRemoveApp = viewModel::removeFavoriteApp,
+            onMoveApp = viewModel::moveFavoriteApp
+        )
     }
 }

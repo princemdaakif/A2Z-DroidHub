@@ -20,9 +20,22 @@ enum class PcHidSubScreen(val title: String) {
     AIR_MOUSE("Air mouse"),
     LOCK_SLEEP("Lock or sleep PC"),
     MY_BUTTONS("My buttons"),
-    SETTINGS("Settings"),
+    SETTINGS("SETTINGS • DEVICE & CONTROLS"),
     BT_LOG("Bluetooth logs")
 }
+
+enum class KeyLabelSize(val label: String, val scale: Float) {
+    SMALL("Small", 0.86f),
+    NORMAL("Normal", 1.0f),
+    LARGE("Large", 1.18f)
+}
+
+data class FavoriteApp(
+    val id: String,
+    val name: String,
+    val command: String,
+    val iconKey: String = "app"
+)
 
 enum class HidSupportStatus {
     CHECKING,
@@ -67,15 +80,25 @@ data class SwarmSyncEvent(
 )
 
 data class PcHidSettings(
-    val pointerSpeed: Float = 1.35f,
-    val scrollSpeed: Float = 1.15f,
+    val pointerSpeed: Float = 1.5f,
+    val scrollSpeed: Float = 1.0f,
     val naturalScrolling: Boolean = true,
     val vibrateOnTap: Boolean = true,
+    val hapticIntensity: Float = 0.7f,
     val keepScreenOn: Boolean = true,
     val leftHandedMouse: Boolean = false,
     val autoConnect: Boolean = true,
     val pressEnterAfterSending: Boolean = true,
-    val lastConnectedAddress: String = ""
+    val lastConnectedAddress: String = "",
+    // New live layout & control preferences
+    val keyboardScale: Float = 1.0f,
+    val keyLabelSize: KeyLabelSize = KeyLabelSize.NORMAL,
+    val showFunctionRow: Boolean = true,
+    val touchpadScale: Float = 0.70f,
+    val twoFingerScrollEnabled: Boolean = true,
+    val dragLockDelayMs: Int = 300,
+    val showMiddleMouseButton: Boolean = true,
+    val compactMediaBar: Boolean = true
 )
 
 enum class CustomButtonColor(val label: String) {
@@ -125,6 +148,7 @@ data class PcHidUiState(
     val numLockState: Boolean? = null,
     val hasGyroscope: Boolean = false,
     val settings: PcHidSettings = PcHidSettings(),
+    val favoriteApps: List<FavoriteApp> = emptyList(),
     val customButtons: List<CustomHidButton> = emptyList(),
     val isSendingText: Boolean = false,
     val presentationTimerSeconds: Long = 0L,

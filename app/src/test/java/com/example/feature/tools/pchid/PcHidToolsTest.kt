@@ -53,27 +53,57 @@ class PcHidToolsTest {
         val repo = PcHidPreferencesRepository(context)
 
         val updated = PcHidSettings(
-            pointerSpeed = 2.0f,
-            scrollSpeed = 1.6f,
+            pointerSpeed = 2.6f,
+            scrollSpeed = 1.9f,
             naturalScrolling = false,
             vibrateOnTap = false,
+            hapticIntensity = 0.45f,
             keepScreenOn = false,
             leftHandedMouse = true,
             autoConnect = false,
             pressEnterAfterSending = false,
-            lastConnectedAddress = "AA:BB:CC:11:22:33"
+            lastConnectedAddress = "AA:BB:CC:11:22:33",
+            keyboardScale = 1.2f,
+            keyLabelSize = KeyLabelSize.LARGE,
+            showFunctionRow = false,
+            touchpadScale = 0.95f,
+            twoFingerScrollEnabled = false,
+            dragLockDelayMs = 500,
+            showMiddleMouseButton = false,
+            compactMediaBar = false
         )
         repo.saveSettings(updated)
         val loaded = repo.loadSettings()
-        assertEquals(2.0f, loaded.pointerSpeed, 0.01f)
-        assertEquals(1.6f, loaded.scrollSpeed, 0.01f)
+        assertEquals(2.6f, loaded.pointerSpeed, 0.01f)
+        assertEquals(1.9f, loaded.scrollSpeed, 0.01f)
         assertFalse(loaded.naturalScrolling)
         assertFalse(loaded.vibrateOnTap)
+        assertEquals(0.45f, loaded.hapticIntensity, 0.01f)
         assertFalse(loaded.keepScreenOn)
         assertTrue(loaded.leftHandedMouse)
         assertFalse(loaded.autoConnect)
         assertFalse(loaded.pressEnterAfterSending)
         assertEquals("AA:BB:CC:11:22:33", loaded.lastConnectedAddress)
+        assertEquals(1.2f, loaded.keyboardScale, 0.01f)
+        assertEquals(KeyLabelSize.LARGE, loaded.keyLabelSize)
+        assertFalse(loaded.showFunctionRow)
+        assertEquals(0.95f, loaded.touchpadScale, 0.01f)
+        assertFalse(loaded.twoFingerScrollEnabled)
+        assertEquals(500, loaded.dragLockDelayMs)
+        assertFalse(loaded.showMiddleMouseButton)
+        assertFalse(loaded.compactMediaBar)
+
+        val defaultFavs = repo.loadFavoriteApps()
+        assertEquals(3, defaultFavs.size)
+        assertEquals(listOf("Chrome", "Explorer", "VS Code"), defaultFavs.map { it.name })
+        val customFavs = listOf(
+            FavoriteApp("1", "Spotify", "spotify", "spotify"),
+            FavoriteApp("2", "Terminal", "wt", "terminal"),
+            FavoriteApp("3", "Notepad", "notepad", "notepad")
+        )
+        repo.saveFavoriteApps(customFavs)
+        val reloadedFavs = repo.loadFavoriteApps()
+        assertEquals(listOf("Spotify", "Terminal", "Notepad"), reloadedFavs.map { it.name })
 
         val defaults = repo.loadCustomButtons()
         assertTrue(defaults.size >= 6)

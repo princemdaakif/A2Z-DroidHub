@@ -49,6 +49,7 @@ class PcHidViewModel @Inject constructor(
             lanHostInput = initialSavedLan.firstOrNull()?.host.orEmpty(),
             hasGyroscope = hasGyroscope,
             settings = prefsRepo.loadSettings(),
+            favoriteApps = prefsRepo.loadFavoriteApps(),
             customButtons = prefsRepo.loadCustomButtons()
         )
     )
@@ -937,11 +938,154 @@ class PcHidViewModel @Inject constructor(
         else if (button.keyUsage != 0) tapShortcut(button.modifiers, button.keyUsage)
     }
 
+    // -------------------------------------------------------------------------
+    // Quick Launch Favorite Apps & Settings resets
+    // -------------------------------------------------------------------------
+
+    /**
+     * Launches a Windows app using the universal Win + R -> command -> Enter macro.
+     * Works identically over both Bluetooth HID and Wi-Fi Ultra with zero extra PC tools.
+     */
+    fun launchFavoriteApp(app: FavoriteApp) {
+        if (!_uiState.value.isConnected) {
+            showInfo("Connect to a PC first to launch ${app.name}.")
+            return
+        }
+        val cleanCmd = app.command.trim().take(160)
+        if (cleanCmd.isBlank()) return
+        val isWifi = _uiState.value.connectedTransport == PcConnectionMode.WIFI
+        val downMs = if (isWifi) 8L else 14L
+        val gapMs = if (isWifi) 6L else 12L
+
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                dispatchKeyboard(HidReportDescriptor.MOD_LEFT_GUI, listOf(HidReportDescriptor.usageForLetter('R')))
+                delay(75L)
+                dispatchKeyboard(0, emptyList())
+                delay(280L)
+                for (ch in cleanCmd) {
+                    if (!isActive || !_uiState.value.isConnected) return@launch
+                    val mapped = HidReportDescriptor.mapUsCharToHid(ch) ?: continue
+                    dispatchKeyboard(mapped.first, listOf(mapped.second))
+                    delay(downMs)
+                    dispatchKeyboard(0, emptyList())
+                    delay(gapMs)
+                }
+                delay(40L)
+                dispatchKeyboard(0, listOf(HidReportDescriptor.KEY_ENTER))
+                delay(downMs)
+                dispatchKeyboard(0, emptyList())
+            } finally {
+                dispatchKeyboard(0, emptyList())
+            }
+        }
+        showInfo("Launching ${app.name}...")
+    }
+
+    fun sendImeText(text: String, appendEnter: Boolean = false) {
+        if (!_uiState.value.isConnected || text.isEmpty()) return
+        val isWifi = _uiState.value.connectedTransport == PcConnectionMode.WIFI
+        val downMs = if (isWifi) 6L else TEXT_KEY_DOWN_MS
+        val gapMs = if (isWifi) 5L else TEXT_KEY_GAP_MS
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                for (ch in text) {
+                    if (!isActive || !_uiState.value.isConnected) break
+                    if (ch == '\r') continue
+                    val mapped = HidReportDescriptor.mapUsCharToHid(ch) ?: continue
+                    dispatchKeyboard(mapped.first, listOf(mapped.second))
+                    delay(downMs)
+                    dispatchKeyboard(0, emptyList())
+                    delay(gapMs)
+                }
+                if (appendEnter && isActive && _uiState.value.isConnected) {
+                    dispatchKeyboard(0, listOf(HidReportDescriptor.KEY_ENTER))
+                    delay(downMs)
+                    dispatchKeyboard(0, emptyList())
+                }
+            } finally {
+                dispatchKeyboard(0, emptyList())
+            }
+        }
+    }
+
+    fun saveFavoriteApp(app: FavoriteApp, slotIndex: Int? = null) {
+        _uiState.update { prev ->
+            val current = prev.favoriteApps.toMutableList()
+            val sanitized = app.copy(
+                name = app.name.trim().take(18),
+                command = app.command.trim().take(160)
+            )
+            if (sanitized.name.isBlank() || sanitized.command.isBlank()) return@update prev
+            val existingIdx = current.indexOfFirst { it.id == sanitized.id }
+            when {
+                slotIndex != null && slotIndex in current.indices -> current[slotIndex] = sanitized
+                existingIdx >= 0 -> current[existingIdx] = sanitized
+                current.size < PcHidPreferencesRepository.MAX_FAVORITE_APPS -> current.add(sanitized)
+                current.isNotEmpty() -> current[current.lastIndex] = sanitized
+            }
+            val finalList = current.take(PcHidPreferencesRepository.MAX_FAVORITE_APPS)
+            prefsRepo.saveFavoriteApps(finalList)
+            prev.copy(favoriteApps = finalList)
+        }
+    }
+
+    fun removeFavoriteApp(id: String) {
+        _uiState.update { prev ->
+            val updated = prev.favoriteApps.filterNot { it.id == id }
+            prefsRepo.saveFavoriteApps(updated)
+            prev.copy(favoriteApps = updated)
+        }
+    }
+
+    fun moveFavoriteApp(fromIndex: Int, toIndex: Int) {
+        _uiState.update { prev ->
+            val list = prev.favoriteApps.toMutableList()
+            if (fromIndex !in list.indices || toIndex !in list.indices || fromIndex == toIndex) return@update prev
+            val item = list.removeAt(fromIndex)
+            list.add(toIndex, item)
+            prefsRepo.saveFavoriteApps(list)
+            prev.copy(favoriteApps = list)
+        }
+    }
+
     fun updateSettings(transform: (PcHidSettings) -> PcHidSettings) {
         _uiState.update { prev ->
             val next = transform(prev.settings)
             prefsRepo.saveSettings(next)
             prev.copy(settings = next)
+        }
+    }
+
+    fun resetSizeAndSensitivityToDefaults() {
+        _uiState.update { prev ->
+            val defaults = PcHidSettings(
+                lastConnectedAddress = prev.settings.lastConnectedAddress,
+                autoConnect = prev.settings.autoConnect,
+                keepScreenOn = prev.settings.keepScreenOn,
+                pressEnterAfterSending = prev.settings.pressEnterAfterSending,
+                leftHandedMouse = prev.settings.leftHandedMouse,
+                naturalScrolling = prev.settings.naturalScrolling
+            )
+            prefsRepo.saveSettings(defaults)
+            prev.copy(
+                settings = defaults,
+                infoMessage = "Sizes and sensitivity reset to defaults."
+            )
+        }
+    }
+
+    fun factoryResetAllSettings() {
+        _uiState.update { prev ->
+            val defaults = PcHidSettings(lastConnectedAddress = prev.settings.lastConnectedAddress)
+            val defaultApps = PcHidPreferencesRepository.defaultFavoriteApps()
+            prefsRepo.saveSettings(defaults)
+            prefsRepo.saveFavoriteApps(defaultApps)
+            prev.copy(
+                settings = defaults,
+                favoriteApps = defaultApps,
+                infoMessage = "All settings restored to factory defaults."
+            )
         }
     }
 

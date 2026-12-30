@@ -1,5 +1,10 @@
 package com.example.feature.tools.pchid
 
+import android.content.Context
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -27,12 +32,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
@@ -45,10 +50,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -73,33 +80,47 @@ data class PcHidVisualTokens(
     val keyBg: Color,
     val keyLip: Color,
     val keyBorder: Color,
+    val recessedBg: Color,
     val primary: Color,
+    val primaryGlow: Color,
     val onPrimary: Color,
     val primarySoftBg: Color,
     val textPrimary: Color,
     val textSecondary: Color,
-    val connectedGreen: Color
-)
+    val connectedGreen: Color,
+    val dangerBg: Color,
+    val dangerBorder: Color,
+    val dangerText: Color
+) {
+    val accentBrush: Brush
+        get() = Brush.linearGradient(listOf(primary, primaryGlow))
+}
 
 @Composable
-fun rememberPcHidColors(): PcHidVisualTokens {
+fun rememberPcHidColors(forceDarkRemote: Boolean = false): PcHidVisualTokens {
     val palette = LocalDroidHubColors.current
-    return remember(palette.isDark) {
-        if (palette.isDark) {
+    val useDark = forceDarkRemote || palette.isDark
+    return remember(useDark) {
+        if (useDark) {
             PcHidVisualTokens(
                 isDark = true,
-                background = Color(0xFF0B101D),
-                cardBg = Color(0xFF141B2D),
-                cardBorder = Color(0xFF212B42),
-                keyBg = Color(0xFF1C2438),
-                keyLip = Color(0xFF0E1424),
-                keyBorder = Color(0xFF2A3550),
-                primary = Color(0xFF7B97FF),
-                onPrimary = Color(0xFF0B101D),
-                primarySoftBg = Color(0xFF1F2B4D),
-                textPrimary = Color(0xFFF1F5FB),
-                textSecondary = Color(0xFF94A3B8),
-                connectedGreen = Color(0xFF2DD4BF)
+                background = Color(0xFF0B0F1A),
+                cardBg = Color(0xFF131929),
+                cardBorder = Color.White.copy(alpha = 0.08f),
+                keyBg = Color(0xFF1E263B),
+                keyLip = Color(0xFF0D1220),
+                keyBorder = Color.White.copy(alpha = 0.09f),
+                recessedBg = Color(0xFF0D1220),
+                primary = Color(0xFF6C7BFF),
+                primaryGlow = Color(0xFF818CF8),
+                onPrimary = Color(0xFFFFFFFF),
+                primarySoftBg = Color(0xFF1E2747),
+                textPrimary = Color(0xFFF3F6FC),
+                textSecondary = Color(0xFF8E9BB5),
+                connectedGreen = Color(0xFF34D399),
+                dangerBg = Color(0xFF28151C),
+                dangerBorder = Color(0xFFE55353).copy(alpha = 0.42f),
+                dangerText = Color(0xFFF87171)
             )
         } else {
             PcHidVisualTokens(
@@ -110,12 +131,17 @@ fun rememberPcHidColors(): PcHidVisualTokens {
                 keyBg = Color(0xFFFFFFFF),
                 keyLip = Color(0xFFCCD5E6),
                 keyBorder = Color(0xFFDCE4F2),
-                primary = Color(0xFF1D42D8),
+                recessedBg = Color(0xFFF1F5FD),
+                primary = Color(0xFF4F46E5),
+                primaryGlow = Color(0xFF6366F1),
                 onPrimary = Color(0xFFFFFFFF),
                 primarySoftBg = Color(0xFFE4EAFA),
                 textPrimary = Color(0xFF0F172A),
                 textSecondary = Color(0xFF64748B),
-                connectedGreen = Color(0xFF16A34A)
+                connectedGreen = Color(0xFF16A34A),
+                dangerBg = Color(0xFFFEE2E2),
+                dangerBorder = Color(0xFFEF4444).copy(alpha = 0.45f),
+                dangerText = Color(0xFFDC2626)
             )
         }
     }
@@ -127,8 +153,46 @@ fun HapticFeedback.performLightTapIfEnabled(enabled: Boolean) {
     }
 }
 
+fun performRemoteHaptic(
+    context: Context,
+    hapticFallback: HapticFeedback,
+    enabled: Boolean,
+    intensity: Float = 0.7f
+) {
+    if (!enabled) return
+    val clamped = intensity.coerceIn(0.1f, 1.0f)
+    val vibrator = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            context.getSystemService(VibratorManager::class.java)?.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+        }
+    }.getOrNull()
+
+    if (vibrator != null && vibrator.hasVibrator()) {
+        val durationMs = (8L + (clamped * 16f).toLong()).coerceIn(8L, 28L)
+        val ok = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val amp = if (vibrator.hasAmplitudeControl()) {
+                    (40 + (clamped * 200f).toInt()).coerceIn(1, 255)
+                } else {
+                    VibrationEffect.DEFAULT_AMPLITUDE
+                }
+                vibrator.vibrate(VibrationEffect.createOneShot(durationMs, amp))
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(durationMs)
+            }
+            true
+        }.getOrDefault(false)
+        if (ok) return
+    }
+    hapticFallback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+}
+
 /**
- * Physical raised 3D keycap supporting multi-touch, instant press/release, and optional hold-to-repeat.
+ * Physical raised 3D keycap supporting multi-touch, glowing accent gradient, intensity haptics, and hold-to-repeat.
  */
 @Composable
 fun RaisedKeyCap(
@@ -136,16 +200,19 @@ fun RaisedKeyCap(
     colors: PcHidVisualTokens,
     selected: Boolean = false,
     accentFill: Boolean = false,
-    cornerRadius: Dp = 12.dp,
-    minHeight: Dp = 46.dp,
+    cornerRadius: Dp = 10.dp,
+    minHeight: Dp = 44.dp,
     vibrateOnTap: Boolean = true,
+    hapticIntensity: Float = 0.7f,
     repeatable: Boolean = false,
+    horizontalPadding: Dp = 2.dp,
     onPress: (() -> Unit)? = null,
     onRelease: (() -> Unit)? = null,
     onRepeat: (() -> Unit)? = null,
     onTap: (() -> Unit)? = null,
     content: @Composable BoxScope.(contentColor: Color) -> Unit
 ) {
+    val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     var isPressed by remember { mutableStateOf(false) }
@@ -155,6 +222,7 @@ fun RaisedKeyCap(
     val currentOnRepeat by rememberUpdatedState(onRepeat)
     val currentOnTap by rememberUpdatedState(onTap)
     val currentVibrate by rememberUpdatedState(vibrateOnTap)
+    val currentIntensity by rememberUpdatedState(hapticIntensity)
     val currentRepeatable by rememberUpdatedState(repeatable)
 
     DisposableEffect(Unit) {
@@ -166,21 +234,22 @@ fun RaisedKeyCap(
         }
     }
 
+    val isAccent = accentFill || selected
     val faceBg = when {
-        accentFill || selected -> colors.primary
-        isPressed -> if (colors.isDark) Color(0xFF26314D) else Color(0xFFF1F5FD)
+        isAccent -> colors.primary
+        isPressed -> if (colors.isDark) Color(0xFF283350) else Color(0xFFE8EEFA)
         else -> colors.keyBg
     }
     val lipBg = when {
-        accentFill || selected -> colors.primary.copy(alpha = 0.65f)
+        isAccent -> colors.primary.copy(alpha = 0.50f)
         else -> colors.keyLip
     }
     val contentColor = when {
-        accentFill || selected -> colors.onPrimary
+        isAccent -> colors.onPrimary
         else -> colors.textPrimary
     }
 
-    val pressOffset = if (isPressed) 2.dp else 0.dp
+    val pressOffset = if (isPressed) 1.5.dp else 0.dp
     val shape = RoundedCornerShape(cornerRadius)
 
     Box(
@@ -193,7 +262,7 @@ fun RaisedKeyCap(
                     val down = awaitFirstDown(requireUnconsumed = false)
                     down.consume()
                     isPressed = true
-                    haptic.performLightTapIfEnabled(currentVibrate)
+                    performRemoteHaptic(context, haptic, currentVibrate, currentIntensity)
                     currentOnPress?.invoke()
                     var repeatJob: Job? = null
                     if (currentRepeatable && currentOnRepeat != null) {
@@ -220,22 +289,26 @@ fun RaisedKeyCap(
                 }
             }
     ) {
-        Surface(
-            shape = shape,
-            color = faceBg,
-            border = BorderStroke(1.dp, if (accentFill || selected) colors.primary else colors.keyBorder),
-            modifier = Modifier
-                .fillMaxWidth()
-                .defaultMinSize(minHeight = minHeight - 2.dp)
-                .padding(bottom = if (isPressed) 0.dp else 2.5.dp)
-                .offset(y = pressOffset)
-        ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
-            ) {
-                content(contentColor)
+        val innerModifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = (minHeight - 2.dp).coerceAtLeast(24.dp))
+            .padding(bottom = if (isPressed) 0.dp else 2.dp)
+            .offset(y = pressOffset)
+            .clip(shape)
+            .let { base ->
+                if (isAccent) base.background(colors.accentBrush) else base.background(faceBg)
             }
+            .border(
+                width = 1.dp,
+                color = if (isAccent) colors.primaryGlow.copy(alpha = 0.85f) else colors.keyBorder,
+                shape = shape
+            )
+
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = innerModifier.padding(horizontal = horizontalPadding, vertical = 2.dp)
+        ) {
+            content(contentColor)
         }
     }
 }
@@ -244,16 +317,17 @@ fun RaisedKeyCap(
 fun PcHidConnectedHeader(
     computerName: String,
     colors: PcHidVisualTokens,
-    statusLabel: String = "Connected",
+    statusLabel: String = "Connected (Bluetooth)",
     onBack: () -> Unit,
     onDisconnect: () -> Unit,
+    onOpenSettings: () -> Unit = {},
     onOpenMore: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .statusBarsPadding()
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+            .padding(horizontal = 6.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         IconButton(
@@ -263,7 +337,8 @@ fun PcHidConnectedHeader(
             Icon(
                 imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                 contentDescription = stringResource(R.string.cd_back),
-                tint = colors.textPrimary
+                tint = colors.textPrimary,
+                modifier = Modifier.size(22.dp)
             )
         }
         Column(modifier = Modifier.weight(1f)) {
@@ -271,7 +346,8 @@ fun PcHidConnectedHeader(
                 text = computerName,
                 style = MaterialTheme.typography.titleMedium.copy(
                     fontWeight = FontWeight.Bold,
-                    fontSize = 18.sp
+                    fontSize = 15.sp,
+                    letterSpacing = 0.2.sp
                 ),
                 color = colors.textPrimary,
                 maxLines = 1,
@@ -283,29 +359,56 @@ fun PcHidConnectedHeader(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(7.dp)
+                        .size(6.dp)
                         .clip(CircleShape)
                         .background(colors.connectedGreen)
                 )
                 Text(
                     text = statusLabel,
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 11.sp
+                    ),
                     color = colors.connectedGreen,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
         }
-        TextButton(
-            onClick = onDisconnect,
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = colors.keyBg,
+            border = BorderStroke(1.dp, colors.cardBorder),
             modifier = Modifier
                 .defaultMinSize(minHeight = 48.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .clickable(onClick = onDisconnect)
                 .testTag("pc_hid_disconnect_btn")
         ) {
-            Text(
-                text = "Disconnect",
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                color = colors.primary
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.padding(horizontal = 12.dp)
+            ) {
+                Text(
+                    text = "Disconnect",
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.sp
+                    ),
+                    color = colors.textPrimary,
+                    maxLines = 1
+                )
+            }
+        }
+        IconButton(
+            onClick = onOpenSettings,
+            modifier = Modifier.testTag("pc_hid_settings_btn")
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Settings,
+                contentDescription = "Settings and Controls",
+                tint = colors.textSecondary,
+                modifier = Modifier.size(21.dp)
             )
         }
         IconButton(
@@ -315,7 +418,8 @@ fun PcHidConnectedHeader(
             Icon(
                 imageVector = Icons.Rounded.MoreVert,
                 contentDescription = "More options",
-                tint = colors.textPrimary
+                tint = colors.textSecondary,
+                modifier = Modifier.size(21.dp)
             )
         }
     }
