@@ -153,14 +153,7 @@ data class UserSettings(
     val storeBetaOptInPackages: Set<String> = emptySet()
 ) {
     companion object {
-        val DEFAULT_QUICK_ACCESS_IDS = listOf(
-            "transfer",
-            "apps",
-            "video_downloader",
-            "pc_link",
-            "private_dns",
-            "phone_health"
-        )
+        val DEFAULT_QUICK_ACCESS_IDS = com.example.feature.dashboard.HomeQuickToolsCatalog.DEFAULT_TOP_9_IDS
     }
 }
 
@@ -198,7 +191,7 @@ class PreferencesRepository @Inject constructor(
         val LAST_TOOL_CAT = stringPreferencesKey("last_expanded_tool_category")
         val RECENT_TOOLS_CSV = stringPreferencesKey("recent_tool_ids_csv")
         val FAVORITE_TOOL_IDS = stringSetPreferencesKey("favorite_tool_ids")
-        val QUICK_ACCESS_CSV = stringPreferencesKey("quick_access_ids_csv")
+        val QUICK_ACCESS_CSV = stringPreferencesKey("quick_access_top9_v2")
         val TOOL_USAGE_JSON = stringPreferencesKey("tool_usage_counts_json")
         val CACHED_DASHBOARD_SUMMARY = stringPreferencesKey("cached_dashboard_summary_json")
         val CACHED_DEVICE_SUMMARY = stringPreferencesKey("cached_device_summary_json")
@@ -418,7 +411,7 @@ class PreferencesRepository @Inject constructor(
     suspend fun setDynamicColorEnabled(enabled: Boolean) { context.settingsDataStore.edit { it[Keys.DYNAMIC_COLOR] = enabled } }
     suspend fun setAccent(accent: AppAccent) { context.settingsDataStore.edit { it[Keys.ACCENT] = accent.name } }
     suspend fun setQuickAccessIds(ids: List<String>) {
-        val cleaned = ids.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(6)
+        val cleaned = ids.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(com.example.feature.dashboard.HomeQuickToolsCatalog.MAX_USEFUL_TOOLS)
         context.settingsDataStore.edit {
             it[Keys.QUICK_ACCESS_CSV] = (cleaned.ifEmpty { UserSettings.DEFAULT_QUICK_ACCESS_IDS }).joinToString(",")
         }

@@ -121,15 +121,7 @@ import com.example.feature.shizuku.ShizukuManager
 import com.example.feature.tools.ToolCategory
 import kotlinx.coroutines.launch
 
-private data class QuickAccessCandidate(
-    val id: String,
-    val label: String,
-    val shortHint: String,
-    val subtitle: String,
-    val icon: ImageVector,
-    val accent: Color,
-    val testTag: String
-)
+// QuickAccessCandidate now lives in HomeQuickToolsCatalog.kt
 
 /**
  * Flagship Obsidian Home Dashboard for A2Z DroidHub:
@@ -220,118 +212,26 @@ fun DashboardScreen(
 
     val palette = com.example.ui.theme.LocalDroidHubColors.current
     val allCandidates = remember(palette) {
-        buildList {
-            add(
-                QuickAccessCandidate(
-                    id = "transfer",
-                    label = "Transfer",
-                    shortHint = "Send files",
-                    subtitle = "Quick Share & Phone Clone",
-                    icon = Icons.Rounded.NearMe,
-                    accent = palette.catTransfer,
-                    testTag = "quick_action_transfer"
-                )
-            )
-            add(
-                QuickAccessCandidate(
-                    id = "apps",
-                    label = "App Store",
-                    shortHint = "Open source",
-                    subtitle = "Open-source catalog & updates",
-                    icon = AppSymbols.Apps,
-                    accent = palette.catApps,
-                    testTag = "quick_action_apps"
-                )
-            )
-            add(
-                QuickAccessCandidate(
-                    id = "video_downloader",
-                    label = "Downloader",
-                    shortHint = "Save videos",
-                    subtitle = "Save videos, reels & audio",
-                    icon = Icons.Rounded.Download,
-                    accent = palette.catMedia,
-                    testTag = "quick_action_downloader"
-                )
-            )
-            add(
-                QuickAccessCandidate(
-                    id = "pc_link",
-                    label = "PC Link",
-                    shortHint = "Phone to PC",
-                    subtitle = "Wi-Fi browser & FTP server",
-                    icon = Icons.Rounded.Lan,
-                    accent = palette.catTransfer,
-                    testTag = "quick_action_pc_link"
-                )
-            )
-            add(
-                QuickAccessCandidate(
-                    id = "private_dns",
-                    label = "Private DNS",
-                    shortHint = "Block ads",
-                    subtitle = "Ad-blocking DNS switcher",
-                    icon = Icons.Rounded.Dns,
-                    accent = palette.catNetwork,
-                    testTag = "quick_action_dns"
-                )
-            )
-            add(
-                QuickAccessCandidate(
-                    id = "phone_health",
-                    label = "Health",
-                    shortHint = "Check phone",
-                    subtitle = "One-tap phone health check",
-                    icon = Icons.Rounded.HealthAndSafety,
-                    accent = palette.catDevice,
-                    testTag = "quick_action_health"
-                )
-            )
-            val preAdded = setOf(
-                "transfer", "apps", "transfer_hub", "apps_store",
-                "video_downloader", "pc_link", "private_dns", "phone_health"
-            )
-            ToolRegistry.allTools.filterNot { it.id in preAdded }.forEach { tool ->
-                val catColor = when (tool.category) {
-                    ToolCategory.TRANSFER_SHARE -> palette.catTransfer
-                    ToolCategory.APPS_PACKAGES -> palette.catApps
-                    ToolCategory.NETWORK_PRIVACY -> palette.catNetwork
-                    ToolCategory.DEVICE_HEALTH -> palette.catDevice
-                    ToolCategory.BATTERY_POWER -> palette.catBattery
-                    ToolCategory.STORAGE_CLEANER -> palette.catStorage
-                    ToolCategory.MEDIA_DOWNLOADER -> palette.catMedia
-                    ToolCategory.AUTOMATION_GAMING -> palette.catGaming
-                    ToolCategory.PRO_SHIZUKU -> palette.catPro
-                    ToolCategory.ROOT_SUPERUSER -> palette.catRoot
-                    ToolCategory.CUSTOMIZE -> palette.catCustomize
-                    ToolCategory.UTILITIES -> palette.catUtilities
-                }
-                add(
-                    QuickAccessCandidate(
-                        id = tool.id,
-                        label = tool.name,
-                        shortHint = tool.shortHint.ifBlank { shortCategoryLabel(tool.category) },
-                        subtitle = tool.description,
-                        icon = tool.icon,
-                        accent = catColor,
-                        testTag = "quick_action_${tool.id}"
-                    )
-                )
+        HomeQuickToolsCatalog.buildCandidates(ToolRegistry.allTools) { cat ->
+            when (cat) {
+                ToolCategory.TRANSFER_SHARE -> palette.catTransfer
+                ToolCategory.APPS_PACKAGES -> palette.catApps
+                ToolCategory.NETWORK_PRIVACY -> palette.catNetwork
+                ToolCategory.DEVICE_HEALTH -> palette.catDevice
+                ToolCategory.BATTERY_POWER -> palette.catBattery
+                ToolCategory.STORAGE_CLEANER -> palette.catStorage
+                ToolCategory.MEDIA_DOWNLOADER -> palette.catMedia
+                ToolCategory.AUTOMATION_GAMING -> palette.catGaming
+                ToolCategory.PRO_SHIZUKU -> palette.catPro
+                ToolCategory.ROOT_SUPERUSER -> palette.catRoot
+                ToolCategory.CUSTOMIZE -> palette.catCustomize
+                ToolCategory.UTILITIES -> palette.catUtilities
             }
         }
     }
 
     val activeQuickTiles = remember(settings.quickAccessIds, allCandidates) {
-        val byId = allCandidates.associateBy { it.id }
-        val resolved = settings.quickAccessIds.mapNotNull { raw ->
-            byId[raw] ?: when (raw) {
-                "transfer_hub" -> byId["transfer"]
-                "apps_store" -> byId["apps"]
-                else -> null
-            }
-        }
-        if (resolved.isNotEmpty()) resolved.take(6)
-        else UserSettings.DEFAULT_QUICK_ACCESS_IDS.mapNotNull { byId[it] }
+        HomeQuickToolsCatalog.resolveActiveUsefulTools(settings.quickAccessIds, allCandidates)
     }
 
     val isSearching = state.searchQuery.isNotBlank()
@@ -388,46 +288,83 @@ fun DashboardScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = "A2Z DroidHub",
-                            style = MaterialTheme.typography.headlineMedium.copy(
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 25.sp,
-                                letterSpacing = (-0.4).sp
-                            ),
-                            color = ObsidianPalette.TextPrimary,
-                            modifier = Modifier.weight(1f)
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "A2Z DroidHub",
+                                    style = MaterialTheme.typography.headlineMedium.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 24.sp,
+                                        letterSpacing = (-0.5).sp
+                                    ),
+                                    color = ObsidianPalette.TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Surface(
+                                    onClick = onOpenAllToolsTab,
+                                    shape = CircleShape,
+                                    color = Color(0xFF10B981).copy(alpha = 0.14f),
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Text(
+                                        text = "${ToolRegistry.allTools.size}",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.sp,
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        color = Color(0xFF10B981),
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                        }
 
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            IconButton(
-                                onClick = onOpenWidgets,
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("dashboard_widgets_btn")
+                            Surface(
+                                shape = CircleShape,
+                                color = ObsidianPalette.Surface,
+                                border = BorderStroke(1.dp, ObsidianPalette.Border.copy(alpha = 0.55f))
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Widgets,
-                                    contentDescription = "Home screen widgets",
-                                    tint = ObsidianPalette.TextSecondary,
-                                    modifier = Modifier.size(22.dp)
-                                )
+                                IconButton(
+                                    onClick = onOpenWidgets,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("dashboard_widgets_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Widgets,
+                                        contentDescription = "Home screen widgets",
+                                        tint = ObsidianPalette.TextSecondary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                             }
-                            IconButton(
-                                onClick = onOpenSettings,
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("dashboard_settings_btn")
+                            Surface(
+                                shape = CircleShape,
+                                color = ObsidianPalette.Surface,
+                                border = BorderStroke(1.dp, ObsidianPalette.Border.copy(alpha = 0.55f))
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Settings,
-                                    contentDescription = "Settings",
-                                    tint = ObsidianPalette.TextPrimary,
-                                    modifier = Modifier.size(22.dp)
-                                )
+                                IconButton(
+                                    onClick = onOpenSettings,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("dashboard_settings_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Settings,
+                                        contentDescription = "Settings",
+                                        tint = ObsidianPalette.TextPrimary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -555,15 +492,14 @@ fun DashboardScreen(
                     }
                 }
 
-                // 2) Sleek Compact Live Phone Strip
+                // 2) Flagship Cobalt-Emerald Gradient Phone Hero Card
                 item(key = "home_live_phone_strip") {
-                    CompactLivePhoneStrip(
+                    RedesignedPhoneHeroCard(
                         ramPct = ramPct,
                         storagePct = storagePct,
                         cpuPct = cpuPct,
                         tempC = tempC,
                         currentHz = liveHz,
-                        maxHz = maxHz,
                         updatesCount = state.updatesCount,
                         reduceAnimations = reduceAnimations,
                         onOpenDeviceInfo = onOpenDeviceInfo,
@@ -615,54 +551,17 @@ fun DashboardScreen(
                     )
                 }
 
-                // 3) Useful tools (3-column grid + Edit button)
+                // 3) Useful tools — Editable Top 9 Flagship 3x3 Bento Grid (no basic tools)
                 item(key = "home_quick_start") {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Useful tools",
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 18.sp
-                                ),
-                                color = ObsidianPalette.TextPrimary
-                            )
-                            Surface(
-                                shape = CircleShape,
-                                color = ObsidianPalette.Surface,
-                                border = null,
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .clip(CircleShape)
-                                    .clickable { showEditQuickAccess = true }
-                                    .testTag("dashboard_edit_quick_access_btn")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Edit,
-                                        contentDescription = "Edit Quick start",
-                                        tint = ObsidianPalette.TextSecondary,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Text(
-                                        text = "Edit",
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        color = ObsidianPalette.TextSecondary
-                                    )
-                                }
-                            }
-                        }
+                        UsefulToolsSectionHeader(
+                            count = activeQuickTiles.size,
+                            maxCount = HomeQuickToolsCatalog.MAX_USEFUL_TOOLS,
+                            onEditClick = { showEditQuickAccess = true }
+                        )
 
                         Column(
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(11.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("quick_access_row")
@@ -670,13 +569,21 @@ fun DashboardScreen(
                             activeQuickTiles.chunked(3).forEach { rowTiles ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(11.dp)
                                 ) {
                                     rowTiles.forEach { tile ->
-                                        val badge = if (tile.id == "apps") state.updatesCount else 0
-                                        QuickStartSemanticTile(
+                                        val liveBadge: String? = when (tile.id) {
+                                            "price_tracker" -> state.priceTrackerSummary.droppedCount
+                                                .takeIf { it > 0 }?.let { if (it > 9) "9+" else "$it↓" }
+                                            "wallpapers_hub" -> state.wallpapersSummary.dailyNewCount
+                                                .takeIf { it > 0 }?.let { "NEW" }
+                                            "apps" -> state.updatesCount
+                                                .takeIf { it > 0 }?.let { if (it > 9) "9+" else "$it" }
+                                            else -> null
+                                        }
+                                        UsefulToolBentoTile(
                                             tile = tile,
-                                            badgeCount = badge,
+                                            liveBadgeText = liveBadge,
                                             reduceAnimations = reduceAnimations,
                                             onClick = { launchQuickTile(tile.id) },
                                             onLongClick = { showEditQuickAccess = true },
@@ -760,7 +667,7 @@ fun DashboardScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .scale(scale)
-                            .clip(RoundedCornerShape(18.dp))
+                            .clip(RoundedCornerShape(20.dp))
                             .clickable(
                                 interactionSource = interactionSource,
                                 indication = androidx.compose.material3.ripple(),
@@ -768,9 +675,9 @@ fun DashboardScreen(
                                 onClick = { runCatching { onOpenAllToolsTab() } }
                             )
                             .testTag("dashboard_see_all_tools_btn"),
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(20.dp),
                         color = ObsidianPalette.Surface,
-                        border = null,
+                        border = BorderStroke(1.dp, ObsidianPalette.Border.copy(alpha = 0.55f)),
                         tonalElevation = 0.dp,
                         shadowElevation = 0.dp
                     ) {
@@ -781,11 +688,12 @@ fun DashboardScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
-                            ProCategoryIconBadge(
+                            HomeFlagshipIconBadge(
                                 icon = AppSymbols.Apps,
-                                accent = ObsidianPalette.NavSelected,
-                                containerSize = 44.dp,
-                                iconSize = 21.dp,
+                                accent = Color(0xFF38BDF8),
+                                accentSecondary = Color(0xFF10B981),
+                                containerSize = 46.dp,
+                                iconSize = 22.dp,
                                 cornerRadius = 14.dp
                             )
                             Column(
@@ -793,7 +701,7 @@ fun DashboardScreen(
                                 verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 Text(
-                                    text = "All tools (${ToolRegistry.allTools.size})",
+                                    text = "Explore all ${ToolRegistry.allTools.size} tools",
                                     style = MaterialTheme.typography.titleSmall.copy(
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 15.5.sp
@@ -801,8 +709,8 @@ fun DashboardScreen(
                                     color = ObsidianPalette.TextPrimary
                                 )
                                 Text(
-                                    text = "PC tools, Shizuku, device tests and utilities",
-                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
+                                    text = "Transfer, PC tools, Shizuku, root & everyday utilities",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.2.sp),
                                     color = ObsidianPalette.TextSecondary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -811,8 +719,8 @@ fun DashboardScreen(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                                 contentDescription = "Open all tools",
-                                tint = ObsidianPalette.TextMuted,
-                                modifier = Modifier.size(18.dp)
+                                tint = Color(0xFF10B981),
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
@@ -873,7 +781,7 @@ fun DashboardScreen(
     }
 
     if (showEditQuickAccess) {
-        EditQuickStartDialog(
+        EditTopUsefulToolsSheet(
             allCandidates = allCandidates,
             currentIds = activeQuickTiles.map { it.id },
             onSave = { newIds ->
@@ -881,7 +789,7 @@ fun DashboardScreen(
                 showEditQuickAccess = false
             },
             onReset = {
-                viewModel.setQuickAccessIds(UserSettings.DEFAULT_QUICK_ACCESS_IDS)
+                viewModel.setQuickAccessIds(HomeQuickToolsCatalog.DEFAULT_TOP_9_IDS)
                 showEditQuickAccess = false
             },
             onDismiss = { showEditQuickAccess = false }
@@ -1120,6 +1028,7 @@ private fun LiveVpnAndPcStatusPillsRow(
         Surface(
             shape = RoundedCornerShape(18.dp),
             color = ObsidianPalette.Surface,
+            border = BorderStroke(1.dp, ObsidianPalette.Border.copy(alpha = 0.55f)),
             modifier = Modifier
                 .weight(1f)
                 .scale(vpnScale)
@@ -1236,6 +1145,7 @@ private fun LiveVpnAndPcStatusPillsRow(
         Surface(
             shape = RoundedCornerShape(18.dp),
             color = ObsidianPalette.Surface,
+            border = BorderStroke(1.dp, ObsidianPalette.Border.copy(alpha = 0.55f)),
             modifier = Modifier
                 .weight(1f)
                 .scale(pcScale)

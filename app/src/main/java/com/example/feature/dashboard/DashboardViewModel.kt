@@ -448,7 +448,7 @@ class DashboardViewModel @Inject constructor(
                     preferencesRepository.setQuickAccessIds(current)
                 }
             } else {
-                val updated = (listOf(normalizedId) + current).distinct().take(6)
+                val updated = (listOf(normalizedId) + current).distinct().take(HomeQuickToolsCatalog.MAX_USEFUL_TOOLS)
                 preferencesRepository.setQuickAccessIds(updated)
                 if (toolId !in userSettings.value.favoriteToolIds) {
                     preferencesRepository.toggleFavoriteTool(toolId)
