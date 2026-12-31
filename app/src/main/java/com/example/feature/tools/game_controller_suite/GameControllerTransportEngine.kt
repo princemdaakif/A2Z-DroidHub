@@ -268,6 +268,9 @@ class GameControllerTransportEngine(
     @Volatile private var lastBtMouseToggle: Boolean = false
     @Volatile private var lastBtSplitBindings: Split1v1BindingsConfig = Split1v1BindingsConfig()
     @Volatile private var lastBtKeyMapConfig: KeyMapConfig = KeyMapConfig()
+    private var lastBtMouseButtons: Int = 0
+    private var lastBtKeyboardActive: Boolean = false
+    private var lastBtKeyboardReport: ByteArray = ByteArray(8)
 
     // --- NSD (mDNS) discovery ---
     private val nsdManager: NsdManager? = context.getSystemService(Context.NSD_SERVICE) as? NsdManager
@@ -1687,13 +1690,14 @@ class GameControllerTransportEngine(
         if (!btRegistered || !hasBtConnectPermission()) return
 
         // Handle Mouse Move + Mouse Button Clicks (when Mouse Toggle ON OR KeyMap LT/RT mapped to mouse clicks)
-        val ltMouseBtn = if (settings.unsupportedGameKeyMap && state.lt >= settings.triggerThreshold) {
+        val isRacingMode = settings.gameInputProfile == GameInputProfile.BROWSER_RACING
+        val ltMouseBtn = if (!isRacingMode && settings.unsupportedGameKeyMap && state.lt >= settings.triggerThreshold) {
             GameHidGamepadDescriptor.mouseButtonMaskForLabel(keyMapConfig.ltKey)
         } else 0
-        val rtMouseBtn = if (settings.unsupportedGameKeyMap && state.rt >= settings.triggerThreshold) {
+        val rtMouseBtn = if (!isRacingMode && settings.unsupportedGameKeyMap && state.rt >= settings.triggerThreshold) {
             GameHidGamepadDescriptor.mouseButtonMaskForLabel(keyMapConfig.rtKey)
         } else 0
-        val rsAsMouseLook = mouseToggle || (settings.unsupportedGameKeyMap && keyMapConfig.rsMapping.contains("Mouse", ignoreCase = true))
+        val rsAsMouseLook = mouseToggle || (!isRacingMode && settings.unsupportedGameKeyMap && keyMapConfig.rsMapping.contains("Mouse", ignoreCase = true))
 
         if (rsAsMouseLook || ltMouseBtn != 0 || rtMouseBtn != 0) {
             val dx = if (rsAsMouseLook) (state.rightX * 18f).toInt().coerceIn(-127, 127) else 0
@@ -1703,58 +1707,77 @@ class GameControllerTransportEngine(
                 if (state.rt >= settings.triggerThreshold) mBtns = mBtns or 0x01
                 if (state.lt >= settings.triggerThreshold) mBtns = mBtns or 0x02
             }
-            if (dx != 0 || dy != 0 || mBtns != 0) {
+            if (dx != 0 || dy != 0 || mBtns != lastBtMouseButtons) {
+                lastBtMouseButtons = mBtns
                 val report = GameHidGamepadDescriptor.buildMouseReport(mBtns, dx, dy)
                 runCatching { hid.sendReport(dev, GameHidGamepadDescriptor.REPORT_ID_MOUSE, report) }
             }
+        } else if (lastBtMouseButtons != 0) {
+            lastBtMouseButtons = 0
+            runCatching {
+                hid.sendReport(dev, GameHidGamepadDescriptor.REPORT_ID_MOUSE, GameHidGamepadDescriptor.buildMouseReport(0, 0, 0))
+            }
         }
 
-        if (settings.local1v1InputSplit || settings.unsupportedGameKeyMap) {
-            val keys = mutableListOf<Int>()
-            var mod = 0
-            fun addLabel(label: String) {
-                if (GameHidGamepadDescriptor.mouseButtonMaskForLabel(label) != 0) return
-                val (m, k) = GameHidGamepadDescriptor.keyLabelToHidUsage(label)
-                mod = mod or m
-                if (k != 0 && keys.size < 6 && !keys.contains(k)) keys += k
-            }
-            fun appendSplitPlayer(s: GamepadInputState, b: SplitPlayerBindings) {
-                if (s.leftY < -0.35f || (s.buttonsMask and GamepadInputState.BTN_DPAD_UP) != 0) addLabel(b.up)
-                if (s.leftY > 0.35f || (s.buttonsMask and GamepadInputState.BTN_DPAD_DOWN) != 0) addLabel(b.down)
-                if (s.leftX < -0.35f || (s.buttonsMask and GamepadInputState.BTN_DPAD_LEFT) != 0) addLabel(b.left)
-                if (s.leftX > 0.35f || (s.buttonsMask and GamepadInputState.BTN_DPAD_RIGHT) != 0) addLabel(b.right)
-                if ((s.buttonsMask and GamepadInputState.BTN_A) != 0) addLabel(b.aKey)
-                if ((s.buttonsMask and GamepadInputState.BTN_B) != 0) addLabel(b.bKey)
-                if ((s.buttonsMask and GamepadInputState.BTN_X) != 0) addLabel(b.xKey)
-                if ((s.buttonsMask and GamepadInputState.BTN_Y) != 0) addLabel(b.yKey)
-                if (s.rt >= settings.triggerThreshold) addLabel(b.rtKey)
-            }
-            if (settings.local1v1InputSplit) {
-                val localBindings = if (state.playerSlot == 2) splitBindings.p2 else splitBindings.p1
-                appendSplitPlayer(state, localBindings)
-                // Also merge remote friend (P2) keyboard bindings over P1's BT HID link for zero-app 1v1 browser games!
-                val remoteSlot = if (state.playerSlot == 2) 1 else 2
-                latestRemoteFrames[remoteSlot]?.let { remoteState ->
-                    val remoteBindings = if (remoteSlot == 2) splitBindings.p2 else splitBindings.p1
-                    appendSplitPlayer(remoteState, remoteBindings)
-                }
+        if (settings.local1v1InputSplit || settings.unsupportedGameKeyMap || isRacingMode) {
+            val kReport = if (isRacingMode && !settings.local1v1InputSplit) {
+                GameHidGamepadDescriptor.buildRacingKeyboardReport(state, settings.triggerThreshold)
             } else {
-                if (state.leftY < -0.35f || (state.buttonsMask and GamepadInputState.BTN_DPAD_UP) != 0) addLabel("W")
-                if (state.leftY > 0.35f || (state.buttonsMask and GamepadInputState.BTN_DPAD_DOWN) != 0) addLabel("S")
-                if (state.leftX < -0.35f || (state.buttonsMask and GamepadInputState.BTN_DPAD_LEFT) != 0) addLabel("A")
-                if (state.leftX > 0.35f || (state.buttonsMask and GamepadInputState.BTN_DPAD_RIGHT) != 0) addLabel("D")
-                if ((state.buttonsMask and GamepadInputState.BTN_A) != 0) addLabel(keyMapConfig.aKey)
-                if ((state.buttonsMask and GamepadInputState.BTN_B) != 0) addLabel(keyMapConfig.bKey)
-                if ((state.buttonsMask and GamepadInputState.BTN_X) != 0) addLabel(keyMapConfig.xKey)
-                if ((state.buttonsMask and GamepadInputState.BTN_Y) != 0) addLabel(keyMapConfig.yKey)
-                if ((state.buttonsMask and GamepadInputState.BTN_LB) != 0) addLabel(keyMapConfig.lbKey)
-                if ((state.buttonsMask and GamepadInputState.BTN_RB) != 0) addLabel(keyMapConfig.rbKey)
-                if (state.lt >= settings.triggerThreshold) addLabel(keyMapConfig.ltKey)
-                if (state.rt >= settings.triggerThreshold) addLabel(keyMapConfig.rtKey)
+                val keys = mutableListOf<Int>()
+                var mod = 0
+                fun addLabel(label: String) {
+                    if (GameHidGamepadDescriptor.mouseButtonMaskForLabel(label) != 0) return
+                    val (m, k) = GameHidGamepadDescriptor.keyLabelToHidUsage(label)
+                    mod = mod or m
+                    if (k != 0 && keys.size < 6 && !keys.contains(k)) keys += k
+                }
+                fun appendSplitPlayer(s: GamepadInputState, b: SplitPlayerBindings) {
+                    if (s.leftY < -0.24f || (s.buttonsMask and GamepadInputState.BTN_DPAD_UP) != 0) addLabel(b.up)
+                    if (s.leftY > 0.24f || (s.buttonsMask and GamepadInputState.BTN_DPAD_DOWN) != 0) addLabel(b.down)
+                    if (s.leftX < -0.24f || (s.buttonsMask and GamepadInputState.BTN_DPAD_LEFT) != 0) addLabel(b.left)
+                    if (s.leftX > 0.24f || (s.buttonsMask and GamepadInputState.BTN_DPAD_RIGHT) != 0) addLabel(b.right)
+                    if ((s.buttonsMask and GamepadInputState.BTN_A) != 0) addLabel(b.aKey)
+                    if ((s.buttonsMask and GamepadInputState.BTN_B) != 0) addLabel(b.bKey)
+                    if ((s.buttonsMask and GamepadInputState.BTN_X) != 0) addLabel(b.xKey)
+                    if ((s.buttonsMask and GamepadInputState.BTN_Y) != 0) addLabel(b.yKey)
+                    if (s.rt >= settings.triggerThreshold) addLabel(b.rtKey)
+                }
+                if (settings.local1v1InputSplit) {
+                    val localBindings = if (state.playerSlot == 2) splitBindings.p2 else splitBindings.p1
+                    appendSplitPlayer(state, localBindings)
+                    val remoteSlot = if (state.playerSlot == 2) 1 else 2
+                    latestRemoteFrames[remoteSlot]?.let { remoteState ->
+                        val remoteBindings = if (remoteSlot == 2) splitBindings.p2 else splitBindings.p1
+                        appendSplitPlayer(remoteState, remoteBindings)
+                    }
+                } else {
+                    if (state.leftY < -0.24f || (state.buttonsMask and GamepadInputState.BTN_DPAD_UP) != 0) addLabel("W")
+                    if (state.leftY > 0.24f || (state.buttonsMask and GamepadInputState.BTN_DPAD_DOWN) != 0) addLabel("S")
+                    if (state.leftX < -0.24f || (state.buttonsMask and GamepadInputState.BTN_DPAD_LEFT) != 0) addLabel("A")
+                    if (state.leftX > 0.24f || (state.buttonsMask and GamepadInputState.BTN_DPAD_RIGHT) != 0) addLabel("D")
+                    if ((state.buttonsMask and GamepadInputState.BTN_A) != 0) addLabel(keyMapConfig.aKey)
+                    if ((state.buttonsMask and GamepadInputState.BTN_B) != 0) addLabel(keyMapConfig.bKey)
+                    if ((state.buttonsMask and GamepadInputState.BTN_X) != 0) addLabel(keyMapConfig.xKey)
+                    if ((state.buttonsMask and GamepadInputState.BTN_Y) != 0) addLabel(keyMapConfig.yKey)
+                    if ((state.buttonsMask and GamepadInputState.BTN_LB) != 0) addLabel(keyMapConfig.lbKey)
+                    if ((state.buttonsMask and GamepadInputState.BTN_RB) != 0) addLabel(keyMapConfig.rbKey)
+                    if (state.lt >= settings.triggerThreshold) addLabel(keyMapConfig.ltKey)
+                    if (state.rt >= settings.triggerThreshold) addLabel(keyMapConfig.rtKey)
+                }
+                GameHidGamepadDescriptor.buildKeyboardReport(mod, keys.toIntArray())
             }
-            val kReport = GameHidGamepadDescriptor.buildKeyboardReport(mod, keys.toIntArray())
-            runCatching { hid.sendReport(dev, GameHidGamepadDescriptor.REPORT_ID_KEYBOARD, kReport) }
+            if (!lastBtKeyboardActive || !kReport.contentEquals(lastBtKeyboardReport)) {
+                lastBtKeyboardActive = true
+                lastBtKeyboardReport = kReport
+                runCatching { hid.sendReport(dev, GameHidGamepadDescriptor.REPORT_ID_KEYBOARD, kReport) }
+            }
             return
+        }
+
+        if (lastBtKeyboardActive) {
+            lastBtKeyboardActive = false
+            lastBtKeyboardReport = ByteArray(8)
+            runCatching { hid.sendReport(dev, GameHidGamepadDescriptor.REPORT_ID_KEYBOARD, ByteArray(8)) }
         }
 
         val gpReport = GameHidGamepadDescriptor.buildGamepadReport(state)
@@ -1931,9 +1954,14 @@ class GameControllerTransportEngine(
         if (btHidDevice != null && btConnectedDevice != null && hasBtConnectPermission()) {
             runCatching {
                 btHidDevice?.sendReport(btConnectedDevice, GameHidGamepadDescriptor.REPORT_ID_GAMEPAD, ByteArray(9))
+                btHidDevice?.sendReport(btConnectedDevice, GameHidGamepadDescriptor.REPORT_ID_KEYBOARD, ByteArray(8))
+                btHidDevice?.sendReport(btConnectedDevice, GameHidGamepadDescriptor.REPORT_ID_MOUSE, ByteArray(4))
                 btHidDevice?.disconnect(btConnectedDevice)
             }
         }
+        lastBtMouseButtons = 0
+        lastBtKeyboardActive = false
+        lastBtKeyboardReport = ByteArray(8)
         btConnectedDevice = null
 
         if (!silent) {

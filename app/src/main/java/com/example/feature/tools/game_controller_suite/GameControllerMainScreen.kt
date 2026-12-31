@@ -128,16 +128,14 @@ fun GameControllerMainScreen(
             placements.filter { it.visible }.forEach { placement ->
                 var childSize by remember(placement.id) { mutableStateOf(IntSize.Zero) }
                 val effectiveScale = (placement.scale * autoFitFactor).coerceIn(0.55f, 1.55f)
-                val centerX = when {
-                    canvasWidthPx > ergonomicSpanPx && placement.xFrac < 0.36f -> {
-                        (edgePadPx + placement.xFrac * (ergonomicSpanPx - edgePadPx * 2f)).roundToInt()
-                    }
-                    canvasWidthPx > ergonomicSpanPx && placement.xFrac > 0.64f -> {
-                        (canvasWidthPx - edgePadPx - (1f - placement.xFrac) * (ergonomicSpanPx - edgePadPx * 2f)).roundToInt()
-                    }
-                    else -> (placement.xFrac * canvasWidthPx).roundToInt()
-                }
-                val centerY = (placement.yFrac * canvasHeightPx).roundToInt()
+                val (centerX, centerY) = computeControlCenterOffset(
+                    xFrac = placement.xFrac,
+                    yFrac = placement.yFrac,
+                    canvasWidthPx = canvasWidthPx,
+                    canvasHeightPx = canvasHeightPx,
+                    edgePadPx = edgePadPx,
+                    ergonomicSpanPx = ergonomicSpanPx
+                )
 
                 Box(
                     modifier = Modifier
@@ -155,7 +153,7 @@ fun GameControllerMainScreen(
                     when (placement.id) {
                         GameControlId.LT -> AnalogTriggerPad(
                             label = "LT",
-                            subLabel = "Left Trigger",
+                            subLabel = "",
                             value = state.inputState.lt,
                             scale = effectiveScale,
                             onValueChanged = onSetLeftTrigger,
@@ -164,7 +162,7 @@ fun GameControllerMainScreen(
                         )
                         GameControlId.LB -> BumperButtonPad(
                             label = "LB",
-                            subLabel = "Left Bumper",
+                            subLabel = "",
                             scale = effectiveScale,
                             onPressedChanged = { onSetButtonPressed(GamepadInputState.BTN_LB, it, "LB") },
                             onHapticTick = ::tickHaptic
@@ -206,14 +204,14 @@ fun GameControllerMainScreen(
                         )
                         GameControlId.RB -> BumperButtonPad(
                             label = "RB",
-                            subLabel = "Right Bumper",
+                            subLabel = "",
                             scale = effectiveScale,
                             onPressedChanged = { onSetButtonPressed(GamepadInputState.BTN_RB, it, "RB") },
                             onHapticTick = ::tickHaptic
                         )
                         GameControlId.RT -> AnalogTriggerPad(
                             label = "RT",
-                            subLabel = "Right Trigger",
+                            subLabel = "",
                             value = state.inputState.rt,
                             scale = effectiveScale,
                             onValueChanged = onSetRightTrigger,

@@ -8,7 +8,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,15 +26,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Widgets
@@ -52,11 +53,14 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,6 +70,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -81,19 +86,23 @@ import kotlin.math.roundToInt
 
 /**
  * Interactive Controller Layout Editor (`Edit` / `Customize / Move Buttons`):
- * - Free drag & reposition with snap-to-grid alignment guides
- * - Per-control Scale (60%-150%) & Opacity (20%-100%) sliders
- * - Slide-out tray to hide/restore buttons or add M1, M2 programmable macros & LT2/RT2
- * - Save, rename, and switch custom presets
+ * - Free smooth 1:1 drag & reposition on EVERY control (overlay intercepts touches cleanly)
+ * - Snap-to-grid alignment guides
+ * - Per-control Size (60%-150%), Fill/Opacity (20%-100%), and 1-tap Make Fill
+ * - Screen-wide Make Fill + Slide-out tray (+ Extra Hub Tools / Macros) + explicit Update save
  */
 @Composable
 fun GameControllerLayoutEditorScreen(
     state: GameControllerUiState,
     onDone: () -> Unit,
+    onCommitUpdate: () -> Unit,
     onSelectControl: (GameControlId?) -> Unit,
     onMoveControl: (GameControlId, Float, Float) -> Unit,
     onUpdateSelectedPlacement: ((ControlPlacement) -> ControlPlacement) -> Unit,
+    onMakeFillControl: () -> Unit,
+    onMakeFillScreen: () -> Unit,
     onToggleControlVisibility: (GameControlId) -> Unit,
+    onToggleExtraHubTools: () -> Unit,
     onSwitchPreset: (String) -> Unit,
     onCreatePreset: (String) -> Unit,
     onRenamePreset: (String) -> Unit,
@@ -137,7 +146,7 @@ fun GameControllerLayoutEditorScreen(
                 )
             }
             Text(
-                text = "LAYOUT EDITOR",
+                text = "EDIT",
                 style = MaterialTheme.typography.labelLarge.copy(
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 0.6.sp
@@ -177,26 +186,39 @@ fun GameControllerLayoutEditorScreen(
                 }
             }
 
-            EditorChipButton(icon = Icons.Rounded.Edit, label = "Rename") { showRenameDialog = true }
-            EditorChipButton(icon = Icons.Rounded.Save, label = "Save As") { showSaveAsDialog = true }
+            EditorChipButton(
+                icon = Icons.Rounded.OpenInFull,
+                label = "Make Fill",
+                onClick = onMakeFillScreen,
+                tag = "editor_make_fill_btn"
+            )
             EditorChipButton(
                 icon = Icons.Rounded.Widgets,
                 label = if (showControlsTray) "Hide Tray" else "+ Controls",
                 highlighted = showControlsTray
             ) { showControlsTray = !showControlsTray }
+            EditorChipButton(icon = Icons.Rounded.Save, label = "Save As") { showSaveAsDialog = true }
             EditorChipButton(icon = Icons.Rounded.Refresh, label = "Reset") { onResetPresetLayout() }
 
-            Box(
-                contentAlignment = Alignment.Center,
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier
+                    .minimumInteractiveComponentSize()
                     .clip(RoundedCornerShape(9.dp))
                     .background(GameCtrlPalette.AccentHorizontalBrush)
-                    .clickable(onClick = onDone)
+                    .clickable(onClick = onCommitUpdate)
                     .padding(horizontal = 13.dp, vertical = 7.dp)
                     .testTag("editor_done_btn")
             ) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = "Update Layout",
+                    tint = Color.White,
+                    modifier = Modifier.size(15.dp)
+                )
                 Text(
-                    text = "Done",
+                    text = "Update",
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                     color = Color.White
                 )
@@ -212,9 +234,11 @@ fun GameControllerLayoutEditorScreen(
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val widthPx = with(density) { maxWidth.toPx() }
                 val heightPx = with(density) { maxHeight.toPx() }
+                val edgePadPx = with(density) { 8.dp.toPx() }
                 val autoFitFactor = if (state.settings.autoFitAllScreens) {
-                    min(maxWidth.value / 780f, maxHeight.value / 360f).coerceIn(0.65f, 1.25f)
+                    min(maxWidth.value / 800f, maxHeight.value / 380f).coerceIn(0.68f, 1.24f)
                 } else 1.0f
+                val ergonomicSpanPx = with(density) { 860.dp.toPx() }.coerceAtMost(widthPx)
 
                 // Grid & Snap Alignment Guides Canvas
                 Canvas(modifier = Modifier.fillMaxSize()) {
@@ -266,22 +290,41 @@ fun GameControllerLayoutEditorScreen(
                     }
                 }
 
-                // Draggable Control Nodes
+                // Draggable Control Nodes (overlay Box sits ON TOP so inner pads never steal drags)
+                val currentOnSelect by rememberUpdatedState(onSelectControl)
+                val currentOnMove by rememberUpdatedState(onMoveControl)
+
                 placements.filter { it.visible }.forEach { placement ->
                     var boxSize by remember(placement.id) { mutableStateOf(IntSize.Zero) }
                     val isSelected = placement.id == state.selectedEditorControlId
-                    val effectiveScale = (placement.scale * autoFitFactor).coerceIn(0.50f, 1.55f)
-                    var dragX by remember(placement.id, placement.xFrac) { mutableFloatStateOf(placement.xFrac) }
-                    var dragY by remember(placement.id, placement.yFrac) { mutableFloatStateOf(placement.yFrac) }
+                    val effectiveScale = (placement.scale * autoFitFactor).coerceIn(0.55f, 1.55f)
+                    var isDragging by remember(placement.id) { mutableStateOf(false) }
+                    var dragX by remember(placement.id) { mutableFloatStateOf(placement.xFrac) }
+                    var dragY by remember(placement.id) { mutableFloatStateOf(placement.yFrac) }
 
-                    val centerX = (dragX * widthPx).roundToInt()
-                    val centerY = (dragY * heightPx).roundToInt()
+                    LaunchedEffect(placement.xFrac, placement.yFrac) {
+                        if (!isDragging) {
+                            dragX = placement.xFrac
+                            dragY = placement.yFrac
+                        }
+                    }
+
+                    val (centerX, centerY) = computeControlCenterOffset(
+                        xFrac = dragX,
+                        yFrac = dragY,
+                        canvasWidthPx = widthPx,
+                        canvasHeightPx = heightPx,
+                        edgePadPx = edgePadPx,
+                        ergonomicSpanPx = ergonomicSpanPx
+                    )
 
                     Box(
                         modifier = Modifier
                             .offset {
+                                val maxX = (widthPx - boxSize.width - edgePadPx).roundToInt()
+                                    .coerceAtLeast(edgePadPx.roundToInt())
                                 IntOffset(
-                                    x = (centerX - boxSize.width / 2).coerceIn(0, (widthPx - boxSize.width).roundToInt().coerceAtLeast(0)),
+                                    x = (centerX - boxSize.width / 2).coerceIn(edgePadPx.roundToInt().coerceAtMost(maxX), maxX),
                                     y = (centerY - boxSize.height / 2).coerceIn(0, (heightPx - boxSize.height).roundToInt().coerceAtLeast(0))
                                 )
                             }
@@ -292,51 +335,72 @@ fun GameControllerLayoutEditorScreen(
                                 if (isSelected) {
                                     Modifier.border(1.8.dp, GameCtrlPalette.AccentCyan, RoundedCornerShape(14.dp))
                                 } else {
-                                    Modifier.border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(14.dp))
+                                    Modifier.border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(14.dp))
                                 }
                             )
-                            .clickable { onSelectControl(placement.id) }
-                            .pointerInput(placement.id, widthPx, heightPx) {
-                                detectDragGestures(
-                                    onDragStart = { onSelectControl(placement.id) },
-                                    onDragEnd = {
-                                        snapGuideX = null
-                                        snapGuideY = null
-                                        onMoveControl(placement.id, dragX, dragY)
-                                    },
-                                    onDragCancel = {
-                                        snapGuideX = null
-                                        snapGuideY = null
-                                    },
-                                    onDrag = { change, dragAmount ->
-                                        change.consume()
-                                        val rawX = (dragX + dragAmount.x / widthPx.coerceAtLeast(1f)).coerceIn(0.05f, 0.95f)
-                                        val rawY = (dragY + dragAmount.y / heightPx.coerceAtLeast(1f)).coerceIn(0.14f, 0.90f)
-                                        // Snap to 0.05 grid and quarter/half guides
-                                        val snapTargetsX = listOf(0.125f, 0.25f, 0.375f, 0.50f, 0.625f, 0.75f, 0.875f)
-                                        val snapTargetsY = listOf(0.20f, 0.40f, 0.50f, 0.60f, 0.80f)
-                                        val matchedX = snapTargetsX.firstOrNull { abs(it - rawX) < 0.014f }
-                                        val matchedY = snapTargetsY.firstOrNull { abs(it - rawY) < 0.016f }
-                                        snapGuideX = matchedX
-                                        snapGuideY = matchedY
-                                        dragX = matchedX ?: ((rawX * 40f).roundToInt() / 40f)
-                                        dragY = matchedY ?: ((rawY * 40f).roundToInt() / 40f)
-                                    }
-                                )
-                            }
                             .padding(4.dp)
                     ) {
                         EditorControlPreviewNode(placement = placement, scale = effectiveScale, state = state)
+
+                        // Full-bounds transparent overlay intercepts 100% of touches so EVERY button is freely moveable
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .testTag("editor_node_${placement.id.name}")
+                                .pointerInput(placement.id, widthPx, heightPx, ergonomicSpanPx) {
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(requireUnconsumed = false)
+                                        down.consume()
+                                        isDragging = true
+                                        currentOnSelect(placement.id)
+                                        var activeX = dragX
+                                        var activeY = dragY
+                                        val spanX = if (widthPx > ergonomicSpanPx &&
+                                            (activeX < 0.36f || activeX > 0.64f)
+                                        ) (ergonomicSpanPx - edgePadPx * 2f).coerceAtLeast(1f)
+                                        else widthPx.coerceAtLeast(1f)
+
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            val change = event.changes.firstOrNull { it.id == down.id }
+                                            if (change == null || !change.pressed) {
+                                                change?.consume()
+                                                break
+                                            }
+                                            val delta = change.positionChange()
+                                            change.consume()
+                                            if (delta != Offset.Zero) {
+                                                val rawX = (activeX + delta.x / spanX).coerceIn(0.04f, 0.96f)
+                                                val rawY = (activeY + delta.y / heightPx.coerceAtLeast(1f)).coerceIn(0.10f, 0.92f)
+                                                val snapTargetsX = listOf(0.125f, 0.25f, 0.375f, 0.50f, 0.625f, 0.75f, 0.875f)
+                                                val snapTargetsY = listOf(0.20f, 0.40f, 0.50f, 0.60f, 0.80f)
+                                                val matchedX = snapTargetsX.firstOrNull { abs(it - rawX) < 0.012f }
+                                                val matchedY = snapTargetsY.firstOrNull { abs(it - rawY) < 0.014f }
+                                                snapGuideX = matchedX
+                                                snapGuideY = matchedY
+                                                activeX = matchedX ?: rawX
+                                                activeY = matchedY ?: rawY
+                                                dragX = activeX
+                                                dragY = activeY
+                                            }
+                                        }
+                                        isDragging = false
+                                        snapGuideX = null
+                                        snapGuideY = null
+                                        currentOnMove(placement.id, activeX, activeY)
+                                    }
+                                }
+                        )
                     }
                 }
             }
 
-            // Bottom Floating Inspector Bar for Selected Control (Scale, Opacity, Remove, Macro Edit)
+            // Bottom Floating Inspector Bar for Selected Control (Size, Fill, Make Fill, Hide, Macro)
             androidx.compose.animation.AnimatedVisibility(
                 visible = selectedPlacement != null,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 8.dp, start = 16.dp, end = 16.dp)
+                    .padding(bottom = 8.dp, start = 12.dp, end = 12.dp)
             ) {
                 selectedPlacement?.let { sel ->
                     Row(
@@ -346,9 +410,10 @@ fun GameControllerLayoutEditorScreen(
                                 borderColor = GameCtrlPalette.AccentCyan.copy(alpha = 0.45f),
                                 backgroundColor = GameCtrlPalette.CardSlateGlass.copy(alpha = 0.96f)
                             )
+                            .horizontalScroll(rememberScrollState())
                             .padding(horizontal = 12.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
                             text = sel.macroLabel,
@@ -358,13 +423,13 @@ fun GameControllerLayoutEditorScreen(
 
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.width(156.dp)
+                            modifier = Modifier.width(146.dp)
                         ) {
                             Text(
-                                text = "Scale ${(sel.scale * 100f).roundToInt()}%",
+                                text = "Size ${(sel.scale * 100f).roundToInt()}%",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = GameCtrlPalette.TextPrimary,
-                                modifier = Modifier.width(68.dp)
+                                modifier = Modifier.width(62.dp)
                             )
                             Slider(
                                 value = sel.scale,
@@ -382,13 +447,13 @@ fun GameControllerLayoutEditorScreen(
 
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.width(164.dp)
+                            modifier = Modifier.width(148.dp)
                         ) {
                             Text(
-                                text = "Opacity ${(sel.opacity * 100f).roundToInt()}%",
+                                text = "Fill ${(sel.opacity * 100f).roundToInt()}%",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = GameCtrlPalette.TextPrimary,
-                                modifier = Modifier.width(74.dp)
+                                modifier = Modifier.width(60.dp)
                             )
                             Slider(
                                 value = sel.opacity,
@@ -404,11 +469,33 @@ fun GameControllerLayoutEditorScreen(
                             )
                         }
 
+                        val isFilled = sel.scale >= 1.30f && sel.opacity >= 0.98f
+                        Surface(
+                            onClick = onMakeFillControl,
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (isFilled) GameCtrlPalette.AccentIndigo else GameCtrlPalette.ControlSurface,
+                            border = BorderStroke(
+                                1.dp,
+                                if (isFilled) GameCtrlPalette.AccentCyan else GameCtrlPalette.ControlHairlineBorder
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("editor_node_make_fill_btn")
+                        ) {
+                            Text(
+                                text = if (isFilled) "Normal" else "Make Fill",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = if (isFilled) Color.White else GameCtrlPalette.AccentCyan,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+                            )
+                        }
+
                         if (sel.id == GameControlId.MACRO_M1 || sel.id == GameControlId.MACRO_M2) {
                             Surface(
                                 onClick = { showMacroEditDialog = true },
                                 shape = RoundedCornerShape(8.dp),
-                                color = GameCtrlPalette.ControlSurface
+                                color = GameCtrlPalette.ControlSurface,
+                                modifier = Modifier.minimumInteractiveComponentSize()
                             ) {
                                 Text(
                                     text = "Edit Macro",
@@ -427,7 +514,8 @@ fun GameControllerLayoutEditorScreen(
                                 },
                                 shape = RoundedCornerShape(8.dp),
                                 color = GameCtrlPalette.DangerBg,
-                                border = BorderStroke(1.dp, GameCtrlPalette.DangerBorder)
+                                border = BorderStroke(1.dp, GameCtrlPalette.DangerBorder),
+                                modifier = Modifier.minimumInteractiveComponentSize()
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
@@ -492,6 +580,35 @@ fun GameControllerLayoutEditorScreen(
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(GameCtrlPalette.ControlRecessed)
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Extra Hub Tools",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = GameCtrlPalette.TextPrimary
+                                )
+                                Text(
+                                    text = "Turbo, Gyro, Mouse, Media",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                    color = GameCtrlPalette.AccentGlow
+                                )
+                            }
+                            Switch(
+                                checked = state.settings.showExtraHubTools,
+                                onCheckedChange = { onToggleExtraHubTools() },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = GameCtrlPalette.AccentIndigo
+                                )
+                            )
+                        }
                         placements.forEach { p ->
                             Row(
                                 modifier = Modifier
@@ -656,6 +773,7 @@ private fun EditorChipButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
     highlighted: Boolean = false,
+    tag: String? = null,
     onClick: () -> Unit
 ) {
     Surface(
@@ -665,7 +783,10 @@ private fun EditorChipButton(
         border = BorderStroke(
             1.dp,
             if (highlighted) GameCtrlPalette.AccentGlow else GameCtrlPalette.ControlHairlineBorder
-        )
+        ),
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .then(if (tag != null) Modifier.testTag(tag) else Modifier)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
@@ -688,13 +809,13 @@ private fun EditorControlPreviewNode(
     state: GameControllerUiState
 ) {
     when (placement.id) {
-        GameControlId.LT -> AnalogTriggerPad("LT", "Left Trigger", 0.5f, scale, {}, {})
-        GameControlId.LB -> BumperButtonPad("LB", "Left Bumper", scale, {}, {})
+        GameControlId.LT -> AnalogTriggerPad("LT", "", 0.5f, scale, {}, {})
+        GameControlId.LB -> BumperButtonPad("LB", "", scale, {}, {})
         GameControlId.LEFT_STICK -> AnalogThumbstickPad("LS / L3", scale, GameCtrlPalette.AccentIndigo, { _, _ -> }, {}, {})
         GameControlId.DPAD -> ChamferedDPadPad(0, scale, {}, {})
         GameControlId.CENTER_HUB -> CenterFrostedHubCluster(state, scale, { _, _, _ -> }, {}, {}, {}, { _, _ -> }, {})
-        GameControlId.RB -> BumperButtonPad("RB", "Right Bumper", scale, {}, {})
-        GameControlId.RT -> AnalogTriggerPad("RT", "Right Trigger", 0.5f, scale, {}, {})
+        GameControlId.RB -> BumperButtonPad("RB", "", scale, {}, {})
+        GameControlId.RT -> AnalogTriggerPad("RT", "", 0.5f, scale, {}, {})
         GameControlId.ABXY_CLUSTER -> CrystalAbxyClusterPad(0, scale, {}, {})
         GameControlId.RIGHT_STICK -> AnalogThumbstickPad("RS / R3", scale, GameCtrlPalette.AccentCyan, { _, _ -> }, {}, {})
         GameControlId.MACRO_M1,

@@ -57,8 +57,8 @@ object GamePcCompanionScript {
         |    user32 = ctypes.windll.user32
         |    VK = {
         |        "W": 0x57, "A": 0x41, "S": 0x53, "D": 0x44, "E": 0x45, "F": 0x46,
-        |        "G": 0x47, "M": 0x4D, "Q": 0x51, "R": 0x52, "SPACE": 0x20,
-        |        "ENTER": 0x0D, "LSHIFT": 0xA0, "RSHIFT": 0xA1, "RCTRL": 0xA3,
+        |        "G": 0x47, "M": 0x4D, "Q": 0x51, "R": 0x52, "C": 0x43, "SPACE": 0x20,
+        |        "ENTER": 0x0D, "TAB": 0x09, "ESC": 0x1B, "LSHIFT": 0xA0, "RSHIFT": 0xA1, "RCTRL": 0xA3,
         |        "UP": 0x26, "DOWN": 0x28, "LEFT": 0x25, "RIGHT": 0x27, "SLASH": 0xBF,
         |        "VOL_UP": 0xAF, "VOL_DOWN": 0xAE, "MUTE": 0xAD
         |    }
@@ -85,12 +85,13 @@ object GamePcCompanionScript {
         |        inp = INPUT(type=0, u=_INPUT_U(mi=MOUSEINPUT(dx=0, dy=0, mouseData=0, dwFlags=flag, time=0, dwExtraInfo=0)))
         |        user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
         |else:
-        |    VK = {k: k for k in ["W","A","S","D","E","F","G","M","Q","R","SPACE","ENTER","LSHIFT","RSHIFT","RCTRL","UP","DOWN","LEFT","RIGHT","SLASH","VOL_UP","VOL_DOWN","MUTE"]}
+        |    VK = {k: k for k in ["W","A","S","D","E","F","G","M","Q","R","C","SPACE","ENTER","TAB","ESC","LSHIFT","RSHIFT","RCTRL","UP","DOWN","LEFT","RIGHT","SLASH","VOL_UP","VOL_DOWN","MUTE"]}
         |    def send_key(vk, down):
         |        if not pynput_kb: return
         |        from pynput.keyboard import Key
-        |        m = {"SPACE": Key.space, "ENTER": Key.enter, "LSHIFT": Key.shift_l, "RSHIFT": Key.shift_r,
-        |             "RCTRL": Key.ctrl_r, "UP": Key.up, "DOWN": Key.down, "LEFT": Key.left, "RIGHT": Key.right, "SLASH": "/"}
+        |        m = {"SPACE": Key.space, "ENTER": Key.enter, "TAB": Key.tab, "ESC": Key.esc,
+        |             "LSHIFT": Key.shift_l, "RSHIFT": Key.shift_r, "RCTRL": Key.ctrl_r,
+        |             "UP": Key.up, "DOWN": Key.down, "LEFT": Key.left, "RIGHT": Key.right, "SLASH": "/"}
         |        k = m.get(vk, vk.lower() if len(vk) == 1 else None)
         |        if k:
         |            pynput_kb.press(k) if down else pynput_kb.release(k)
@@ -123,6 +124,14 @@ object GamePcCompanionScript {
         |    elif not active and btn in held_mouse:
         |        held_mouse.discard(btn)
         |        send_mouse_btn(btn, False)
+        |
+        |def release_all_mouse():
+        |    for b in list(held_mouse):
+        |        sync_mouse(b, False)
+        |
+        |def release_all_keys():
+        |    for k in list(held_keys):
+        |        sync_key(k, False)
         |
         |def get_pad(slot):
         |    if vgamepad_mod is None: return None
@@ -199,48 +208,73 @@ object GamePcCompanionScript {
         |    mask, lx, ly, rx, ry, lt, rt = struct.unpack("<HhhhhBB", data[4:16])
         |
         |    if split_mode:
+        |        release_all_mouse()
         |        if slot == 2:
-        |            sync_key("UP", ly < -11000 or (mask & (1<<11)) != 0)
-        |            sync_key("DOWN", ly > 11000 or (mask & (1<<12)) != 0)
-        |            sync_key("LEFT", lx < -11000 or (mask & (1<<13)) != 0)
-        |            sync_key("RIGHT", lx > 11000 or (mask & (1<<14)) != 0)
+        |            sync_key("UP", ly < -8500 or rt > 40 or (mask & (1<<11)) != 0)
+        |            sync_key("DOWN", ly > 8500 or lt > 40 or (mask & (1<<12)) != 0)
+        |            sync_key("LEFT", lx < -8500 or (mask & (1<<13)) != 0)
+        |            sync_key("RIGHT", lx > 8500 or (mask & (1<<14)) != 0)
         |            sync_key("ENTER", (mask & (1<<0)) != 0)
         |            sync_key("RSHIFT", (mask & (1<<1)) != 0)
         |            sync_key("RCTRL", (mask & (1<<2)) != 0)
         |            sync_key("M", (mask & (1<<3)) != 0)
-        |            sync_key("SLASH", rt > 40)
         |        else:
-        |            sync_key("W", ly < -11000 or (mask & (1<<11)) != 0)
-        |            sync_key("S", ly > 11000 or (mask & (1<<12)) != 0)
-        |            sync_key("A", lx < -11000 or (mask & (1<<13)) != 0)
-        |            sync_key("D", lx > 11000 or (mask & (1<<14)) != 0)
+        |            sync_key("W", ly < -8500 or rt > 40 or (mask & (1<<11)) != 0)
+        |            sync_key("S", ly > 8500 or lt > 40 or (mask & (1<<12)) != 0)
+        |            sync_key("A", lx < -8500 or (mask & (1<<13)) != 0)
+        |            sync_key("D", lx > 8500 or (mask & (1<<14)) != 0)
         |            sync_key("SPACE", (mask & (1<<0)) != 0)
         |            sync_key("F", (mask & (1<<1)) != 0)
         |            sync_key("G", (mask & (1<<2)) != 0)
         |            sync_key("E", (mask & (1<<3)) != 0)
-        |            sync_key("LSHIFT", rt > 40)
+        |            sync_key("LSHIFT", (mask & (1<<5)) != 0)
         |        continue
         |
         |    if keymap_mode or mouse_mode:
-        |        if mouse_mode or keymap_mode:
+        |        if mouse_mode:
         |            send_mouse_move(int(rx / 1800), int(ry / 1800))
         |            sync_mouse(1, rt > 40)
         |            sync_mouse(2, lt > 40)
+        |        else:
+        |            release_all_mouse()
+        |
         |        if keymap_mode:
-        |            sync_key("W", ly < -11000 or (mask & (1<<11)) != 0)
-        |            sync_key("S", ly > 11000 or (mask & (1<<12)) != 0)
-        |            sync_key("A", lx < -11000 or (mask & (1<<13)) != 0)
-        |            sync_key("D", lx > 11000 or (mask & (1<<14)) != 0)
-        |            sync_key("SPACE", (mask & (1<<0)) != 0)
-        |            sync_key("Q", (mask & (1<<1)) != 0)
-        |            sync_key("E", (mask & (1<<2)) != 0)
-        |            sync_key("LSHIFT", (mask & (1<<3)) != 0)
-        |            sync_key("R", (mask & (1<<4)) != 0)
-        |            sync_key("F", (mask & (1<<5)) != 0)
+        |            if mouse_mode:
+        |                # FPS / WASD + Mouse Look browser mode
+        |                sync_key("W", ly < -8500 or (mask & (1<<11)) != 0)
+        |                sync_key("S", ly > 8500 or (mask & (1<<12)) != 0)
+        |                sync_key("A", lx < -8500 or (mask & (1<<13)) != 0)
+        |                sync_key("D", lx > 8500 or (mask & (1<<14)) != 0)
+        |                sync_key("SPACE", (mask & (1<<0)) != 0)
+        |                sync_key("Q", (mask & (1<<1)) != 0)
+        |                sync_key("E", (mask & (1<<2)) != 0)
+        |                sync_key("LSHIFT", (mask & (1<<3)) != 0)
+        |                sync_key("R", (mask & (1<<4)) != 0)
+        |                sync_key("F", (mask & (1<<5)) != 0)
+        |            else:
+        |                # CrazyGames Racing / Universal Browser Driving (WASD + Arrows simultaneously!)
+        |                gas = rt > 35 or ly < -8500 or (mask & (1<<11)) != 0
+        |                brake = lt > 35 or ly > 8500 or (mask & (1<<12)) != 0
+        |                steer_l = lx < -7500 or (mask & (1<<13)) != 0
+        |                steer_r = lx > 7500 or (mask & (1<<14)) != 0
+        |                sync_key("W", gas); sync_key("UP", gas)
+        |                sync_key("S", brake); sync_key("DOWN", brake)
+        |                sync_key("A", steer_l); sync_key("LEFT", steer_l)
+        |                sync_key("D", steer_r); sync_key("RIGHT", steer_r)
+        |                sync_key("SPACE", (mask & (1<<0)) != 0)
+        |                sync_key("R", (mask & (1<<1)) != 0)
+        |                sync_key("E", (mask & (1<<2)) != 0)
+        |                sync_key("LSHIFT", (mask & (1<<3)) != 0)
+        |                sync_key("Q", (mask & (1<<4)) != 0)
+        |                sync_key("C", (mask & (1<<5)) != 0)
+        |                sync_key("TAB", (mask & (1<<6)) != 0)
+        |                sync_key("ESC", (mask & (1<<8)) != 0)
         |        continue
         |
+        |    release_all_mouse()
         |    pad = get_pad(slot)
         |    if pad is not None:
+        |        release_all_keys()
         |        vg_btns = {
         |            1<<0: vgamepad_mod.XUSB_BUTTON.XUSB_GAMEPAD_A,
         |            1<<1: vgamepad_mod.XUSB_BUTTON.XUSB_GAMEPAD_B,
@@ -266,13 +300,17 @@ object GamePcCompanionScript {
         |        pad.right_trigger(value=rt)
         |        pad.update()
         |    else:
-        |        # Fallback keyboard mode if vgamepad not installed
-        |        sync_key("W", ly < -11000 or (mask & (1<<11)) != 0)
-        |        sync_key("S", ly > 11000 or (mask & (1<<12)) != 0)
-        |        sync_key("A", lx < -11000 or (mask & (1<<13)) != 0)
-        |        sync_key("D", lx > 11000 or (mask & (1<<14)) != 0)
+        |        # Fallback keyboard mode if vgamepad not installed (WASD + Arrows + RT Gas / LT Brake)
+        |        gas = rt > 35 or ly < -8500 or (mask & (1<<11)) != 0
+        |        brake = lt > 35 or ly > 8500 or (mask & (1<<12)) != 0
+        |        steer_l = lx < -7500 or (mask & (1<<13)) != 0
+        |        steer_r = lx > 7500 or (mask & (1<<14)) != 0
+        |        sync_key("W", gas); sync_key("UP", gas)
+        |        sync_key("S", brake); sync_key("DOWN", brake)
+        |        sync_key("A", steer_l); sync_key("LEFT", steer_l)
+        |        sync_key("D", steer_r); sync_key("RIGHT", steer_r)
         |        sync_key("SPACE", (mask & (1<<0)) != 0)
-        |        sync_key("Q", (mask & (1<<1)) != 0)
+        |        sync_key("R", (mask & (1<<1)) != 0)
         |        sync_key("E", (mask & (1<<2)) != 0)
         |        sync_key("LSHIFT", (mask & (1<<3)) != 0)
         |""".trimMargin()

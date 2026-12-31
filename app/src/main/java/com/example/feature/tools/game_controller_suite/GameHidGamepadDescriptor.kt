@@ -237,6 +237,59 @@ object GameHidGamepadDescriptor {
         return mod to keys.toIntArray()
     }
 
+    /**
+     * Builds a composite 6KRO keyboard report for CrazyGames & browser racing games,
+     * emitting BOTH WASD and Arrow keys simultaneously for Gas/Brake/Steer so any HTML5 racer responds.
+     */
+    fun buildRacingKeyboardReport(
+        state: GamepadInputState,
+        triggerThreshold: Float
+    ): ByteArray {
+        val keys = mutableListOf<Int>()
+        var mod = 0
+        fun addUsage(label: String) {
+            val (m, k) = keyLabelToHidUsage(label)
+            mod = mod or m
+            if (k != 0 && keys.size < 6 && !keys.contains(k)) keys += k
+        }
+        val steerDeadzone = 0.24f
+        val gas = state.rt >= triggerThreshold || state.leftY < -steerDeadzone ||
+            (state.buttonsMask and GamepadInputState.BTN_DPAD_UP) != 0
+        val brake = state.lt >= triggerThreshold || state.leftY > steerDeadzone ||
+            (state.buttonsMask and GamepadInputState.BTN_DPAD_DOWN) != 0
+        val steerLeft = state.leftX < -steerDeadzone ||
+            (state.buttonsMask and GamepadInputState.BTN_DPAD_LEFT) != 0
+        val steerRight = state.leftX > steerDeadzone ||
+            (state.buttonsMask and GamepadInputState.BTN_DPAD_RIGHT) != 0
+
+        if (gas) {
+            addUsage("W")
+            addUsage("Up Arrow")
+        }
+        if (brake) {
+            addUsage("S")
+            addUsage("Down Arrow")
+        }
+        if (steerLeft) {
+            addUsage("A")
+            addUsage("Left Arrow")
+        }
+        if (steerRight) {
+            addUsage("D")
+            addUsage("Right Arrow")
+        }
+        if ((state.buttonsMask and GamepadInputState.BTN_A) != 0) addUsage("Space")
+        if ((state.buttonsMask and GamepadInputState.BTN_B) != 0) addUsage("R")
+        if ((state.buttonsMask and GamepadInputState.BTN_X) != 0) addUsage("E")
+        if ((state.buttonsMask and GamepadInputState.BTN_Y) != 0) addUsage("Left Shift")
+        if ((state.buttonsMask and GamepadInputState.BTN_LB) != 0) addUsage("Q")
+        if ((state.buttonsMask and GamepadInputState.BTN_RB) != 0) addUsage("C")
+        if ((state.buttonsMask and GamepadInputState.BTN_VIEW) != 0) addUsage("Tab")
+        if ((state.buttonsMask and GamepadInputState.BTN_MENU) != 0) addUsage("Esc")
+
+        return buildKeyboardReport(mod, keys.toIntArray())
+    }
+
     fun keyLabelToHidUsage(label: String): Pair<Int, Int> {
         val trimmed = label.trim()
         return when (trimmed.uppercase()) {

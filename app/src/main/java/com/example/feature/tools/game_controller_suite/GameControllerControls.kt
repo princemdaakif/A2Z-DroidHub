@@ -186,7 +186,7 @@ fun GameControllerTopBar(
 
         Spacer(Modifier.weight(0.55f))
 
-        // Center Floating Glass Capsule: P1 glowing ring | Solo • 1P | PC / TV switch
+        // Center Floating Glass Capsule: P1 glowing ring | PC / Web / TV switch
         Row(
             modifier = Modifier
                 .clip(RoundedCornerShape(22.dp))
@@ -201,7 +201,7 @@ fun GameControllerTopBar(
                 .border(1.dp, GameCtrlPalette.CardHairlineBorder, RoundedCornerShape(22.dp))
                 .padding(horizontal = 7.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Box(
                 contentAlignment = Alignment.Center,
@@ -235,21 +235,7 @@ fun GameControllerTopBar(
                 )
             }
 
-            Text(
-                text = state.playerCountLabel,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 12.sp
-                ),
-                color = GameCtrlPalette.TextPrimary,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .minimumInteractiveComponentSize()
-                    .clickable(onClick = onOpenPairing)
-                    .padding(horizontal = 4.dp, vertical = 3.dp)
-            )
-
-            // Clean PC | TV segmented toggle matching mockup
+            // Clean PC | Web | TV segmented toggle
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(14.dp))
@@ -258,11 +244,14 @@ fun GameControllerTopBar(
                     .padding(2.5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val primaryModes = listOf(TargetPlatformMode.PC, TargetPlatformMode.SMART_TV)
+                val primaryModes = listOf(
+                    TargetPlatformMode.PC,
+                    TargetPlatformMode.BROWSER,
+                    TargetPlatformMode.SMART_TV
+                )
                 primaryModes.forEach { mode ->
                     val active = state.targetPlatform == mode ||
-                        (mode == TargetPlatformMode.PC &&
-                            state.targetPlatform != TargetPlatformMode.SMART_TV)
+                        (mode == TargetPlatformMode.PC && state.targetPlatform == TargetPlatformMode.TABLET)
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
@@ -287,17 +276,10 @@ fun GameControllerTopBar(
                             .minimumInteractiveComponentSize()
                             .clickable { onSelectPlatform(mode) }
                             .padding(horizontal = 10.dp, vertical = 4.dp)
+                            .testTag("game_ctrl_platform_${mode.name}")
                     ) {
-                        val displayText = if (mode == TargetPlatformMode.PC &&
-                            state.targetPlatform != TargetPlatformMode.PC &&
-                            state.targetPlatform != TargetPlatformMode.SMART_TV
-                        ) {
-                            state.targetPlatform.label
-                        } else {
-                            mode.label
-                        }
                         Text(
-                            text = displayText,
+                            text = mode.label,
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 11.sp
@@ -311,7 +293,7 @@ fun GameControllerTopBar(
 
         Spacer(Modifier.weight(0.55f))
 
-        // Right Action Buttons: Pair, Edit, Settings, Wi-Fi + Battery & Clock
+        // Right Action Buttons: Pair, Edit, Settings
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -335,37 +317,6 @@ fun GameControllerTopBar(
                     contentDescription = "Controller Settings",
                     tint = GameCtrlPalette.TextPrimary,
                     modifier = Modifier.size(20.dp)
-                )
-            }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                modifier = Modifier.padding(end = 6.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Wifi,
-                    contentDescription = "Wi-Fi Signal",
-                    tint = if (state.isConnected) GameCtrlPalette.ConnectedGreen else GameCtrlPalette.TextPrimary,
-                    modifier = Modifier.size(15.dp)
-                )
-                Icon(
-                    imageVector = Icons.Rounded.BatteryFull,
-                    contentDescription = "Battery ${state.telemetry.batteryPercent}%",
-                    tint = GameCtrlPalette.ConnectedGreen,
-                    modifier = Modifier.size(15.dp)
-                )
-                Text(
-                    text = "${state.telemetry.batteryPercent}%",
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
-                    color = GameCtrlPalette.TextSecondary
-                )
-                Text(
-                    text = state.telemetry.clockText,
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 12.sp
-                    ),
-                    color = GameCtrlPalette.TextPrimary
                 )
             }
         }
@@ -465,8 +416,8 @@ fun AnalogTriggerPad(
                             }
                             change.consume()
                             val dy = change.position.y - startY
-                            val level = if (abs(dy) > 6f) {
-                                (1f - (dy / (size.height.toFloat() * 1.4f))).coerceIn(0.25f, 1f)
+                            val level = if (abs(dy) > 18.dp.toPx()) {
+                                (1f - ((dy - 18.dp.toPx()) / (size.height.toFloat() * 1.4f))).coerceIn(0.35f, 1f)
                             } else 1f
                             dragLevel = level
                             currentOnValue(level)
@@ -623,13 +574,15 @@ fun AnalogTriggerPad(
                 }
             }
         }
-        Spacer(Modifier.height(2.dp))
-        Text(
-            text = subLabel,
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = (9.5f * scale).coerceIn(8f, 12f).sp),
-            color = GameCtrlPalette.TextSecondary,
-            maxLines = 1
-        )
+        if (subLabel.isNotBlank()) {
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = subLabel,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = (9.5f * scale).coerceIn(8f, 12f).sp),
+                color = GameCtrlPalette.TextSecondary,
+                maxLines = 1
+            )
+        }
     }
 }
 
@@ -737,13 +690,15 @@ fun BumperButtonPad(
                 color = if (isPressed) Color.White else GameCtrlPalette.TextPrimary
             )
         }
-        Spacer(Modifier.height(2.dp))
-        Text(
-            text = subLabel,
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = (9.5f * scale).coerceIn(8f, 12f).sp),
-            color = GameCtrlPalette.TextSecondary,
-            maxLines = 1
-        )
+        if (subLabel.isNotBlank()) {
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = subLabel,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = (9.5f * scale).coerceIn(8f, 12f).sp),
+                color = GameCtrlPalette.TextSecondary,
+                maxLines = 1
+            )
+        }
     }
 }
 
@@ -1512,7 +1467,12 @@ fun CenterFrostedHubCluster(
     onCycleGameProfile: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val hubWidth = (288.dp * scale).coerceIn(220.dp, 376.dp)
+    val showExtras = state.settings.showExtraHubTools
+    val hubWidth = if (showExtras) {
+        (288.dp * scale).coerceIn(220.dp, 376.dp)
+    } else {
+        (224.dp * scale).coerceIn(176.dp, 296.dp)
+    }
     val presetName = state.activePreset?.name ?: "Xbox Default"
     val turboTransition = rememberInfiniteTransition(label = "turbo_pulse")
     val turboAlpha by turboTransition.animateFloat(
@@ -1526,7 +1486,7 @@ fun CenterFrostedHubCluster(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier.width(hubWidth)
     ) {
-        // Frosted Glass Hub Card (#131929 + 1px rgba(255,255,255,0.08) hairline border)
+        // Sleek Minimal Frosted Glass Hub Card
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1541,42 +1501,47 @@ fun CenterFrostedHubCluster(
                 .clip(RoundedCornerShape(18.dp))
                 .background(GameCtrlPalette.CardGlassBrush)
                 .border(1.dp, GameCtrlPalette.CardHairlineBorder, RoundedCornerShape(18.dp))
-                .padding(horizontal = 13.dp, vertical = 11.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(9.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Top Recessed Status Pill: "Preset: Xbox Default • Latency: 3ms"
-            // Tapping still cycles universal game input compatibility mode cleanly!
+            // 1-Tap Mode / Input Profile Chip: cycles Gamepad / Racing / Web / 1v1 Split / TV / FPS
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .clip(RoundedCornerShape(12.dp))
                     .background(GameCtrlPalette.ControlRecessed.copy(alpha = 0.92f))
-                    .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+                    .border(
+                        width = 1.dp,
+                        color = if (state.settings.gameInputProfile == GameInputProfile.BROWSER_RACING) {
+                            GameCtrlPalette.AccentCyan.copy(alpha = 0.55f)
+                        } else Color.White.copy(alpha = 0.08f),
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                    .minimumInteractiveComponentSize()
                     .clickable {
                         onHapticTick()
                         onCycleGameProfile()
                     }
-                    .padding(horizontal = 13.dp, vertical = 5.dp)
+                    .padding(horizontal = 12.dp, vertical = 5.dp)
+                    .testTag("game_ctrl_mode_pill")
             ) {
-                val badgeText = if (state.settings.gameInputProfile == GameInputProfile.GAMEPAD_STANDARD) {
-                    "Preset: $presetName • Latency: ${state.latencyMs}ms"
-                } else {
-                    "Preset: $presetName (${state.settings.gameInputProfile.shortLabel}) • ${state.latencyMs}ms"
-                }
+                val modeLabel = state.settings.gameInputProfile.shortLabel
                 Text(
-                    text = badgeText,
+                    text = "$modeLabel • $presetName • ${state.latencyMs}ms",
                     style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = FontWeight.SemiBold,
                         fontSize = (10.5f * scale).coerceIn(9f, 12.5f).sp
                     ),
-                    color = GameCtrlPalette.TextSecondary,
+                    color = if (state.settings.gameInputProfile == GameInputProfile.BROWSER_RACING) {
+                        GameCtrlPalette.AccentCyan
+                    } else GameCtrlPalette.TextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
 
-            // System Row: View, Guide, Menu
+            // Core System Row: View, Guide, Menu
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(9.dp)
@@ -1607,94 +1572,94 @@ fun CenterFrostedHubCluster(
                 )
             }
 
-            // Mode Toggles Row: Turbo | Gyro Aiming | Mouse Toggle
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(9.dp)
-            ) {
-                // Turbo Toggle (with periwinkle glowing dot)
-                HubModeToggleTile(
-                    label = "Turbo",
-                    active = state.turboEnabled,
-                    scale = scale,
-                    onClick = {
-                        onHapticTick()
-                        onToggleTurbo()
-                    },
-                    modifier = Modifier.weight(1f)
+            // Optional Extra Mode Toggles (hidden by default for simple UI; enable in Edit -> + Controls)
+            if (showExtras) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(9.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(11.dp)
-                            .drawBehind {
-                                drawCircle(
-                                    brush = Brush.radialGradient(
-                                        colors = listOf(
-                                            GameCtrlPalette.AccentGlow.copy(alpha = if (state.turboEnabled) 0.90f else 0.45f),
-                                            Color.Transparent
-                                        )
-                                    ),
-                                    radius = size.minDimension * 1.1f
+                    HubModeToggleTile(
+                        label = "Turbo",
+                        active = state.turboEnabled,
+                        scale = scale,
+                        onClick = {
+                            onHapticTick()
+                            onToggleTurbo()
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(11.dp)
+                                .drawBehind {
+                                    drawCircle(
+                                        brush = Brush.radialGradient(
+                                            colors = listOf(
+                                                GameCtrlPalette.AccentGlow.copy(alpha = if (state.turboEnabled) 0.90f else 0.45f),
+                                                Color.Transparent
+                                            )
+                                        ),
+                                        radius = size.minDimension * 1.1f
+                                    )
+                                }
+                                .clip(CircleShape)
+                                .background(
+                                    if (state.turboEnabled) Color.White.copy(alpha = turboAlpha)
+                                    else GameCtrlPalette.AccentIndigo
                                 )
-                            }
-                            .clip(CircleShape)
-                            .background(
-                                if (state.turboEnabled) Color.White.copy(alpha = turboAlpha)
-                                else GameCtrlPalette.AccentIndigo
-                            )
-                    )
-                }
+                        )
+                    }
 
-                // Gyro Aiming Toggle (vibrant glowing periwinkle #6C7BFF/#818CF8 when active)
-                HubModeToggleTile(
-                    label = "Gyro Aiming",
-                    active = state.settings.gyroAimingEnabled,
-                    scale = scale,
-                    onClick = {
-                        onHapticTick()
-                        onToggleGyro()
-                    },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.GpsFixed,
-                        contentDescription = "Gyro Aiming",
-                        tint = if (state.settings.gyroAimingEnabled) Color.White else GameCtrlPalette.TextSecondary,
-                        modifier = Modifier.size(17.dp)
-                    )
-                }
+                    HubModeToggleTile(
+                        label = "Gyro",
+                        active = state.settings.gyroAimingEnabled,
+                        scale = scale,
+                        onClick = {
+                            onHapticTick()
+                            onToggleGyro()
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.GpsFixed,
+                            contentDescription = "Gyro Aiming",
+                            tint = if (state.settings.gyroAimingEnabled) Color.White else GameCtrlPalette.TextSecondary,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
 
-                // Mouse Toggle
-                HubModeToggleTile(
-                    label = "Mouse Toggle",
-                    active = state.mouseToggleEnabled,
-                    scale = scale,
-                    onClick = {
-                        onHapticTick()
-                        onToggleMouse()
-                    },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Mouse,
-                        contentDescription = "Mouse Toggle",
-                        tint = if (state.mouseToggleEnabled) Color.White else GameCtrlPalette.TextPrimary.copy(alpha = 0.85f),
-                        modifier = Modifier.size(16.dp)
-                    )
+                    HubModeToggleTile(
+                        label = "Mouse",
+                        active = state.mouseToggleEnabled,
+                        scale = scale,
+                        onClick = {
+                            onHapticTick()
+                            onToggleMouse()
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Mouse,
+                            contentDescription = "Mouse Toggle",
+                            tint = if (state.mouseToggleEnabled) Color.White else GameCtrlPalette.TextPrimary.copy(alpha = 0.85f),
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                 }
             }
         }
 
-        Spacer(Modifier.height(10.dp))
+        if (showExtras) {
+            Spacer(Modifier.height(10.dp))
 
-        // Utility Bar: Capture | Record | Mic Mute | Vol - / +
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(9.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+            // Utility Bar: Capture | Record | Mic Mute | Vol - / +
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(9.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
             UtilityTile(
                 icon = Icons.Rounded.CameraAlt,
                 label = "Capture",
@@ -1802,6 +1767,7 @@ fun CenterFrostedHubCluster(
                     maxLines = 1
                 )
             }
+        }
         }
     }
 }

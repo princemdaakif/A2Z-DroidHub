@@ -50,6 +50,11 @@ enum class GameInputProfile(
         shortLabel = "FPS Gyro",
         title = "FPS & Shooter",
         description = "Right stick + live Gyro precision aiming with hair-trigger response"
+    ),
+    BROWSER_RACING(
+        shortLabel = "Racing",
+        title = "CrazyGames Racing",
+        description = "RT=Gas (W+Up), LT=Brake (S+Down), LS/D-Pad=Steer (A/D+Arrows), A=Space, Y=Shift"
     )
 }
 
@@ -193,7 +198,8 @@ data class ControllerSettings(
     val local1v1InputSplit: Boolean = false,
     val gameInputProfile: GameInputProfile = GameInputProfile.GAMEPAD_STANDARD,
     val onlineRelayUrl: String = "",
-    val autoReconnectOnLaunch: Boolean = true
+    val autoReconnectOnLaunch: Boolean = true,
+    val showExtraHubTools: Boolean = false
 )
 
 data class ControllerLiveTelemetry(
@@ -431,11 +437,15 @@ object DefaultLayoutPresets {
             isBuiltIn = true,
             placements = GameControlId.entries.map { id ->
                 when (id) {
-                    GameControlId.RIGHT_STICK -> ControlPlacement(id, visible = false)
-                    GameControlId.LT -> ControlPlacement(id, xFrac = 0.11f, yFrac = 0.26f, scale = 1.25f)
-                    GameControlId.RT -> ControlPlacement(id, xFrac = 0.89f, yFrac = 0.26f, scale = 1.25f)
-                    GameControlId.LEFT_STICK -> ControlPlacement(id, xFrac = 0.16f, yFrac = 0.62f, scale = 1.15f)
-                    GameControlId.ABXY_CLUSTER -> ControlPlacement(id, xFrac = 0.84f, yFrac = 0.64f, scale = 1.05f)
+                    GameControlId.RIGHT_STICK,
+                    GameControlId.LB,
+                    GameControlId.RB -> ControlPlacement(id, visible = false)
+                    GameControlId.LT -> ControlPlacement(id, xFrac = 0.11f, yFrac = 0.24f, scale = 1.28f)
+                    GameControlId.RT -> ControlPlacement(id, xFrac = 0.89f, yFrac = 0.24f, scale = 1.28f)
+                    GameControlId.LEFT_STICK -> ControlPlacement(id, xFrac = 0.16f, yFrac = 0.62f, scale = 1.20f)
+                    GameControlId.DPAD -> ControlPlacement(id, xFrac = 0.34f, yFrac = 0.72f, scale = 0.92f, visible = false)
+                    GameControlId.CENTER_HUB -> ControlPlacement(id, xFrac = 0.50f, yFrac = 0.32f, scale = 0.94f)
+                    GameControlId.ABXY_CLUSTER -> ControlPlacement(id, xFrac = 0.84f, yFrac = 0.62f, scale = 1.15f)
                     else -> ControlPlacement(id)
                 }
             }
@@ -466,3 +476,25 @@ object DefaultLayoutPresets {
         return listOf(xbox, fpsPro, crazyGames1v1, racing, smartTv, custom1)
     }
 }
+
+internal fun computeControlCenterOffset(
+    xFrac: Float,
+    yFrac: Float,
+    canvasWidthPx: Float,
+    canvasHeightPx: Float,
+    edgePadPx: Float,
+    ergonomicSpanPx: Float
+): Pair<Int, Int> {
+    val cx = when {
+        canvasWidthPx > ergonomicSpanPx && xFrac < 0.36f -> {
+            (edgePadPx + xFrac * (ergonomicSpanPx - edgePadPx * 2f)).roundToInt()
+        }
+        canvasWidthPx > ergonomicSpanPx && xFrac > 0.64f -> {
+            (canvasWidthPx - edgePadPx - (1f - xFrac) * (ergonomicSpanPx - edgePadPx * 2f)).roundToInt()
+        }
+        else -> (xFrac * canvasWidthPx).roundToInt()
+    }
+    val cy = (yFrac * canvasHeightPx).roundToInt()
+    return cx to cy
+}
+

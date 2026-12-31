@@ -267,6 +267,77 @@ class GameControllerSuiteTest {
         val script = GamePcCompanionScript.buildPythonReceiverScript()
         assertTrue(script.contains("42100"))
         assertTrue(script.contains("42110"))
+        assertTrue(script.contains("release_all_mouse"))
+        assertTrue(script.contains("release_all_keys"))
+        assertTrue(script.contains("sync_key(\"UP\", gas)"))
+    }
+
+    @Test
+    fun racingProfile_emitsWasdAndArrowsSimultaneouslyWithoutMouseClickTrap() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = GameControllerPreferencesRepository(context)
+        repo.resetAllControllerSettings()
+        val vm = GameControllerViewModel(context, repo)
+
+        assertFalse(vm.uiState.value.settings.showExtraHubTools)
+
+        vm.switchPreset("racing")
+        assertEquals("racing", vm.uiState.value.activePresetId)
+        assertEquals(GameInputProfile.BROWSER_RACING, vm.uiState.value.settings.gameInputProfile)
+        assertTrue(vm.uiState.value.settings.unsupportedGameKeyMap)
+        assertFalse(vm.uiState.value.mouseToggleEnabled)
+
+        // RT (Gas) + Left Stick Left (Steer) + Y (Nitro) -> W + Up Arrow + A + Left Arrow + LShift mod
+        val report = GameHidGamepadDescriptor.buildRacingKeyboardReport(
+            state = GamepadInputState(
+                buttonsMask = GamepadInputState.BTN_Y,
+                leftX = -0.8f,
+                rt = 1.0f
+            ),
+            triggerThreshold = 0.10f
+        )
+        assertEquals(0x02, report[0].toInt() and 0xFF) // Left Shift modifier
+        val keyUsages = report.drop(2).map { it.toInt() and 0xFF }
+        assertTrue(keyUsages.contains(0x1A)) // W
+        assertTrue(keyUsages.contains(0x52)) // Up Arrow
+        assertTrue(keyUsages.contains(0x04)) // A
+        assertTrue(keyUsages.contains(0x50)) // Left Arrow
+
+        // Released -> empty zero report
+        val released = GameHidGamepadDescriptor.buildRacingKeyboardReport(
+            state = GamepadInputState(),
+            triggerThreshold = 0.10f
+        )
+        assertArrayEquals(ByteArray(8), released)
+    }
+
+    @Test
+    fun layoutEditor_supportsMoveMakeFillAndCommitUpdate() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = GameControllerPreferencesRepository(context)
+        repo.resetAllControllerSettings()
+        val vm = GameControllerViewModel(context, repo)
+
+        vm.navigateTo(ControllerScreenRoute.LAYOUT_EDITOR)
+        vm.selectEditorControl(GameControlId.RT)
+        vm.moveControlPlacement(GameControlId.RT, 0.88f, 0.22f)
+        vm.makeFillSelectedControl()
+
+        val rtAfterFill = vm.uiState.value.activePreset?.placements?.first { it.id == GameControlId.RT }
+        assertNotNull(rtAfterFill)
+        assertEquals(0.88f, rtAfterFill!!.xFrac, 0.001f)
+        assertTrue(rtAfterFill.scale >= 1.35f)
+        assertEquals(1.0f, rtAfterFill.opacity, 0.001f)
+
+        vm.makeFillScreenLayout()
+        assertTrue(vm.uiState.value.settings.autoFitAllScreens)
+
+        vm.toggleExtraHubTools()
+        assertTrue(vm.uiState.value.settings.showExtraHubTools)
+
+        vm.commitLayoutUpdate()
+        assertEquals(ControllerScreenRoute.MAIN_CONTROLLER, vm.uiState.value.currentScreen)
+        assertEquals("Controller layout updated", vm.uiState.value.infoMessage)
     }
 }
 

@@ -41,7 +41,8 @@ class GameControllerPreferencesRepository @Inject constructor(
                     GameInputProfile.valueOf(o.optString("gameProfile", GameInputProfile.GAMEPAD_STANDARD.name))
                 }.getOrDefault(GameInputProfile.GAMEPAD_STANDARD),
                 onlineRelayUrl = o.optString("onlineRelayUrl", ""),
-                autoReconnectOnLaunch = o.optBoolean("autoReconnect", true)
+                autoReconnectOnLaunch = o.optBoolean("autoReconnect", true),
+                showExtraHubTools = o.optBoolean("showExtraHubTools", false)
             )
         }.getOrDefault(ControllerSettings())
     }
@@ -63,6 +64,7 @@ class GameControllerPreferencesRepository @Inject constructor(
             put("gameProfile", settings.gameInputProfile.name)
             put("onlineRelayUrl", settings.onlineRelayUrl)
             put("autoReconnect", settings.autoReconnectOnLaunch)
+            put("showExtraHubTools", settings.showExtraHubTools)
         }
         prefs.edit().putString(KEY_SETTINGS, o.toString()).apply()
     }

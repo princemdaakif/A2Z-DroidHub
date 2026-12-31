@@ -44,6 +44,7 @@ class GameControllerViewModel @Inject constructor(
     private var rawRightY = 0f
     private var rawLt = 0f
     private var rawRt = 0f
+    private var wasRtHeavyRumbleActive = false
 
     private val gyroEngine = GameGyroSensorEngine(appContext) { dx, dy ->
         val s = _uiState.value
@@ -425,6 +426,11 @@ class GameControllerViewModel @Inject constructor(
                 local1v1InputSplit = false,
                 gyroAimingEnabled = true,
                 triggerThreshold = 0.08f
+            )
+            GameInputProfile.BROWSER_RACING -> s.settings.copy(
+                gameInputProfile = profile,
+                unsupportedGameKeyMap = true,
+                local1v1InputSplit = false
             )
         }
         prefsRepo.saveSettings(updatedSettings)
@@ -821,10 +827,12 @@ class GameControllerViewModel @Inject constructor(
         val ltCal = GamepadInputState.applyTriggerThreshold(rawLt, cfg.triggerThreshold)
         val rtCal = GamepadInputState.applyTriggerThreshold(rawRt, cfg.triggerThreshold)
 
-        // Haptic dual-motor trigger rumble on heavy RT pull
-        if (rtCal > 0.85f && cfg.hapticRumbleEnabled) {
+        // Haptic dual-motor trigger rumble edge-triggered once per heavy RT pull
+        val isHeavyRt = rtCal > 0.85f
+        if (isHeavyRt && !wasRtHeavyRumbleActive && cfg.hapticRumbleEnabled) {
             GameHapticEngine.triggerDualMotorRumble(appContext, true, cfg.hapticIntensity, pulseMs = 16L)
         }
+        wasRtHeavyRumbleActive = isHeavyRt
 
         val frame = GamepadInputState(
             buttonsMask = effectiveMask,
@@ -916,11 +924,77 @@ class GameControllerViewModel @Inject constructor(
         val preset = state.activePreset ?: return
         val newPlacements = preset.placements.map { p ->
             if (p.id == id) p.copy(
-                xFrac = xFrac.coerceIn(0.05f, 0.95f),
-                yFrac = yFrac.coerceIn(0.14f, 0.90f)
+                xFrac = xFrac.coerceIn(0.04f, 0.96f),
+                yFrac = yFrac.coerceIn(0.10f, 0.92f)
             ) else p
         }
         saveUpdatedPreset(preset.copy(placements = newPlacements))
+    }
+
+    fun makeFillSelectedControl() {
+        val state = _uiState.value
+        val targetId = state.selectedEditorControlId ?: return
+        val preset = state.activePreset ?: return
+        val newPlacements = preset.placements.map { p ->
+            if (p.id == targetId) {
+                val expand = p.scale < 1.30f
+                p.copy(
+                    scale = if (expand) 1.38f else 1.0f,
+                    opacity = 1.0f
+                )
+            } else p
+        }
+        saveUpdatedPreset(preset.copy(placements = newPlacements))
+    }
+
+    fun makeFillScreenLayout() {
+        val state = _uiState.value
+        val preset = state.activePreset ?: return
+        val filledSettings = state.settings.copy(autoFitAllScreens = true)
+        prefsRepo.saveSettings(filledSettings)
+        val newPlacements = preset.placements.map { p ->
+            if (!p.visible) return@map p
+            when (p.id) {
+                GameControlId.LT -> p.copy(xFrac = 0.08f, yFrac = 0.17f, scale = 1.32f, opacity = 1.0f)
+                GameControlId.LB -> p.copy(xFrac = 0.21f, yFrac = 0.17f, scale = 1.24f, opacity = 1.0f)
+                GameControlId.LEFT_STICK -> p.copy(xFrac = 0.15f, yFrac = 0.49f, scale = 1.26f, opacity = 1.0f)
+                GameControlId.DPAD -> p.copy(xFrac = 0.15f, yFrac = 0.81f, scale = 1.22f, opacity = 1.0f)
+                GameControlId.CENTER_HUB -> p.copy(xFrac = 0.50f, yFrac = 0.52f, scale = 1.08f, opacity = 1.0f)
+                GameControlId.RB -> p.copy(xFrac = 0.79f, yFrac = 0.17f, scale = 1.24f, opacity = 1.0f)
+                GameControlId.RT -> p.copy(xFrac = 0.92f, yFrac = 0.17f, scale = 1.32f, opacity = 1.0f)
+                GameControlId.ABXY_CLUSTER -> p.copy(xFrac = 0.85f, yFrac = 0.49f, scale = 1.26f, opacity = 1.0f)
+                GameControlId.RIGHT_STICK -> p.copy(xFrac = 0.85f, yFrac = 0.81f, scale = 1.24f, opacity = 1.0f)
+                else -> p.copy(scale = p.scale.coerceAtLeast(1.15f), opacity = 1.0f)
+            }
+        }
+        val updatedList = _uiState.value.presets.map {
+            if (it.id == preset.id) preset.copy(placements = newPlacements) else it
+        }
+        prefsRepo.savePresets(updatedList)
+        _uiState.update {
+            it.copy(
+                settings = filledSettings,
+                presets = updatedList,
+                infoMessage = "Expanded controls to fill screen"
+            )
+        }
+    }
+
+    fun toggleExtraHubTools() {
+        updateSettings { it.copy(showExtraHubTools = !it.showExtraHubTools) }
+    }
+
+    fun commitLayoutUpdate() {
+        val state = _uiState.value
+        prefsRepo.savePresets(state.presets)
+        prefsRepo.saveActivePresetId(state.activePresetId)
+        prefsRepo.saveSettings(state.settings)
+        _uiState.update {
+            it.copy(
+                currentScreen = ControllerScreenRoute.MAIN_CONTROLLER,
+                infoMessage = "Controller layout updated"
+            )
+        }
     }
 
     fun toggleControlVisibility(id: GameControlId) {
@@ -935,6 +1009,13 @@ class GameControllerViewModel @Inject constructor(
     fun switchPreset(presetId: String) {
         prefsRepo.saveActivePresetId(presetId)
         _uiState.update { it.copy(activePresetId = presetId) }
+        when (presetId) {
+            "racing" -> selectGameInputProfile(GameInputProfile.BROWSER_RACING)
+            "crazygames_1v1" -> selectGameInputProfile(GameInputProfile.BROWSER_WASD_MOUSE)
+            "fps_pro" -> selectGameInputProfile(GameInputProfile.FPS_GYRO_AIM)
+            "smart_tv" -> selectGameInputProfile(GameInputProfile.TV_TABLET_NAV)
+            "xbox_default" -> selectGameInputProfile(GameInputProfile.GAMEPAD_STANDARD)
+        }
     }
 
     fun createNewCustomPreset(name: String) {
