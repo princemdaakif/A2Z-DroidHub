@@ -135,12 +135,11 @@ class AiModelManagerRepository @Inject constructor(
 
         val recommendedPreview = when {
             availMb < 800L -> 1080
-            isLowRam -> 1440
-            else -> 1920
+            isLowRam -> 1280
+            else -> 1440
         }
         val recommendedTile = when {
-            availMb < 900L -> 256
-            isLowRam -> 384
+            availMb < 900L -> 384
             else -> 512
         }
 

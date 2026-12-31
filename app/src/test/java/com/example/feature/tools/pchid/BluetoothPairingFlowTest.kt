@@ -122,4 +122,23 @@ class BluetoothPairingFlowTest {
             assertTrue(text.contains("getProfileProxy(HID_DEVICE) returned false"))
         }
     }
+
+    @Test
+    fun isLikelyPcDevice_acceptsPcsAndRejectsAccessoriesTvsAndRawMacs() {
+        val computer = android.bluetooth.BluetoothClass.Device.Major.COMPUTER
+        val audioVideo = android.bluetooth.BluetoothClass.Device.Major.AUDIO_VIDEO
+        val wearable = android.bluetooth.BluetoothClass.Device.Major.WEARABLE
+        val misc = android.bluetooth.BluetoothClass.Device.Major.MISC
+
+        assertTrue(BluetoothHidController.isLikelyPcDevice("DESKTOP-3C270IA", computer))
+        assertTrue(BluetoothHidController.isLikelyPcDevice("DESKTOP-3C270IA", misc))
+
+        assertFalse(BluetoothHidController.isLikelyPcDevice("AirPods Pro", audioVideo))
+        assertFalse(BluetoothHidController.isLikelyPcDevice("DIZO Watch R Talk", wearable))
+        assertFalse(BluetoothHidController.isLikelyPcDevice("DIZO Watch R Talk", misc))
+        assertFalse(BluetoothHidController.isLikelyPcDevice("ERD TWS-150", audioVideo))
+        assertFalse(BluetoothHidController.isLikelyPcDevice("Media Center", audioVideo))
+        assertFalse(BluetoothHidController.isLikelyPcDevice("20:E8:4A:0F:6D:C5", misc))
+    }
 }
+

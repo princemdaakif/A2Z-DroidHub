@@ -17,17 +17,18 @@ import com.google.mlkit.vision.segmentation.subject.SubjectSegmenterOptions
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import dagger.hilt.android.qualifiers.ApplicationContext
-import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
-import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import org.tensorflow.lite.DataType
 import org.tensorflow.lite.Interpreter
 import org.tensorflow.lite.gpu.CompatibilityList
@@ -44,9 +45,42 @@ class AiNeuralRuntimeRunner @Inject constructor(
     @ApplicationContext private val context: Context,
     private val modelRepository: AiModelManagerRepository
 ) {
+    private data class CachedOnnx(
+        val session: OrtSession,
+        val fileLength: Long,
+        val fileLastMod: Long,
+        val accelLabel: String
+    )
+
+    private data class CachedTflite(
+        val interpreter: Interpreter,
+        val gpuDelegate: GpuDelegate?,
+        val fileLength: Long,
+        val fileLastMod: Long,
+        val accelLabel: String
+    )
+
+    private val onnxCache = ConcurrentHashMap<String, CachedOnnx>()
+    private val tfliteCache = ConcurrentHashMap<String, CachedTflite>()
+    private val mlKitTimeoutMs = 2500L
+    private val mlKitMaxDimPx = 640
+
     /**
-     * Executes an installed ONNX image-to-image/mask model safely with automatic tile sizing,
-     * dynamic tensor shape adaptation, and immediate native resource disposal.
+     * Releases any cached ONNX/TFLite sessions to reclaim native memory when leaving Studio.
+     */
+    fun releaseCachedSessions() {
+        onnxCache.values.forEach { runCatching { it.session.close() } }
+        onnxCache.clear()
+        tfliteCache.values.forEach {
+            runCatching { it.interpreter.close() }
+            runCatching { it.gpuDelegate?.close() }
+        }
+        tfliteCache.clear()
+    }
+
+    /**
+     * Executes an installed ONNX image-to-image/mask model with cached sessions so tiled
+     * processing does NOT reload/re-optimize the model file for every tile.
      */
     fun runOnnxImageModel(
         modelId: AiModelId,
@@ -65,92 +99,121 @@ class AiNeuralRuntimeRunner @Inject constructor(
         }
 
         val env = OrtEnvironment.getEnvironment()
+        val useNnapi = accelerationMode == AccelerationMode.GPU_PREFERRED && caps.nnapiAvailable && !caps.isLowRamDevice
+        val cacheKey = "${modelId.name}_${if (useNnapi) "nnapi" else "cpu"}"
+
+        val cached = getOrCreateOnnxSession(
+            env = env,
+            cacheKey = cacheKey,
+            modelPath = modelFile.absolutePath,
+            fileLength = modelFile.length(),
+            fileLastMod = modelFile.lastModified(),
+            useNnapi = useNnapi,
+            isLowRam = caps.isLowRamDevice
+        )
+
+        val session = cached.session
+        val inputNames = session.inputNames.toList()
+        val primaryName = inputNames.firstOrNull()
+            ?: throw IllegalStateException("Model has no inputs")
+        val inputInfo = session.inputInfo[primaryName]?.info as? ai.onnxruntime.TensorInfo
+        val expectedShape = inputInfo?.shape ?: longArrayOf(1, 3, inputBitmap.height.toLong(), inputBitmap.width.toLong())
+
+        val modelH = expectedShape.getOrNull(2)?.toInt()?.takeIf { it > 0 } ?: modelId.inputSize
+        val modelW = expectedShape.getOrNull(3)?.toInt()?.takeIf { it > 0 } ?: modelId.inputSize
+
+        val resized = if (inputBitmap.width != modelW || inputBitmap.height != modelH) {
+            Bitmap.createScaledBitmap(inputBitmap, modelW, modelH, true)
+        } else {
+            inputBitmap
+        }
+
+        val feed = mutableMapOf<String, OnnxTensor>()
+        try {
+            val imgTensor = bitmapToNchwFloatTensor(env, resized, normalizeMinusOneToOne = isGanMinusOneToOne(modelId))
+            feed[primaryName] = imgTensor
+
+            if (inputNames.size >= 2 && maskBitmap != null) {
+                val maskName = inputNames[1]
+                val resizedMask = if (maskBitmap.width != modelW || maskBitmap.height != modelH) {
+                    Bitmap.createScaledBitmap(maskBitmap, modelW, modelH, true)
+                } else maskBitmap
+                feed[maskName] = maskToNchwFloatTensor(env, resizedMask)
+                if (resizedMask !== maskBitmap) resizedMask.recycle()
+            }
+
+            synchronized(session) {
+                session.run(feed).use { outputs ->
+                    val firstOutput = outputs[0].value
+                    val outBitmap = tensorOutputToBitmap(
+                        raw = firstOutput,
+                        fallbackWidth = modelW,
+                        fallbackHeight = modelH,
+                        isAlphaMatte = modelId == AiModelId.U2NET || modelId == AiModelId.MODNET,
+                        minusOneToOne = isGanMinusOneToOne(modelId),
+                        sourceForAlpha = resized
+                    )
+                    val finalBmp = if (outBitmap.width != inputBitmap.width || outBitmap.height != inputBitmap.height) {
+                        if (modelId == AiModelId.REAL_ESRGAN || modelId == AiModelId.SWINIR) {
+                            outBitmap
+                        } else {
+                            Bitmap.createScaledBitmap(outBitmap, inputBitmap.width, inputBitmap.height, true).also {
+                                if (it !== outBitmap) outBitmap.recycle()
+                            }
+                        }
+                    } else {
+                        outBitmap
+                    }
+                    if (resized !== inputBitmap) resized.recycle()
+                    Pair(
+                        finalBmp,
+                        NeuralExecutionMeta(
+                            engineLabel = "${modelId.displayName} (${cached.accelLabel})",
+                            usedInstalledModel = modelId
+                        )
+                    )
+                }
+            }
+        } finally {
+            feed.values.forEach { runCatching { it.close() } }
+        }
+    }
+
+    private fun getOrCreateOnnxSession(
+        env: OrtEnvironment,
+        cacheKey: String,
+        modelPath: String,
+        fileLength: Long,
+        fileLastMod: Long,
+        useNnapi: Boolean,
+        isLowRam: Boolean
+    ): CachedOnnx {
+        val existing = onnxCache[cacheKey]
+        if (existing != null && existing.fileLength == fileLength && existing.fileLastMod == fileLastMod) {
+            return existing
+        }
+        existing?.let { runCatching { it.session.close() } }
+
+        val threads = if (isLowRam) 2 else Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
         val opts = OrtSession.SessionOptions().apply {
-            setIntraOpNumThreads(if (caps.isLowRamDevice) 2 else 4)
+            setIntraOpNumThreads(threads)
             setInterOpNumThreads(1)
-            setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-            if (accelerationMode != AccelerationMode.CPU_ONLY && caps.nnapiAvailable) {
+            // BASIC_OPT starts up ~10x faster than ALL_OPT on mobile CPUs while keeping fast SIMD kernels.
+            setOptimizationLevel(OrtSession.SessionOptions.OptLevel.BASIC_OPT)
+            if (useNnapi) {
                 runCatching { addNnapi() }
             }
         }
-
-        val accelLabel = if (accelerationMode != AccelerationMode.CPU_ONLY && caps.nnapiAvailable) {
-            "ONNX NNAPI/CPU"
-        } else {
-            "ONNX CPU"
-        }
-
-        opts.use { sessionOptions ->
-            env.createSession(modelFile.absolutePath, sessionOptions).use { session ->
-                val inputNames = session.inputNames.toList()
-                val primaryName = inputNames.firstOrNull()
-                    ?: throw IllegalStateException("Model has no inputs")
-                val inputInfo = session.inputInfo[primaryName]?.info as? ai.onnxruntime.TensorInfo
-                val expectedShape = inputInfo?.shape ?: longArrayOf(1, 3, inputBitmap.height.toLong(), inputBitmap.width.toLong())
-
-                val modelH = expectedShape.getOrNull(2)?.toInt()?.takeIf { it > 0 } ?: modelId.inputSize
-                val modelW = expectedShape.getOrNull(3)?.toInt()?.takeIf { it > 0 } ?: modelId.inputSize
-
-                val resized = if (inputBitmap.width != modelW || inputBitmap.height != modelH) {
-                    Bitmap.createScaledBitmap(inputBitmap, modelW, modelH, true)
-                } else {
-                    inputBitmap
-                }
-
-                val feed = mutableMapOf<String, OnnxTensor>()
-                try {
-                    val imgTensor = bitmapToNchwFloatTensor(env, resized, normalizeMinusOneToOne = isGanMinusOneToOne(modelId))
-                    feed[primaryName] = imgTensor
-
-                    if (inputNames.size >= 2 && maskBitmap != null) {
-                        val maskName = inputNames[1]
-                        val resizedMask = if (maskBitmap.width != modelW || maskBitmap.height != modelH) {
-                            Bitmap.createScaledBitmap(maskBitmap, modelW, modelH, true)
-                        } else maskBitmap
-                        feed[maskName] = maskToNchwFloatTensor(env, resizedMask)
-                        if (resizedMask !== maskBitmap) resizedMask.recycle()
-                    }
-
-                    session.run(feed).use { outputs ->
-                        val firstOutput = outputs[0].value
-                        val outBitmap = tensorOutputToBitmap(
-                            raw = firstOutput,
-                            fallbackWidth = modelW,
-                            fallbackHeight = modelH,
-                            isAlphaMatte = modelId == AiModelId.U2NET || modelId == AiModelId.MODNET,
-                            minusOneToOne = isGanMinusOneToOne(modelId),
-                            sourceForAlpha = resized
-                        )
-                        val finalBmp = if (outBitmap.width != inputBitmap.width || outBitmap.height != inputBitmap.height) {
-                            if (modelId == AiModelId.REAL_ESRGAN || modelId == AiModelId.SWINIR) {
-                                outBitmap
-                            } else {
-                                Bitmap.createScaledBitmap(outBitmap, inputBitmap.width, inputBitmap.height, true).also {
-                                    if (it !== outBitmap) outBitmap.recycle()
-                                }
-                            }
-                        } else {
-                            outBitmap
-                        }
-                        if (resized !== inputBitmap) resized.recycle()
-                        Pair(
-                            finalBmp,
-                            NeuralExecutionMeta(
-                                engineLabel = "${modelId.displayName} ($accelLabel)",
-                                usedInstalledModel = modelId
-                            )
-                        )
-                    }
-                } finally {
-                    feed.values.forEach { runCatching { it.close() } }
-                }
-            }
+        val session = opts.use { env.createSession(modelPath, it) }
+        val accelLabel = if (useNnapi) "ONNX NNAPI/CPU" else "ONNX CPU"
+        return CachedOnnx(session, fileLength, fileLastMod, accelLabel).also {
+            onnxCache[cacheKey] = it
         }
     }
 
     /**
-     * Executes an installed TensorFlow Lite model (.tflite) with GPU Delegate when supported
-     * and safe CPU XNNPACK fallback.
+     * Executes an installed TensorFlow Lite model (.tflite) using a cached Interpreter
+     * so repeated edits & tiles execute instantaneously.
      */
     fun runTfliteImageModel(
         modelId: AiModelId,
@@ -165,30 +228,20 @@ class AiNeuralRuntimeRunner @Inject constructor(
             throw IllegalStateException("Low free RAM (${caps.availRamMb} MB) for ${modelId.displayName}")
         }
 
-        var gpuDelegate: GpuDelegate? = null
-        val options = Interpreter.Options().apply {
-            setNumThreads(if (caps.isLowRamDevice) 2 else 4)
-            setUseXNNPACK(true)
-            if (accelerationMode != AccelerationMode.CPU_ONLY && modelId.supportsGpuDelegate) {
-                runCatching {
-                    if (CompatibilityList().isDelegateSupportedOnThisDevice) {
-                        gpuDelegate = GpuDelegate()
-                        addDelegate(gpuDelegate)
-                    }
-                }
-            }
-        }
-        val accelLabel = if (gpuDelegate != null) "TFLite GPU" else "TFLite CPU/XNNPACK"
+        val tryGpu = accelerationMode == AccelerationMode.GPU_PREFERRED &&
+            modelId.supportsGpuDelegate &&
+            !caps.isLowRamDevice
+        val cacheKey = "${modelId.name}_${if (tryGpu) "gpu" else "cpu"}"
 
-        val interpreter = try {
-            Interpreter(modelFile, options)
-        } catch (t: Throwable) {
-            gpuDelegate?.close()
-            gpuDelegate = null
-            Interpreter(modelFile, Interpreter.Options().setNumThreads(2).setUseXNNPACK(true))
-        }
+        val cached = getOrCreateTfliteInterpreter(
+            cacheKey = cacheKey,
+            modelFile = modelFile,
+            tryGpu = tryGpu,
+            isLowRam = caps.isLowRamDevice
+        )
 
-        try {
+        val interpreter = cached.interpreter
+        synchronized(interpreter) {
             val inTensor = interpreter.getInputTensor(0)
             val inShape = inTensor.shape() // [1, H, W, C]
             val modelH = inShape.getOrNull(1)?.takeIf { it > 0 } ?: modelId.inputSize
@@ -196,13 +249,21 @@ class AiNeuralRuntimeRunner @Inject constructor(
             val inChannels = inShape.getOrNull(3)?.takeIf { it > 0 } ?: 3
             val inType = inTensor.dataType()
 
-            val resized = Bitmap.createScaledBitmap(inputBitmap, modelW, modelH, true)
+            val resized = if (inputBitmap.width != modelW || inputBitmap.height != modelH) {
+                Bitmap.createScaledBitmap(inputBitmap, modelW, modelH, true)
+            } else {
+                inputBitmap
+            }
+            val resizedMask = maskBitmap?.let {
+                if (it.width != modelW || it.height != modelH) Bitmap.createScaledBitmap(it, modelW, modelH, true) else it
+            }
             val inputBuffer = bitmapToTfliteByteBuffer(
                 bitmap = resized,
-                mask = maskBitmap?.let { Bitmap.createScaledBitmap(it, modelW, modelH, true) },
+                mask = resizedMask,
                 channels = inChannels,
                 dataType = inType
             )
+            if (resizedMask != null && resizedMask !== maskBitmap) resizedMask.recycle()
 
             val outTensor = interpreter.getOutputTensor(0)
             val outShape = outTensor.shape()
@@ -235,67 +296,203 @@ class AiNeuralRuntimeRunner @Inject constructor(
             Pair(
                 finalBmp,
                 NeuralExecutionMeta(
-                    engineLabel = "${modelId.displayName} ($accelLabel)",
+                    engineLabel = "${modelId.displayName} (${cached.accelLabel})",
                     usedInstalledModel = modelId
                 )
             )
-        } finally {
-            runCatching { interpreter.close() }
-            runCatching { gpuDelegate?.close() }
         }
     }
 
+    private fun getOrCreateTfliteInterpreter(
+        cacheKey: String,
+        modelFile: java.io.File,
+        tryGpu: Boolean,
+        isLowRam: Boolean
+    ): CachedTflite {
+        val len = modelFile.length()
+        val mod = modelFile.lastModified()
+        val existing = tfliteCache[cacheKey]
+        if (existing != null && existing.fileLength == len && existing.fileLastMod == mod) {
+            return existing
+        }
+        existing?.let {
+            runCatching { it.interpreter.close() }
+            runCatching { it.gpuDelegate?.close() }
+        }
+
+        val threads = if (isLowRam) 2 else Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
+        var gpuDelegate: GpuDelegate? = null
+        val options = Interpreter.Options().apply {
+            setNumThreads(threads)
+            setUseXNNPACK(true)
+            if (tryGpu) {
+                runCatching {
+                    if (CompatibilityList().isDelegateSupportedOnThisDevice) {
+                        gpuDelegate = GpuDelegate()
+                        addDelegate(gpuDelegate)
+                    }
+                }
+            }
+        }
+        val accelLabel = if (gpuDelegate != null) "TFLite GPU" else "TFLite XNNPACK"
+        val interpreter = try {
+            Interpreter(modelFile, options)
+        } catch (_: Throwable) {
+            gpuDelegate?.close()
+            gpuDelegate = null
+            Interpreter(modelFile, Interpreter.Options().setNumThreads(threads).setUseXNNPACK(true))
+        }
+        return CachedTflite(interpreter, gpuDelegate, len, mod, accelLabel).also {
+            tfliteCache[cacheKey] = it
+        }
+    }
+
+    /**
+     * Runs ML Kit Subject Segmentation on a fast downscaled proxy with a strict 2.5s timeout
+     * so offline devices without Play Services modules never hang forever.
+     */
     suspend fun detectSubjectMask(bitmap: Bitmap): FloatArray? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return null
-        return runCatching {
-            val opts = SubjectSegmenterOptions.Builder()
-                .enableForegroundConfidenceMask()
-                .build()
-            val segmenter = SubjectSegmentation.getClient(opts)
-            try {
-                val inputImage = InputImage.fromBitmap(bitmap, 0)
-                val result = segmenter.process(inputImage).awaitResult()
-                val maskBuf = result.foregroundConfidenceMask ?: return null
-                val len = bitmap.width * bitmap.height
-                val out = FloatArray(len)
-                maskBuf.rewind()
-                for (i in 0 until minOf(len, maskBuf.remaining())) {
-                    out[i] = maskBuf.get().coerceIn(0f, 1f)
-                }
-                out
-            } finally {
-                runCatching { segmenter.close() }
+        val proxy = createFastProxy(bitmap, 512)
+        val shouldRecycle = proxy !== bitmap
+        return try {
+            withTimeoutOrNull(mlKitTimeoutMs) {
+                runCatching {
+                    val opts = SubjectSegmenterOptions.Builder()
+                        .enableForegroundConfidenceMask()
+                        .build()
+                    val segmenter = SubjectSegmentation.getClient(opts)
+                    try {
+                        val result = segmenter.process(InputImage.fromBitmap(proxy, 0)).awaitResult()
+                        val maskBuf = result.foregroundConfidenceMask ?: return@runCatching null
+                        val pw = proxy.width
+                        val ph = proxy.height
+                        val pLen = pw * ph
+                        val small = FloatArray(pLen)
+                        maskBuf.rewind()
+                        for (i in 0 until minOf(pLen, maskBuf.remaining())) {
+                            small[i] = maskBuf.get().coerceIn(0f, 1f)
+                        }
+                        if (pw == bitmap.width && ph == bitmap.height) {
+                            small
+                        } else {
+                            upscaleFloatMaskBilinear(small, pw, ph, bitmap.width, bitmap.height)
+                        }
+                    } finally {
+                        runCatching { segmenter.close() }
+                    }
+                }.getOrNull()
             }
-        }.getOrNull()
+        } finally {
+            if (shouldRecycle) proxy.recycle()
+        }
     }
 
     suspend fun detectFaceBoxes(bitmap: Bitmap): List<Rect> {
-        return runCatching {
-            val opts = FaceDetectorOptions.Builder()
-                .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
-                .build()
-            val detector = FaceDetection.getClient(opts)
-            try {
-                val faces = detector.process(InputImage.fromBitmap(bitmap, 0)).awaitResult()
-                faces.map { it.boundingBox }
-            } finally {
-                runCatching { detector.close() }
-            }
-        }.getOrDefault(emptyList())
+        val proxy = createFastProxy(bitmap, mlKitMaxDimPx)
+        val shouldRecycle = proxy !== bitmap
+        val sx = bitmap.width.toFloat() / max(1, proxy.width)
+        val sy = bitmap.height.toFloat() / max(1, proxy.height)
+        return try {
+            withTimeoutOrNull(mlKitTimeoutMs) {
+                runCatching {
+                    val opts = FaceDetectorOptions.Builder()
+                        .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
+                        .build()
+                    val detector = FaceDetection.getClient(opts)
+                    try {
+                        val faces = detector.process(InputImage.fromBitmap(proxy, 0)).awaitResult()
+                        faces.map { face ->
+                            val b = face.boundingBox
+                            Rect(
+                                (b.left * sx).roundToInt().coerceIn(0, bitmap.width),
+                                (b.top * sy).roundToInt().coerceIn(0, bitmap.height),
+                                (b.right * sx).roundToInt().coerceIn(0, bitmap.width),
+                                (b.bottom * sy).roundToInt().coerceIn(0, bitmap.height)
+                            )
+                        }
+                    } finally {
+                        runCatching { detector.close() }
+                    }
+                }.getOrDefault(emptyList())
+            }.orEmpty()
+        } finally {
+            if (shouldRecycle) proxy.recycle()
+        }
     }
 
     suspend fun detectTextBoxes(bitmap: Bitmap): List<Rect> {
-        return runCatching {
-            val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-            try {
-                val text = recognizer.process(InputImage.fromBitmap(bitmap, 0)).awaitResult()
-                text.textBlocks.flatMap { block ->
-                    block.lines.mapNotNull { it.boundingBox }
-                }
-            } finally {
-                runCatching { recognizer.close() }
+        val proxy = createFastProxy(bitmap, 960)
+        val shouldRecycle = proxy !== bitmap
+        val sx = bitmap.width.toFloat() / max(1, proxy.width)
+        val sy = bitmap.height.toFloat() / max(1, proxy.height)
+        return try {
+            withTimeoutOrNull(mlKitTimeoutMs) {
+                runCatching {
+                    val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+                    try {
+                        val text = recognizer.process(InputImage.fromBitmap(proxy, 0)).awaitResult()
+                        text.textBlocks.flatMap { block ->
+                            block.lines.mapNotNull { line ->
+                                line.boundingBox?.let { b ->
+                                    Rect(
+                                        (b.left * sx).roundToInt().coerceIn(0, bitmap.width),
+                                        (b.top * sy).roundToInt().coerceIn(0, bitmap.height),
+                                        (b.right * sx).roundToInt().coerceIn(0, bitmap.width),
+                                        (b.bottom * sy).roundToInt().coerceIn(0, bitmap.height)
+                                    )
+                                }
+                            }
+                        }
+                    } finally {
+                        runCatching { recognizer.close() }
+                    }
+                }.getOrDefault(emptyList())
+            }.orEmpty()
+        } finally {
+            if (shouldRecycle) proxy.recycle()
+        }
+    }
+
+    private fun createFastProxy(src: Bitmap, maxEdge: Int): Bitmap {
+        val longest = max(src.width, src.height)
+        if (longest <= maxEdge) return src
+        val ratio = maxEdge.toFloat() / longest.toFloat()
+        val w = (src.width * ratio).roundToInt().coerceAtLeast(1)
+        val h = (src.height * ratio).roundToInt().coerceAtLeast(1)
+        return Bitmap.createScaledBitmap(src, w, h, true)
+    }
+
+    private fun upscaleFloatMaskBilinear(
+        small: FloatArray,
+        sw: Int,
+        sh: Int,
+        dw: Int,
+        dh: Int
+    ): FloatArray {
+        val out = FloatArray(dw * dh)
+        val xRatio = (sw - 1).toFloat() / max(1, dw - 1)
+        val yRatio = (sh - 1).toFloat() / max(1, dh - 1)
+        for (y in 0 until dh) {
+            val fy = y * yRatio
+            val y0 = fy.toInt().coerceIn(0, sh - 1)
+            val y1 = (y0 + 1).coerceAtMost(sh - 1)
+            val wy = fy - y0
+            val wyInv = 1f - wy
+            val row0 = y0 * sw
+            val row1 = y1 * sw
+            val dstRow = y * dw
+            for (x in 0 until dw) {
+                val fx = x * xRatio
+                val x0 = fx.toInt().coerceIn(0, sw - 1)
+                val x1 = (x0 + 1).coerceAtMost(sw - 1)
+                val wx = fx - x0
+                val top = small[row0 + x0] * (1f - wx) + small[row0 + x1] * wx
+                val bot = small[row1 + x0] * (1f - wx) + small[row1 + x1] * wx
+                out[dstRow + x] = top * wyInv + bot * wy
             }
-        }.getOrDefault(emptyList())
+        }
+        return out
     }
 
     private fun isGanMinusOneToOne(id: AiModelId): Boolean =
@@ -312,11 +509,12 @@ class AiNeuralRuntimeRunner @Inject constructor(
         val pixels = IntArray(plane)
         bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
         val floats = FloatArray(3 * plane)
+        val inv255 = 1f / 255f
         for (i in 0 until plane) {
             val c = pixels[i]
-            val r = ((c ushr 16) and 0xFF) / 255f
-            val g = ((c ushr 8) and 0xFF) / 255f
-            val b = (c and 0xFF) / 255f
+            val r = ((c ushr 16) and 0xFF) * inv255
+            val g = ((c ushr 8) and 0xFF) * inv255
+            val b = (c and 0xFF) * inv255
             if (normalizeMinusOneToOne) {
                 floats[i] = r * 2f - 1f
                 floats[plane + i] = g * 2f - 1f
@@ -338,8 +536,7 @@ class AiNeuralRuntimeRunner @Inject constructor(
         val pixels = IntArray(plane)
         mask.getPixels(pixels, 0, w, 0, 0, w, h)
         val floats = FloatArray(plane) { i ->
-            val lum = (pixels[i] ushr 16) and 0xFF
-            if (lum > 64) 1f else 0f
+            if (((pixels[i] ushr 16) and 0xFF) > 64) 1f else 0f
         }
         return OnnxTensor.createTensor(env, FloatBuffer.wrap(floats), longArrayOf(1, 1, h.toLong(), w.toLong()))
     }
@@ -365,9 +562,11 @@ class AiNeuralRuntimeRunner @Inject constructor(
             scaledSrc.getPixels(pixels, 0, w, 0, 0, w, h)
             val matte = nchw[0]
             for (y in 0 until h) {
+                val mRow = matte[y]
+                val rowOff = y * w
                 for (x in 0 until w) {
-                    val alpha = (matte[y][x].coerceIn(0f, 1f) * 255f).roundToInt()
-                    val idx = y * w + x
+                    val alpha = (mRow[x].coerceIn(0f, 1f) * 255f).toInt()
+                    val idx = rowOff + x
                     pixels[idx] = (alpha shl 24) or (pixels[idx] and 0x00FFFFFF)
                 }
             }
@@ -377,12 +576,18 @@ class AiNeuralRuntimeRunner @Inject constructor(
             val gPlane = nchw[minOf(1, channels - 1)]
             val bPlane = nchw[minOf(2, channels - 1)]
             for (y in 0 until h) {
+                val rRow = rPlane[y]
+                val gRow = gPlane[y]
+                val bRow = bPlane[y]
+                val rowOff = y * w
                 for (x in 0 until w) {
-                    fun toByte(v: Float): Int {
-                        val norm = if (minusOneToOne) (v + 1f) * 0.5f else v
-                        return (norm.coerceIn(0f, 1f) * 255f).roundToInt()
-                    }
-                    pixels[y * w + x] = Color.rgb(toByte(rPlane[y][x]), toByte(gPlane[y][x]), toByte(bPlane[y][x]))
+                    val rv = if (minusOneToOne) (rRow[x] + 1f) * 0.5f else rRow[x]
+                    val gv = if (minusOneToOne) (gRow[x] + 1f) * 0.5f else gRow[x]
+                    val bv = if (minusOneToOne) (bRow[x] + 1f) * 0.5f else bRow[x]
+                    val r = (rv.coerceIn(0f, 1f) * 255f).toInt()
+                    val g = (gv.coerceIn(0f, 1f) * 255f).toInt()
+                    val b = (bv.coerceIn(0f, 1f) * 255f).toInt()
+                    pixels[rowOff + x] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
                 }
             }
         }
@@ -404,6 +609,7 @@ class AiNeuralRuntimeRunner @Inject constructor(
 
         val bytesPerElem = if (dataType == DataType.UINT8) 1 else 4
         val buf = ByteBuffer.allocateDirect(plane * channels * bytesPerElem).order(ByteOrder.nativeOrder())
+        val inv255 = 1f / 255f
         for (i in 0 until plane) {
             val c = pixels[i]
             val r = (c ushr 16) and 0xFF
@@ -418,9 +624,9 @@ class AiNeuralRuntimeRunner @Inject constructor(
                     buf.put(m.toByte())
                 }
             } else {
-                buf.putFloat(r / 255f)
-                if (channels >= 2) buf.putFloat(g / 255f)
-                if (channels >= 3) buf.putFloat(b / 255f)
+                buf.putFloat(r * inv255)
+                if (channels >= 2) buf.putFloat(g * inv255)
+                if (channels >= 3) buf.putFloat(b * inv255)
                 if (channels >= 4) {
                     val m = if (maskPixels != null && ((maskPixels[i] ushr 16) and 0xFF) > 64) 1f else 0f
                     buf.putFloat(m)
@@ -454,12 +660,11 @@ class AiNeuralRuntimeRunner @Inject constructor(
                         if (c1 > c0) 1f else 0f
                     } else c0
                 }
-                val a = (fgScore.coerceIn(0f, 1f) * 255f).roundToInt()
+                val a = (fgScore.coerceIn(0f, 1f) * 255f).toInt()
                 pixels[i] = (a shl 24) or (pixels[i] and 0x00FFFFFF)
             }
             if (src !== sourceForSeg) src.recycle()
         } else if (channels > 4) {
-            // Semantic segmentation class logits [1, H, W, 21] (e.g. DeepLabV3) -> foreground vs background (class 0)
             val src = Bitmap.createScaledBitmap(sourceForSeg, w, h, true)
             src.getPixels(pixels, 0, w, 0, 0, w, h)
             for (i in 0 until plane) {
@@ -487,12 +692,12 @@ class AiNeuralRuntimeRunner @Inject constructor(
                     b = buffer.get().toInt() and 0xFF
                     if (channels == 4) buffer.get()
                 } else {
-                    r = (buffer.float.coerceIn(0f, 1f) * 255f).roundToInt()
-                    g = (buffer.float.coerceIn(0f, 1f) * 255f).roundToInt()
-                    b = (buffer.float.coerceIn(0f, 1f) * 255f).roundToInt()
+                    r = (buffer.float.coerceIn(0f, 1f) * 255f).toInt()
+                    g = (buffer.float.coerceIn(0f, 1f) * 255f).toInt()
+                    b = (buffer.float.coerceIn(0f, 1f) * 255f).toInt()
                     if (channels == 4) buffer.float
                 }
-                pixels[i] = Color.rgb(r, g, b)
+                pixels[i] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
             }
         }
         return Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)

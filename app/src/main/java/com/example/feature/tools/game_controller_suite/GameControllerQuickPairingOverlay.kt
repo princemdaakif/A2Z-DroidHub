@@ -98,6 +98,7 @@ fun GameQuickPairingModalOverlay(
     onToggleSplit1v1: (Boolean) -> Unit,
     onRequestBluetoothPermissions: () -> Unit,
     onRequestDiscoverable: () -> Unit,
+    onRepairBluetooth: (String?) -> Unit = {},
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -289,6 +290,7 @@ fun GameQuickPairingModalOverlay(
                             onConnectManual = onConnectManual,
                             onRequestBluetoothPermissions = onRequestBluetoothPermissions,
                             onRequestDiscoverable = onRequestDiscoverable,
+                            onRepairBluetooth = onRepairBluetooth,
                             modifier = Modifier
                                 .weight(1.15f)
                                 .verticalScroll(rememberScrollState())
@@ -332,7 +334,8 @@ fun GameQuickPairingModalOverlay(
                             onConnectHost = onConnectHost,
                             onConnectManual = onConnectManual,
                             onRequestBluetoothPermissions = onRequestBluetoothPermissions,
-                            onRequestDiscoverable = onRequestDiscoverable
+                            onRequestDiscoverable = onRequestDiscoverable,
+                            onRepairBluetooth = onRepairBluetooth
                         )
                         QuickMultiplayerAndSplitPane(
                             state = state,
@@ -445,6 +448,7 @@ private fun QuickHostsPane(
     onConnectManual: () -> Unit,
     onRequestBluetoothPermissions: () -> Unit,
     onRequestDiscoverable: () -> Unit,
+    onRepairBluetooth: (String?) -> Unit,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -536,6 +540,27 @@ private fun QuickHostsPane(
                     )
                 }
             }
+            if (state.bluetoothNeedsRepairPrompt) {
+                Surface(
+                    onClick = {
+                        onRepairBluetooth(
+                            state.lastPairedHost?.takeIf { it.protocol == ConnectionProtocol.BLUETOOTH }?.address
+                        )
+                    },
+                    shape = RoundedCornerShape(9.dp),
+                    color = GameCtrlPalette.AccentIndigo,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                ) {
+                    Text(
+                        text = "Fix & Re-pair (Clear stale PC Bluetooth cache)",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                    )
+                }
+            }
         } else {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -580,15 +605,24 @@ private fun QuickHostsPane(
             }
         }
 
-        if (state.discoveredHosts.isEmpty()) {
+        val visibleHosts = if (state.protocol == ConnectionProtocol.BLUETOOTH) {
+            state.discoveredHosts.filter { !it.isAccessory }
+        } else {
+            state.discoveredHosts
+        }
+        if (visibleHosts.isEmpty()) {
             Text(
-                text = "Tap Scan to discover nearby PCs & TVs, or enter host IP above.",
+                text = if (state.protocol == ConnectionProtocol.BLUETOOTH) {
+                    "No paired PCs/TVs found. Tap Discoverable & add from PC Bluetooth settings."
+                } else {
+                    "Tap Scan to discover nearby PCs & TVs, or enter host IP above."
+                },
                 style = MaterialTheme.typography.labelSmall,
                 color = GameCtrlPalette.TextSecondary
             )
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                state.discoveredHosts.take(5).forEach { host ->
+                visibleHosts.take(5).forEach { host ->
                     val isCurrent = state.isConnected && state.connectedHostAddress == host.address
                     Row(
                         modifier = Modifier

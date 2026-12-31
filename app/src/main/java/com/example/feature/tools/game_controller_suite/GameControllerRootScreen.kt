@@ -232,6 +232,11 @@ fun GameControllerSuiteScreen(
                         onStartPlaying = { viewModel.navigateTo(ControllerScreenRoute.MAIN_CONTROLLER) },
                         onRequestBluetoothPermissions = handleRequestBtPermissions,
                         onRequestDiscoverable = handleRequestDiscoverable,
+                        onRepairBluetooth = { addr ->
+                            viewModel.repairBluetoothHost(addr)
+                            handleRequestDiscoverable()
+                        },
+                        onSwitchToWifi = { handleSelectProtocol(ConnectionProtocol.WIFI_UDP) },
                         onConnectOnlineRelay = viewModel::connectOnlineRelay,
                         onDisconnectOnlineRelay = viewModel::disconnectOnlineRelay,
                         onShowMessage = viewModel::showNotice
@@ -289,6 +294,10 @@ fun GameControllerSuiteScreen(
                     },
                     onRequestBluetoothPermissions = handleRequestBtPermissions,
                     onRequestDiscoverable = handleRequestDiscoverable,
+                    onRepairBluetooth = { addr ->
+                        viewModel.repairBluetoothHost(addr)
+                        handleRequestDiscoverable()
+                    },
                     onShowMessage = viewModel::showNotice
                 )
             }

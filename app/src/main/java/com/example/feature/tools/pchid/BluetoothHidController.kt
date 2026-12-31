@@ -221,10 +221,10 @@ class BluetoothHidController(
                         val addr = foundDev.address ?: return
                         val major = runCatching { foundDev.bluetoothClass?.majorDeviceClass }
                             .getOrDefault(BluetoothClass.Device.Major.UNCATEGORIZED)
-                        val isPc = major == BluetoothClass.Device.Major.COMPUTER ||
-                            major == BluetoothClass.Device.Major.MISC
+                        val labelRaw = runCatching { foundDev.name }.getOrNull().orEmpty()
+                        val isPc = isLikelyPcDevice(labelRaw, major)
                         if (isPc) {
-                            val label = runCatching { foundDev.name }.getOrNull()?.takeIf { it.isNotBlank() } ?: "PC ($addr)"
+                            val label = labelRaw.takeIf { it.isNotBlank() } ?: "PC ($addr)"
                             discoveredDevicesMap[addr] = PairedPcInfo(
                                 name = label,
                                 address = addr,
@@ -731,7 +731,7 @@ class BluetoothHidController(
             addAction(BluetoothHidDevice.ACTION_CONNECTION_STATE_CHANGED)
         }
         runCatching {
-            ContextCompat.registerReceiver(context, btReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+            ContextCompat.registerReceiver(context, btReceiver, filter, ContextCompat.RECEIVER_EXPORTED)
             receiverRegistered = true
         }
     }
@@ -896,19 +896,26 @@ class BluetoothHidController(
                 descriptor
             )
             // Pass null QoS settings so phone Bluetooth HAL & Windows negotiate default L2CAP MTU reliably.
-            var registered = hid.registerApp(sdp, null, null, mainExecutor, hidCallback)
+            val registered = hid.registerApp(sdp, null, null, mainExecutor, hidCallback)
             if (!registered) {
-                // Clean up any stale prior app registration and try once more
+                // Async BT stack teardown: unregister prior HID app (e.g. Gamepad/TV Remote) and retry after 280ms
+                intentionalReregister = true
                 runCatching { hid.unregisterApp() }
-                registered = hid.registerApp(sdp, null, null, mainExecutor, hidCallback)
-            }
-            if (!registered) {
-                intentionalReregister = false
-                pendingReconnectAddress = null
-                emit(
-                    HidSupportStatus.REGISTER_FAILED,
-                    "This phone could not start Bluetooth keyboard and mouse mode."
-                )
+                mainHandler.postDelayed({
+                    if (hidDevice === hid && !appRegistered && hasConnectPermission()) {
+                        val retryOk = runCatching {
+                            hid.registerApp(sdp, null, null, mainExecutor, hidCallback)
+                        }.getOrDefault(false)
+                        if (!retryOk) {
+                            intentionalReregister = false
+                            pendingReconnectAddress = null
+                            emit(
+                                HidSupportStatus.REGISTER_FAILED,
+                                "This phone could not start Bluetooth keyboard and mouse mode."
+                            )
+                        }
+                    }
+                }, 280L)
             }
         } catch (_: SecurityException) {
             intentionalReregister = false
@@ -1116,9 +1123,7 @@ class BluetoothHidController(
                         val label = dev.name?.takeIf { it.isNotBlank() } ?: "Bluetooth device"
                         val major = runCatching { dev.bluetoothClass?.majorDeviceClass }
                             .getOrDefault(BluetoothClass.Device.Major.UNCATEGORIZED)
-                        val isLikelyComputer = major == BluetoothClass.Device.Major.COMPUTER ||
-                            major == BluetoothClass.Device.Major.UNCATEGORIZED ||
-                            major == BluetoothClass.Device.Major.MISC
+                        val isLikelyComputer = isLikelyPcDevice(label, major)
                         PairedPcInfo(
                             name = label,
                             address = addr,
@@ -1166,6 +1171,37 @@ class BluetoothHidController(
                 ?: return "DroidHub Input"
             val candidate = "DroidHub - $clean"
             return if (candidate.length <= 32) candidate else candidate.take(32).trimEnd()
+        }
+
+        fun isLikelyPcDevice(name: String?, majorClass: Int?): Boolean {
+            val lower = name.orEmpty().trim().lowercase()
+            val isAccessoryOrTv = lower.contains("airpod") ||
+                lower.contains("tws") ||
+                lower.contains("buds") ||
+                lower.contains("earbud") ||
+                lower.contains("headphone") ||
+                lower.contains("headset") ||
+                lower.contains("earphone") ||
+                lower.contains("watch") ||
+                lower.contains("band") ||
+                lower.contains("speaker") ||
+                lower.contains("soundbar") ||
+                lower.contains("media center") ||
+                lower.contains("tv") ||
+                lower.contains("roku") ||
+                lower.contains("fire") ||
+                lower.contains("shield") ||
+                lower.contains("chromecast")
+            if (isAccessoryOrTv) return false
+            if (lower.startsWith("desktop-") || lower.startsWith("laptop-") || lower.startsWith("win-") ||
+                lower.contains("macbook") || lower.contains("thinkpad") || lower.contains("windows") ||
+                lower.contains("ubuntu") || lower.contains("linux")
+            ) {
+                return true
+            }
+            if (majorClass == BluetoothClass.Device.Major.COMPUTER) return true
+            if (lower.isBlank() || lower.matches(Regex("^[0-9a-f]{2}(:[0-9a-f]{2}){5}$"))) return false
+            return majorClass == BluetoothClass.Device.Major.MISC
         }
     }
 }

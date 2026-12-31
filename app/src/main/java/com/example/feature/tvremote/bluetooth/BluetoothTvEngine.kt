@@ -61,6 +61,12 @@ class BluetoothTvEngine @Inject constructor(
     private var appRegistered: Boolean = false
 
     private var stateListener: ((TvConnectionState, String) -> Unit)? = null
+    @Volatile
+    private var pendingConnectDeferred: CompletableDeferred<TvCommandResult>? = null
+    @Volatile
+    private var pendingConnectAddress: String? = null
+    @Volatile
+    private var activeProtocol: Byte = BluetoothHidDevice.PROTOCOL_REPORT_MODE
 
     fun hasBluetoothPermission(): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -81,8 +87,19 @@ class BluetoothTvEngine @Inject constructor(
                 val name = device.name?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
                 val lower = name.lowercase()
                 val majorClass = device.bluetoothClass?.majorDeviceClass
+                val isAccessory = lower.contains("airpod") ||
+                    lower.contains("tws") ||
+                    lower.contains("buds") ||
+                    lower.contains("earbud") ||
+                    lower.contains("headphone") ||
+                    lower.contains("headset") ||
+                    lower.contains("watch") ||
+                    lower.contains("band") ||
+                    lower.contains("speaker")
+                if (isAccessory) return@mapNotNull null
                 val looksLikeTv = majorClass == BluetoothClass.Device.Major.AUDIO_VIDEO ||
                     lower.contains("tv") ||
+                    lower.contains("media center") ||
                     lower.contains("bravia") ||
                     lower.contains("roku") ||
                     lower.contains("fire") ||
@@ -137,6 +154,15 @@ class BluetoothTvEngine @Inject constructor(
                 return@withContext TvCommandResult(false, "Bluetooth device not found.")
             }
 
+        if (device.bondState != BluetoothDevice.BOND_BONDED) {
+            onStateChanged(TvConnectionState.ERROR, "Pair ${profile.name} in Bluetooth settings first.")
+            return@withContext TvCommandResult(
+                false,
+                "${profile.name} is not paired yet. Pair it in Android Bluetooth settings, then tap Connect.",
+                requiresPairing = true
+            )
+        }
+
         stateListener = onStateChanged
         onStateChanged(TvConnectionState.CONNECTING, "Connecting Bluetooth HID to ${profile.name}...")
 
@@ -156,36 +182,76 @@ class BluetoothTvEngine @Inject constructor(
             return@withContext TvCommandResult(false, "Could not register Bluetooth HID app. Try turning Bluetooth off and back on.")
         }
 
-        val connectDeferred = CompletableDeferred<TvCommandResult>()
-        val previousCallback = hidCallback
-        val initiated = runCatching { proxy.connect(device) }.getOrDefault(false)
-        if (!initiated) {
-            onStateChanged(TvConnectionState.ERROR, "Bluetooth connect request rejected.")
-            return@withContext TvCommandResult(false, "Could not connect to ${profile.name}. Ensure the TV is on and paired.")
+        // Immediately succeed if already connected
+        if (runCatching { proxy.getConnectionState(device) }.getOrDefault(BluetoothProfile.STATE_DISCONNECTED) == BluetoothProfile.STATE_CONNECTED) {
+            connectedDevice = device
+            onStateChanged(TvConnectionState.CONNECTED, "Connected via Bluetooth HID")
+            return@withContext TvCommandResult(true, "Connected to ${profile.name} via Bluetooth", latencyMs = 1L)
+        }
+
+        // Disconnect any other active HID target first
+        connectedDevice?.let { prev ->
+            if (prev.address != device.address) {
+                runCatching { proxy.disconnect(prev) }
+                connectedDevice = null
+            }
         }
 
         val start = System.currentTimeMillis()
-        val result = withTimeoutOrNull(8500L) {
-            while (connectedDevice?.address != device.address) {
-                delay(180)
-                if (proxy.getConnectionState(device) == BluetoothProfile.STATE_CONNECTED) {
-                    connectedDevice = device
-                    break
+        for (attempt in 0..1) {
+            val connectDeferred = CompletableDeferred<TvCommandResult>()
+            pendingConnectDeferred = connectDeferred
+            pendingConnectAddress = device.address
+
+            runCatching { if (adapter.isDiscovering) adapter.cancelDiscovery() }
+            val initiated = runCatching { proxy.connect(device) }.getOrDefault(false)
+            if (!initiated) {
+                pendingConnectDeferred = null
+                pendingConnectAddress = null
+                if (attempt == 0) {
+                    delay(350L)
+                    continue
+                }
+                onStateChanged(TvConnectionState.ERROR, "Bluetooth connect request rejected.")
+                return@withContext TvCommandResult(false, "Could not connect to ${profile.name}. Ensure the TV is on and paired.")
+            }
+
+            val result = withTimeoutOrNull(if (attempt == 0) 4800L else 5000L) {
+                while (!connectDeferred.isCompleted && connectedDevice?.address != device.address) {
+                    delay(200L)
+                    if (runCatching { proxy.getConnectionState(device) }.getOrDefault(BluetoothProfile.STATE_DISCONNECTED) == BluetoothProfile.STATE_CONNECTED) {
+                        connectedDevice = device
+                        val okRes = TvCommandResult(true, "Connected to ${profile.name} via Bluetooth", latencyMs = (System.currentTimeMillis() - start).coerceAtLeast(1L))
+                        if (!connectDeferred.isCompleted) connectDeferred.complete(okRes)
+                        break
+                    }
+                }
+                if (connectedDevice?.address == device.address) {
+                    onStateChanged(TvConnectionState.CONNECTED, "Connected via Bluetooth HID")
+                    TvCommandResult(true, "Connected to ${profile.name} via Bluetooth", latencyMs = (System.currentTimeMillis() - start).coerceAtLeast(1L))
+                } else {
+                    connectDeferred.await()
                 }
             }
-            if (connectedDevice?.address == device.address) {
-                onStateChanged(TvConnectionState.CONNECTED, "Connected via Bluetooth HID")
-                TvCommandResult(true, "Connected to ${profile.name} via Bluetooth", latencyMs = (System.currentTimeMillis() - start).coerceAtLeast(1L))
+            pendingConnectDeferred = null
+            pendingConnectAddress = null
+
+            if (result?.success == true) {
+                return@withContext result
+            }
+            if (attempt == 0) {
+                onStateChanged(TvConnectionState.CONNECTING, "Retrying Bluetooth HID link...")
+                runCatching { proxy.disconnect(device) }
+                delay(350L)
             } else {
-                connectDeferred.await()
+                result?.let {
+                    onStateChanged(TvConnectionState.ERROR, it.message)
+                    return@withContext it
+                }
             }
         }
-        // Keep previousCallback referenced cleanly
-        previousCallback.let { }
-        result ?: run {
-            onStateChanged(TvConnectionState.ERROR, "Bluetooth connection timed out.")
-            TvCommandResult(false, "TV did not accept the Bluetooth HID connection. Re-pair the TV in Bluetooth settings and retry.")
-        }
+        onStateChanged(TvConnectionState.ERROR, "Bluetooth connection timed out.")
+        TvCommandResult(false, "TV did not accept the Bluetooth HID connection. Re-pair the TV in Bluetooth settings and retry.")
     }
 
     @SuppressLint("MissingPermission")
@@ -303,11 +369,19 @@ class BluetoothTvEngine @Inject constructor(
             BluetoothHidDevice.SUBCLASS1_COMBO,
             HID_REPORT_DESCRIPTOR
         )
-        val started = runCatching {
+        var started = runCatching {
             proxy.registerApp(sdp, null, null, executor, hidCallback)
         }.getOrDefault(false)
+        if (!started) {
+            // Unregister any prior HID app (PC Remote / Game Controller) and wait for async teardown
+            runCatching { proxy.unregisterApp() }
+            delay(300L)
+            started = runCatching {
+                proxy.registerApp(sdp, null, null, executor, hidCallback)
+            }.getOrDefault(false)
+        }
         if (!started) return false
-        return withTimeoutOrNull(3000L) {
+        return withTimeoutOrNull(3200L) {
             while (!appRegistered) delay(100)
             true
         } ?: false
@@ -322,6 +396,9 @@ class BluetoothTvEngine @Inject constructor(
             when (state) {
                 BluetoothProfile.STATE_CONNECTED -> {
                     connectedDevice = device
+                    if (device?.address == pendingConnectAddress) {
+                        pendingConnectDeferred?.complete(TvCommandResult(true, "Connected via Bluetooth HID"))
+                    }
                     stateListener?.invoke(TvConnectionState.CONNECTED, "Connected via Bluetooth HID")
                 }
                 BluetoothProfile.STATE_CONNECTING -> {
@@ -329,9 +406,36 @@ class BluetoothTvEngine @Inject constructor(
                 }
                 BluetoothProfile.STATE_DISCONNECTED -> {
                     if (connectedDevice?.address == device?.address) connectedDevice = null
+                    if (device?.address == pendingConnectAddress) {
+                        pendingConnectDeferred?.complete(
+                            TvCommandResult(false, "TV rejected Bluetooth HID link. Re-pair TV in Bluetooth settings and retry.")
+                        )
+                    }
                     stateListener?.invoke(TvConnectionState.DISCONNECTED, "Bluetooth TV disconnected")
                 }
             }
+        }
+
+        @SuppressLint("MissingPermission")
+        override fun onGetReport(device: BluetoothDevice?, type: Byte, id: Byte, bufferSize: Int) {
+            val hid = hidDevice ?: return
+            if (device == null || !hasBluetoothPermission()) return
+            val report = when (id.toInt()) {
+                REPORT_ID_CONSUMER -> ByteArray(2)
+                REPORT_ID_MOUSE -> ByteArray(3)
+                else -> ByteArray(8)
+            }
+            val safe = if (bufferSize in 1 until report.size) report.copyOf(bufferSize) else report
+            runCatching { hid.replyReport(device, type, id, safe) }
+        }
+
+        override fun onSetProtocol(device: BluetoothDevice?, protocol: Byte) {
+            activeProtocol = protocol
+        }
+
+        override fun onVirtualCableUnplug(device: BluetoothDevice?) {
+            if (connectedDevice?.address == device?.address) connectedDevice = null
+            stateListener?.invoke(TvConnectionState.DISCONNECTED, "Bluetooth TV unplugged")
         }
     }
 

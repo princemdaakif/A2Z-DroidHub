@@ -417,5 +417,76 @@ class GameControllerSuiteTest {
         vm.setButtonPressed(GamepadInputState.BTN_A, true, "A")
         assertTrue(vm.uiState.value.telemetry.lastActionBadge.contains("Tap Pair"))
     }
-}
 
+    @Test
+    fun hidDescriptor_declaresLedOutputReportAndCompatFallbackReportIds() {
+        // Full composite descriptor must include LED Usage Page (0x05, 0x08) for Windows hidbth.sys
+        val hasLedOutputPage = GameHidGamepadDescriptor.DESCRIPTOR.indices.any { i ->
+            i + 1 < GameHidGamepadDescriptor.DESCRIPTOR.size &&
+                GameHidGamepadDescriptor.DESCRIPTOR[i] == 0x05.toByte() &&
+                GameHidGamepadDescriptor.DESCRIPTOR[i + 1] == 0x08.toByte()
+        }
+        assertTrue("Full HID descriptor must include LED Output page", hasLedOutputPage)
+
+        // Windows compat fallback descriptor must declare Report ID 1 (KB) & Report ID 2 (Mouse)
+        val compat = GameHidGamepadDescriptor.COMPAT_COMBO_DESCRIPTOR
+        val hasReportId1 = compat.indices.any { i ->
+            i + 1 < compat.size && compat[i] == 0x85.toByte() && compat[i + 1] == 0x01.toByte()
+        }
+        val hasReportId2 = compat.indices.any { i ->
+            i + 1 < compat.size && compat[i] == 0x85.toByte() && compat[i + 1] == 0x02.toByte()
+        }
+        assertTrue("Compat descriptor missing Report ID 1", hasReportId1)
+        assertTrue("Compat descriptor missing Report ID 2", hasReportId2)
+    }
+
+    @Test
+    fun classifyBluetoothDevice_filtersAccessoriesAndRecognizesPcsAndTvs() {
+        // Real PC and TV
+        assertEquals(
+            GameHidGamepadDescriptor.BtDeviceCategory.PC,
+            GameHidGamepadDescriptor.classifyBluetoothDevice("DESKTOP-3C270IA", 0x0100, 0x0104)
+        )
+        assertEquals(
+            GameHidGamepadDescriptor.BtDeviceCategory.TV,
+            GameHidGamepadDescriptor.classifyBluetoothDevice("Media Center", 0x0400, 0x043C)
+        )
+        assertEquals(
+            GameHidGamepadDescriptor.BtDeviceCategory.TV,
+            GameHidGamepadDescriptor.classifyBluetoothDevice("Samsung TV", 0x0400, 0x043C)
+        )
+
+        // Misclassified accessories from user screenshot must be OTHER_ACCESSORY
+        assertEquals(
+            GameHidGamepadDescriptor.BtDeviceCategory.OTHER_ACCESSORY,
+            GameHidGamepadDescriptor.classifyBluetoothDevice("AirPods Pro", 0x0400, 0x0418)
+        )
+        assertEquals(
+            GameHidGamepadDescriptor.BtDeviceCategory.OTHER_ACCESSORY,
+            GameHidGamepadDescriptor.classifyBluetoothDevice("ERD TWS-150", 0x0400, 0x0418)
+        )
+        assertEquals(
+            GameHidGamepadDescriptor.BtDeviceCategory.OTHER_ACCESSORY,
+            GameHidGamepadDescriptor.classifyBluetoothDevice("DIZO Watch R Talk", 0x0700, 0x0704)
+        )
+        assertEquals(
+            GameHidGamepadDescriptor.BtDeviceCategory.OTHER_ACCESSORY,
+            GameHidGamepadDescriptor.classifyBluetoothDevice("BGT-109", 0x0400, 0x0414)
+        )
+        assertEquals(
+            GameHidGamepadDescriptor.BtDeviceCategory.OTHER_ACCESSORY,
+            GameHidGamepadDescriptor.classifyBluetoothDevice("20:E8:4A:0F:6D:C5", 0x0000, 0x0000)
+        )
+    }
+
+    @Test
+    fun buildUniqueSdpName_capsLengthAt32Characters() {
+        assertEquals("DroidHub Gamepad", GameHidGamepadDescriptor.buildUniqueSdpName(null))
+        assertEquals("DroidHub Gamepad", GameHidGamepadDescriptor.buildUniqueSdpName("   "))
+        val shortName = GameHidGamepadDescriptor.buildUniqueSdpName("Pixel 8")
+        assertTrue(shortName.length <= 32)
+        assertTrue(shortName.contains("Pixel 8"))
+        val longName = GameHidGamepadDescriptor.buildUniqueSdpName("Samsung Galaxy S25 Ultra International Edition")
+        assertTrue(longName.length <= 32)
+    }
+}

@@ -161,6 +161,38 @@ class AiPhotoStudioSuiteTest {
     }
 
     @Test
+    fun enhanceAndRestoreAndInpaint_emitProgressivePercentageUpdatesToCompletion(): Unit = runBlocking {
+        val sample = createSamplePhoto(160, 120)
+        val stroke = BrushStroke(
+            points = listOf(BrushPoint(0.2f, 0.2f), BrushPoint(0.5f, 0.5f)),
+            radiusNorm = 0.06f
+        )
+        val toolsToCheck = listOf(
+            AiToolId.AI_PHOTO_ENHANCE,
+            AiToolId.AI_IMAGE_RESTORATION,
+            AiToolId.AI_OBJECT_REMOVER,
+            AiToolId.AI_RELIGHT,
+            AiToolId.AI_STICKER_MAKER
+        )
+        for (tool in toolsToCheck) {
+            val updates = mutableListOf<Float>()
+            val res = coordinator.executeTool(
+                tool = tool,
+                source = sample,
+                intensity = tool.defaultIntensity,
+                secondaryParam = tool.defaultSecondaryParam,
+                maskStrokes = if (tool.requiresMaskBrush) listOf(stroke) else emptyList(),
+                onProgress = { p, _ -> updates.add(p) }
+            )
+            assertTrue("${tool.displayName} should emit multiple progress steps, got ${updates.size}", updates.size >= 3)
+            assertEquals("${tool.displayName} should finish at 1.0f", 1.0f, updates.last(), 0.001f)
+            assertTrue("${tool.displayName} should progress past 0.12f before finishing", updates.any { it > 0.2f && it < 1.0f })
+            res.bitmap.recycle()
+        }
+        sample.recycle()
+    }
+
+    @Test
     fun viewModel_undoRedoLayerManagementAndReset_keepOriginalIntact() {
         val vm = AiPhotoStudioViewModel(context, modelRepo, coordinator)
         val original = createSamplePhoto(120, 90)

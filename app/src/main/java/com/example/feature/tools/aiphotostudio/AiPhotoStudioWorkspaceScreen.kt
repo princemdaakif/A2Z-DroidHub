@@ -1,6 +1,8 @@
 package com.example.feature.tools.aiphotostudio
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
@@ -77,6 +79,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -384,21 +387,31 @@ fun AiPhotoStudioWorkspaceScreen(
                     } else {
                         val activeStrokePoints = remember { mutableStateListOf<BrushPoint>() }
 
-                        // Checkerboard background for transparent cutouts / stickers
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            val cell = 20.dp.toPx()
-                            val cols = (size.width / cell).toInt() + 1
-                            val rows = (size.height / cell).toInt() + 1
-                            for (r in 0..rows) {
-                                for (c in 0..cols) {
-                                    drawRect(
-                                        color = if ((r + c) % 2 == 0) colors.checkerboardA else colors.checkerboardB,
-                                        topLeft = Offset(c * cell, r * cell),
-                                        size = Size(cell, cell)
-                                    )
+                        // Cached checkerboard background so progress ticks never redraw hundreds of rects on recomposition
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .drawWithCache {
+                                    val cell = 24.dp.toPx()
+                                    val cols = (size.width / cell).toInt() + 1
+                                    val rows = (size.height / cell).toInt() + 1
+                                    val colA = colors.checkerboardA
+                                    val colB = colors.checkerboardB
+                                    onDrawBehind {
+                                        drawRect(color = colA)
+                                        for (r in 0..rows) {
+                                            val startCol = if (r % 2 == 0) 1 else 0
+                                            for (c in startCol..cols step 2) {
+                                                drawRect(
+                                                    color = colB,
+                                                    topLeft = Offset(c * cell, r * cell),
+                                                    size = Size(cell, cell)
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
-                            }
-                        }
+                        )
 
                         val gestureModifier = when {
                             state.compareEnabled && originalBmp != null -> Modifier
@@ -628,7 +641,13 @@ fun AiPhotoStudioWorkspaceScreen(
                         }
                     }
 
-                    // Async Progress Overlay with Cancel
+                    // Async Progress Overlay with Live % Readout & Cancel
+                    val animatedProgress by animateFloatAsState(
+                        targetValue = state.processingProgress.coerceIn(0.02f, 1f),
+                        animationSpec = tween(durationMillis = 120),
+                        label = "ai_tool_progress"
+                    )
+                    val progressPercent = (animatedProgress * 100f).roundToInt().coerceIn(0, 100)
                     androidx.compose.animation.AnimatedVisibility(
                         visible = state.isProcessing,
                         enter = fadeIn(),
@@ -636,31 +655,61 @@ fun AiPhotoStudioWorkspaceScreen(
                         modifier = Modifier.align(Alignment.Center)
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = colors.surface.copy(alpha = 0.95f),
-                            border = BorderStroke(1.dp, colors.accentPink),
-                            shadowElevation = 8.dp,
+                            shape = RoundedCornerShape(20.dp),
+                            color = colors.surface.copy(alpha = 0.96f),
+                            border = BorderStroke(1.2.dp, colors.accentPink.copy(alpha = 0.85f)),
+                            shadowElevation = 10.dp,
                             modifier = Modifier.padding(24.dp)
                         ) {
                             Column(
-                                modifier = Modifier.padding(18.dp).widthIn(min = 210.dp, max = 280.dp),
+                                modifier = Modifier
+                                    .padding(horizontal = 22.dp, vertical = 18.dp)
+                                    .widthIn(min = 220.dp, max = 290.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                CircularProgressIndicator(color = colors.accentPink, modifier = Modifier.size(32.dp))
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.size(62.dp)
+                                ) {
+                                    CircularProgressIndicator(
+                                        progress = { animatedProgress },
+                                        color = colors.accentPink,
+                                        trackColor = colors.surfaceElevated,
+                                        strokeWidth = 5.dp,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    Text(
+                                        text = "$progressPercent%",
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = 15.sp
+                                        ),
+                                        color = colors.textPrimary,
+                                        modifier = Modifier.testTag("ai_workspace_progress_pct")
+                                    )
+                                }
                                 Text(
                                     text = state.processingStatus.ifBlank { "Processing..." },
                                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                    color = colors.textPrimary
+                                    color = colors.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 LinearProgressIndicator(
-                                    progress = { state.processingProgress.coerceIn(0f, 1f) },
-                                    modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape),
-                                    color = colors.accentPink
+                                    progress = { animatedProgress },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(CircleShape),
+                                    color = colors.accentPink,
+                                    trackColor = colors.surfaceElevated
                                 )
                                 TextButton(
                                     onClick = onCancelProcessing,
-                                    modifier = Modifier.minimumInteractiveComponentSize().testTag("ai_workspace_cancel_job_btn")
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("ai_workspace_cancel_job_btn")
                                 ) {
                                     Text("Cancel", color = colors.accentError, fontWeight = FontWeight.Bold)
                                 }

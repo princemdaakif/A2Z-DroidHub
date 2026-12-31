@@ -91,6 +91,16 @@ object GameHidGamepadDescriptor {
         0x95.toByte(), 0x01.toByte(), //   Report Count (1)
         0x75.toByte(), 0x08.toByte(), //   Report Size (8)
         0x81.toByte(), 0x01.toByte(), //   Input (Const)
+        // LED Output report (Num Lock / Caps Lock / Scroll Lock) required by Windows hidbth.sys
+        0x95.toByte(), 0x05.toByte(), //   Report Count (5)
+        0x75.toByte(), 0x01.toByte(), //   Report Size (1)
+        0x05.toByte(), 0x08.toByte(), //   Usage Page (LEDs)
+        0x19.toByte(), 0x01.toByte(), //   Usage Minimum (Num Lock)
+        0x29.toByte(), 0x05.toByte(), //   Usage Maximum (Kana)
+        0x91.toByte(), 0x02.toByte(), //   Output (Data, Var, Abs)
+        0x95.toByte(), 0x01.toByte(), //   Report Count (1)
+        0x75.toByte(), 0x03.toByte(), //   Report Size (3)
+        0x91.toByte(), 0x01.toByte(), //   Output (Const)
         0x95.toByte(), 0x06.toByte(), //   Report Count (6)
         0x75.toByte(), 0x08.toByte(), //   Report Size (8)
         0x15.toByte(), 0x00.toByte(), //   Logical Minimum (0)
@@ -149,6 +159,189 @@ object GameHidGamepadDescriptor {
         0x81.toByte(), 0x00.toByte(), //   Input (Data, Array)
         0xC0.toByte()                 // End Collection
     )
+
+    const val COMPAT_REPORT_ID_KEYBOARD: Int = 1
+    const val COMPAT_REPORT_ID_MOUSE: Int = 2
+
+    /**
+     * Windows 10/11 strict fallback HID descriptor (Boot-layout Keyboard with LED Output + Relative Mouse).
+     * Used automatically when a paired PC rejects or times out on the full 4-report Gamepad descriptor.
+     */
+    val COMPAT_COMBO_DESCRIPTOR: ByteArray = byteArrayOf(
+        // Report ID 1: Keyboard (8-byte input + 1-byte LED output)
+        0x05.toByte(), 0x01.toByte(),
+        0x09.toByte(), 0x06.toByte(),
+        0xA1.toByte(), 0x01.toByte(),
+        0x85.toByte(), 0x01.toByte(),
+        0x05.toByte(), 0x07.toByte(),
+        0x19.toByte(), 0xE0.toByte(),
+        0x29.toByte(), 0xE7.toByte(),
+        0x15.toByte(), 0x00.toByte(),
+        0x25.toByte(), 0x01.toByte(),
+        0x75.toByte(), 0x01.toByte(),
+        0x95.toByte(), 0x08.toByte(),
+        0x81.toByte(), 0x02.toByte(),
+        0x95.toByte(), 0x01.toByte(),
+        0x75.toByte(), 0x08.toByte(),
+        0x81.toByte(), 0x01.toByte(),
+        0x95.toByte(), 0x05.toByte(),
+        0x75.toByte(), 0x01.toByte(),
+        0x05.toByte(), 0x08.toByte(),
+        0x19.toByte(), 0x01.toByte(),
+        0x29.toByte(), 0x05.toByte(),
+        0x91.toByte(), 0x02.toByte(),
+        0x95.toByte(), 0x01.toByte(),
+        0x75.toByte(), 0x03.toByte(),
+        0x91.toByte(), 0x01.toByte(),
+        0x95.toByte(), 0x06.toByte(),
+        0x75.toByte(), 0x08.toByte(),
+        0x15.toByte(), 0x00.toByte(),
+        0x25.toByte(), 0x65.toByte(),
+        0x05.toByte(), 0x07.toByte(),
+        0x19.toByte(), 0x00.toByte(),
+        0x29.toByte(), 0x65.toByte(),
+        0x81.toByte(), 0x00.toByte(),
+        0xC0.toByte(),
+        // Report ID 2: Relative Mouse (4-byte input)
+        0x05.toByte(), 0x01.toByte(),
+        0x09.toByte(), 0x02.toByte(),
+        0xA1.toByte(), 0x01.toByte(),
+        0x85.toByte(), 0x02.toByte(),
+        0x09.toByte(), 0x01.toByte(),
+        0xA1.toByte(), 0x00.toByte(),
+        0x05.toByte(), 0x09.toByte(),
+        0x19.toByte(), 0x01.toByte(),
+        0x29.toByte(), 0x03.toByte(),
+        0x15.toByte(), 0x00.toByte(),
+        0x25.toByte(), 0x01.toByte(),
+        0x95.toByte(), 0x03.toByte(),
+        0x75.toByte(), 0x01.toByte(),
+        0x81.toByte(), 0x02.toByte(),
+        0x95.toByte(), 0x01.toByte(),
+        0x75.toByte(), 0x05.toByte(),
+        0x81.toByte(), 0x01.toByte(),
+        0x05.toByte(), 0x01.toByte(),
+        0x09.toByte(), 0x30.toByte(),
+        0x09.toByte(), 0x31.toByte(),
+        0x09.toByte(), 0x38.toByte(),
+        0x15.toByte(), 0x81.toByte(),
+        0x25.toByte(), 0x7F.toByte(),
+        0x75.toByte(), 0x08.toByte(),
+        0x95.toByte(), 0x03.toByte(),
+        0x81.toByte(), 0x06.toByte(),
+        0xC0.toByte(),
+        0xC0.toByte()
+    )
+
+    enum class BtDeviceCategory {
+        PC,
+        TV,
+        OTHER_ACCESSORY
+    }
+
+    /**
+     * Classifies paired/discovered Bluetooth devices accurately so headphones, earbuds,
+     * and smartwatches are never mislabeled as PCs or Smart TVs.
+     */
+    fun classifyBluetoothDevice(
+        name: String?,
+        majorClass: Int?,
+        deviceClass: Int? = null
+    ): BtDeviceCategory {
+        val lower = name.orEmpty().trim().lowercase()
+        val isExplicitAccessoryName = lower.contains("airpod") ||
+            lower.contains("tws") ||
+            lower.contains("buds") ||
+            lower.contains("earbud") ||
+            lower.contains("headphone") ||
+            lower.contains("headset") ||
+            lower.contains("earphone") ||
+            lower.contains("watch") ||
+            lower.contains("band") ||
+            lower.contains("neckband") ||
+            lower.contains("speaker") ||
+            lower.contains("soundbar") ||
+            lower.contains("jbl") ||
+            lower.contains("boat") ||
+            lower.contains("rockerz") ||
+            lower.contains("airdopes") ||
+            lower.contains("enc") ||
+            lower.contains("car ") ||
+            lower.contains("obd")
+
+        if (isExplicitAccessoryName) return BtDeviceCategory.OTHER_ACCESSORY
+
+        val isExplicitTvName = lower.contains("tv") ||
+            lower.contains("media center") ||
+            lower.contains("bravia") ||
+            lower.contains("roku") ||
+            lower.contains("fire stick") ||
+            lower.contains("firetv") ||
+            lower.contains("fire tv") ||
+            lower.contains("shield") ||
+            lower.contains("mi box") ||
+            lower.contains("chromecast") ||
+            lower.contains("webos") ||
+            lower.contains("tizen") ||
+            lower.contains("android tv") ||
+            lower.contains("google tv") ||
+            lower.contains("projector")
+
+        if (isExplicitTvName) return BtDeviceCategory.TV
+
+        val isExplicitPcName = lower.startsWith("desktop-") ||
+            lower.startsWith("laptop-") ||
+            lower.startsWith("win-") ||
+            lower.contains("macbook") ||
+            lower.contains("imac") ||
+            lower.contains("thinkpad") ||
+            lower.contains("pavilion") ||
+            lower.contains("inspiron") ||
+            lower.contains("legion") ||
+            lower.contains("surface") ||
+            lower.contains("windows") ||
+            lower.contains("ubuntu") ||
+            lower.contains("linux") ||
+            lower.contains(" pc")
+
+        if (isExplicitPcName) return BtDeviceCategory.PC
+
+        // Bluetooth Class of Device (Major & Minor) constants without Android SDK dependency
+        return when (majorClass) {
+            0x0100 /* Major.COMPUTER */ -> BtDeviceCategory.PC
+            0x0400 /* Major.AUDIO_VIDEO */ -> when (deviceClass) {
+                0x043C /* VIDEO_DISPLAY_AND_LOUDSPEAKER */,
+                0x0424 /* SET_TOP_BOX */,
+                0x0434 /* VIDEO_CONFERENCING */,
+                0x042C /* VIDEO_MONITOR */ -> BtDeviceCategory.TV
+                else -> BtDeviceCategory.OTHER_ACCESSORY
+            }
+            0x0200 /* Major.PHONE */,
+            0x0700 /* Major.WEARABLE */,
+            0x0900 /* Major.HEALTH */,
+            0x0500 /* Major.PERIPHERAL */,
+            0x0600 /* Major.IMAGING */,
+            0x0800 /* Major.TOY */ -> BtDeviceCategory.OTHER_ACCESSORY
+            else -> if (lower.isBlank() || lower.matches(Regex("^[0-9a-f]{2}(:[0-9a-f]{2}){5}$"))) {
+                BtDeviceCategory.OTHER_ACCESSORY
+            } else {
+                BtDeviceCategory.OTHER_ACCESSORY
+            }
+        }
+    }
+
+    /**
+     * Unique, <= 32-char SDP name per phone so Windows/Mac/Linux hosts cache cleanly.
+     */
+    fun buildUniqueSdpName(deviceLabel: String?): String {
+        val clean = deviceLabel
+            ?.replace(Regex("""\s+"""), " ")
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+            ?: return "DroidHub Gamepad"
+        val candidate = "DroidHub Pad - $clean"
+        return if (candidate.length <= 32) candidate else candidate.take(32).trimEnd()
+    }
 
     fun buildGamepadReport(state: GamepadInputState): ByteArray {
         val m = state.buttonsMask

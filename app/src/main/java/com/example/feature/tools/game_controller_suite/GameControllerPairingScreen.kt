@@ -117,6 +117,8 @@ fun GameControllerPairingScreen(
     onStartPlaying: () -> Unit,
     onRequestBluetoothPermissions: () -> Unit,
     onRequestDiscoverable: () -> Unit,
+    onRepairBluetooth: (String?) -> Unit = {},
+    onSwitchToWifi: () -> Unit = {},
     onConnectOnlineRelay: (String) -> Unit,
     onDisconnectOnlineRelay: () -> Unit,
     onShowMessage: (String) -> Unit,
@@ -312,6 +314,8 @@ fun GameControllerPairingScreen(
                 onConnectManual = onConnectManual,
                 onRequestBluetoothPermissions = onRequestBluetoothPermissions,
                 onRequestDiscoverable = onRequestDiscoverable,
+                onRepairBluetooth = onRepairBluetooth,
+                onSwitchToWifi = onSwitchToWifi,
                 onOpenPcScriptDialog = { showPcScriptDialog = true }
             )
 
@@ -838,8 +842,11 @@ private fun ProtocolConnectionCard(
     onConnectManual: () -> Unit,
     onRequestBluetoothPermissions: () -> Unit,
     onRequestDiscoverable: () -> Unit,
+    onRepairBluetooth: (String?) -> Unit,
+    onSwitchToWifi: () -> Unit,
     onOpenPcScriptDialog: () -> Unit
 ) {
+    var showOtherBtDevices by remember { mutableStateOf(false) }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -927,6 +934,76 @@ private fun ProtocolConnectionCard(
                         color = GameCtrlPalette.AccentGlow,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
                     )
+                }
+            }
+            AnimatedVisibility(visible = state.bluetoothNeedsRepairPrompt || state.bluetoothCompatModeActive) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(GameCtrlPalette.ControlRecessed)
+                        .border(
+                            1.dp,
+                            if (state.bluetoothNeedsRepairPrompt) GameCtrlPalette.BtnYAmber.copy(alpha = 0.55f)
+                            else GameCtrlPalette.AccentGlow.copy(alpha = 0.4f),
+                            RoundedCornerShape(12.dp)
+                        )
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = if (state.bluetoothNeedsRepairPrompt) {
+                            "Windows may have cached an old Bluetooth profile. Tap Fix & Re-pair, then add this phone from PC Bluetooth settings — or switch to Wi-Fi UDP."
+                        } else {
+                            "Windows-safe Keyboard + Mouse HID mode active for maximum compatibility."
+                        },
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                        color = if (state.bluetoothNeedsRepairPrompt) GameCtrlPalette.BtnYAmber else GameCtrlPalette.TextSecondary
+                    )
+                    if (state.bluetoothNeedsRepairPrompt) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                onClick = {
+                                    onRepairBluetooth(
+                                        state.lastPairedHost?.takeIf { it.protocol == ConnectionProtocol.BLUETOOTH }?.address
+                                    )
+                                },
+                                shape = RoundedCornerShape(9.dp),
+                                color = GameCtrlPalette.AccentIndigo,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("bt_fix_repair_btn")
+                            ) {
+                                Text(
+                                    text = "Fix & Re-pair",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp)
+                                )
+                            }
+                            Surface(
+                                onClick = onSwitchToWifi,
+                                shape = RoundedCornerShape(9.dp),
+                                color = GameCtrlPalette.ControlSurface,
+                                border = BorderStroke(1.dp, GameCtrlPalette.ControlHairlineBorder),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("bt_switch_wifi_btn")
+                            ) {
+                                Text(
+                                    text = "Use Wi-Fi UDP",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = GameCtrlPalette.AccentGlow,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp)
+                                )
+                            }
+                        }
+                    }
                 }
             }
         } else {
@@ -1070,47 +1147,129 @@ private fun ProtocolConnectionCard(
         }
 
         if (state.discoveredHosts.isNotEmpty()) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                state.discoveredHosts.take(8).forEach { host ->
-                    val isCurrent = state.isConnected && state.connectedHostAddress == host.address
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(GameCtrlPalette.ControlRecessed)
-                            .border(
-                                1.dp,
-                                if (isCurrent) GameCtrlPalette.ConnectedGreen.copy(alpha = 0.6f)
-                                else GameCtrlPalette.CardHairlineBorder,
-                                RoundedCornerShape(10.dp)
-                            )
-                            .clickable { onConnectHost(host) }
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = host.name,
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = GameCtrlPalette.TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "${host.address}${if (host.port > 0) ":${host.port}" else ""} • ${host.platform.label}",
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
-                                color = GameCtrlPalette.TextSecondary
-                            )
-                        }
-                        Text(
-                            text = if (isCurrent) "Connected" else "Connect",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = if (isCurrent) GameCtrlPalette.ConnectedGreen else GameCtrlPalette.AccentGlow
+            val primaryHosts = if (state.protocol == ConnectionProtocol.BLUETOOTH) {
+                state.discoveredHosts.filter { !it.isAccessory }
+            } else {
+                state.discoveredHosts
+            }
+            val otherBtDevices = if (state.protocol == ConnectionProtocol.BLUETOOTH) {
+                state.discoveredHosts.filter { it.isAccessory }
+            } else {
+                emptyList()
+            }
+
+            if (primaryHosts.isEmpty() && state.protocol == ConnectionProtocol.BLUETOOTH) {
+                Text(
+                    text = "No paired PCs or Smart TVs found. Tap 'Make Discoverable' and add this phone from your PC/TV Bluetooth settings.",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                    color = GameCtrlPalette.TextSecondary
+                )
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    primaryHosts.take(8).forEach { host ->
+                        val isCurrent = state.isConnected && state.connectedHostAddress == host.address
+                        val isLinking = state.isConnecting && state.lastPairedHost?.address == host.address
+                        DiscoveredHostRow(
+                            host = host,
+                            isCurrent = isCurrent,
+                            isLinking = isLinking,
+                            onClick = { onConnectHost(host) }
                         )
                     }
                 }
             }
+
+            if (otherBtDevices.isNotEmpty()) {
+                Text(
+                    text = if (showOtherBtDevices) {
+                        "Hide audio / watch / other (${otherBtDevices.size})"
+                    } else {
+                        "Show other Bluetooth devices (${otherBtDevices.size})"
+                    },
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold, fontSize = 11.sp),
+                    color = GameCtrlPalette.TextSecondary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .minimumInteractiveComponentSize()
+                        .clickable { showOtherBtDevices = !showOtherBtDevices }
+                        .padding(horizontal = 4.dp, vertical = 6.dp)
+                )
+                AnimatedVisibility(visible = showOtherBtDevices) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        otherBtDevices.take(8).forEach { host ->
+                            val isCurrent = state.isConnected && state.connectedHostAddress == host.address
+                            val isLinking = state.isConnecting && state.lastPairedHost?.address == host.address
+                            DiscoveredHostRow(
+                                host = host,
+                                isCurrent = isCurrent,
+                                isLinking = isLinking,
+                                onClick = { onConnectHost(host) }
+                            )
+                        }
+                    }
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun DiscoveredHostRow(
+    host: DiscoveredHost,
+    isCurrent: Boolean,
+    isLinking: Boolean,
+    onClick: () -> Unit
+) {
+    val typeLabel = when {
+        host.isAccessory -> "Other"
+        else -> host.platform.label
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(GameCtrlPalette.ControlRecessed)
+            .border(
+                1.dp,
+                when {
+                    isCurrent -> GameCtrlPalette.ConnectedGreen.copy(alpha = 0.6f)
+                    isLinking -> GameCtrlPalette.AccentGlow.copy(alpha = 0.65f)
+                    else -> GameCtrlPalette.CardHairlineBorder
+                },
+                RoundedCornerShape(10.dp)
+            )
+            .minimumInteractiveComponentSize()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = host.name,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                color = GameCtrlPalette.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "${host.address}${if (host.port > 0) ":${host.port}" else ""} • $typeLabel",
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                color = GameCtrlPalette.TextSecondary
+            )
+        }
+        Text(
+            text = when {
+                isCurrent -> "Connected"
+                isLinking -> "Connecting..."
+                else -> "Connect"
+            },
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+            color = when {
+                isCurrent -> GameCtrlPalette.ConnectedGreen
+                isLinking -> GameCtrlPalette.BtnYAmber
+                else -> GameCtrlPalette.AccentGlow
+            }
+        )
     }
 }
 

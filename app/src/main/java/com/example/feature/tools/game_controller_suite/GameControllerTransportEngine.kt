@@ -227,7 +227,8 @@ class GameControllerTransportEngine(
     private val onJoinedAsGuestSlot: (slot: Int, hostName: String, pcHost: String, pcPort: Int, splitMode: Boolean) -> Unit,
     private val onBluetoothStateChanged: (supported: Boolean, registered: Boolean, discoverable: Boolean) -> Unit,
     private val onTransportNotice: (String) -> Unit,
-    private val onOnlineRelayStateChanged: (Boolean) -> Unit = {}
+    private val onOnlineRelayStateChanged: (Boolean) -> Unit = {},
+    private val onBluetoothCompatChanged: (compatMode: Boolean, needsRepair: Boolean) -> Unit = { _, _ -> }
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val sendExecutor = Executors.newSingleThreadExecutor()
@@ -308,11 +309,17 @@ class GameControllerTransportEngine(
     @Volatile private var btDiscoverable = false
     @Volatile private var btConnectedDevice: BluetoothDevice? = null
     @Volatile private var pendingBtConnectHost: DiscoveredHost? = null
+    @Volatile private var pendingBtReconnectHost: DiscoveredHost? = null
+    @Volatile private var usingCompatDescriptor = false
+    @Volatile private var intentionalBtReregister = false
+    @Volatile private var autoRetriedBtAddress: String? = null
     private var btProxyRequested = false
     private var btReceiverRegistered = false
     private var btRegisterTimeoutRunnable: Runnable? = null
     private var btConnectTimeoutRunnable: Runnable? = null
     private var btPollRunnable: Runnable? = null
+    private var btReregisterRunnable: Runnable? = null
+    private var btFastRetryRunnable: Runnable? = null
 
     // --- Wireless ADB state ---
     private var adbSocket: Socket? = null
@@ -839,12 +846,18 @@ class GameControllerTransportEngine(
         if (hasBtConnectPermission()) {
             runCatching {
                 adapter.bondedDevices.orEmpty().forEach { dev ->
-                    val devClass = dev.bluetoothClass?.majorDeviceClass
-                    val platform = when (devClass) {
-                        BluetoothClass.Device.Major.AUDIO_VIDEO -> TargetPlatformMode.SMART_TV
-                        else -> TargetPlatformMode.PC
+                    val name = dev.name.orEmpty().ifBlank { dev.address }
+                    val category = GameHidGamepadDescriptor.classifyBluetoothDevice(
+                        name = name,
+                        majorClass = dev.bluetoothClass?.majorDeviceClass,
+                        deviceClass = dev.bluetoothClass?.deviceClass
+                    )
+                    val isAccessory = category == GameHidGamepadDescriptor.BtDeviceCategory.OTHER_ACCESSORY
+                    val platform = if (category == GameHidGamepadDescriptor.BtDeviceCategory.TV) {
+                        TargetPlatformMode.SMART_TV
+                    } else {
+                        TargetPlatformMode.PC
                     }
-                    val name = dev.name ?: dev.address
                     discoveredMap["bt_${dev.address}"] = DiscoveredHost(
                         id = "bt_${dev.address}",
                         name = name,
@@ -854,7 +867,8 @@ class GameControllerTransportEngine(
                         protocol = ConnectionProtocol.BLUETOOTH,
                         platform = platform,
                         pingMs = 7,
-                        isPaired = true
+                        isPaired = true,
+                        isAccessory = isAccessory
                     )
                 }
             }
@@ -950,7 +964,9 @@ class GameControllerTransportEngine(
 
     private fun emitDiscoveredHosts() {
         val list = discoveredMap.values.sortedWith(
-            compareByDescending<DiscoveredHost> { it.isPaired }.thenBy { it.name }
+            compareBy<DiscoveredHost> { it.isAccessory }
+                .thenByDescending { it.isPaired }
+                .thenBy { it.name.lowercase() }
         )
         mainHandler.post { onHostsDiscovered(list) }
     }
@@ -1011,8 +1027,29 @@ class GameControllerTransportEngine(
             val rtt = (((System.nanoTime() - t0) / 1_000_000L).toInt()).coerceIn(1, 99)
 
             if (!gotUdpPong) {
-                // Attempt WebSocket fallback silently while keeping UDP active for LAN peers
+                // Probe WebSocket fallback before declaring live connection
                 tryOpenWebSocketFallback(host)
+                val wsDeadline = System.currentTimeMillis() + 1400L
+                while (!wsFallbackActive.get() && System.currentTimeMillis() < wsDeadline) {
+                    delay(80L)
+                }
+                if (!wsFallbackActive.get()) {
+                    connectedFlag.set(false)
+                    if (!silent) {
+                        postNotice("No response from ${host.address}:$targetUdpPort. Run the PC receiver script or switch to Bluetooth.")
+                    }
+                    mainHandler.post {
+                        onHostConnectionChanged(
+                            false,
+                            host.name,
+                            host.address,
+                            ConnectionProtocol.WIFI_UDP,
+                            false,
+                            "Wi-Fi UDP • No PC reply"
+                        )
+                    }
+                    return@runCatching
+                }
             } else {
                 wsFallbackActive.set(false)
             }
@@ -1124,7 +1161,13 @@ class GameControllerTransportEngine(
                     if (dev != null && hasBtConnectPermission()) {
                         val addr = dev.address ?: return
                         val name = runCatching { dev.name }.getOrNull().orEmpty().ifBlank { addr }
-                        val platform = if (dev.bluetoothClass?.majorDeviceClass == BluetoothClass.Device.Major.AUDIO_VIDEO) {
+                        val category = GameHidGamepadDescriptor.classifyBluetoothDevice(
+                            name = name,
+                            majorClass = dev.bluetoothClass?.majorDeviceClass,
+                            deviceClass = dev.bluetoothClass?.deviceClass
+                        )
+                        val isAccessory = category == GameHidGamepadDescriptor.BtDeviceCategory.OTHER_ACCESSORY
+                        val platform = if (category == GameHidGamepadDescriptor.BtDeviceCategory.TV) {
                             TargetPlatformMode.SMART_TV
                         } else TargetPlatformMode.PC
                         discoveredMap["bt_$addr"] = DiscoveredHost(
@@ -1136,7 +1179,8 @@ class GameControllerTransportEngine(
                             protocol = ConnectionProtocol.BLUETOOTH,
                             platform = platform,
                             pingMs = 7,
-                            isPaired = dev.bondState == BluetoothDevice.BOND_BONDED
+                            isPaired = dev.bondState == BluetoothDevice.BOND_BONDED,
+                            isAccessory = isAccessory
                         )
                         emitDiscoveredHosts()
                     }
@@ -1190,11 +1234,13 @@ class GameControllerTransportEngine(
                     if (dev != null && pending != null && dev.address == pending.address) {
                         when (bond) {
                             BluetoothDevice.BOND_BONDED -> {
-                                mainHandler.postDelayed({ connectBluetoothHid(pending) }, 400L)
+                                runCatching { dev.fetchUuidsWithSdp() }
+                                mainHandler.postDelayed({ connectBluetoothHid(pending) }, 450L)
                             }
                             BluetoothDevice.BOND_NONE -> if (prev == BluetoothDevice.BOND_BONDING) {
                                 pendingBtConnectHost = null
                                 postNotice("Bluetooth pairing with ${pending.name} was cancelled or declined.")
+                                mainHandler.post { onBluetoothCompatChanged(usingCompatDescriptor, true) }
                                 emitBtDisconnected(pending)
                             }
                         }
@@ -1295,22 +1341,37 @@ class GameControllerTransportEngine(
     }
 
     @SuppressLint("MissingPermission")
-    private fun registerGamepadHidApp(hid: BluetoothHidDevice) {
+    private fun localPhoneBtName(): String {
+        val btName = if (hasBtConnectPermission()) {
+            runCatching { btAdapter?.name }.getOrNull()
+        } else null
+        return btName?.takeIf { it.isNotBlank() } ?: Build.MODEL?.takeIf { it.isNotBlank() } ?: "DroidHub"
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun registerGamepadHidApp(
+        hid: BluetoothHidDevice,
+        compatMode: Boolean = usingCompatDescriptor
+    ) {
         if (!hasBtConnectPermission()) return
         val sdp = BluetoothHidDeviceAppSdpSettings(
-            "A2Z Gamepad & Keys",
-            "Wireless Gamepad + Keyboard",
+            GameHidGamepadDescriptor.buildUniqueSdpName(localPhoneBtName()),
+            if (compatMode) "Wireless Keyboard & Mouse" else "Wireless Gamepad + Keyboard",
             "A2Z DroidHub",
             BluetoothHidDevice.SUBCLASS1_COMBO,
-            GameHidGamepadDescriptor.DESCRIPTOR
+            if (compatMode) GameHidGamepadDescriptor.COMPAT_COMBO_DESCRIPTOR else GameHidGamepadDescriptor.DESCRIPTOR
         )
         val callback = object : BluetoothHidDevice.Callback() {
             override fun onAppStatusChanged(pluggedDevice: BluetoothDevice?, registered: Boolean) {
                 btRegistered = registered
                 if (registered) {
+                    intentionalBtReregister = false
                     btRegisterTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
                     btRegisterTimeoutRunnable = null
-                    mainHandler.post { onBluetoothStateChanged(true, true, btDiscoverable) }
+                    mainHandler.post {
+                        onBluetoothStateChanged(true, true, btDiscoverable)
+                        onBluetoothCompatChanged(usingCompatDescriptor, false)
+                    }
 
                     val connectedList = runCatching {
                         hid.getDevicesMatchingConnectionStates(intArrayOf(BluetoothProfile.STATE_CONNECTED))
@@ -1323,11 +1384,23 @@ class GameControllerTransportEngine(
                         return
                     }
 
+                    val retryHost = pendingBtReconnectHost
+                    if (retryHost != null) {
+                        pendingBtReconnectHost = null
+                        mainHandler.postDelayed({
+                            if (!connectedFlag.get() && btRegistered) {
+                                connectBluetoothHid(retryHost, silent = false, isCompatRetry = true)
+                            }
+                        }, 320L)
+                        return
+                    }
+
                     val pending = pendingBtConnectHost
                     if (pending != null) {
-                        mainHandler.postDelayed({ connectBluetoothHid(pending) }, 250L)
+                        mainHandler.postDelayed({ connectBluetoothHid(pending) }, 260L)
                     }
                 } else {
+                    if (intentionalBtReregister) return
                     mainHandler.post { onBluetoothStateChanged(btSupported, false, btDiscoverable) }
                 }
             }
@@ -1338,11 +1411,18 @@ class GameControllerTransportEngine(
 
             override fun onGetReport(device: BluetoothDevice?, type: Byte, id: Byte, bufferSize: Int) {
                 if (device == null || !hasBtConnectPermission()) return
-                val report = when (id.toInt()) {
-                    GameHidGamepadDescriptor.REPORT_ID_KEYBOARD -> ByteArray(8)
-                    GameHidGamepadDescriptor.REPORT_ID_MOUSE -> ByteArray(4)
-                    GameHidGamepadDescriptor.REPORT_ID_CONSUMER -> ByteArray(2)
-                    else -> ByteArray(9)
+                val report = if (usingCompatDescriptor) {
+                    when (id.toInt()) {
+                        GameHidGamepadDescriptor.COMPAT_REPORT_ID_MOUSE -> ByteArray(4)
+                        else -> ByteArray(8)
+                    }
+                } else {
+                    when (id.toInt()) {
+                        GameHidGamepadDescriptor.REPORT_ID_KEYBOARD -> ByteArray(8)
+                        GameHidGamepadDescriptor.REPORT_ID_MOUSE -> ByteArray(4)
+                        GameHidGamepadDescriptor.REPORT_ID_CONSUMER -> ByteArray(2)
+                        else -> ByteArray(9)
+                    }
                 }
                 val safe = if (bufferSize in 1 until report.size) report.copyOf(bufferSize) else report
                 runCatching { hid.replyReport(device, type, id, safe) }
@@ -1356,12 +1436,14 @@ class GameControllerTransportEngine(
         }
         val ok = runCatching { hid.registerApp(sdp, null, null, mainExecutor, callback) }.getOrDefault(false)
         if (!ok) {
-            // Unregister any prior HID app (e.g. PC Keyboard & Mouse), then wait 220ms before retrying
+            // Unregister any prior HID app (e.g. PC Remote / TV Remote), then wait 280ms for async BT stack teardown
+            intentionalBtReregister = true
             runCatching { hid.unregisterApp() }
             mainHandler.postDelayed({
                 if (btHidDevice === hid && !btRegistered && hasBtConnectPermission()) {
                     val retryOk = runCatching { hid.registerApp(sdp, null, null, mainExecutor, callback) }.getOrDefault(false)
                     if (!retryOk) {
+                        intentionalBtReregister = false
                         btRegistered = false
                         mainHandler.post { onBluetoothStateChanged(btSupported, false, btDiscoverable) }
                         pendingBtConnectHost?.let { host ->
@@ -1371,8 +1453,44 @@ class GameControllerTransportEngine(
                         }
                     }
                 }
-            }, 220L)
+            }, 280L)
         }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun triggerCompatDescriptorReconnect(
+        hid: BluetoothHidDevice,
+        device: BluetoothDevice,
+        host: DiscoveredHost
+    ) {
+        cancelBtTimers()
+        usingCompatDescriptor = true
+        intentionalBtReregister = true
+        pendingBtConnectHost = host
+        pendingBtReconnectHost = host
+        postNotice("Switching to Windows-safe HID mode for ${host.name}...")
+        mainHandler.post { onBluetoothCompatChanged(true, false) }
+        runCatching { if (btAdapter?.isDiscovering == true) btAdapter.cancelDiscovery() }
+        runCatching { hid.disconnect(device) }
+        runCatching { hid.unregisterApp() }
+        val r = Runnable {
+            if (pendingBtReconnectHost?.address == host.address && !connectedFlag.get()) {
+                registerGamepadHidApp(hid, compatMode = true)
+            }
+        }
+        btReregisterRunnable = r
+        mainHandler.postDelayed(r, 380L)
+    }
+
+    @SuppressLint("MissingPermission")
+    fun removeBond(address: String): Boolean {
+        val adapter = btAdapter ?: return false
+        if (!hasBtConnectPermission()) return false
+        val dev = runCatching { adapter.bondedDevices?.firstOrNull { it.address == address } }.getOrNull() ?: return false
+        return runCatching {
+            val method = dev.javaClass.getMethod("removeBond")
+            method.invoke(dev) as? Boolean ?: false
+        }.getOrDefault(false)
     }
 
     @SuppressLint("MissingPermission")
@@ -1380,13 +1498,33 @@ class GameControllerTransportEngine(
         when (state) {
             BluetoothProfile.STATE_CONNECTED -> {
                 cancelBtTimers()
+                val wasPending = pendingBtConnectHost
                 pendingBtConnectHost = null
+                pendingBtReconnectHost = null
+                autoRetriedBtAddress = null
                 btConnectedDevice = device
                 connectedFlag.set(true)
+                if (device != null && usingCompatDescriptor && hasBtConnectPermission()) {
+                    // Brief Left-Shift press/release verifies L2CAP interrupt channel without typing any character
+                    runCatching {
+                        btHidDevice?.sendReport(
+                            device,
+                            GameHidGamepadDescriptor.COMPAT_REPORT_ID_KEYBOARD,
+                            byteArrayOf(0x02, 0, 0, 0, 0, 0, 0, 0)
+                        )
+                        btHidDevice?.sendReport(
+                            device,
+                            GameHidGamepadDescriptor.COMPAT_REPORT_ID_KEYBOARD,
+                            ByteArray(8)
+                        )
+                    }
+                }
                 val devName = if (hasBtConnectPermission()) {
-                    runCatching { device?.name }.getOrNull().orEmpty().ifBlank { activeHostName }
-                } else activeHostName
+                    runCatching { device?.name }.getOrNull().orEmpty().ifBlank { wasPending?.name ?: activeHostName }
+                } else wasPending?.name ?: activeHostName
+                val statusText = if (usingCompatDescriptor) "Bluetooth • 7ms (Compat)" else "Bluetooth • 7ms"
                 mainHandler.post {
+                    onBluetoothCompatChanged(usingCompatDescriptor, false)
                     onLatencyUpdated(7)
                     onHostConnectionChanged(
                         true,
@@ -1394,7 +1532,7 @@ class GameControllerTransportEngine(
                         device?.address.orEmpty(),
                         ConnectionProtocol.BLUETOOTH,
                         false,
-                        "Bluetooth • 7ms"
+                        statusText
                     )
                 }
             }
@@ -1402,13 +1540,25 @@ class GameControllerTransportEngine(
                 val pending = pendingBtConnectHost
                 val samePending = pending != null && device?.address == pending.address
                 if (activeProtocol == ConnectionProtocol.BLUETOOTH && (btConnectedDevice?.address == device?.address || samePending)) {
+                    val hid = btHidDevice
+                    // Try ONE automatic Windows-safe Keyboard+Mouse compat fallback before giving up
+                    if (samePending && pending != null && device != null && hid != null &&
+                        autoRetriedBtAddress != device.address && !usingCompatDescriptor && hasBtConnectPermission()
+                    ) {
+                        autoRetriedBtAddress = device.address
+                        triggerCompatDescriptorReconnect(hid, device, pending)
+                        return
+                    }
                     cancelBtTimers()
                     btConnectedDevice = null
                     connectedFlag.set(false)
                     if (samePending) {
                         pendingBtConnectHost = null
+                        pendingBtReconnectHost = null
+                        autoRetriedBtAddress = null
                         val targetName = pending?.name ?: activeHostName
-                        postNotice("$targetName declined HID Gamepad link. Tap Make Discoverable & add from $targetName Bluetooth settings, or use Wi-Fi UDP.")
+                        mainHandler.post { onBluetoothCompatChanged(usingCompatDescriptor, true) }
+                        postNotice("$targetName declined Bluetooth HID. Tap 'Fix & Re-pair' to refresh Windows cache, or use Wi-Fi UDP.")
                     }
                     mainHandler.post {
                         onHostConnectionChanged(
@@ -1426,7 +1576,11 @@ class GameControllerTransportEngine(
     }
 
     @SuppressLint("MissingPermission")
-    private fun connectBluetoothHid(host: DiscoveredHost, silent: Boolean = false) {
+    private fun connectBluetoothHid(
+        host: DiscoveredHost,
+        silent: Boolean = false,
+        isCompatRetry: Boolean = false
+    ) {
         if (!hasBtConnectPermission()) {
             if (!silent) postNotice("Grant Bluetooth permission to connect HID Gamepad.")
             emitBtDisconnected(host)
@@ -1448,6 +1602,10 @@ class GameControllerTransportEngine(
             return
         }
 
+        if (!isCompatRetry) {
+            autoRetriedBtAddress = null
+            mainHandler.post { onBluetoothCompatChanged(usingCompatDescriptor, false) }
+        }
         pendingBtConnectHost = host
         initBluetoothHidProfile()
 
@@ -1470,7 +1628,7 @@ class GameControllerTransportEngine(
             val timeout = Runnable {
                 if (!btRegistered && pendingBtConnectHost?.address == host.address) {
                     pendingBtConnectHost = null
-                    if (!silent) postNotice("Bluetooth HID Gamepad profile did not respond. Re-toggle Bluetooth or use Wi-Fi UDP.")
+                    if (!silent) postNotice("Bluetooth HID profile did not respond. Toggle Bluetooth off/on or use Wi-Fi UDP.")
                     emitBtDisconnected(host)
                 }
             }
@@ -1485,11 +1643,25 @@ class GameControllerTransportEngine(
             return
         }
 
+        // Disconnect any other active HID link first so single-slot BT stacks don't stall
+        btConnectedDevice?.let { prev ->
+            if (prev.address != device.address) {
+                runCatching { hid.disconnect(prev) }
+                btConnectedDevice = null
+            }
+        }
+
         runCatching { if (adapter.isDiscovering) adapter.cancelDiscovery() }
         val started = runCatching { hid.connect(device) }.getOrDefault(false)
         if (!started) {
+            if (!usingCompatDescriptor && autoRetriedBtAddress != device.address) {
+                autoRetriedBtAddress = device.address
+                triggerCompatDescriptorReconnect(hid, device, host)
+                return
+            }
             pendingBtConnectHost = null
-            if (!silent) postNotice("PC didn't accept HID link. Tap 'Make Discoverable' and pair from ${host.name}, or use Wi-Fi UDP.")
+            mainHandler.post { onBluetoothCompatChanged(usingCompatDescriptor, true) }
+            if (!silent) postNotice("${host.name} refused HID link. Tap 'Fix & Re-pair' or use Wi-Fi UDP.")
             emitBtDisconnected(host)
             return
         }
@@ -1508,11 +1680,11 @@ class GameControllerTransportEngine(
                     handleBtHidConnectionState(device, BluetoothProfile.STATE_CONNECTED)
                     return
                 }
-                mainHandler.postDelayed(this, 750L)
+                mainHandler.postDelayed(this, 650L)
             }
         }
         btPollRunnable = poller
-        mainHandler.postDelayed(poller, 750L)
+        mainHandler.postDelayed(poller, 650L)
 
         val timeout = Runnable {
             if (pendingBtConnectHost?.address == host.address && !connectedFlag.get()) {
@@ -1521,14 +1693,23 @@ class GameControllerTransportEngine(
                     handleBtHidConnectionState(device, BluetoothProfile.STATE_CONNECTED)
                     return@Runnable
                 }
+                // Auto-switch to Windows-safe Keyboard+Mouse compat descriptor before failing
+                if (!usingCompatDescriptor && autoRetriedBtAddress != device.address) {
+                    autoRetriedBtAddress = device.address
+                    triggerCompatDescriptorReconnect(hid, device, host)
+                    return@Runnable
+                }
                 pendingBtConnectHost = null
+                pendingBtReconnectHost = null
+                autoRetriedBtAddress = null
                 runCatching { hid.disconnect(device) }
-                postNotice("Timed out linking ${host.name}. Tap 'Make Discoverable' and connect from ${host.name} Bluetooth settings, or use Wi-Fi UDP.")
+                mainHandler.post { onBluetoothCompatChanged(usingCompatDescriptor, true) }
+                postNotice("Windows cached an old Bluetooth profile for ${host.name}. Tap 'Fix & Re-pair' (or Forget phone on PC), or use Wi-Fi UDP.")
                 emitBtDisconnected(host)
             }
         }
         btConnectTimeoutRunnable = timeout
-        mainHandler.postDelayed(timeout, 8500L)
+        mainHandler.postDelayed(timeout, if (usingCompatDescriptor) 5500L else 5000L)
     }
 
     private fun emitBtDisconnected(host: DiscoveredHost) {
@@ -1551,6 +1732,10 @@ class GameControllerTransportEngine(
         btConnectTimeoutRunnable = null
         btPollRunnable?.let { mainHandler.removeCallbacks(it) }
         btPollRunnable = null
+        btReregisterRunnable?.let { mainHandler.removeCallbacks(it) }
+        btReregisterRunnable = null
+        btFastRetryRunnable?.let { mainHandler.removeCallbacks(it) }
+        btFastRetryRunnable = null
     }
 
     // =========================================================================
@@ -1800,6 +1985,17 @@ class GameControllerTransportEngine(
         val isFightingMode = profile == GameInputProfile.BROWSER_FIGHTING
         val isBrowserUniversal = profile == GameInputProfile.BROWSER_WASD_MOUSE && !mouseToggle
 
+        val kbReportId = if (usingCompatDescriptor) {
+            GameHidGamepadDescriptor.COMPAT_REPORT_ID_KEYBOARD
+        } else {
+            GameHidGamepadDescriptor.REPORT_ID_KEYBOARD
+        }
+        val mouseReportId = if (usingCompatDescriptor) {
+            GameHidGamepadDescriptor.COMPAT_REPORT_ID_MOUSE
+        } else {
+            GameHidGamepadDescriptor.REPORT_ID_MOUSE
+        }
+
         // Only emit Mouse movement & clicks when the user EXPLICITLY enables Mouse toggle!
         if (mouseToggle) {
             val dx = (state.rightX * 18f).toInt().coerceIn(-127, 127)
@@ -1810,14 +2006,15 @@ class GameControllerTransportEngine(
             if (dx != 0 || dy != 0 || mBtns != lastBtMouseButtons) {
                 lastBtMouseButtons = mBtns
                 val report = GameHidGamepadDescriptor.buildMouseReport(mBtns, dx, dy)
-                sendHidReportChecked(hid, dev, GameHidGamepadDescriptor.REPORT_ID_MOUSE, report)
+                sendHidReportChecked(hid, dev, mouseReportId, report)
             }
         } else if (lastBtMouseButtons != 0) {
             lastBtMouseButtons = 0
-            sendHidReportChecked(hid, dev, GameHidGamepadDescriptor.REPORT_ID_MOUSE, GameHidGamepadDescriptor.buildMouseReport(0, 0, 0))
+            sendHidReportChecked(hid, dev, mouseReportId, GameHidGamepadDescriptor.buildMouseReport(0, 0, 0))
         }
 
-        val useKeyboardReport = settings.local1v1InputSplit ||
+        val useKeyboardReport = usingCompatDescriptor ||
+            settings.local1v1InputSplit ||
             settings.unsupportedGameKeyMap ||
             isRacingMode ||
             isFightingMode ||
@@ -1861,7 +2058,7 @@ class GameControllerTransportEngine(
             if (!lastBtKeyboardActive || !kReport.contentEquals(lastBtKeyboardReport)) {
                 lastBtKeyboardActive = true
                 lastBtKeyboardReport = kReport
-                sendHidReportChecked(hid, dev, GameHidGamepadDescriptor.REPORT_ID_KEYBOARD, kReport)
+                sendHidReportChecked(hid, dev, kbReportId, kReport)
             }
             return
         }
@@ -1869,7 +2066,7 @@ class GameControllerTransportEngine(
         if (lastBtKeyboardActive) {
             lastBtKeyboardActive = false
             lastBtKeyboardReport = ByteArray(8)
-            sendHidReportChecked(hid, dev, GameHidGamepadDescriptor.REPORT_ID_KEYBOARD, ByteArray(8))
+            sendHidReportChecked(hid, dev, kbReportId, ByteArray(8))
         }
 
         val gpReport = GameHidGamepadDescriptor.buildGamepadReport(state)
@@ -1956,14 +2153,20 @@ class GameControllerTransportEngine(
                     if (command.startsWith("MACRO|")) {
                         val macroCmd = command.substringAfter("MACRO|")
                         val (mod, keys) = GameHidGamepadDescriptor.parseMacroSequence(macroCmd)
+                        val kbId = if (usingCompatDescriptor) {
+                            GameHidGamepadDescriptor.COMPAT_REPORT_ID_KEYBOARD
+                        } else {
+                            GameHidGamepadDescriptor.REPORT_ID_KEYBOARD
+                        }
                         if (mod != 0 || keys.isNotEmpty()) {
                             runCatching {
-                                hid.sendReport(dev, GameHidGamepadDescriptor.REPORT_ID_KEYBOARD, GameHidGamepadDescriptor.buildKeyboardReport(mod, keys))
-                                hid.sendReport(dev, GameHidGamepadDescriptor.REPORT_ID_KEYBOARD, ByteArray(8))
+                                hid.sendReport(dev, kbId, GameHidGamepadDescriptor.buildKeyboardReport(mod, keys))
+                                hid.sendReport(dev, kbId, ByteArray(8))
                             }
                         }
                         return@execute
                     }
+                    if (usingCompatDescriptor) return@execute
                     val mediaCode = when (command) {
                         "VOL_UP" -> GameHidGamepadDescriptor.MEDIA_VOLUME_UP
                         "VOL_DOWN" -> GameHidGamepadDescriptor.MEDIA_VOLUME_DOWN
@@ -2045,9 +2248,14 @@ class GameControllerTransportEngine(
 
         if (btHidDevice != null && btConnectedDevice != null && hasBtConnectPermission()) {
             runCatching {
-                btHidDevice?.sendReport(btConnectedDevice, GameHidGamepadDescriptor.REPORT_ID_GAMEPAD, ByteArray(9))
-                btHidDevice?.sendReport(btConnectedDevice, GameHidGamepadDescriptor.REPORT_ID_KEYBOARD, ByteArray(8))
-                btHidDevice?.sendReport(btConnectedDevice, GameHidGamepadDescriptor.REPORT_ID_MOUSE, ByteArray(4))
+                if (usingCompatDescriptor) {
+                    btHidDevice?.sendReport(btConnectedDevice, GameHidGamepadDescriptor.COMPAT_REPORT_ID_KEYBOARD, ByteArray(8))
+                    btHidDevice?.sendReport(btConnectedDevice, GameHidGamepadDescriptor.COMPAT_REPORT_ID_MOUSE, ByteArray(4))
+                } else {
+                    btHidDevice?.sendReport(btConnectedDevice, GameHidGamepadDescriptor.REPORT_ID_GAMEPAD, ByteArray(9))
+                    btHidDevice?.sendReport(btConnectedDevice, GameHidGamepadDescriptor.REPORT_ID_KEYBOARD, ByteArray(8))
+                    btHidDevice?.sendReport(btConnectedDevice, GameHidGamepadDescriptor.REPORT_ID_MOUSE, ByteArray(4))
+                }
                 btHidDevice?.disconnect(btConnectedDevice)
             }
         }

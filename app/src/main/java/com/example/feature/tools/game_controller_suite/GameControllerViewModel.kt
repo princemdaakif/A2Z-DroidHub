@@ -172,6 +172,14 @@ class GameControllerViewModel @Inject constructor(
         },
         onOnlineRelayStateChanged = { online ->
             _uiState.update { it.copy(isOnlineRelayConnected = online) }
+        },
+        onBluetoothCompatChanged = { compat, needsRepair ->
+            _uiState.update {
+                it.copy(
+                    bluetoothCompatModeActive = compat,
+                    bluetoothNeedsRepairPrompt = needsRepair
+                )
+            }
         }
     )
 
@@ -187,6 +195,7 @@ class GameControllerViewModel @Inject constructor(
     private fun attemptAutoReconnectOnLaunch(initial: GameControllerUiState) {
         if (!initial.settings.autoReconnectOnLaunch) return
         val last = initial.lastPairedHost ?: return
+        if (last.isAccessory) return
         if (last.protocol != ConnectionProtocol.BLUETOOTH && isBluetoothMacAddress(last.address)) return
         viewModelScope.launch {
             if (last.protocol == ConnectionProtocol.BLUETOOTH) {
@@ -584,6 +593,23 @@ class GameControllerViewModel @Inject constructor(
 
     fun disconnect() {
         transport.disconnect()
+    }
+
+    fun repairBluetoothHost(address: String? = null) {
+        val targetAddr = address
+            ?: _uiState.value.lastPairedHost?.takeIf { it.protocol == ConnectionProtocol.BLUETOOTH }?.address
+            ?: _uiState.value.discoveredHosts.firstOrNull { it.protocol == ConnectionProtocol.BLUETOOTH && !it.isAccessory }?.address
+        val removed = if (!targetAddr.isNullOrBlank()) transport.removeBond(targetAddr) else false
+        _uiState.update {
+            it.copy(
+                bluetoothNeedsRepairPrompt = false,
+                infoMessage = if (removed) {
+                    "Old bond cleared. Tap 'Make Discoverable', then add this phone from PC Bluetooth settings."
+                } else {
+                    "Remove this phone in PC & phone Bluetooth settings, then tap 'Make Discoverable' to re-pair cleanly."
+                }
+            )
+        }
     }
 
     fun regenerateRoomPin() {

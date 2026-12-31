@@ -239,7 +239,11 @@ class AiPhotoStudioViewModel @Inject constructor(
         undoStack.clear()
         redoStack.clear()
 
-        val origCopy = bitmap.copy(Bitmap.Config.ARGB_8888, false)
+        val origCopy = if (bitmap.config == Bitmap.Config.ARGB_8888 && !bitmap.isMutable) {
+            bitmap
+        } else {
+            bitmap.copy(Bitmap.Config.ARGB_8888, false)
+        }
         val baseKey = newKey()
         bitmapStore[baseKey] = origCopy.copy(Bitmap.Config.ARGB_8888, false)
 
@@ -255,7 +259,7 @@ class AiPhotoStudioViewModel @Inject constructor(
                 activeTool = chosenTool,
                 selectedSection = chosenTool.section,
                 originalBitmap = origCopy,
-                previewBitmap = origCopy.copy(Bitmap.Config.ARGB_8888, false),
+                previewBitmap = origCopy,
                 layers = listOf(baseLayer),
                 activeLayerId = baseLayer.id,
                 canUndo = false,
@@ -263,7 +267,7 @@ class AiPhotoStudioViewModel @Inject constructor(
                 maskStrokes = emptyList(),
                 cropState = CropTransformState(),
                 isProcessing = false,
-                processingProgress = 1f,
+                processingProgress = 0f,
                 processingStatus = "",
                 activeEngineLabel = "Original Photo (${origCopy.width}x${origCopy.height})",
                 lastResultNote = "Non-destructive editing active"
@@ -298,7 +302,9 @@ class AiPhotoStudioViewModel @Inject constructor(
         canvas.drawCircle(480f, 275f, 24f, accentPaint)
 
         loadBitmapIntoStudio(mutableSample, targetTool)
-        mutableSample.recycle()
+        if (mutableSample !== _uiState.value.originalBitmap && !mutableSample.isRecycled) {
+            mutableSample.recycle()
+        }
         _uiState.update { it.copy(lastResultNote = "Sample studio canvas loaded") }
     }
 
@@ -363,6 +369,8 @@ class AiPhotoStudioViewModel @Inject constructor(
             }
             try {
                 val safeInput = baseInput ?: Bitmap.createBitmap(1024, 1024, Bitmap.Config.ARGB_8888)
+                var lastReportedPct = -1
+                var lastReportedMsg = ""
                 val result = coordinator.executeTool(
                     tool = tool,
                     source = safeInput,
@@ -374,8 +382,14 @@ class AiPhotoStudioViewModel @Inject constructor(
                     customBackground = customBgBitmap,
                     exportFormat = state.exportFormat,
                     onProgress = { prog, msg ->
-                        _uiState.update { s ->
-                            s.copy(processingProgress = prog.coerceIn(0f, 1f), processingStatus = msg)
+                        val clamped = prog.coerceIn(0f, 1f)
+                        val pct = (clamped * 100f).roundToInt()
+                        if (pct >= lastReportedPct + 2 || pct == 100 || msg != lastReportedMsg) {
+                            lastReportedPct = pct
+                            lastReportedMsg = msg
+                            _uiState.update { s ->
+                                s.copy(processingProgress = clamped, processingStatus = msg)
+                            }
                         }
                     }
                 )
@@ -524,7 +538,13 @@ class AiPhotoStudioViewModel @Inject constructor(
         val cur = _uiState.value
         val src = cur.previewBitmap ?: return
         viewModelScope.launch {
-            _uiState.update { it.copy(isProcessing = true, processingStatus = "Applying crop & rotation...") }
+            _uiState.update {
+                it.copy(
+                    isProcessing = true,
+                    processingProgress = 0.25f,
+                    processingStatus = "Applying crop & rotation..."
+                )
+            }
             val cropped = withContext(Dispatchers.Default) {
                 AiImageKernels.applyCropAndRotate(src, cur.cropState)
             }
@@ -534,13 +554,14 @@ class AiPhotoStudioViewModel @Inject constructor(
             val nextLayers = listOf(StudioLayer(name = "Cropped Canvas", type = LayerType.IMAGE, bitmapKey = newKey))
             _uiState.update {
                 it.copy(
-                    previewBitmap = cropped.copy(Bitmap.Config.ARGB_8888, false),
+                    previewBitmap = cropped,
                     layers = nextLayers,
                     activeLayerId = nextLayers.first().id,
                     cropState = CropTransformState(),
                     canUndo = undoStack.isNotEmpty(),
                     canRedo = redoStack.isNotEmpty(),
                     isProcessing = false,
+                    processingProgress = 1f,
                     processingStatus = "",
                     lastResultNote = "Cropped to ${cropped.width}x${cropped.height}",
                     bottomTab = WorkspaceBottomTab.TOOLS
@@ -621,15 +642,19 @@ class AiPhotoStudioViewModel @Inject constructor(
         val cur = _uiState.value
         val baseW = cur.previewBitmap?.width ?: cur.originalBitmap?.width ?: 1024
         val baseH = cur.previewBitmap?.height ?: cur.originalBitmap?.height ?: 1024
-        val composite = coordinator.compositeLayers(nextLayers, bitmapStore, baseW, baseH)
         _uiState.update {
             it.copy(
                 layers = nextLayers,
                 activeLayerId = newActiveId ?: it.activeLayerId,
-                previewBitmap = composite,
                 canUndo = undoStack.isNotEmpty(),
                 canRedo = redoStack.isNotEmpty()
             )
+        }
+        viewModelScope.launch {
+            val composite = withContext(Dispatchers.Default) {
+                coordinator.compositeLayers(nextLayers, bitmapStore, baseW, baseH)
+            }
+            _uiState.update { it.copy(previewBitmap = composite) }
         }
     }
 
@@ -657,17 +682,21 @@ class AiPhotoStudioViewModel @Inject constructor(
         val firstBmp = snap.layers.firstNotNullOfOrNull { it.bitmapKey?.let(bitmapStore::get) }
         val w = firstBmp?.width ?: cur.originalBitmap?.width ?: 1024
         val h = firstBmp?.height ?: cur.originalBitmap?.height ?: 1024
-        val composite = coordinator.compositeLayers(snap.layers, bitmapStore, w, h)
         _uiState.update {
             it.copy(
                 layers = snap.layers,
                 activeLayerId = snap.activeLayerId,
                 cropState = snap.cropState,
-                previewBitmap = composite,
                 canUndo = undoStack.isNotEmpty(),
                 canRedo = redoStack.isNotEmpty(),
                 lastResultNote = "Undid ${snap.label}"
             )
+        }
+        viewModelScope.launch {
+            val composite = withContext(Dispatchers.Default) {
+                coordinator.compositeLayers(snap.layers, bitmapStore, w, h)
+            }
+            _uiState.update { it.copy(previewBitmap = composite) }
         }
     }
 
@@ -680,17 +709,21 @@ class AiPhotoStudioViewModel @Inject constructor(
         val firstBmp = snap.layers.firstNotNullOfOrNull { it.bitmapKey?.let(bitmapStore::get) }
         val w = firstBmp?.width ?: cur.originalBitmap?.width ?: 1024
         val h = firstBmp?.height ?: cur.originalBitmap?.height ?: 1024
-        val composite = coordinator.compositeLayers(snap.layers, bitmapStore, w, h)
         _uiState.update {
             it.copy(
                 layers = snap.layers,
                 activeLayerId = snap.activeLayerId,
                 cropState = snap.cropState,
-                previewBitmap = composite,
                 canUndo = undoStack.isNotEmpty(),
                 canRedo = redoStack.isNotEmpty(),
                 lastResultNote = "Redid edit"
             )
+        }
+        viewModelScope.launch {
+            val composite = withContext(Dispatchers.Default) {
+                coordinator.compositeLayers(snap.layers, bitmapStore, w, h)
+            }
+            _uiState.update { it.copy(previewBitmap = composite) }
         }
     }
 
@@ -726,7 +759,13 @@ class AiPhotoStudioViewModel @Inject constructor(
         val cur = _uiState.value
         val src = cur.previewBitmap ?: return
         viewModelScope.launch {
-            _uiState.update { it.copy(isProcessing = true, processingStatus = "Exporting ${cur.exportFormat.extension.uppercase()}...") }
+            _uiState.update {
+                it.copy(
+                    isProcessing = true,
+                    processingProgress = 0.25f,
+                    processingStatus = "Exporting ${cur.exportFormat.extension.uppercase()}..."
+                )
+            }
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val outBmp = if (cur.exportScale != 1f) {

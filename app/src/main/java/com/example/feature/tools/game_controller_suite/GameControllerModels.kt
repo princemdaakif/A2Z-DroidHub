@@ -135,7 +135,8 @@ data class DiscoveredHost(
     val platform: TargetPlatformMode = TargetPlatformMode.PC,
     val pingMs: Int = 4,
     val isPaired: Boolean = false,
-    val requiresPairingCode: Boolean = false
+    val requiresPairingCode: Boolean = false,
+    val isAccessory: Boolean = false
 )
 
 data class SplitPlayerBindings(
@@ -370,6 +371,8 @@ data class GameControllerUiState(
     val bluetoothSupported: Boolean = true,
     val bluetoothRegistered: Boolean = false,
     val bluetoothDiscoverable: Boolean = false,
+    val bluetoothCompatModeActive: Boolean = false,
+    val bluetoothNeedsRepairPrompt: Boolean = false,
     val turboEnabled: Boolean = false,
     val mouseToggleEnabled: Boolean = false,
     val micMuted: Boolean = false,
