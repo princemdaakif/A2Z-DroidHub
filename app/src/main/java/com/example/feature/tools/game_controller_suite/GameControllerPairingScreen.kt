@@ -41,9 +41,11 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.AlertDialog
@@ -115,6 +117,8 @@ fun GameControllerPairingScreen(
     onStartPlaying: () -> Unit,
     onRequestBluetoothPermissions: () -> Unit,
     onRequestDiscoverable: () -> Unit,
+    onConnectOnlineRelay: (String) -> Unit,
+    onDisconnectOnlineRelay: () -> Unit,
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -123,6 +127,9 @@ fun GameControllerPairingScreen(
     var showJoinDialog by remember { mutableStateOf(false) }
     var showQrScannerDialog by remember { mutableStateOf(false) }
     var showSplitEditorDialog by remember { mutableStateOf(false) }
+    var showPcScriptDialog by remember { mutableStateOf(false) }
+    var showOnlineRelayExpanded by remember { mutableStateOf(state.settings.onlineRelayUrl.isNotBlank() || state.isOnlineRelayConnected) }
+    var relayUrlInput by remember(state.settings.onlineRelayUrl) { mutableStateOf(state.settings.onlineRelayUrl) }
     var joinInputText by remember { mutableStateOf("") }
 
     val qrBitmap = remember(state.roomInvitePayload) {
@@ -293,7 +300,8 @@ fun GameControllerPairingScreen(
                 onConnectHost = onConnectHost,
                 onConnectManual = onConnectManual,
                 onRequestBluetoothPermissions = onRequestBluetoothPermissions,
-                onRequestDiscoverable = onRequestDiscoverable
+                onRequestDiscoverable = onRequestDiscoverable,
+                onOpenPcScriptDialog = { showPcScriptDialog = true }
             )
 
             // Connected Players Section (Supports P1-P4)
@@ -485,6 +493,113 @@ fun GameControllerPairingScreen(
                             contentDescription = "1v1 Room Invite QR Code",
                             modifier = Modifier.fillMaxSize()
                         )
+                    }
+                }
+            }
+
+            // Online Multiplayer Relay (Any Network / 5G Remote Friends)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .gameGlassCard(cornerRadius = 16.dp)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .clickable { showOnlineRelayExpanded = !showOnlineRelayExpanded }
+                        .testTag("pairing_online_relay_toggle"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Public,
+                        contentDescription = null,
+                        tint = if (state.isOnlineRelayConnected) GameCtrlPalette.ConnectedGreen else GameCtrlPalette.AccentGlow,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Online Multiplayer Relay (5G / Remote)",
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp
+                            ),
+                            color = GameCtrlPalette.TextPrimary
+                        )
+                        Text(
+                            text = if (state.isOnlineRelayConnected) {
+                                "Online • Room ${state.roomPin} active for remote friends"
+                            } else {
+                                "Optional WebSocket room relay for friends outside your Wi-Fi"
+                            },
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                            color = if (state.isOnlineRelayConnected) GameCtrlPalette.ConnectedGreen else GameCtrlPalette.TextSecondary
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(9.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (state.isOnlineRelayConnected) GameCtrlPalette.ConnectedGreen
+                                else GameCtrlPalette.TextMuted
+                            )
+                    )
+                }
+
+                AnimatedVisibility(visible = showOnlineRelayExpanded) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = relayUrlInput,
+                                onValueChange = { relayUrlInput = it },
+                                placeholder = { Text("wss://your-relay.example/ws", fontSize = 12.sp) },
+                                singleLine = true,
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = GameCtrlPalette.TextPrimary,
+                                    unfocusedTextColor = GameCtrlPalette.TextPrimary,
+                                    focusedBorderColor = GameCtrlPalette.AccentIndigo,
+                                    unfocusedBorderColor = GameCtrlPalette.ControlHairlineBorder
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("pairing_online_relay_input")
+                            )
+                            Button(
+                                onClick = {
+                                    if (state.isOnlineRelayConnected) {
+                                        onDisconnectOnlineRelay()
+                                    } else {
+                                        onConnectOnlineRelay(relayUrlInput)
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (state.isOnlineRelayConnected) {
+                                        GameCtrlPalette.DangerRed
+                                    } else {
+                                        GameCtrlPalette.AccentIndigo
+                                    }
+                                ),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .height(50.dp)
+                                    .testTag("pairing_online_relay_btn")
+                            ) {
+                                Text(
+                                    text = if (state.isOnlineRelayConnected) "Stop" else "Link",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -683,6 +798,20 @@ fun GameControllerPairingScreen(
             onDismiss = { showSplitEditorDialog = false }
         )
     }
+
+    if (showPcScriptDialog) {
+        PcCompanionScriptDialog(
+            onCopyScript = {
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                cm?.setPrimaryClip(
+                    ClipData.newPlainText("a2z_game_receiver.py", GamePcCompanionScript.buildPythonReceiverScript())
+                )
+                onShowMessage("Copied a2z_game_receiver.py to clipboard!")
+                showPcScriptDialog = false
+            },
+            onDismiss = { showPcScriptDialog = false }
+        )
+    }
 }
 
 @Composable
@@ -697,7 +826,8 @@ private fun ProtocolConnectionCard(
     onConnectHost: (DiscoveredHost) -> Unit,
     onConnectManual: () -> Unit,
     onRequestBluetoothPermissions: () -> Unit,
-    onRequestDiscoverable: () -> Unit
+    onRequestDiscoverable: () -> Unit,
+    onOpenPcScriptDialog: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -829,6 +959,46 @@ private fun ProtocolConnectionCard(
                     modifier = Modifier.height(50.dp)
                 ) {
                     Text("Link", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            if (state.protocol == ConnectionProtocol.WIFI_UDP) {
+                Surface(
+                    onClick = onOpenPcScriptDialog,
+                    shape = RoundedCornerShape(10.dp),
+                    color = GameCtrlPalette.ControlRecessed,
+                    border = BorderStroke(1.dp, GameCtrlPalette.AccentGlow.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("pairing_pc_receiver_script_btn")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Terminal,
+                            contentDescription = null,
+                            tint = GameCtrlPalette.AccentGlow,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "PC & Browser Receiver Script (Steam / CrazyGames / 1v1)",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 11.5.sp
+                            ),
+                            color = GameCtrlPalette.TextPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = "Get",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = GameCtrlPalette.AccentGlow
+                        )
+                    }
                 }
             }
 
@@ -1201,3 +1371,62 @@ private fun BindingEditRow(label: String, value: String, onValueChange: (String)
         )
     }
 }
+
+@Composable
+private fun PcCompanionScriptDialog(
+    onCopyScript: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = GameCtrlPalette.CardSlateGlass,
+        titleContentColor = GameCtrlPalette.TextPrimary,
+        textContentColor = GameCtrlPalette.TextSecondary,
+        title = { Text("PC & Browser Universal Receiver") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Works with ALL games over Wi-Fi UDP (Auto-Discovery on port 42110, 16-byte stream on 42100):",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = GameCtrlPalette.TextPrimary
+                )
+                Text(
+                    text = "• Browser / CrazyGames / Poki / 1v1 Split / Air-Mouse: Zero extra install on Windows (built-in SendInput) or 'pip install pynput' on Mac/Linux.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Text(
+                    text = "• Installed PC / Steam Games (P1-P4 Xbox 360): Run 'pip install vgamepad' once for full XInput.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Text(
+                    text = "1. Copy script & save as a2z_game_receiver.py\n2. Run: python a2z_game_receiver.py\n3. Tap Scan in Wi-Fi UDP tab above.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = GameCtrlPalette.AccentGlow
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onCopyScript,
+                colors = ButtonDefaults.buttonColors(containerColor = GameCtrlPalette.AccentIndigo)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ContentCopy,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text("Copy Python Script")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close", color = GameCtrlPalette.TextSecondary)
+            }
+        }
+    )
+}
+

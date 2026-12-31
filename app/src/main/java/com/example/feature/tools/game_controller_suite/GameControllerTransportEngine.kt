@@ -67,7 +67,8 @@ object GameQrCodec {
         roomName: String,
         pcHost: String,
         pcPort: Int,
-        splitMode: Boolean
+        splitMode: Boolean,
+        relayUrl: String = ""
     ): String {
         val builder = Uri.Builder()
             .scheme("a2zgame")
@@ -81,6 +82,9 @@ object GameQrCodec {
             builder.appendQueryParameter("pc", pcHost)
             builder.appendQueryParameter("pcPort", pcPort.toString())
         }
+        if (relayUrl.isNotBlank()) {
+            builder.appendQueryParameter("relay", relayUrl.trim())
+        }
         return builder.build().toString()
     }
 
@@ -91,7 +95,8 @@ object GameQrCodec {
         val roomName: String,
         val pcHost: String,
         val pcPort: Int,
-        val splitMode: Boolean
+        val splitMode: Boolean,
+        val relayUrl: String = ""
     )
 
     fun parseInvitePayload(raw: String): ParsedInvite? {
@@ -102,17 +107,33 @@ object GameQrCodec {
                 val uri = Uri.parse(trimmed)
                 val host = uri.getQueryParameter("host").orEmpty()
                 val pin = uri.getQueryParameter("pin").orEmpty()
-                if (host.isBlank() && pin.isBlank()) return null
+                val relay = uri.getQueryParameter("relay").orEmpty()
+                if (host.isBlank() && pin.isBlank() && relay.isBlank()) return null
                 ParsedInvite(
                     hostIp = host,
                     port = uri.getQueryParameter("port")?.toIntOrNull() ?: GameControllerTransportEngine.ROOM_RELAY_PORT,
                     pin = pin,
-                    roomName = uri.getQueryParameter("room").orEmpty().ifBlank { host },
+                    roomName = uri.getQueryParameter("room").orEmpty().ifBlank { host.ifBlank { "Online 1v1" } },
                     pcHost = uri.getQueryParameter("pc").orEmpty(),
                     pcPort = uri.getQueryParameter("pcPort")?.toIntOrNull() ?: GameControllerTransportEngine.DEFAULT_UDP_PORT,
-                    splitMode = uri.getQueryParameter("split") == "1"
+                    splitMode = uri.getQueryParameter("split") == "1",
+                    relayUrl = relay
                 )
             }.getOrNull()
+        }
+        if (trimmed.startsWith("ws://", ignoreCase = true) || trimmed.startsWith("wss://", ignoreCase = true)) {
+            val hashPin = trimmed.substringAfter('#', "").takeIf { it.length == 4 && it.all(Char::isDigit) }.orEmpty()
+            val cleanUrl = trimmed.substringBefore('#')
+            return ParsedInvite(
+                hostIp = "",
+                port = GameControllerTransportEngine.ROOM_RELAY_PORT,
+                pin = hashPin,
+                roomName = "Online Relay Room",
+                pcHost = "",
+                pcPort = GameControllerTransportEngine.DEFAULT_UDP_PORT,
+                splitMode = false,
+                relayUrl = cleanUrl
+            )
         }
         // Check plain 4-digit PIN
         if (trimmed.length == 4 && trimmed.all { it.isDigit() }) {
@@ -185,7 +206,8 @@ class GameControllerTransportEngine(
     private val onRoomPlayersUpdated: (List<ConnectedPlayerInfo>) -> Unit,
     private val onJoinedAsGuestSlot: (slot: Int, hostName: String, pcHost: String, pcPort: Int, splitMode: Boolean) -> Unit,
     private val onBluetoothStateChanged: (supported: Boolean, registered: Boolean, discoverable: Boolean) -> Unit,
-    private val onTransportNotice: (String) -> Unit
+    private val onTransportNotice: (String) -> Unit,
+    private val onOnlineRelayStateChanged: (Boolean) -> Unit = {}
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val sendExecutor = Executors.newSingleThreadExecutor()
@@ -193,7 +215,7 @@ class GameControllerTransportEngine(
     private val mainExecutor = ContextCompat.getMainExecutor(context)
 
     private val okHttp = OkHttpClient.Builder()
-        .connectTimeout(2500, TimeUnit.MILLISECONDS)
+        .connectTimeout(3000, TimeUnit.MILLISECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .pingInterval(5, TimeUnit.SECONDS)
         .build()
@@ -212,13 +234,22 @@ class GameControllerTransportEngine(
     private var pingJob: Job? = null
     private var lastPongAtMs = 0L
 
-    // --- 1v1 Local Friend Room Relay ---
+    // --- 1v1 Local + Online WebSocket Friend Room Relay ---
     private var roomRelaySocket: DatagramSocket? = null
     private var roomRelayJob: Job? = null
     private var hostedRoomPin: String = "4829"
     private val peerPlayers = ConcurrentHashMap<String, ConnectedPlayerInfo>()
     private val peerLastSeen = ConcurrentHashMap<String, Long>()
     private val nextPeerSlot = AtomicInteger(2)
+    private var onlineRelayWebSocket: WebSocket? = null
+    private val onlineRelayConnected = AtomicBoolean(false)
+    private var onlineRelayIsHost = true
+    private val latestRemoteFrames = ConcurrentHashMap<Int, GamepadInputState>()
+    @Volatile private var lastLocalInputForBt: GamepadInputState = GamepadInputState()
+    @Volatile private var lastBtSettings: ControllerSettings = ControllerSettings()
+    @Volatile private var lastBtMouseToggle: Boolean = false
+    @Volatile private var lastBtSplitBindings: Split1v1BindingsConfig = Split1v1BindingsConfig()
+    @Volatile private var lastBtKeyMapConfig: KeyMapConfig = KeyMapConfig()
 
     // --- NSD (mDNS) discovery ---
     private val nsdManager: NsdManager? = context.getSystemService(Context.NSD_SERVICE) as? NsdManager
@@ -326,15 +357,9 @@ class GameControllerTransportEngine(
                         val senderAddr = pkt.address ?: continue
                         val senderIp = senderAddr.hostAddress ?: continue
 
-                        // Binary packet from joined friend phone? Forward directly to PC host if connected!
+                        // Binary packet from joined friend phone? Forward directly to PC/TV or merge into P1 Bluetooth HID!
                         if (pkt.length == 16 && buf[0] == 0xA2.toByte() && buf[1] == 0x47.toByte()) {
-                            peerLastSeen[senderIp] = System.currentTimeMillis()
-                            if (connectedFlag.get() && activeProtocol == ConnectionProtocol.WIFI_UDP) {
-                                val fwd = buf.copyOf(16)
-                                targetInetAddress?.let { pcAddr ->
-                                    udpSocket?.send(DatagramPacket(fwd, fwd.size, pcAddr, targetUdpPort))
-                                }
-                            }
+                            handleIncomingRemotePlayerPacket(senderIp, buf.copyOf(16), protocolLabel = "Wi-Fi UDP")
                             continue
                         }
 
@@ -388,12 +413,168 @@ class GameControllerTransportEngine(
         }
     }
 
+    private fun handleIncomingRemotePlayerPacket(
+        peerKey: String,
+        pkt16: ByteArray,
+        protocolLabel: String
+    ) {
+        if (pkt16.size != 16 || pkt16[0] != 0xA2.toByte() || pkt16[1] != 0x47.toByte()) return
+        val remoteSlot = (pkt16[2].toInt() and 0x0F).coerceIn(1, 4)
+        peerLastSeen[peerKey] = System.currentTimeMillis()
+        if (!peerPlayers.containsKey(peerKey)) {
+            peerPlayers[peerKey] = ConnectedPlayerInfo(
+                slot = remoteSlot,
+                displayName = "Online P$remoteSlot",
+                isSelf = false,
+                isHost = false,
+                pingMs = if (protocolLabel == "Online WS") 24 else 4,
+                signalBars = 4,
+                protocolLabel = protocolLabel
+            )
+            emitPlayersUpdate()
+        }
+        val decoded = decodeBinaryPacket16Bytes(pkt16)
+        latestRemoteFrames[remoteSlot] = decoded
+
+        if (connectedFlag.get()) {
+            when (activeProtocol) {
+                ConnectionProtocol.WIFI_UDP -> {
+                    targetInetAddress?.let { pcAddr ->
+                        runCatching { udpSocket?.send(DatagramPacket(pkt16, pkt16.size, pcAddr, targetUdpPort)) }
+                    }
+                    if (wsFallbackActive.get()) {
+                        activeWebSocket?.send(pkt16.toByteString())
+                    }
+                }
+                ConnectionProtocol.BLUETOOTH -> {
+                    sendExecutor.execute {
+                        sendBluetoothState(
+                            state = lastLocalInputForBt,
+                            settings = lastBtSettings,
+                            mouseToggle = lastBtMouseToggle,
+                            splitBindings = lastBtSplitBindings,
+                            keyMapConfig = lastBtKeyMapConfig
+                        )
+                    }
+                }
+                ConnectionProtocol.WIRELESS_ADB -> Unit
+            }
+        }
+    }
+
+    fun connectOnlineRelay(
+        relayUrl: String,
+        roomPin: String,
+        isHost: Boolean,
+        myPhoneName: String,
+        splitMode: Boolean
+    ) {
+        val cleanUrl = relayUrl.trim()
+        if (!cleanUrl.startsWith("ws://", ignoreCase = true) && !cleanUrl.startsWith("wss://", ignoreCase = true)) {
+            postNotice("Enter a valid ws:// or wss:// Online Relay URL.")
+            return
+        }
+        disconnectOnlineRelay()
+        onlineRelayIsHost = isHost
+        val targetUrl = if (cleanUrl.contains("?")) {
+            "$cleanUrl&room=$roomPin&role=${if (isHost) "host" else "guest"}"
+        } else {
+            "$cleanUrl?room=$roomPin&role=${if (isHost) "host" else "guest"}"
+        }
+        val req = Request.Builder().url(targetUrl).build()
+        runCatching {
+            onlineRelayWebSocket = okHttp.newWebSocket(req, object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    onlineRelayConnected.set(true)
+                    webSocket.send("ROOM_HELLO|$roomPin|$myPhoneName|${if (isHost) "1" else "2"}|${if (splitMode) "1" else "0"}")
+                    mainHandler.post { onOnlineRelayStateChanged(true) }
+                    if (!isHost) {
+                        connectedFlag.set(true)
+                        mainHandler.post {
+                            onJoinedAsGuestSlot(2, "Online Room $roomPin", "", DEFAULT_UDP_PORT, splitMode)
+                        }
+                    } else {
+                        postNotice("Online Multiplayer Relay active (Room $roomPin)")
+                    }
+                }
+
+                override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) {
+                    val data = bytes.toByteArray()
+                    if (onlineRelayIsHost && data.size == 16 && data[0] == 0xA2.toByte() && data[1] == 0x47.toByte()) {
+                        val slot = (data[2].toInt() and 0x0F).coerceIn(2, 4)
+                        handleIncomingRemotePlayerPacket("ws_p$slot", data, protocolLabel = "Online WS")
+                    }
+                }
+
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    val msg = text.trim()
+                    if (msg.startsWith("ROOM_HELLO|") && onlineRelayIsHost) {
+                        val parts = msg.split("|")
+                        val pin = parts.getOrNull(1).orEmpty()
+                        val name = parts.getOrNull(2).orEmpty().ifBlank { "Online Player" }
+                        if (pin.isBlank() || pin == hostedRoomPin) {
+                            val assignedSlot = nextPeerSlot.getAndIncrement().coerceIn(2, 4)
+                            if (nextPeerSlot.get() > 4) nextPeerSlot.set(2)
+                            peerPlayers["ws_$name"] = ConnectedPlayerInfo(
+                                slot = assignedSlot,
+                                displayName = name,
+                                isSelf = false,
+                                isHost = false,
+                                pingMs = 24,
+                                signalBars = 4,
+                                protocolLabel = "Online WS"
+                            )
+                            peerLastSeen["ws_$name"] = System.currentTimeMillis()
+                            webSocket.send("ROOM_JOINED|$assignedSlot|${Build.MODEL ?: "Host"}||$DEFAULT_UDP_PORT")
+                            emitPlayersUpdate()
+                        }
+                    } else if (msg.startsWith("ROOM_JOINED|") && !onlineRelayIsHost) {
+                        val parts = msg.split("|")
+                        val slot = parts.getOrNull(1)?.toIntOrNull()?.coerceIn(2, 4) ?: 2
+                        val hostName = parts.getOrNull(2).orEmpty().ifBlank { "Online Host" }
+                        mainHandler.post {
+                            onJoinedAsGuestSlot(slot, hostName, "", DEFAULT_UDP_PORT, splitMode)
+                        }
+                    }
+                }
+
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    onlineRelayConnected.set(false)
+                    mainHandler.post { onOnlineRelayStateChanged(false) }
+                }
+
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    onlineRelayConnected.set(false)
+                    mainHandler.post { onOnlineRelayStateChanged(false) }
+                    postNotice("Online Relay unavailable (${t.message ?: "check URL"})")
+                }
+            })
+        }
+    }
+
+    fun disconnectOnlineRelay() {
+        onlineRelayConnected.set(false)
+        runCatching { onlineRelayWebSocket?.close(1000, "Closed") }
+        onlineRelayWebSocket = null
+        mainHandler.post { onOnlineRelayStateChanged(false) }
+    }
+
     private fun emitPlayersUpdate() {
         val list = peerPlayers.values.sortedBy { it.slot }
         mainHandler.post { onRoomPlayersUpdated(list) }
     }
 
     fun joinFriendRoom(invite: GameQrCodec.ParsedInvite, myPhoneName: String) {
+        if (invite.relayUrl.isNotBlank() && invite.hostIp.isBlank()) {
+            connectOnlineRelay(
+                relayUrl = invite.relayUrl,
+                roomPin = invite.pin.ifBlank { hostedRoomPin },
+                isHost = false,
+                myPhoneName = myPhoneName,
+                splitMode = invite.splitMode
+            )
+            return
+        }
         scope.launch {
             var hostIp = invite.hostIp
             var roomPort = invite.port
@@ -424,7 +605,17 @@ class GameControllerTransportEngine(
                 }
             }
             if (hostIp.isBlank()) {
-                postNotice("No active 1v1 room found on Wi-Fi for PIN ${invite.pin}")
+                if (invite.relayUrl.isNotBlank()) {
+                    connectOnlineRelay(
+                        relayUrl = invite.relayUrl,
+                        roomPin = invite.pin.ifBlank { hostedRoomPin },
+                        isHost = false,
+                        myPhoneName = myPhoneName,
+                        splitMode = invite.splitMode
+                    )
+                } else {
+                    postNotice("No active 1v1 room found on Wi-Fi for PIN ${invite.pin}")
+                }
                 return@launch
             }
             runCatching {
@@ -464,7 +655,17 @@ class GameControllerTransportEngine(
                     postNotice("Room PIN did not match.")
                 }
             }.onFailure {
-                postNotice("Could not reach host phone at $hostIp:$roomPort")
+                if (invite.relayUrl.isNotBlank()) {
+                    connectOnlineRelay(
+                        relayUrl = invite.relayUrl,
+                        roomPin = invite.pin.ifBlank { hostedRoomPin },
+                        isHost = false,
+                        myPhoneName = myPhoneName,
+                        splitMode = invite.splitMode
+                    )
+                } else {
+                    postNotice("Could not reach host phone at $hostIp:$roomPort")
+                }
             }
         }
     }
@@ -1395,13 +1596,25 @@ class GameControllerTransportEngine(
         splitBindings: Split1v1BindingsConfig,
         keyMapConfig: KeyMapConfig
     ) {
-        if (!connectedFlag.get()) return
+        lastLocalInputForBt = state
+        lastBtSettings = settings
+        lastBtMouseToggle = mouseToggle
+        lastBtSplitBindings = splitBindings
+        lastBtKeyMapConfig = keyMapConfig
+
         val pkt16 = state.toBinaryPacket16Bytes(
             splitKeyboardMode = settings.local1v1InputSplit,
             mouseToggleMode = mouseToggle,
             keyMapMode = settings.unsupportedGameKeyMap,
             isTvTarget = activeHostName.contains("TV", ignoreCase = true)
         )
+
+        // Forward guest frame through Online Relay if joined as guest
+        if (!onlineRelayIsHost && onlineRelayConnected.get()) {
+            onlineRelayWebSocket?.send(pkt16.toByteString())
+        }
+
+        if (!connectedFlag.get()) return
         sendExecutor.execute {
             when (activeProtocol) {
                 ConnectionProtocol.WIFI_UDP -> {
@@ -1433,12 +1646,23 @@ class GameControllerTransportEngine(
         val dev = btConnectedDevice ?: return
         if (!btRegistered || !hasBtConnectPermission()) return
 
-        if (mouseToggle) {
-            val dx = (state.rightX * 18f).toInt().coerceIn(-127, 127)
-            val dy = (state.rightY * 18f).toInt().coerceIn(-127, 127)
-            var mBtns = 0
-            if (state.rt >= settings.triggerThreshold) mBtns = mBtns or 0x01
-            if (state.lt >= settings.triggerThreshold) mBtns = mBtns or 0x02
+        // Handle Mouse Move + Mouse Button Clicks (when Mouse Toggle ON OR KeyMap LT/RT mapped to mouse clicks)
+        val ltMouseBtn = if (settings.unsupportedGameKeyMap && state.lt >= settings.triggerThreshold) {
+            GameHidGamepadDescriptor.mouseButtonMaskForLabel(keyMapConfig.ltKey)
+        } else 0
+        val rtMouseBtn = if (settings.unsupportedGameKeyMap && state.rt >= settings.triggerThreshold) {
+            GameHidGamepadDescriptor.mouseButtonMaskForLabel(keyMapConfig.rtKey)
+        } else 0
+        val rsAsMouseLook = mouseToggle || (settings.unsupportedGameKeyMap && keyMapConfig.rsMapping.contains("Mouse", ignoreCase = true))
+
+        if (rsAsMouseLook || ltMouseBtn != 0 || rtMouseBtn != 0) {
+            val dx = if (rsAsMouseLook) (state.rightX * 18f).toInt().coerceIn(-127, 127) else 0
+            val dy = if (rsAsMouseLook) (state.rightY * 18f).toInt().coerceIn(-127, 127) else 0
+            var mBtns = ltMouseBtn or rtMouseBtn
+            if (mouseToggle) {
+                if (state.rt >= settings.triggerThreshold) mBtns = mBtns or 0x01
+                if (state.lt >= settings.triggerThreshold) mBtns = mBtns or 0x02
+            }
             if (dx != 0 || dy != 0 || mBtns != 0) {
                 val report = GameHidGamepadDescriptor.buildMouseReport(mBtns, dx, dy)
                 runCatching { hid.sendReport(dev, GameHidGamepadDescriptor.REPORT_ID_MOUSE, report) }
@@ -1448,33 +1672,45 @@ class GameControllerTransportEngine(
         if (settings.local1v1InputSplit || settings.unsupportedGameKeyMap) {
             val keys = mutableListOf<Int>()
             var mod = 0
-            val pBindings = if (state.playerSlot == 2) splitBindings.p2 else splitBindings.p1
             fun addLabel(label: String) {
+                if (GameHidGamepadDescriptor.mouseButtonMaskForLabel(label) != 0) return
                 val (m, k) = GameHidGamepadDescriptor.keyLabelToHidUsage(label)
                 mod = mod or m
-                if (k != 0 && keys.size < 6) keys += k
+                if (k != 0 && keys.size < 6 && !keys.contains(k)) keys += k
+            }
+            fun appendSplitPlayer(s: GamepadInputState, b: SplitPlayerBindings) {
+                if (s.leftY < -0.35f || (s.buttonsMask and GamepadInputState.BTN_DPAD_UP) != 0) addLabel(b.up)
+                if (s.leftY > 0.35f || (s.buttonsMask and GamepadInputState.BTN_DPAD_DOWN) != 0) addLabel(b.down)
+                if (s.leftX < -0.35f || (s.buttonsMask and GamepadInputState.BTN_DPAD_LEFT) != 0) addLabel(b.left)
+                if (s.leftX > 0.35f || (s.buttonsMask and GamepadInputState.BTN_DPAD_RIGHT) != 0) addLabel(b.right)
+                if ((s.buttonsMask and GamepadInputState.BTN_A) != 0) addLabel(b.aKey)
+                if ((s.buttonsMask and GamepadInputState.BTN_B) != 0) addLabel(b.bKey)
+                if ((s.buttonsMask and GamepadInputState.BTN_X) != 0) addLabel(b.xKey)
+                if ((s.buttonsMask and GamepadInputState.BTN_Y) != 0) addLabel(b.yKey)
+                if (s.rt >= settings.triggerThreshold) addLabel(b.rtKey)
             }
             if (settings.local1v1InputSplit) {
-                if (state.leftY < -0.35f || (state.buttonsMask and GamepadInputState.BTN_DPAD_UP) != 0) addLabel(pBindings.up)
-                if (state.leftY > 0.35f || (state.buttonsMask and GamepadInputState.BTN_DPAD_DOWN) != 0) addLabel(pBindings.down)
-                if (state.leftX < -0.35f || (state.buttonsMask and GamepadInputState.BTN_DPAD_LEFT) != 0) addLabel(pBindings.left)
-                if (state.leftX > 0.35f || (state.buttonsMask and GamepadInputState.BTN_DPAD_RIGHT) != 0) addLabel(pBindings.right)
-                if ((state.buttonsMask and GamepadInputState.BTN_A) != 0) addLabel(pBindings.aKey)
-                if ((state.buttonsMask and GamepadInputState.BTN_B) != 0) addLabel(pBindings.bKey)
-                if ((state.buttonsMask and GamepadInputState.BTN_X) != 0) addLabel(pBindings.xKey)
-                if ((state.buttonsMask and GamepadInputState.BTN_Y) != 0) addLabel(pBindings.yKey)
-                if (state.rt >= settings.triggerThreshold) addLabel(pBindings.rtKey)
+                val localBindings = if (state.playerSlot == 2) splitBindings.p2 else splitBindings.p1
+                appendSplitPlayer(state, localBindings)
+                // Also merge remote friend (P2) keyboard bindings over P1's BT HID link for zero-app 1v1 browser games!
+                val remoteSlot = if (state.playerSlot == 2) 1 else 2
+                latestRemoteFrames[remoteSlot]?.let { remoteState ->
+                    val remoteBindings = if (remoteSlot == 2) splitBindings.p2 else splitBindings.p1
+                    appendSplitPlayer(remoteState, remoteBindings)
+                }
             } else {
-                if (state.leftY < -0.35f) addLabel("W")
-                if (state.leftY > 0.35f) addLabel("S")
-                if (state.leftX < -0.35f) addLabel("A")
-                if (state.leftX > 0.35f) addLabel("D")
+                if (state.leftY < -0.35f || (state.buttonsMask and GamepadInputState.BTN_DPAD_UP) != 0) addLabel("W")
+                if (state.leftY > 0.35f || (state.buttonsMask and GamepadInputState.BTN_DPAD_DOWN) != 0) addLabel("S")
+                if (state.leftX < -0.35f || (state.buttonsMask and GamepadInputState.BTN_DPAD_LEFT) != 0) addLabel("A")
+                if (state.leftX > 0.35f || (state.buttonsMask and GamepadInputState.BTN_DPAD_RIGHT) != 0) addLabel("D")
                 if ((state.buttonsMask and GamepadInputState.BTN_A) != 0) addLabel(keyMapConfig.aKey)
                 if ((state.buttonsMask and GamepadInputState.BTN_B) != 0) addLabel(keyMapConfig.bKey)
                 if ((state.buttonsMask and GamepadInputState.BTN_X) != 0) addLabel(keyMapConfig.xKey)
                 if ((state.buttonsMask and GamepadInputState.BTN_Y) != 0) addLabel(keyMapConfig.yKey)
                 if ((state.buttonsMask and GamepadInputState.BTN_LB) != 0) addLabel(keyMapConfig.lbKey)
                 if ((state.buttonsMask and GamepadInputState.BTN_RB) != 0) addLabel(keyMapConfig.rbKey)
+                if (state.lt >= settings.triggerThreshold) addLabel(keyMapConfig.ltKey)
+                if (state.rt >= settings.triggerThreshold) addLabel(keyMapConfig.rtKey)
             }
             val kReport = GameHidGamepadDescriptor.buildKeyboardReport(mod, keys.toIntArray())
             runCatching { hid.sendReport(dev, GameHidGamepadDescriptor.REPORT_ID_KEYBOARD, kReport) }
@@ -1486,28 +1722,65 @@ class GameControllerTransportEngine(
     }
 
     private var lastAdbButtonsMask = 0
+    private var lastAdbStickDir = 0
+    private var lastAdbStickAtMs = 0L
+    private var lastAdbTriggerMask = 0
+
     private fun sendAdbState(state: GamepadInputState) {
         if (!adbConnectedFlag) return
+        val now = System.currentTimeMillis()
         val changed = state.buttonsMask xor lastAdbButtonsMask
-        if (changed == 0) return
-        val pressedNow = changed and state.buttonsMask
-        lastAdbButtonsMask = state.buttonsMask
-        val keyCode = when {
-            (pressedNow and GamepadInputState.BTN_DPAD_UP) != 0 -> KeyEvent.KEYCODE_DPAD_UP
-            (pressedNow and GamepadInputState.BTN_DPAD_DOWN) != 0 -> KeyEvent.KEYCODE_DPAD_DOWN
-            (pressedNow and GamepadInputState.BTN_DPAD_LEFT) != 0 -> KeyEvent.KEYCODE_DPAD_LEFT
-            (pressedNow and GamepadInputState.BTN_DPAD_RIGHT) != 0 -> KeyEvent.KEYCODE_DPAD_RIGHT
-            (pressedNow and GamepadInputState.BTN_A) != 0 -> KeyEvent.KEYCODE_BUTTON_A
-            (pressedNow and GamepadInputState.BTN_B) != 0 -> KeyEvent.KEYCODE_BACK
-            (pressedNow and GamepadInputState.BTN_X) != 0 -> KeyEvent.KEYCODE_BUTTON_X
-            (pressedNow and GamepadInputState.BTN_Y) != 0 -> KeyEvent.KEYCODE_BUTTON_Y
-            (pressedNow and GamepadInputState.BTN_GUIDE) != 0 -> KeyEvent.KEYCODE_HOME
-            (pressedNow and GamepadInputState.BTN_MENU) != 0 -> KeyEvent.KEYCODE_MENU
-            else -> return
+        if (changed != 0) {
+            val pressedNow = changed and state.buttonsMask
+            lastAdbButtonsMask = state.buttonsMask
+            val keyCode = when {
+                (pressedNow and GamepadInputState.BTN_DPAD_UP) != 0 -> KeyEvent.KEYCODE_DPAD_UP
+                (pressedNow and GamepadInputState.BTN_DPAD_DOWN) != 0 -> KeyEvent.KEYCODE_DPAD_DOWN
+                (pressedNow and GamepadInputState.BTN_DPAD_LEFT) != 0 -> KeyEvent.KEYCODE_DPAD_LEFT
+                (pressedNow and GamepadInputState.BTN_DPAD_RIGHT) != 0 -> KeyEvent.KEYCODE_DPAD_RIGHT
+                (pressedNow and GamepadInputState.BTN_A) != 0 -> KeyEvent.KEYCODE_BUTTON_A
+                (pressedNow and GamepadInputState.BTN_B) != 0 -> KeyEvent.KEYCODE_BACK
+                (pressedNow and GamepadInputState.BTN_X) != 0 -> KeyEvent.KEYCODE_BUTTON_X
+                (pressedNow and GamepadInputState.BTN_Y) != 0 -> KeyEvent.KEYCODE_BUTTON_Y
+                (pressedNow and GamepadInputState.BTN_LB) != 0 -> KeyEvent.KEYCODE_BUTTON_L1
+                (pressedNow and GamepadInputState.BTN_RB) != 0 -> KeyEvent.KEYCODE_BUTTON_R1
+                (pressedNow and GamepadInputState.BTN_L3) != 0 -> KeyEvent.KEYCODE_BUTTON_THUMBL
+                (pressedNow and GamepadInputState.BTN_R3) != 0 -> KeyEvent.KEYCODE_BUTTON_THUMBR
+                (pressedNow and GamepadInputState.BTN_VIEW) != 0 -> KeyEvent.KEYCODE_BACK
+                (pressedNow and GamepadInputState.BTN_GUIDE) != 0 -> KeyEvent.KEYCODE_HOME
+                (pressedNow and GamepadInputState.BTN_MENU) != 0 -> KeyEvent.KEYCODE_MENU
+                else -> 0
+            }
+            if (keyCode != 0) sendAdbShellCommand("input keyevent $keyCode")
         }
-        sendAdbShellCommand("input keyevent $keyCode")
+
+        // Left Stick D-Pad navigation with crisp 180ms repeat debounce for Android TV / Tablet games
+        val stickDir = when {
+            state.leftY < -0.50f -> KeyEvent.KEYCODE_DPAD_UP
+            state.leftY > 0.50f -> KeyEvent.KEYCODE_DPAD_DOWN
+            state.leftX < -0.50f -> KeyEvent.KEYCODE_DPAD_LEFT
+            state.leftX > 0.50f -> KeyEvent.KEYCODE_DPAD_RIGHT
+            else -> 0
+        }
+        if (stickDir != 0 && (stickDir != lastAdbStickDir || now - lastAdbStickAtMs >= 180L)) {
+            lastAdbStickDir = stickDir
+            lastAdbStickAtMs = now
+            sendAdbShellCommand("input keyevent $stickDir")
+        } else if (stickDir == 0) {
+            lastAdbStickDir = 0
+        }
+
+        // Triggers LT/RT
+        var trigMask = 0
+        if (state.lt > 0.55f) trigMask = trigMask or 1
+        if (state.rt > 0.55f) trigMask = trigMask or 2
+        val trigNew = (trigMask xor lastAdbTriggerMask) and trigMask
+        lastAdbTriggerMask = trigMask
+        if ((trigNew and 1) != 0) sendAdbShellCommand("input keyevent ${KeyEvent.KEYCODE_BUTTON_L2}")
+        if ((trigNew and 2) != 0) sendAdbShellCommand("input keyevent ${KeyEvent.KEYCODE_DPAD_CENTER}")
     }
 
+    @SuppressLint("MissingPermission")
     fun sendUtilityCommand(command: String) {
         if (!connectedFlag.get()) return
         sendExecutor.execute {
@@ -1525,6 +1798,17 @@ class GameControllerTransportEngine(
                     val hid = btHidDevice ?: return@execute
                     val dev = btConnectedDevice ?: return@execute
                     if (!btRegistered || !hasBtConnectPermission()) return@execute
+                    if (command.startsWith("MACRO|")) {
+                        val macroCmd = command.substringAfter("MACRO|")
+                        val (mod, keys) = GameHidGamepadDescriptor.parseMacroSequence(macroCmd)
+                        if (mod != 0 || keys.isNotEmpty()) {
+                            runCatching {
+                                hid.sendReport(dev, GameHidGamepadDescriptor.REPORT_ID_KEYBOARD, GameHidGamepadDescriptor.buildKeyboardReport(mod, keys))
+                                hid.sendReport(dev, GameHidGamepadDescriptor.REPORT_ID_KEYBOARD, ByteArray(8))
+                            }
+                        }
+                        return@execute
+                    }
                     val mediaCode = when (command) {
                         "VOL_UP" -> GameHidGamepadDescriptor.MEDIA_VOLUME_UP
                         "VOL_DOWN" -> GameHidGamepadDescriptor.MEDIA_VOLUME_DOWN
@@ -1550,6 +1834,27 @@ class GameControllerTransportEngine(
                 }
             }
         }
+    }
+
+    private fun decodeBinaryPacket16Bytes(buf: ByteArray): GamepadInputState {
+        val slot = (buf[2].toInt() and 0x0F).coerceIn(1, 4)
+        val seq = buf[3].toInt() and 0xFF
+        val mask = (buf[4].toInt() and 0xFF) or ((buf[5].toInt() and 0xFF) shl 8)
+        fun readInt16(off: Int): Float {
+            val raw = (buf[off].toInt() and 0xFF) or (buf[off + 1].toInt() shl 8)
+            return (raw.toFloat() / 32767f).coerceIn(-1f, 1f)
+        }
+        return GamepadInputState(
+            buttonsMask = mask,
+            leftX = readInt16(6),
+            leftY = readInt16(8),
+            rightX = readInt16(10),
+            rightY = readInt16(12),
+            lt = ((buf[14].toInt() and 0xFF) / 255f).coerceIn(0f, 1f),
+            rt = ((buf[15].toInt() and 0xFF) / 255f).coerceIn(0f, 1f),
+            playerSlot = slot,
+            seq = seq
+        )
     }
 
     private fun sendAdbShellCommand(shellCmd: String) {
@@ -1607,6 +1912,7 @@ class GameControllerTransportEngine(
 
     fun release() {
         disconnect(silent = true)
+        disconnectOnlineRelay()
         stopNsdListeners(ConnectionProtocol.WIFI_UDP)
         stopNsdListeners(ConnectionProtocol.WIRELESS_ADB)
         roomRelayJob?.cancel()

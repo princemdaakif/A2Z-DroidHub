@@ -1,0 +1,269 @@
+package com.example.feature.tools.game_controller_suite
+
+/**
+ * Self-contained PC & Browser Receiver companion script generator inside `game_controller_suite/`.
+ * Zero dependency on any other app module.
+ *
+ * Supports:
+ * - Auto-discovery over UDP 42110 (`_a2zgamepad._udp`)
+ * - 16-byte low-latency binary controller stream on UDP 42100 (P1-P4)
+ * - Automatic XInput Virtual Xbox 360 Gamepad (via `vgamepad`, if installed) for Steam & installed PC games
+ * - Built-in zero-dependency Windows ctypes SendInput (or `pynput` cross-platform) for Browser games
+ *   (CrazyGames, Poki, cloud games) + 1v1 Split Keyboard + Air-Mouse aiming!
+ */
+object GamePcCompanionScript {
+
+    val WINDOWS_ONE_LINER: String =
+        "python -c \"import urllib.request; exec(open('a2z_game_receiver.py').read())\""
+
+    fun buildPythonReceiverScript(): String = """
+        |#!/usr/bin/env python3
+        |\"\"\"
+        |A2Z 1v1 Game Controller — Universal PC & Browser Receiver
+        |Supports:
+        |  1) Installed PC / Steam games (XInput Xbox 360 via 'pip install vgamepad')
+        |  2) Browser / CrazyGames / Poki / 1v1 Split Keyboard + Mouse (built-in on Windows, or 'pip install pynput')
+        |  3) Up to 4 simultaneous players (P1-P4) over Wi-Fi UDP (port 42100) + Auto-Discovery (port 42110)
+        |\"\"\"
+        |import os, platform, socket, struct, sys, threading, time
+        |
+        |UDP_PORT = 42100
+        |DISC_PORT = 42110
+        |HOST_NAME = socket.gethostname() or "Gaming-PC"
+        |
+        |# Optional XInput virtual Xbox 360 controllers (pip install vgamepad)
+        |vgamepad_mod = None
+        |try:
+        |    import vgamepad as vg
+        |    vgamepad_mod = vg
+        |    print("[OK] vgamepad detected -> Native XInput Xbox 360 controllers enabled (Steam/PC games)")
+        |except Exception:
+        |    print("[INFO] vgamepad not found -> Using Keyboard+Mouse bridge (run 'pip install vgamepad' for Xbox 360 XInput)")
+        |
+        |# Cross-platform keyboard/mouse fallback (built-in Windows ctypes or pynput)
+        |IS_WIN = platform.system().lower().startswith("win")
+        |pynput_kb = None
+        |pynput_mouse = None
+        |if not IS_WIN:
+        |    try:
+        |        from pynput import keyboard, mouse
+        |        pynput_kb = keyboard.Controller()
+        |        pynput_mouse = mouse.Controller()
+        |    except Exception:
+        |        print("[INFO] Run 'pip install pynput' for keyboard/mouse injection on macOS/Linux")
+        |
+        |if IS_WIN:
+        |    import ctypes
+        |    user32 = ctypes.windll.user32
+        |    VK = {
+        |        "W": 0x57, "A": 0x41, "S": 0x53, "D": 0x44, "E": 0x45, "F": 0x46,
+        |        "G": 0x47, "M": 0x4D, "Q": 0x51, "R": 0x52, "SPACE": 0x20,
+        |        "ENTER": 0x0D, "LSHIFT": 0xA0, "RSHIFT": 0xA1, "RCTRL": 0xA3,
+        |        "UP": 0x26, "DOWN": 0x28, "LEFT": 0x25, "RIGHT": 0x27, "SLASH": 0xBF,
+        |        "VOL_UP": 0xAF, "VOL_DOWN": 0xAE, "MUTE": 0xAD
+        |    }
+        |    class KEYBDINPUT(ctypes.Structure):
+        |        _fields_ = [("wVk", ctypes.c_ushort), ("wScan", ctypes.c_ushort),
+        |                    ("dwFlags", ctypes.c_ulong), ("time", ctypes.c_ulong), ("dwExtraInfo", ctypes.c_void_p)]
+        |    class MOUSEINPUT(ctypes.Structure):
+        |        _fields_ = [("dx", ctypes.c_long), ("dy", ctypes.c_long), ("mouseData", ctypes.c_ulong),
+        |                    ("dwFlags", ctypes.c_ulong), ("time", ctypes.c_ulong), ("dwExtraInfo", ctypes.c_void_p)]
+        |    class _INPUT_U(ctypes.Union):
+        |        _fields_ = [("ki", KEYBDINPUT), ("mi", MOUSEINPUT)]
+        |    class INPUT(ctypes.Structure):
+        |        _fields_ = [("type", ctypes.c_ulong), ("u", _INPUT_U)]
+        |    def send_key(vk, down):
+        |        flags = 0 if down else 0x0002
+        |        inp = INPUT(type=1, u=_INPUT_U(ki=KEYBDINPUT(wVk=vk, wScan=0, dwFlags=flags, time=0, dwExtraInfo=0)))
+        |        user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
+        |    def send_mouse_move(dx, dy):
+        |        if dx == 0 and dy == 0: return
+        |        inp = INPUT(type=0, u=_INPUT_U(mi=MOUSEINPUT(dx=dx, dy=dy, mouseData=0, dwFlags=0x0001, time=0, dwExtraInfo=0)))
+        |        user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
+        |    def send_mouse_btn(btn, down):
+        |        flag = (0x0002 if down else 0x0004) if btn == 1 else (0x0008 if down else 0x0010)
+        |        inp = INPUT(type=0, u=_INPUT_U(mi=MOUSEINPUT(dx=0, dy=0, mouseData=0, dwFlags=flag, time=0, dwExtraInfo=0)))
+        |        user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
+        |else:
+        |    VK = {k: k for k in ["W","A","S","D","E","F","G","M","Q","R","SPACE","ENTER","LSHIFT","RSHIFT","RCTRL","UP","DOWN","LEFT","RIGHT","SLASH","VOL_UP","VOL_DOWN","MUTE"]}
+        |    def send_key(vk, down):
+        |        if not pynput_kb: return
+        |        from pynput.keyboard import Key
+        |        m = {"SPACE": Key.space, "ENTER": Key.enter, "LSHIFT": Key.shift_l, "RSHIFT": Key.shift_r,
+        |             "RCTRL": Key.ctrl_r, "UP": Key.up, "DOWN": Key.down, "LEFT": Key.left, "RIGHT": Key.right, "SLASH": "/"}
+        |        k = m.get(vk, vk.lower() if len(vk) == 1 else None)
+        |        if k:
+        |            pynput_kb.press(k) if down else pynput_kb.release(k)
+        |    def send_mouse_move(dx, dy):
+        |        if pynput_mouse and (dx or dy): pynput_mouse.move(dx, dy)
+        |    def send_mouse_btn(btn, down):
+        |        if not pynput_mouse: return
+        |        from pynput.mouse import Button
+        |        b = Button.left if btn == 1 else Button.right
+        |        pynput_mouse.press(b) if down else pynput_mouse.release(b)
+        |
+        |pads = {}
+        |held_keys = set()
+        |held_mouse = set()
+        |
+        |def sync_key(name, active):
+        |    vk = VK.get(name)
+        |    if not vk: return
+        |    if active and name not in held_keys:
+        |        held_keys.add(name)
+        |        send_key(vk, True)
+        |    elif not active and name in held_keys:
+        |        held_keys.discard(name)
+        |        send_key(vk, False)
+        |
+        |def sync_mouse(btn, active):
+        |    if active and btn not in held_mouse:
+        |        held_mouse.add(btn)
+        |        send_mouse_btn(btn, True)
+        |    elif not active and btn in held_mouse:
+        |        held_mouse.discard(btn)
+        |        send_mouse_btn(btn, False)
+        |
+        |def get_pad(slot):
+        |    if vgamepad_mod is None: return None
+        |    if slot not in pads:
+        |        pads[slot] = vgamepad_mod.VX360Gamepad()
+        |        print(f"[P{slot}] Virtual Xbox 360 Controller online")
+        |    return pads[slot]
+        |
+        |def get_local_ip():
+        |    try:
+        |        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        |        s.connect(("8.8.8.8", 80))
+        |        ip = s.getsockname()[0]
+        |        s.close()
+        |        return ip
+        |    except Exception:
+        |        return "127.0.0.1"
+        |
+        |def discovery_loop():
+        |    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        |    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        |    sock.bind(("", DISC_PORT))
+        |    while True:
+        |        data, addr = sock.recvfrom(512)
+        |        if data.decode("utf-8", "ignore").startswith("A2Z_GAMECTRL_DISCOVER"):
+        |            reply = f"A2Z_GAMECTRL_HOST|{HOST_NAME}|{get_local_ip()}|{UDP_PORT}|{UDP_PORT+1}|PC"
+        |            sock.sendto(reply.encode("utf-8"), addr)
+        |
+        |threading.Thread(target=discovery_loop, daemon=True).start()
+        |
+        |sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        |sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        |sock.bind(("", UDP_PORT))
+        |print(f"A2Z 1v1 Game Receiver ready on {get_local_ip()}:{UDP_PORT} ({HOST_NAME})")
+        |print("Scan on your phone -> Wi-Fi UDP -> Connect!")
+        |
+        |BTN_MAP = [
+        |    (1<<0, "A"), (1<<1, "B"), (1<<2, "X"), (1<<3, "Y"),
+        |    (1<<4, "LB"), (1<<5, "RB"), (1<<6, "BACK"), (1<<7, "GUIDE"),
+        |    (1<<8, "START"), (1<<9, "L3"), (1<<10, "R3"),
+        |    (1<<11, "UP"), (1<<12, "DOWN"), (1<<13, "LEFT"), (1<<14, "RIGHT"),
+        |]
+        |
+        |while True:
+        |    data, addr = sock.recvfrom(1024)
+        |    if data.startswith(b"A2Z_PING|"):
+        |        sock.sendto(b"A2Z_PONG|" + data[9:], addr)
+        |        continue
+        |    if data.startswith(b"A2Z_UTIL|"):
+        |        cmd = data[9:].decode("utf-8", "ignore").strip()
+        |        if cmd in ("VOL_UP", "VOL_DOWN"):
+        |            send_key(VK[cmd], True); send_key(VK[cmd], False)
+        |        elif cmd == "MIC_MUTE":
+        |            send_key(VK["MUTE"], True); send_key(VK["MUTE"], False)
+        |        continue
+        |    if len(data) != 16 or data[0] != 0xA2 or data[1] != 0x47:
+        |        continue
+        |
+        |    flags_slot = data[2]
+        |    slot = max(1, min(4, flags_slot & 0x0F))
+        |    split_mode = (flags_slot & 0x10) != 0
+        |    mouse_mode = (flags_slot & 0x20) != 0
+        |    keymap_mode = (flags_slot & 0x40) != 0
+        |    mask, lx, ly, rx, ry, lt, rt = struct.unpack("<HhhhhBB", data[4:16])
+        |
+        |    if split_mode:
+        |        if slot == 2:
+        |            sync_key("UP", ly < -11000 or (mask & (1<<11)) != 0)
+        |            sync_key("DOWN", ly > 11000 or (mask & (1<<12)) != 0)
+        |            sync_key("LEFT", lx < -11000 or (mask & (1<<13)) != 0)
+        |            sync_key("RIGHT", lx > 11000 or (mask & (1<<14)) != 0)
+        |            sync_key("ENTER", (mask & (1<<0)) != 0)
+        |            sync_key("RSHIFT", (mask & (1<<1)) != 0)
+        |            sync_key("RCTRL", (mask & (1<<2)) != 0)
+        |            sync_key("M", (mask & (1<<3)) != 0)
+        |            sync_key("SLASH", rt > 40)
+        |        else:
+        |            sync_key("W", ly < -11000 or (mask & (1<<11)) != 0)
+        |            sync_key("S", ly > 11000 or (mask & (1<<12)) != 0)
+        |            sync_key("A", lx < -11000 or (mask & (1<<13)) != 0)
+        |            sync_key("D", lx > 11000 or (mask & (1<<14)) != 0)
+        |            sync_key("SPACE", (mask & (1<<0)) != 0)
+        |            sync_key("F", (mask & (1<<1)) != 0)
+        |            sync_key("G", (mask & (1<<2)) != 0)
+        |            sync_key("E", (mask & (1<<3)) != 0)
+        |            sync_key("LSHIFT", rt > 40)
+        |        continue
+        |
+        |    if keymap_mode or mouse_mode:
+        |        if mouse_mode or keymap_mode:
+        |            send_mouse_move(int(rx / 1800), int(ry / 1800))
+        |            sync_mouse(1, rt > 40)
+        |            sync_mouse(2, lt > 40)
+        |        if keymap_mode:
+        |            sync_key("W", ly < -11000 or (mask & (1<<11)) != 0)
+        |            sync_key("S", ly > 11000 or (mask & (1<<12)) != 0)
+        |            sync_key("A", lx < -11000 or (mask & (1<<13)) != 0)
+        |            sync_key("D", lx > 11000 or (mask & (1<<14)) != 0)
+        |            sync_key("SPACE", (mask & (1<<0)) != 0)
+        |            sync_key("Q", (mask & (1<<1)) != 0)
+        |            sync_key("E", (mask & (1<<2)) != 0)
+        |            sync_key("LSHIFT", (mask & (1<<3)) != 0)
+        |            sync_key("R", (mask & (1<<4)) != 0)
+        |            sync_key("F", (mask & (1<<5)) != 0)
+        |        continue
+        |
+        |    pad = get_pad(slot)
+        |    if pad is not None:
+        |        vg_btns = {
+        |            1<<0: vgamepad_mod.XUSB_BUTTON.XUSB_GAMEPAD_A,
+        |            1<<1: vgamepad_mod.XUSB_BUTTON.XUSB_GAMEPAD_B,
+        |            1<<2: vgamepad_mod.XUSB_BUTTON.XUSB_GAMEPAD_X,
+        |            1<<3: vgamepad_mod.XUSB_BUTTON.XUSB_GAMEPAD_Y,
+        |            1<<4: vgamepad_mod.XUSB_BUTTON.XUSB_GAMEPAD_LEFT_SHOULDER,
+        |            1<<5: vgamepad_mod.XUSB_BUTTON.XUSB_GAMEPAD_RIGHT_SHOULDER,
+        |            1<<6: vgamepad_mod.XUSB_BUTTON.XUSB_GAMEPAD_BACK,
+        |            1<<7: vgamepad_mod.XUSB_BUTTON.XUSB_GAMEPAD_GUIDE,
+        |            1<<8: vgamepad_mod.XUSB_BUTTON.XUSB_GAMEPAD_START,
+        |            1<<9: vgamepad_mod.XUSB_BUTTON.XUSB_GAMEPAD_LEFT_THUMB,
+        |            1<<10: vgamepad_mod.XUSB_BUTTON.XUSB_GAMEPAD_RIGHT_THUMB,
+        |            1<<11: vgamepad_mod.XUSB_BUTTON.XUSB_GAMEPAD_DPAD_UP,
+        |            1<<12: vgamepad_mod.XUSB_BUTTON.XUSB_GAMEPAD_DPAD_DOWN,
+        |            1<<13: vgamepad_mod.XUSB_BUTTON.XUSB_GAMEPAD_DPAD_LEFT,
+        |            1<<14: vgamepad_mod.XUSB_BUTTON.XUSB_GAMEPAD_DPAD_RIGHT,
+        |        }
+        |        for bit, btn in vg_btns.items():
+        |            pad.press_button(btn) if (mask & bit) else pad.release_button(btn)
+        |        pad.left_joystick(x_value=lx, y_value=-ly)
+        |        pad.right_joystick(x_value=rx, y_value=-ry)
+        |        pad.left_trigger(value=lt)
+        |        pad.right_trigger(value=rt)
+        |        pad.update()
+        |    else:
+        |        # Fallback keyboard mode if vgamepad not installed
+        |        sync_key("W", ly < -11000 or (mask & (1<<11)) != 0)
+        |        sync_key("S", ly > 11000 or (mask & (1<<12)) != 0)
+        |        sync_key("A", lx < -11000 or (mask & (1<<13)) != 0)
+        |        sync_key("D", lx > 11000 or (mask & (1<<14)) != 0)
+        |        sync_key("SPACE", (mask & (1<<0)) != 0)
+        |        sync_key("Q", (mask & (1<<1)) != 0)
+        |        sync_key("E", (mask & (1<<2)) != 0)
+        |        sync_key("LSHIFT", (mask & (1<<3)) != 0)
+        |""".trimMargin()
+}

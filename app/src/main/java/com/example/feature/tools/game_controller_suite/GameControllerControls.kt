@@ -6,6 +6,7 @@ import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
@@ -17,6 +18,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -74,10 +77,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -220,7 +225,7 @@ fun GameControllerTopBar(
                     .padding(horizontal = 4.dp, vertical = 2.dp)
             )
 
-            // PC / TV segmented pill
+            // PC / TV / Tab / Web segmented pill
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
@@ -238,13 +243,13 @@ fun GameControllerTopBar(
                                 if (active) GameCtrlPalette.AccentIndigo else Color.Transparent
                             )
                             .clickable { onSelectPlatform(mode) }
-                            .padding(horizontal = 7.dp, vertical = 3.dp)
+                            .padding(horizontal = 6.dp, vertical = 3.dp)
                     ) {
                         Text(
                             text = mode.label,
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 10.sp
+                                fontSize = 9.5.sp
                             ),
                             color = if (active) Color.White else GameCtrlPalette.TextSecondary
                         )
@@ -336,7 +341,7 @@ private fun HeaderActionPill(
 }
 
 /**
- * Sculpted analog trigger (LT / RT) with live cyan-indigo pressure fill bar and analog drag response.
+ * Sculpted analog trigger (LT / RT) with spring-smoothed pressure bar, realistic trigger pull sink, and detent click.
  */
 @Composable
 fun AnalogTriggerPad(
@@ -353,6 +358,16 @@ fun AnalogTriggerPad(
     var localPressed by remember { mutableStateOf(false) }
     var dragLevel by remember { mutableFloatStateOf(0f) }
     val displayLevel = if (localPressed) dragLevel else value
+    val animatedLevel by animateFloatAsState(
+        targetValue = displayLevel,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessHigh),
+        label = "trigger_level"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (displayLevel > 0.08f) GameCtrlPalette.AccentCyan else GameCtrlPalette.ControlHairlineBorder,
+        animationSpec = tween(120),
+        label = "trigger_border"
+    )
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -360,17 +375,30 @@ fun AnalogTriggerPad(
     ) {
         Box(
             modifier = Modifier
-                .width((76.dp * scale).coerceIn(52.dp, 120.dp))
-                .height((36.dp * scale).coerceIn(26.dp, 58.dp))
+                .width((78.dp * scale).coerceIn(54.dp, 124.dp))
+                .height((37.dp * scale).coerceIn(26.dp, 58.dp))
+                .graphicsLayer {
+                    val pull = animatedLevel.coerceIn(0f, 1f)
+                    scaleX = 1f - (0.06f * pull)
+                    scaleY = 1f - (0.11f * pull)
+                    translationY = pull * 3.5.dp.toPx()
+                }
+                .drawBehind {
+                    if (animatedLevel > 0.05f) {
+                        drawRoundRect(
+                            color = GameCtrlPalette.AccentCyan.copy(alpha = 0.28f * animatedLevel),
+                            cornerRadius = CornerRadius(12.dp.toPx())
+                        )
+                    }
+                }
                 .clip(RoundedCornerShape(10.dp))
                 .background(
                     if (localPressed || displayLevel > 0.05f) GameCtrlPalette.ControlSurfacePressed
                     else GameCtrlPalette.ControlSurface
                 )
                 .border(
-                    width = 1.dp,
-                    color = if (displayLevel > 0.08f) GameCtrlPalette.AccentCyan.copy(alpha = 0.75f)
-                    else GameCtrlPalette.ControlHairlineBorder,
+                    width = if (displayLevel > 0.08f) 1.5.dp else 1.dp,
+                    color = borderColor,
                     shape = RoundedCornerShape(10.dp)
                 )
                 .pointerInput(label) {
@@ -391,7 +419,6 @@ fun AnalogTriggerPad(
                             }
                             change.consume()
                             val dy = change.position.y - startY
-                            // Vertical drag down subtly adjusts analog pressure if dragging > 6px
                             val level = if (abs(dy) > 6f) {
                                 (1f - (dy / (size.height.toFloat() * 1.4f))).coerceIn(0.25f, 1f)
                             } else 1f
@@ -401,6 +428,7 @@ fun AnalogTriggerPad(
                         localPressed = false
                         dragLevel = 0f
                         currentOnValue(0f)
+                        currentOnHaptic()
                     }
                 }
                 .padding(horizontal = 8.dp, vertical = 5.dp),
@@ -422,20 +450,20 @@ fun AnalogTriggerPad(
                             fontWeight = FontWeight.Bold,
                             fontSize = (11.5f * scale).coerceIn(9f, 15f).sp
                         ),
-                        color = GameCtrlPalette.TextPrimary
+                        color = if (animatedLevel > 0.2f) Color.White else GameCtrlPalette.TextPrimary
                     )
                     // Embedded cyan pressure indicator bar
                     Box(
                         modifier = Modifier
                             .width((30.dp * scale).coerceIn(18.dp, 48.dp))
-                            .height((4.5.dp * scale).coerceIn(3.dp, 7.dp))
+                            .height((5.dp * scale).coerceIn(3.5.dp, 7.dp))
                             .clip(CircleShape)
                             .background(GameCtrlPalette.ControlRecessed)
                     ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxHeight()
-                                .fillMaxWidth(displayLevel.coerceIn(0.18f, 1f))
+                                .fillMaxWidth(animatedLevel.coerceIn(0.18f, 1f))
                                 .clip(CircleShape)
                                 .background(GameCtrlPalette.TriggerFillBrush)
                         )
@@ -454,7 +482,7 @@ fun AnalogTriggerPad(
 }
 
 /**
- * Tactile bumper pill (LB / RB).
+ * Tactile bumper pill (LB / RB) with mechanical spring depress, sink travel, and glow rim.
  */
 @Composable
 fun BumperButtonPad(
@@ -469,6 +497,17 @@ fun BumperButtonPad(
     val currentOnHaptic by rememberUpdatedState(onHapticTick)
     var isPressed by remember { mutableStateOf(false) }
 
+    val pressAnim by animateFloatAsState(
+        targetValue = if (isPressed) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessHigh),
+        label = "bumper_press"
+    )
+    val bgColor by animateColorAsState(
+        targetValue = if (isPressed) GameCtrlPalette.AccentIndigo else GameCtrlPalette.ControlSurface,
+        animationSpec = tween(90),
+        label = "bumper_bg"
+    )
+
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
@@ -476,12 +515,26 @@ fun BumperButtonPad(
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
-                .width((76.dp * scale).coerceIn(52.dp, 120.dp))
-                .height((34.dp * scale).coerceIn(24.dp, 54.dp))
+                .width((78.dp * scale).coerceIn(54.dp, 124.dp))
+                .height((35.dp * scale).coerceIn(25.dp, 54.dp))
+                .graphicsLayer {
+                    val s = 1f - 0.09f * pressAnim
+                    scaleX = s
+                    scaleY = s
+                    translationY = pressAnim * 3.dp.toPx()
+                }
+                .drawBehind {
+                    if (pressAnim > 0.05f) {
+                        drawRoundRect(
+                            color = GameCtrlPalette.AccentGlow.copy(alpha = 0.35f * pressAnim),
+                            cornerRadius = CornerRadius(12.dp.toPx())
+                        )
+                    }
+                }
                 .clip(RoundedCornerShape(10.dp))
-                .background(if (isPressed) GameCtrlPalette.AccentIndigo else GameCtrlPalette.ControlSurface)
+                .background(bgColor)
                 .border(
-                    width = 1.dp,
+                    width = if (isPressed) 1.6.dp else 1.dp,
                     color = if (isPressed) GameCtrlPalette.AccentGlow else GameCtrlPalette.ControlHairlineBorder,
                     shape = RoundedCornerShape(10.dp)
                 )
@@ -503,6 +556,7 @@ fun BumperButtonPad(
                         }
                         isPressed = false
                         currentOnPressed(false)
+                        currentOnHaptic()
                     }
                 }
         ) {
@@ -512,7 +566,7 @@ fun BumperButtonPad(
                     fontWeight = FontWeight.Bold,
                     fontSize = (12f * scale).coerceIn(9f, 16f).sp
                 ),
-                color = GameCtrlPalette.TextPrimary
+                color = if (isPressed) Color.White else GameCtrlPalette.TextPrimary
             )
         }
         Spacer(Modifier.height(2.dp))
@@ -544,8 +598,20 @@ fun AnalogThumbstickPad(
     val currentOnHaptic by rememberUpdatedState(onHapticTick)
     val scope = rememberCoroutineScope()
     val knobAnim = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
+    val clickRingAnim = remember { Animatable(0f) }
     var isTouching by remember { mutableStateOf(false) }
+    var isStickClicked by remember { mutableStateOf(false) }
     var lastTapDownMs by remember { mutableStateOf(0L) }
+    val touchGlow by animateFloatAsState(
+        targetValue = if (isTouching) 1f else 0f,
+        animationSpec = tween(140),
+        label = "stick_glow"
+    )
+    val capClickScale by animateFloatAsState(
+        targetValue = if (isStickClicked) 0.89f else if (isTouching) 0.97f else 1f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessHigh),
+        label = "stick_cap_scale"
+    )
 
     val outerSize = (118.dp * scale).coerceIn(78.dp, 178.dp)
 
@@ -565,7 +631,12 @@ fun AnalogThumbstickPad(
                         val isDoubleTap = now - lastTapDownMs < 240L
                         lastTapDownMs = now
                         if (isDoubleTap) {
+                            isStickClicked = true
                             currentOnClick(true)
+                            scope.launch {
+                                clickRingAnim.snapTo(0.05f)
+                                clickRingAnim.animateTo(1f, tween(280))
+                            }
                         }
                         currentOnHaptic()
 
@@ -598,6 +669,7 @@ fun AnalogThumbstickPad(
 
                         isTouching = false
                         if (isDoubleTap) {
+                            isStickClicked = false
                             currentOnClick(false)
                         }
                         currentOnAxis(0f, 0f)
@@ -617,21 +689,32 @@ fun AnalogThumbstickPad(
                 val center = Offset(size.width / 2f, size.height / 2f)
                 val baseRadius = size.minDimension * 0.44f
                 val knobOffset = center + knobAnim.value
-                val knobRadius = size.minDimension * 0.25f
+                val knobRadius = size.minDimension * 0.25f * capClickScale
 
                 // Outer glowing halo
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            accentHalo.copy(alpha = if (isTouching) 0.45f else 0.22f),
+                            accentHalo.copy(alpha = 0.22f + 0.30f * touchGlow),
                             Color.Transparent
                         ),
                         center = center,
-                        radius = size.minDimension * 0.50f
+                        radius = size.minDimension * (0.48f + 0.04f * touchGlow)
                     ),
-                    radius = size.minDimension * 0.50f,
+                    radius = size.minDimension * (0.48f + 0.04f * touchGlow),
                     center = center
                 )
+
+                // L3/R3 Click shockwave ring
+                val rProg = clickRingAnim.value
+                if (rProg in 0.01f..0.99f) {
+                    drawCircle(
+                        color = accentHalo.copy(alpha = (1f - rProg) * 0.85f),
+                        radius = knobRadius + (baseRadius - knobRadius) * rProg,
+                        center = knobOffset,
+                        style = Stroke(width = 2.5.dp.toPx())
+                    )
+                }
 
                 // Recessed circular well
                 drawCircle(
@@ -716,7 +799,7 @@ fun AnalogThumbstickPad(
 }
 
 /**
- * Chamfered 8-way D-Pad supporting simultaneous cardinal & diagonal directions with glowing arrows.
+ * Chamfered 8-way D-Pad supporting simultaneous cardinal & diagonal directions with mechanical rocker tilt & glowing arms.
  */
 @Composable
 fun ChamferedDPadPad(
@@ -729,6 +812,22 @@ fun ChamferedDPadPad(
     val currentOnDir by rememberUpdatedState(onDirectionMaskChanged)
     val currentOnHaptic by rememberUpdatedState(onHapticTick)
     val padSize = (114.dp * scale).coerceIn(76.dp, 172.dp)
+
+    val upActive = (activeMask and GamepadInputState.BTN_DPAD_UP) != 0
+    val downActive = (activeMask and GamepadInputState.BTN_DPAD_DOWN) != 0
+    val leftActive = (activeMask and GamepadInputState.BTN_DPAD_LEFT) != 0
+    val rightActive = (activeMask and GamepadInputState.BTN_DPAD_RIGHT) != 0
+    val anyActive = upActive || downActive || leftActive || rightActive
+
+    val targetTiltX = (if (rightActive) 1f else 0f) - (if (leftActive) 1f else 0f)
+    val targetTiltY = (if (downActive) 1f else 0f) - (if (upActive) 1f else 0f)
+    val tiltX by animateFloatAsState(targetTiltX, spring(0.55f, Spring.StiffnessHigh), label = "dpad_tx")
+    val tiltY by animateFloatAsState(targetTiltY, spring(0.55f, Spring.StiffnessHigh), label = "dpad_ty")
+    val pressScale by animateFloatAsState(
+        targetValue = if (anyActive) 0.955f else 1f,
+        animationSpec = spring(0.55f, Spring.StiffnessHigh),
+        label = "dpad_scale"
+    )
 
     Box(
         modifier = modifier
@@ -748,7 +847,6 @@ fun ChamferedDPadPad(
                         if (dist < minDim * 0.10f) return 0
                         val deg = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble()))
                         var mask = 0
-                        // 8-way directional sectors
                         if (deg in -157.5..-22.5) mask = mask or GamepadInputState.BTN_DPAD_UP
                         if (deg in 22.5..157.5) mask = mask or GamepadInputState.BTN_DPAD_DOWN
                         if (deg > 112.5 || deg < -112.5) mask = mask or GamepadInputState.BTN_DPAD_LEFT
@@ -776,11 +874,21 @@ fun ChamferedDPadPad(
                             if (mask != 0) currentOnHaptic()
                         }
                     }
+                    if (lastDirMask != 0) currentOnHaptic()
                     currentOnDir(0)
                 }
             }
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = pressScale
+                    scaleY = pressScale
+                    translationX = tiltX * 2.5.dp.toPx()
+                    translationY = tiltY * 2.5.dp.toPx()
+                }
+        ) {
             val cx = size.width / 2f
             val cy = size.height / 2f
             val outerR = size.minDimension * 0.46f
@@ -792,7 +900,7 @@ fun ChamferedDPadPad(
                 center = Offset(cx, cy)
             )
             drawCircle(
-                color = Color.White.copy(alpha = 0.10f),
+                color = Color.White.copy(alpha = if (anyActive) 0.22f else 0.10f),
                 radius = outerR,
                 center = Offset(cx, cy),
                 style = Stroke(width = 1.2.dp.toPx())
@@ -815,17 +923,26 @@ fun ChamferedDPadPad(
                 cornerRadius = CornerRadius(10.dp.toPx())
             )
 
+            // Active directional arm glow
+            if (anyActive) {
+                val glowCenter = Offset(cx + tiltX * armLen * 0.55f, cy + tiltY * armLen * 0.55f)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(GameCtrlPalette.AccentGlow.copy(alpha = 0.42f), Color.Transparent),
+                        center = glowCenter,
+                        radius = armHalf * 1.9f
+                    ),
+                    radius = armHalf * 1.9f,
+                    center = glowCenter
+                )
+            }
+
             // Center dish
             drawCircle(
                 color = GameCtrlPalette.ControlRecessed,
                 radius = armHalf * 0.56f,
                 center = Offset(cx, cy)
             )
-
-            val upActive = (activeMask and GamepadInputState.BTN_DPAD_UP) != 0
-            val downActive = (activeMask and GamepadInputState.BTN_DPAD_DOWN) != 0
-            val leftActive = (activeMask and GamepadInputState.BTN_DPAD_LEFT) != 0
-            val rightActive = (activeMask and GamepadInputState.BTN_DPAD_RIGHT) != 0
 
             fun drawArrow(dx: Float, dy: Float, active: Boolean) {
                 val tipX = cx + dx * armLen * 0.72f
@@ -842,7 +959,7 @@ fun ChamferedDPadPad(
                 }
                 drawPath(
                     path = path,
-                    color = if (active) GameCtrlPalette.AccentGlow else Color(0xFF94A3B8).copy(alpha = 0.75f)
+                    color = if (active) Color.White else Color(0xFF94A3B8).copy(alpha = 0.75f)
                 )
             }
 
@@ -917,6 +1034,7 @@ fun CrystalAbxyClusterPad(
                             if (newMask != 0) currentOnHaptic()
                         }
                     }
+                    if (lastMask != 0) currentOnHaptic()
                     currentOnMask(0)
                 }
             }
@@ -963,33 +1081,62 @@ private fun CrystalFaceButton(
     size: Dp,
     modifier: Modifier = Modifier
 ) {
+    val pressProgress by animateFloatAsState(
+        targetValue = if (pressed) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.52f, stiffness = Spring.StiffnessHigh),
+        label = "face_press_$letter"
+    )
+    val rippleExpand = remember { Animatable(1f) }
+    LaunchedEffect(pressed) {
+        if (pressed) {
+            rippleExpand.snapTo(0f)
+            rippleExpand.animateTo(1f, animationSpec = tween(240))
+        }
+    }
+
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .size(size)
             .drawBehind {
+                // Resting + active radial glow
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            color.copy(alpha = if (pressed) 0.72f else 0.34f),
+                            color.copy(alpha = 0.34f + 0.44f * pressProgress),
                             Color.Transparent
                         )
                     ),
-                    radius = this.size.minDimension * 0.74f
+                    radius = this.size.minDimension * (0.72f + 0.14f * pressProgress)
                 )
+                // Expanding neon press shockwave ring
+                val p = rippleExpand.value
+                if (p < 0.99f) {
+                    drawCircle(
+                        color = color.copy(alpha = (1f - p) * 0.72f),
+                        radius = this.size.minDimension * (0.50f + 0.34f * p),
+                        style = Stroke(width = 2.2.dp.toPx())
+                    )
+                }
+            }
+            .graphicsLayer {
+                val s = 1f - (0.14f * pressProgress)
+                scaleX = s
+                scaleY = s
+                translationY = pressProgress * 3.5.dp.toPx()
             }
             .clip(CircleShape)
             .background(
                 Brush.radialGradient(
                     colors = listOf(
-                        color.copy(alpha = if (pressed) 0.75f else 0.38f),
+                        color.copy(alpha = 0.38f + 0.44f * pressProgress),
                         Color(0xFF141C2E).copy(alpha = 0.92f)
                     )
                 )
             )
             .border(
-                width = if (pressed) 2.dp else 1.3.dp,
-                color = color.copy(alpha = if (pressed) 1f else 0.85f),
+                width = (1.3f + 0.9f * pressProgress).dp,
+                color = color.copy(alpha = 0.85f + 0.15f * pressProgress),
                 shape = CircleShape
             )
     ) {
@@ -1006,7 +1153,7 @@ private fun CrystalFaceButton(
 
 /**
  * Center Frosted Glass Hub:
- * - Preset & latency pill
+ * - Quick Mode / Preset & Latency pill (tap to switch Gamepad / Browser / 1v1 Split / TV-Tab / FPS Gyro)
  * - System Row: View, Guide, Menu
  * - Mode Row: Turbo (pulsing dot), Gyro Aiming, Mouse Toggle
  * - Utility Bar below: Capture, Record, Mic Mute, Vol - / +
@@ -1021,6 +1168,7 @@ fun CenterFrostedHubCluster(
     onToggleMouse: () -> Unit,
     onUtilityAction: (command: String, label: String) -> Unit,
     onHapticTick: () -> Unit,
+    onCycleGameProfile: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val hubWidth = (272.dp * scale).coerceIn(210.dp, 360.dp)
@@ -1048,21 +1196,21 @@ fun CenterFrostedHubCluster(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Top Status Pill
+            // Top Status + 1-Tap Universal Game Compatibility Mode Pill
             Surface(
+                onClick = {
+                    onHapticTick()
+                    onCycleGameProfile()
+                },
                 color = GameCtrlPalette.ControlRecessed.copy(alpha = 0.9f),
                 shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, GameCtrlPalette.CardHairlineBorder)
+                border = BorderStroke(1.dp, GameCtrlPalette.AccentGlow.copy(alpha = 0.35f))
             ) {
-                val badgeExtra = when {
-                    state.settings.local1v1InputSplit -> " • Split 1v1"
-                    state.settings.unsupportedGameKeyMap -> " • KeyMap"
-                    else -> ""
-                }
+                val modeTag = state.settings.gameInputProfile.shortLabel
                 Text(
-                    text = "Preset: $presetName • Latency: ${state.latencyMs}ms$badgeExtra",
+                    text = "$modeTag • $presetName • ${state.latencyMs}ms",
                     style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = FontWeight.SemiBold,
                         fontSize = (10.5f * scale).coerceIn(9f, 12.5f).sp
                     ),
                     color = GameCtrlPalette.TextPrimary,
@@ -1290,6 +1438,16 @@ private fun HubHoldButton(
     val currentOnHold by rememberUpdatedState(onHold)
     val currentOnHaptic by rememberUpdatedState(onHapticTick)
     var pressed by remember { mutableStateOf(false) }
+    val pressAnim by animateFloatAsState(
+        targetValue = if (pressed) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessHigh),
+        label = "hub_hold_$label"
+    )
+    val bgColor by animateColorAsState(
+        targetValue = if (pressed) GameCtrlPalette.AccentIndigo else GameCtrlPalette.ControlSurface,
+        animationSpec = tween(90),
+        label = "hub_hold_bg_$label"
+    )
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1300,9 +1458,19 @@ private fun HubHoldButton(
             modifier = Modifier
                 .fillMaxWidth()
                 .height((34.dp * scale).coerceIn(26.dp, 46.dp))
+                .graphicsLayer {
+                    val s = 1f - 0.09f * pressAnim
+                    scaleX = s
+                    scaleY = s
+                    translationY = pressAnim * 2.2.dp.toPx()
+                }
                 .clip(RoundedCornerShape(10.dp))
-                .background(if (pressed) GameCtrlPalette.AccentIndigo else GameCtrlPalette.ControlSurface)
-                .border(1.dp, GameCtrlPalette.ControlHairlineBorder, RoundedCornerShape(10.dp))
+                .background(bgColor)
+                .border(
+                    1.dp,
+                    if (pressed) GameCtrlPalette.AccentGlow else GameCtrlPalette.ControlHairlineBorder,
+                    RoundedCornerShape(10.dp)
+                )
                 .pointerInput(label) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
@@ -1321,13 +1489,14 @@ private fun HubHoldButton(
                         }
                         pressed = false
                         currentOnHold(false)
+                        currentOnHaptic()
                     }
                 }
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = GameCtrlPalette.TextPrimary,
+                tint = if (pressed) Color.White else GameCtrlPalette.TextPrimary,
                 modifier = Modifier.size(16.dp)
             )
         }
@@ -1354,6 +1523,11 @@ private fun HubModeToggleTile(
         targetValue = if (active) GameCtrlPalette.AccentIndigo else GameCtrlPalette.ControlSurface,
         label = "mode_tile_bg"
     )
+    val activeScale by animateFloatAsState(
+        targetValue = if (active) 0.97f else 1f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMedium),
+        label = "mode_tile_scale"
+    )
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
@@ -1363,6 +1537,10 @@ private fun HubModeToggleTile(
             modifier = Modifier
                 .fillMaxWidth()
                 .height((34.dp * scale).coerceIn(26.dp, 46.dp))
+                .graphicsLayer {
+                    scaleX = activeScale
+                    scaleY = activeScale
+                }
                 .drawBehind {
                     if (active) {
                         drawRoundRect(
@@ -1402,6 +1580,11 @@ private fun UtilityTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val activeScale by animateFloatAsState(
+        targetValue = if (active) 0.96f else 1f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMedium),
+        label = "util_scale_$label"
+    )
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
@@ -1411,6 +1594,10 @@ private fun UtilityTile(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(34.dp)
+                .graphicsLayer {
+                    scaleX = activeScale
+                    scaleY = activeScale
+                }
                 .clip(RoundedCornerShape(9.dp))
                 .background(if (active) activeTint.copy(alpha = 0.25f) else GameCtrlPalette.ControlSurface)
                 .border(
@@ -1438,7 +1625,7 @@ private fun UtilityTile(
 }
 
 /**
- * Programmable macro pill (M1, M2, LT2, RT2) rendered only when added/visible in the active preset.
+ * Programmable macro pill (M1, M2, LT2, RT2) with spring press depress & glow rim.
  */
 @Composable
 fun ProgrammableMacroPad(
@@ -1447,12 +1634,46 @@ fun ProgrammableMacroPad(
     onTrigger: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val currentOnTrigger by rememberUpdatedState(onTrigger)
+    var pressed by remember { mutableStateOf(false) }
+    val pressAnim by animateFloatAsState(
+        targetValue = if (pressed) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessHigh),
+        label = "macro_press_${placement.id.name}"
+    )
+
     Surface(
-        onClick = onTrigger,
         shape = RoundedCornerShape(10.dp),
-        color = GameCtrlPalette.ControlSurface,
-        border = BorderStroke(1.dp, GameCtrlPalette.AccentGlow.copy(alpha = 0.6f)),
+        color = if (pressed) GameCtrlPalette.AccentIndigo else GameCtrlPalette.ControlSurface,
+        border = BorderStroke(
+            width = if (pressed) 1.5.dp else 1.dp,
+            color = if (pressed) Color.White else GameCtrlPalette.AccentGlow.copy(alpha = 0.6f)
+        ),
         modifier = modifier
+            .graphicsLayer {
+                val s = 1f - 0.10f * pressAnim
+                scaleX = s
+                scaleY = s
+                translationY = pressAnim * 2.5.dp.toPx()
+            }
+            .pointerInput(placement.id) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    pressed = true
+                    currentOnTrigger()
+                    while (true) {
+                        val ev = awaitPointerEvent()
+                        val c = ev.changes.firstOrNull { it.id == down.id }
+                        if (c == null || !c.pressed) {
+                            c?.consume()
+                            break
+                        }
+                        c.consume()
+                    }
+                    pressed = false
+                }
+            }
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -1467,13 +1688,13 @@ fun ProgrammableMacroPad(
                     fontWeight = FontWeight.Bold,
                     fontSize = (11.5f * scale).coerceIn(9f, 15f).sp
                 ),
-                color = GameCtrlPalette.AccentGlow
+                color = if (pressed) Color.White else GameCtrlPalette.AccentGlow
             )
             if (placement.macroCommand.isNotBlank()) {
                 Text(
                     text = placement.macroCommand,
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp),
-                    color = GameCtrlPalette.TextSecondary
+                    color = if (pressed) Color.White.copy(alpha = 0.85f) else GameCtrlPalette.TextSecondary
                 )
             }
         }

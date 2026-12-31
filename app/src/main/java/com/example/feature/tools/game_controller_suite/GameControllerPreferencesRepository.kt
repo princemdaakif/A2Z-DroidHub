@@ -36,7 +36,11 @@ class GameControllerPreferencesRepository @Inject constructor(
                 turboRateHz = o.optInt("turboHz", 15).coerceIn(5, 30),
                 autoFitAllScreens = o.optBoolean("autoFit", true),
                 unsupportedGameKeyMap = o.optBoolean("keyMap", false),
-                local1v1InputSplit = o.optBoolean("split1v1", false)
+                local1v1InputSplit = o.optBoolean("split1v1", false),
+                gameInputProfile = runCatching {
+                    GameInputProfile.valueOf(o.optString("gameProfile", GameInputProfile.GAMEPAD_STANDARD.name))
+                }.getOrDefault(GameInputProfile.GAMEPAD_STANDARD),
+                onlineRelayUrl = o.optString("onlineRelayUrl", "")
             )
         }.getOrDefault(ControllerSettings())
     }
@@ -55,6 +59,8 @@ class GameControllerPreferencesRepository @Inject constructor(
             put("autoFit", settings.autoFitAllScreens)
             put("keyMap", settings.unsupportedGameKeyMap)
             put("split1v1", settings.local1v1InputSplit)
+            put("gameProfile", settings.gameInputProfile.name)
+            put("onlineRelayUrl", settings.onlineRelayUrl)
         }
         prefs.edit().putString(KEY_SETTINGS, o.toString()).apply()
     }

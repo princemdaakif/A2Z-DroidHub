@@ -14,9 +14,43 @@ enum class ConnectionProtocol(val label: String) {
     WIRELESS_ADB("Wireless ADB")
 }
 
-enum class TargetPlatformMode(val label: String) {
-    PC("PC"),
-    SMART_TV("TV")
+enum class TargetPlatformMode(val label: String, val fullName: String) {
+    PC("PC", "PC (Steam / Installed)"),
+    SMART_TV("TV", "Android TV / Google TV"),
+    TABLET("Tab", "Tablet / Mobile"),
+    BROWSER("Web", "Browser / Cloud Game")
+}
+
+enum class GameInputProfile(
+    val shortLabel: String,
+    val title: String,
+    val description: String
+) {
+    GAMEPAD_STANDARD(
+        shortLabel = "Gamepad",
+        title = "Standard Gamepad",
+        description = "Native Xbox/HID controller for Steam, installed PC, & console games"
+    ),
+    BROWSER_WASD_MOUSE(
+        shortLabel = "Browser",
+        title = "Browser (WASD + Mouse)",
+        description = "CrazyGames, Poki & HTML5 games (LS=WASD, RS=Mouse Look, RT/LT=Clicks)"
+    ),
+    BROWSER_1V1_SPLIT(
+        shortLabel = "1v1 Split",
+        title = "1v1 Split Keyboard",
+        description = "P1 WASD + P2 Arrows shared keyboard for 2-player browser & local games"
+    ),
+    TV_TABLET_NAV(
+        shortLabel = "TV / Tab",
+        title = "Smart TV & Tablet",
+        description = "D-Pad & Left Stick navigation with Back, Home & Gamepad hybrid controls"
+    ),
+    FPS_GYRO_AIM(
+        shortLabel = "FPS Gyro",
+        title = "FPS & Shooter",
+        description = "Right stick + live Gyro precision aiming with hair-trigger response"
+    )
 }
 
 enum class SensitivityCurve(val label: String) {
@@ -156,7 +190,9 @@ data class ControllerSettings(
     val turboRateHz: Int = 15,
     val autoFitAllScreens: Boolean = true,
     val unsupportedGameKeyMap: Boolean = false,
-    val local1v1InputSplit: Boolean = false
+    val local1v1InputSplit: Boolean = false,
+    val gameInputProfile: GameInputProfile = GameInputProfile.GAMEPAD_STANDARD,
+    val onlineRelayUrl: String = ""
 )
 
 data class ControllerLiveTelemetry(
@@ -301,6 +337,7 @@ data class GameControllerUiState(
     val isConnecting: Boolean = false,
     val isConnected: Boolean = false,
     val isFallbackWebSocket: Boolean = false,
+    val isOnlineRelayConnected: Boolean = false,
     val connectedHostName: String = "No Host • Standalone Ready",
     val connectedHostAddress: String = "",
     val lastPairedHost: DiscoveredHost? = null,

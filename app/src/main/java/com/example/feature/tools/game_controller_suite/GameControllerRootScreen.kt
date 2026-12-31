@@ -159,6 +159,7 @@ fun GameControllerSuiteScreen(
                         onToggleTurbo = viewModel::toggleTurbo,
                         onToggleGyro = viewModel::toggleGyroAiming,
                         onToggleMouse = viewModel::toggleMouseToggle,
+                        onCycleGameProfile = viewModel::cycleGameInputProfile,
                         onUtilityAction = viewModel::handleUtilityAction
                     )
 
@@ -215,6 +216,8 @@ fun GameControllerSuiteScreen(
                             }
                             runCatching { discoverableLauncher.launch(intent) }
                         },
+                        onConnectOnlineRelay = viewModel::connectOnlineRelay,
+                        onDisconnectOnlineRelay = viewModel::disconnectOnlineRelay,
                         onShowMessage = viewModel::showNotice
                     )
 
@@ -223,6 +226,7 @@ fun GameControllerSuiteScreen(
                         onBack = { viewModel.navigateTo(ControllerScreenRoute.MAIN_CONTROLLER) },
                         onDone = { viewModel.navigateTo(ControllerScreenRoute.MAIN_CONTROLLER) },
                         onUpdateSettings = viewModel::updateSettings,
+                        onSelectGameProfile = viewModel::selectGameInputProfile,
                         onUpdateKeyMap = viewModel::updateKeyMapConfig,
                         onOpenLayoutEditor = { viewModel.navigateTo(ControllerScreenRoute.LAYOUT_EDITOR) },
                         onResetAll = viewModel::resetAllControllerSettings

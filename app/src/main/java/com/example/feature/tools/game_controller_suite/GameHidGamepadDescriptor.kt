@@ -216,6 +216,27 @@ object GameHidGamepadDescriptor {
         return out
     }
 
+    fun mouseButtonMaskForLabel(label: String): Int {
+        return when (label.trim().uppercase()) {
+            "LEFT CLICK", "LMB", "MOUSE 1", "CLICK" -> 0x01
+            "RIGHT CLICK", "RMB", "MOUSE 2" -> 0x02
+            "MIDDLE CLICK", "MMB", "MOUSE 3" -> 0x04
+            else -> 0
+        }
+    }
+
+    fun parseMacroSequence(command: String): Pair<Int, IntArray> {
+        val tokens = command.split("+").map { it.trim() }.filter { it.isNotEmpty() }
+        var mod = 0
+        val keys = mutableListOf<Int>()
+        for (token in tokens) {
+            val (m, k) = keyLabelToHidUsage(token)
+            mod = mod or m
+            if (k != 0 && keys.size < 6) keys += k
+        }
+        return mod to keys.toIntArray()
+    }
+
     fun keyLabelToHidUsage(label: String): Pair<Int, Int> {
         val trimmed = label.trim()
         return when (trimmed.uppercase()) {
@@ -230,22 +251,61 @@ object GameHidGamepadDescriptor {
             "Q" -> 0 to 0x14
             "R" -> 0 to 0x15
             "C" -> 0 to 0x06
+            "1" -> 0 to 0x1E
+            "2" -> 0 to 0x1F
+            "3" -> 0 to 0x20
+            "4" -> 0 to 0x21
+            "5" -> 0 to 0x22
+            "6" -> 0 to 0x23
+            "7" -> 0 to 0x24
+            "8" -> 0 to 0x25
+            "9" -> 0 to 0x26
+            "0" -> 0 to 0x27
             "SPACE" -> 0 to 0x2C
-            "ENTER" -> 0 to 0x28
-            "LEFT SHIFT", "SHIFT", "L-SHIFT" -> 0x02 to 0x00
-            "RIGHT SHIFT", "R-SHIFT" -> 0x20 to 0x00
-            "RIGHT CTRL", "R-CTRL" -> 0x10 to 0x00
+            "ENTER", "RETURN" -> 0 to 0x28
+            "ESC", "ESCAPE" -> 0 to 0x29
+            "BACKSPACE", "BS" -> 0 to 0x2A
+            "TAB" -> 0 to 0x2B
+            "LEFT SHIFT", "SHIFT", "L-SHIFT", "LSHIFT" -> 0x02 to 0x00
+            "RIGHT SHIFT", "R-SHIFT", "RSHIFT" -> 0x20 to 0x00
+            "LEFT CTRL", "CTRL", "L-CTRL", "LCTRL" -> 0x01 to 0x00
+            "RIGHT CTRL", "R-CTRL", "RCTRL" -> 0x10 to 0x00
+            "LEFT ALT", "ALT", "L-ALT", "LALT" -> 0x04 to 0x00
+            "RIGHT ALT", "R-ALT", "RALT" -> 0x40 to 0x00
+            "WIN", "META", "SUPER", "GUI", "LWIN" -> 0x08 to 0x00
             "UP ARROW", "UP" -> 0 to 0x52
             "DOWN ARROW", "DOWN" -> 0 to 0x51
             "LEFT ARROW", "LEFT" -> 0 to 0x50
             "RIGHT ARROW", "RIGHT" -> 0 to 0x4F
+            "-" -> 0 to 0x2D
+            "=" -> 0 to 0x2E
+            "[" -> 0 to 0x2F
+            "]" -> 0 to 0x30
+            ";" -> 0 to 0x33
+            "'" -> 0 to 0x34
+            "," -> 0 to 0x36
+            "." -> 0 to 0x37
             "/" -> 0 to 0x38
-            "ESC", "ESCAPE" -> 0 to 0x29
-            "TAB" -> 0 to 0x2B
+            "F1" -> 0 to 0x3A
+            "F2" -> 0 to 0x3B
+            "F3" -> 0 to 0x3C
+            "F4" -> 0 to 0x3D
+            "F5" -> 0 to 0x3E
+            "F6" -> 0 to 0x3F
+            "F7" -> 0 to 0x40
+            "F8" -> 0 to 0x41
+            "F9" -> 0 to 0x42
+            "F10" -> 0 to 0x43
+            "F11" -> 0 to 0x44
+            "F12" -> 0 to 0x45
             else -> {
                 val c = trimmed.firstOrNull()?.uppercaseChar()
-                if (c != null && c in 'A'..'Z') 0 to (0x04 + (c - 'A'))
-                else 0 to 0x00
+                when {
+                    c != null && c in 'A'..'Z' -> 0 to (0x04 + (c - 'A'))
+                    c != null && c in '1'..'9' -> 0 to (0x1E + (c - '1'))
+                    c == '0' -> 0 to 0x27
+                    else -> 0 to 0x00
+                }
             }
         }
     }

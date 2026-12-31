@@ -78,7 +78,8 @@ class GameControllerViewModel @Inject constructor(
                         pin = state.roomPin,
                         pcHost = hostAddr,
                         pcPort = state.manualPortInput.toIntOrNull() ?: GameControllerTransportEngine.DEFAULT_UDP_PORT,
-                        split = state.settings.local1v1InputSplit
+                        split = state.settings.local1v1InputSplit,
+                        relayUrl = state.settings.onlineRelayUrl
                     )
                 )
             }
@@ -164,6 +165,9 @@ class GameControllerViewModel @Inject constructor(
         },
         onTransportNotice = { msg ->
             _uiState.update { it.copy(infoMessage = msg, isConnecting = false) }
+        },
+        onOnlineRelayStateChanged = { online ->
+            _uiState.update { it.copy(isOnlineRelayConnected = online) }
         }
     )
 
@@ -210,7 +214,8 @@ class GameControllerViewModel @Inject constructor(
                 roomName = Build.MODEL ?: "DroidHub P1",
                 pcHost = validLastIpHost?.address.orEmpty(),
                 pcPort = validLastIpHost?.port?.takeIf { it > 0 } ?: GameControllerTransportEngine.DEFAULT_UDP_PORT,
-                splitMode = settings.local1v1InputSplit
+                splitMode = settings.local1v1InputSplit,
+                relayUrl = settings.onlineRelayUrl
             ),
             connectedPlayers = defaultPlayers,
             settings = settings,
@@ -248,7 +253,8 @@ class GameControllerViewModel @Inject constructor(
         pin: String,
         pcHost: String,
         pcPort: Int,
-        split: Boolean
+        split: Boolean,
+        relayUrl: String
     ): String {
         val localIp = transport.getLocalIpv4Address().ifBlank { "192.168.1.1" }
         return GameQrCodec.buildRoomInvitePayload(
@@ -258,7 +264,8 @@ class GameControllerViewModel @Inject constructor(
             roomName = Build.MODEL ?: "DroidHub Room",
             pcHost = pcHost,
             pcPort = pcPort,
-            splitMode = split
+            splitMode = split,
+            relayUrl = relayUrl
         )
     }
 
@@ -273,11 +280,13 @@ class GameControllerViewModel @Inject constructor(
                 val scale = batteryIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
                 val pct = if (level >= 0 && scale > 0) ((level * 100f) / scale).toInt().coerceIn(0, 100) else 85
                 val clock = clockFmt.format(Date())
+                val s = _uiState.value
                 val invite = buildInvitePayload(
-                    pin = _uiState.value.roomPin,
-                    pcHost = _uiState.value.connectedHostAddress,
-                    pcPort = _uiState.value.manualPortInput.toIntOrNull() ?: GameControllerTransportEngine.DEFAULT_UDP_PORT,
-                    split = _uiState.value.settings.local1v1InputSplit
+                    pin = s.roomPin,
+                    pcHost = s.connectedHostAddress,
+                    pcPort = s.manualPortInput.toIntOrNull() ?: GameControllerTransportEngine.DEFAULT_UDP_PORT,
+                    split = s.settings.local1v1InputSplit,
+                    relayUrl = s.settings.onlineRelayUrl
                 )
                 _uiState.update {
                     it.copy(
@@ -338,7 +347,102 @@ class GameControllerViewModel @Inject constructor(
     }
 
     fun setTargetPlatform(mode: TargetPlatformMode) {
-        _uiState.update { it.copy(targetPlatform = mode) }
+        _uiState.update {
+            it.copy(
+                targetPlatform = mode,
+                telemetry = it.telemetry.copy(lastActionBadge = mode.fullName)
+            )
+        }
+        when (mode) {
+            TargetPlatformMode.BROWSER -> selectGameInputProfile(GameInputProfile.BROWSER_WASD_MOUSE)
+            TargetPlatformMode.SMART_TV -> selectGameInputProfile(GameInputProfile.TV_TABLET_NAV)
+            TargetPlatformMode.TABLET -> selectGameInputProfile(GameInputProfile.GAMEPAD_STANDARD)
+            TargetPlatformMode.PC -> {
+                if (_uiState.value.settings.gameInputProfile == GameInputProfile.TV_TABLET_NAV) {
+                    selectGameInputProfile(GameInputProfile.GAMEPAD_STANDARD)
+                }
+            }
+        }
+    }
+
+    fun cycleGameInputProfile() {
+        val entries = GameInputProfile.entries
+        val current = _uiState.value.settings.gameInputProfile
+        val next = entries[(entries.indexOf(current) + 1) % entries.size]
+        selectGameInputProfile(next)
+    }
+
+    fun selectGameInputProfile(profile: GameInputProfile) {
+        val s = _uiState.value
+        val updatedSettings = when (profile) {
+            GameInputProfile.GAMEPAD_STANDARD -> s.settings.copy(
+                gameInputProfile = profile,
+                unsupportedGameKeyMap = false,
+                local1v1InputSplit = false
+            )
+            GameInputProfile.BROWSER_WASD_MOUSE -> s.settings.copy(
+                gameInputProfile = profile,
+                unsupportedGameKeyMap = true,
+                local1v1InputSplit = false
+            )
+            GameInputProfile.BROWSER_1V1_SPLIT -> s.settings.copy(
+                gameInputProfile = profile,
+                unsupportedGameKeyMap = false,
+                local1v1InputSplit = true
+            )
+            GameInputProfile.TV_TABLET_NAV -> s.settings.copy(
+                gameInputProfile = profile,
+                unsupportedGameKeyMap = false,
+                local1v1InputSplit = false
+            )
+            GameInputProfile.FPS_GYRO_AIM -> s.settings.copy(
+                gameInputProfile = profile,
+                unsupportedGameKeyMap = false,
+                local1v1InputSplit = false,
+                gyroAimingEnabled = true,
+                triggerThreshold = 0.08f
+            )
+        }
+        prefsRepo.saveSettings(updatedSettings)
+        gyroEngine.setActive(updatedSettings.gyroAimingEnabled, updatedSettings.gyroSensitivity)
+        val mouseOn = profile == GameInputProfile.BROWSER_WASD_MOUSE
+        _uiState.update { state ->
+            state.copy(
+                settings = updatedSettings,
+                mouseToggleEnabled = mouseOn,
+                roomInvitePayload = buildInvitePayload(
+                    pin = state.roomPin,
+                    pcHost = state.connectedHostAddress,
+                    pcPort = state.manualPortInput.toIntOrNull() ?: GameControllerTransportEngine.DEFAULT_UDP_PORT,
+                    split = updatedSettings.local1v1InputSplit,
+                    relayUrl = updatedSettings.onlineRelayUrl
+                ),
+                telemetry = state.telemetry.copy(lastActionBadge = "${profile.title} Active")
+            )
+        }
+        dispatchCurrentInput()
+    }
+
+    fun connectOnlineRelay(relayUrl: String) {
+        val clean = relayUrl.trim()
+        updateSettings { it.copy(onlineRelayUrl = clean) }
+        if (clean.isBlank()) {
+            transport.disconnectOnlineRelay()
+            showNotice("Online Multiplayer Relay disconnected.")
+            return
+        }
+        val s = _uiState.value
+        transport.connectOnlineRelay(
+            relayUrl = clean,
+            roomPin = s.roomPin,
+            isHost = s.isHostingRoom,
+            myPhoneName = Build.MODEL ?: "DroidHub Phone",
+            splitMode = s.settings.local1v1InputSplit
+        )
+    }
+
+    fun disconnectOnlineRelay() {
+        transport.disconnectOnlineRelay()
     }
 
     fun scanHosts() {
@@ -445,7 +549,8 @@ class GameControllerViewModel @Inject constructor(
                     pin = newPin,
                     pcHost = it.connectedHostAddress,
                     pcPort = it.manualPortInput.toIntOrNull() ?: GameControllerTransportEngine.DEFAULT_UDP_PORT,
-                    split = it.settings.local1v1InputSplit
+                    split = it.settings.local1v1InputSplit,
+                    relayUrl = it.settings.onlineRelayUrl
                 ),
                 infoMessage = "New 1v1 Room PIN: $newPin"
             )
@@ -734,7 +839,8 @@ class GameControllerViewModel @Inject constructor(
                     pin = state.roomPin,
                     pcHost = state.connectedHostAddress,
                     pcPort = state.manualPortInput.toIntOrNull() ?: GameControllerTransportEngine.DEFAULT_UDP_PORT,
-                    split = updated.local1v1InputSplit
+                    split = updated.local1v1InputSplit,
+                    relayUrl = updated.onlineRelayUrl
                 )
             )
         }

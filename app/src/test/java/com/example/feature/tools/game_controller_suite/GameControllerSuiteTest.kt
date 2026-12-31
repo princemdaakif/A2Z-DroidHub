@@ -193,4 +193,80 @@ class GameControllerSuiteTest {
         assertFalse(vm.uiState.value.isConnecting)
         assertNotNull(vm.uiState.value.infoMessage)
     }
+
+    @Test
+    fun hidDescriptor_supportsMouseClicksAndMacroCombos() {
+        assertEquals(0x01, GameHidGamepadDescriptor.mouseButtonMaskForLabel("Left Click"))
+        assertEquals(0x02, GameHidGamepadDescriptor.mouseButtonMaskForLabel("Right Click"))
+        assertEquals(0x04, GameHidGamepadDescriptor.mouseButtonMaskForLabel("Middle Click"))
+
+        val winG = GameHidGamepadDescriptor.parseMacroSequence("Win+G")
+        assertEquals(0x08, winG.first) // Left GUI modifier
+        assertTrue(winG.second.contains(0x0A)) // 'G' HID usage
+
+        val altTab = GameHidGamepadDescriptor.parseMacroSequence("Alt+Tab")
+        assertEquals(0x04, altTab.first) // Left Alt modifier
+        assertTrue(altTab.second.contains(0x2B)) // Tab HID usage
+    }
+
+    @Test
+    fun qrCodec_parsesOnlineRelayUrlsAndEmbedsRelayInInvite() {
+        val relayUri = "wss://relay.example.com/room#4829"
+        val parsedShort = GameQrCodec.parseInvitePayload(relayUri)
+        assertNotNull(parsedShort)
+        assertEquals("4829", parsedShort!!.pin)
+        assertEquals("wss://relay.example.com/room", parsedShort.relayUrl)
+
+        val fullUri = GameQrCodec.buildRoomInvitePayload(
+            hostIp = "192.168.1.25",
+            roomPort = 42112,
+            pin = "9123",
+            roomName = "HostPhone",
+            pcHost = "192.168.1.40",
+            pcPort = 42100,
+            splitMode = false,
+            relayUrl = "wss://relay.example.com/ws"
+        )
+        val parsedFull = GameQrCodec.parseInvitePayload(fullUri)
+        assertNotNull(parsedFull)
+        assertEquals("9123", parsedFull!!.pin)
+        assertEquals("wss://relay.example.com/ws", parsedFull.relayUrl)
+    }
+
+    @Test
+    fun viewModel_switchesTargetPlatformAndGameInputProfilesCleanly() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = GameControllerPreferencesRepository(context)
+        repo.resetAllControllerSettings()
+        val vm = GameControllerViewModel(context, repo)
+
+        vm.setTargetPlatform(TargetPlatformMode.BROWSER)
+        assertEquals(TargetPlatformMode.BROWSER, vm.uiState.value.targetPlatform)
+        assertEquals(GameInputProfile.BROWSER_WASD_MOUSE, vm.uiState.value.settings.gameInputProfile)
+        assertTrue(vm.uiState.value.settings.unsupportedGameKeyMap)
+        assertTrue(vm.uiState.value.mouseToggleEnabled)
+
+        vm.selectGameInputProfile(GameInputProfile.BROWSER_1V1_SPLIT)
+        assertTrue(vm.uiState.value.settings.local1v1InputSplit)
+        assertFalse(vm.uiState.value.settings.unsupportedGameKeyMap)
+
+        vm.selectGameInputProfile(GameInputProfile.FPS_GYRO_AIM)
+        assertTrue(vm.uiState.value.settings.gyroAimingEnabled)
+
+        // Verify persistence round-trip
+        repo.saveSettings(
+            repo.loadSettings().copy(
+                gameInputProfile = GameInputProfile.TV_TABLET_NAV,
+                onlineRelayUrl = "wss://relay.example.com/ws"
+            )
+        )
+        val reloaded = repo.loadSettings()
+        assertEquals(GameInputProfile.TV_TABLET_NAV, reloaded.gameInputProfile)
+        assertEquals("wss://relay.example.com/ws", reloaded.onlineRelayUrl)
+
+        val script = GamePcCompanionScript.buildPythonReceiverScript()
+        assertTrue(script.contains("42100"))
+        assertTrue(script.contains("42110"))
+    }
 }
+

@@ -60,6 +60,7 @@ fun GameControllerMainScreen(
     onToggleTurbo: () -> Unit,
     onToggleGyro: () -> Unit,
     onToggleMouse: () -> Unit,
+    onCycleGameProfile: () -> Unit,
     onUtilityAction: (String, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -172,7 +173,8 @@ fun GameControllerMainScreen(
                             onToggleGyro = onToggleGyro,
                             onToggleMouse = onToggleMouse,
                             onUtilityAction = onUtilityAction,
-                            onHapticTick = ::tickHaptic
+                            onHapticTick = ::tickHaptic,
+                            onCycleGameProfile = onCycleGameProfile
                         )
                         GameControlId.RB -> BumperButtonPad(
                             label = "RB",

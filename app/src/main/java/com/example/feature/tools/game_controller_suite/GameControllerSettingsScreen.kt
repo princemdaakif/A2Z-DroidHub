@@ -5,6 +5,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -70,6 +71,7 @@ fun GameControllerSettingsScreen(
     onBack: () -> Unit,
     onDone: () -> Unit,
     onUpdateSettings: ((ControllerSettings) -> ControllerSettings) -> Unit,
+    onSelectGameProfile: (GameInputProfile) -> Unit,
     onUpdateKeyMap: (KeyMapConfig) -> Unit,
     onOpenLayoutEditor: () -> Unit,
     onResetAll: () -> Unit,
@@ -345,6 +347,54 @@ fun GameControllerSettingsScreen(
                 icon = Icons.Rounded.PhonelinkSetup,
                 title = "COMPATIBILITY & DISPLAY"
             ) {
+                Text(
+                    text = "1-Tap Game Mode Profile",
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp
+                    ),
+                    color = GameCtrlPalette.TextPrimary
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    GameInputProfile.entries.forEach { profile ->
+                        val selected = s.gameInputProfile == profile
+                        Surface(
+                            onClick = { onSelectGameProfile(profile) },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (selected) GameCtrlPalette.AccentIndigo else GameCtrlPalette.ControlRecessed,
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (selected) GameCtrlPalette.AccentGlow else GameCtrlPalette.CardHairlineBorder
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("ctrl_profile_${profile.name}")
+                        ) {
+                            Text(
+                                text = profile.shortLabel,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    fontSize = 12.sp
+                                ),
+                                color = if (selected) Color.White else GameCtrlPalette.TextSecondary,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = s.gameInputProfile.description,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                    color = GameCtrlPalette.AccentGlow
+                )
+
+                SettingsHairlineDivider()
+
                 SettingsToggleRow(
                     title = "Auto-Fit All Screens",
                     checked = s.autoFitAllScreens,
