@@ -10,6 +10,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.zip.ZipInputStream
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
@@ -291,6 +292,21 @@ class AiModelManagerRepository @Inject constructor(
                     return@launch
                 }
 
+                if (isZipArchive(tmpFile)) {
+                    val extractedErr = extractModelFromZip(tmpFile, spec.runtime)
+                    if (extractedErr != null) {
+                        tmpFile.delete()
+                        updateModelState(spec) {
+                            it.copy(
+                                status = ModelInstallStatus.ERROR,
+                                progress = 0f,
+                                lastError = extractedErr
+                            )
+                        }
+                        return@launch
+                    }
+                }
+
                 val validationErr = validateModelFile(tmpFile, spec.runtime)
                 if (validationErr != null) {
                     tmpFile.delete()
@@ -404,6 +420,50 @@ class AiModelManagerRepository @Inject constructor(
         return null
     }
 
+    private fun isZipArchive(file: File): Boolean {
+        if (!file.exists() || file.length() < 4) return false
+        val magic = ByteArray(4)
+        val n = runCatching { file.inputStream().use { it.read(magic) } }.getOrDefault(0)
+        return n >= 4 &&
+            magic[0] == 0x50.toByte() &&
+            magic[1] == 0x4B.toByte() &&
+            magic[2] == 0x03.toByte() &&
+            magic[3] == 0x04.toByte()
+    }
+
+    private fun extractModelFromZip(zipFile: File, runtime: AiModelRuntime): String? {
+        val targetExt = if (runtime == AiModelRuntime.TFLITE) ".tflite" else ".onnx"
+        val extractedFile = File(zipFile.parentFile, "${zipFile.name}.extracted")
+        var found = false
+        val extractResult = runCatching {
+            ZipInputStream(zipFile.inputStream().buffered()).use { zis ->
+                var entry = zis.nextEntry
+                while (entry != null) {
+                    if (!entry.isDirectory && entry.name.endsWith(targetExt, ignoreCase = true)) {
+                        FileOutputStream(extractedFile).use { out ->
+                            zis.copyTo(out, bufferSize = 32 * 1024)
+                        }
+                        found = extractedFile.exists() && extractedFile.length() >= MINIMUM_VALID_MODEL_BYTES
+                        zis.closeEntry()
+                        if (found) break
+                    }
+                    zis.closeEntry()
+                    entry = zis.nextEntry
+                }
+            }
+        }
+        if (extractResult.isFailure || !found) {
+            extractedFile.delete()
+            return extractResult.exceptionOrNull()?.message
+                ?: "Downloaded archive did not contain a valid $targetExt model."
+        }
+        if (!extractedFile.renameTo(zipFile)) {
+            extractedFile.copyTo(zipFile, overwrite = true)
+            extractedFile.delete()
+        }
+        return null
+    }
+
     fun cancelDownload(spec: AiModelId) {
         activeDownloads.remove(spec)?.cancel()
         File(modelsDir, "${spec.fileName}.tmp").delete()
@@ -463,6 +523,7 @@ class AiModelManagerRepository @Inject constructor(
             for (spec in AiModelId.entries) {
                 val installed = installedModelFile(spec) ?: continue
                 if (prefs.getBoolean(KEY_MODEL_CUSTOM_PREFIX + spec.name, false)) continue
+                if (spec.downloadUrl.endsWith(".zip", ignoreCase = true)) continue
                 val req = Request.Builder().url(spec.downloadUrl).head().build()
                 runCatching {
                     client.newCall(req).execute().use { resp ->

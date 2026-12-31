@@ -184,6 +184,9 @@ class GameControllerViewModel @Inject constructor(
         val protocol = prefsRepo.loadLastProtocol()
         val lastHost = prefsRepo.loadLastHost()
         val pin = prefsRepo.loadOrGenerateRoomPin()
+        val validLastIpHost = lastHost?.takeIf {
+            it.protocol != ConnectionProtocol.BLUETOOTH && !isBluetoothMacAddress(it.address)
+        }
         val defaultPlayers = buildPlayerRoster(
             selfSlot = 1,
             selfPing = 3,
@@ -195,16 +198,18 @@ class GameControllerViewModel @Inject constructor(
             protocol = protocol,
             lastPairedHost = lastHost,
             connectedHostName = lastHost?.name ?: "No Host • Standalone Ready",
-            manualHostInput = lastHost?.address.orEmpty(),
-            manualPortInput = (lastHost?.port ?: GameControllerTransportEngine.DEFAULT_UDP_PORT).toString(),
+            manualHostInput = validLastIpHost?.address.orEmpty(),
+            manualPortInput = (validLastIpHost?.port?.takeIf { it > 0 }
+                ?: if (protocol == ConnectionProtocol.WIRELESS_ADB) GameControllerTransportEngine.DEFAULT_ADB_PORT
+                else GameControllerTransportEngine.DEFAULT_UDP_PORT).toString(),
             roomPin = pin,
             roomInvitePayload = GameQrCodec.buildRoomInvitePayload(
                 hostIp = "192.168.1.1",
                 roomPort = GameControllerTransportEngine.ROOM_RELAY_PORT,
                 pin = pin,
                 roomName = Build.MODEL ?: "DroidHub P1",
-                pcHost = lastHost?.address.orEmpty(),
-                pcPort = lastHost?.port ?: GameControllerTransportEngine.DEFAULT_UDP_PORT,
+                pcHost = validLastIpHost?.address.orEmpty(),
+                pcPort = validLastIpHost?.port?.takeIf { it > 0 } ?: GameControllerTransportEngine.DEFAULT_UDP_PORT,
                 splitMode = settings.local1v1InputSplit
             ),
             connectedPlayers = defaultPlayers,
@@ -216,6 +221,9 @@ class GameControllerViewModel @Inject constructor(
             statusBannerText = "${protocol.label} • Ready"
         )
     }
+
+    private fun isBluetoothMacAddress(value: String): Boolean =
+        value.trim().matches(Regex("^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$"))
 
     private fun buildPlayerRoster(
         selfSlot: Int,
@@ -313,8 +321,14 @@ class GameControllerViewModel @Inject constructor(
             ConnectionProtocol.BLUETOOTH -> "0"
         }
         _uiState.update {
+            val cleanedHost = if (protocol != ConnectionProtocol.BLUETOOTH && isBluetoothMacAddress(it.manualHostInput)) {
+                ""
+            } else {
+                it.manualHostInput
+            }
             it.copy(
                 protocol = protocol,
+                manualHostInput = cleanedHost,
                 manualPortInput = defaultPort,
                 discoveredHosts = emptyList(),
                 statusBannerText = if (it.isConnected) it.statusBannerText else "${protocol.label} • Ready"
@@ -363,12 +377,13 @@ class GameControllerViewModel @Inject constructor(
         prefsRepo.saveLastHost(host)
         prefsRepo.saveLastProtocol(host.protocol)
         _uiState.update {
+            val isIpHost = host.protocol != ConnectionProtocol.BLUETOOTH && !isBluetoothMacAddress(host.address)
             it.copy(
                 protocol = host.protocol,
                 isConnecting = true,
                 lastPairedHost = host,
-                manualHostInput = host.address,
-                manualPortInput = host.port.toString()
+                manualHostInput = if (isIpHost) host.address else it.manualHostInput,
+                manualPortInput = if (isIpHost && host.port > 0) host.port.toString() else it.manualPortInput
             )
         }
         transport.connect(host)
@@ -378,10 +393,16 @@ class GameControllerViewModel @Inject constructor(
         val s = _uiState.value
         val hostStr = s.manualHostInput.trim()
         if (hostStr.isBlank()) {
-            showNotice("Enter a target IP address or hostname.")
+            _uiState.update { it.copy(isConnecting = false) }
+            showNotice("Enter a target IP address (e.g. 192.168.1.40).")
             return
         }
-        val port = s.manualPortInput.toIntOrNull()
+        if (isBluetoothMacAddress(hostStr)) {
+            _uiState.update { it.copy(manualHostInput = "", isConnecting = false) }
+            showNotice("That is a Bluetooth MAC address — enter a Wi-Fi IP address instead.")
+            return
+        }
+        val port = s.manualPortInput.toIntOrNull()?.takeIf { it > 0 }
             ?: if (s.protocol == ConnectionProtocol.WIRELESS_ADB) GameControllerTransportEngine.DEFAULT_ADB_PORT
             else GameControllerTransportEngine.DEFAULT_UDP_PORT
         val host = DiscoveredHost(

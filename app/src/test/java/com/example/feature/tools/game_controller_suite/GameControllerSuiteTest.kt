@@ -158,4 +158,39 @@ class GameControllerSuiteTest {
         assertFalse(afterReset.local1v1InputSplit)
         assertEquals("keep_me", unrelatedPrefs.getString("sentinel_key", null))
     }
+
+    @Test
+    fun connectToBluetoothHost_doesNotLeakMacIntoWifiOrAdbManualFields() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = GameControllerPreferencesRepository(context)
+        val vm = GameControllerViewModel(context, repo)
+
+        vm.connectToHost(
+            DiscoveredHost(
+                id = "bt_68:BF:C6:60:13:69",
+                name = "DESKTOP-3C270IA",
+                address = "68:BF:C6:60:13:69",
+                port = 0,
+                wsPort = 0,
+                protocol = ConnectionProtocol.BLUETOOTH,
+                platform = TargetPlatformMode.PC,
+                isPaired = true
+            )
+        )
+
+        vm.selectProtocol(ConnectionProtocol.WIRELESS_ADB)
+        assertEquals("", vm.uiState.value.manualHostInput)
+        assertEquals("5555", vm.uiState.value.manualPortInput)
+
+        vm.selectProtocol(ConnectionProtocol.WIFI_UDP)
+        assertEquals("", vm.uiState.value.manualHostInput)
+        assertEquals("42100", vm.uiState.value.manualPortInput)
+
+        // Manually typing a MAC address is caught cleanly without socket DNS errors
+        vm.updateManualHost("68:BF:C6:60:13:69")
+        vm.connectManualHost()
+        assertEquals("", vm.uiState.value.manualHostInput)
+        assertFalse(vm.uiState.value.isConnecting)
+        assertNotNull(vm.uiState.value.infoMessage)
+    }
 }

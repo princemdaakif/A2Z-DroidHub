@@ -4,10 +4,14 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.net.Uri
+import android.os.Build
 import androidx.exifinterface.media.ExifInterface
+import java.io.File
+import java.io.FileOutputStream
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
@@ -24,54 +28,93 @@ object TiledBitmapProcessor {
         uri: Uri,
         maxDimensionPx: Int = 1440
     ): Result<Bitmap> = runCatching {
-        val resolver = context.contentResolver
-        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        resolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, boundsOpts)
-        } ?: throw IllegalStateException("Cannot open image stream")
+        val tempFile = File.createTempFile("aips_pick_", ".img", context.cacheDir)
+        try {
+            copyUriToFile(context, uri, tempFile)
 
-        val rawW = boundsOpts.outWidth
-        val rawH = boundsOpts.outHeight
-        if (rawW <= 0 || rawH <= 0) {
-            throw IllegalStateException("Unsupported or corrupted image file")
-        }
+            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(tempFile.absolutePath, boundsOpts)
+            val rawW = boundsOpts.outWidth
+            val rawH = boundsOpts.outHeight
 
-        var inSampleSize = 1
-        while ((rawW / inSampleSize) > maxDimensionPx * 2 || (rawH / inSampleSize) > maxDimensionPx * 2) {
-            inSampleSize *= 2
-        }
+            val decoded: Bitmap = if (rawW > 0 && rawH > 0) {
+                var inSampleSize = 1
+                while ((rawW / inSampleSize) > maxDimensionPx * 2 || (rawH / inSampleSize) > maxDimensionPx * 2) {
+                    inSampleSize *= 2
+                }
+                val decodeOpts = BitmapFactory.Options().apply {
+                    this.inSampleSize = inSampleSize
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                    inMutable = false
+                }
+                BitmapFactory.decodeFile(tempFile.absolutePath, decodeOpts)
+                    ?: decodeWithImageDecoder(tempFile, maxDimensionPx)
+                    ?: throw IllegalStateException("Unsupported or corrupted image file")
+            } else {
+                decodeWithImageDecoder(tempFile, maxDimensionPx)
+                    ?: throw IllegalStateException("Unsupported or corrupted image file")
+            }
 
-        val decodeOpts = BitmapFactory.Options().apply {
-            this.inSampleSize = inSampleSize
-            inPreferredConfig = Bitmap.Config.ARGB_8888
-            inMutable = false
-        }
-        val decoded = resolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, decodeOpts)
-        } ?: throw IllegalStateException("Failed to decode image")
-
-        val oriented = applyExifOrientation(context, uri, decoded)
-        val longest = max(oriented.width, oriented.height)
-        if (longest > maxDimensionPx) {
-            val scale = maxDimensionPx.toFloat() / longest.toFloat()
-            val targetW = (oriented.width * scale).roundToInt().coerceAtLeast(1)
-            val targetH = (oriented.height * scale).roundToInt().coerceAtLeast(1)
-            val scaled = Bitmap.createScaledBitmap(oriented, targetW, targetH, true)
-            if (scaled != oriented) oriented.recycle()
-            scaled
-        } else {
-            oriented
+            val oriented = applyExifOrientation(tempFile, decoded)
+            val longest = max(oriented.width, oriented.height)
+            if (longest > maxDimensionPx) {
+                val scale = maxDimensionPx.toFloat() / longest.toFloat()
+                val targetW = (oriented.width * scale).roundToInt().coerceAtLeast(1)
+                val targetH = (oriented.height * scale).roundToInt().coerceAtLeast(1)
+                val scaled = Bitmap.createScaledBitmap(oriented, targetW, targetH, true)
+                if (scaled != oriented) oriented.recycle()
+                scaled
+            } else {
+                oriented
+            }
+        } finally {
+            runCatching { tempFile.delete() }
         }
     }
 
-    private fun applyExifOrientation(context: Context, uri: Uri, src: Bitmap): Bitmap {
-        val orientation = runCatching {
-            context.contentResolver.openInputStream(uri)?.use { stream ->
-                ExifInterface(stream).getAttributeInt(
-                    ExifInterface.TAG_ORIENTATION,
-                    ExifInterface.ORIENTATION_NORMAL
-                )
+    private fun copyUriToFile(context: Context, uri: Uri, dest: File) {
+        val resolver = context.contentResolver
+        val opened = resolver.openInputStream(uri)
+            ?: resolver.openAssetFileDescriptor(uri, "r")?.createInputStream()
+            ?: uri.path?.takeIf { uri.scheme == "file" }?.let { File(it).takeIf(File::exists)?.inputStream() }
+            ?: throw IllegalStateException("Cannot open selected image")
+
+        opened.use { input ->
+            FileOutputStream(dest).use { output ->
+                input.copyTo(output, bufferSize = 32 * 1024)
             }
+        }
+        if (dest.length() <= 0L) {
+            throw IllegalStateException("Selected image file is empty")
+        }
+    }
+
+    private fun decodeWithImageDecoder(file: File, maxDimensionPx: Int): Bitmap? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null
+        return runCatching {
+            val source = ImageDecoder.createSource(file)
+            ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                val w = info.size.width
+                val h = info.size.height
+                val longest = max(w, h)
+                if (longest > maxDimensionPx && longest > 0) {
+                    val scale = maxDimensionPx.toFloat() / longest.toFloat()
+                    decoder.setTargetSize(
+                        (w * scale).roundToInt().coerceAtLeast(1),
+                        (h * scale).roundToInt().coerceAtLeast(1)
+                    )
+                }
+            }
+        }.getOrNull()
+    }
+
+    private fun applyExifOrientation(file: File, src: Bitmap): Bitmap {
+        val orientation = runCatching {
+            ExifInterface(file.absolutePath).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL
+            )
         }.getOrNull() ?: ExifInterface.ORIENTATION_NORMAL
 
         val matrix = Matrix()

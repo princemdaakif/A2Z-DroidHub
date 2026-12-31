@@ -271,6 +271,47 @@ class AiPhotoStudioSuiteTest {
         Unit
     }
 
+    @Test
+    fun decodeBoundedBitmap_decodesSavedPngAndJpegUrisCleanly() {
+        val sample = createSamplePhoto(320, 240)
+        val pngFile = File(context.cacheDir, "test_decode_sample.png")
+        FileOutputStream(pngFile).use { out ->
+            assertTrue(sample.compress(Bitmap.CompressFormat.PNG, 100, out))
+        }
+        val jpgFile = File(context.cacheDir, "test_decode_sample.jpg")
+        FileOutputStream(jpgFile).use { out ->
+            assertTrue(sample.compress(Bitmap.CompressFormat.JPEG, 92, out))
+        }
+        sample.recycle()
+
+        val pngRes = TiledBitmapProcessor.decodeBoundedBitmap(context, Uri.fromFile(pngFile), 1440)
+        assertTrue("Expected PNG decode success, got: ${pngRes.exceptionOrNull()}", pngRes.isSuccess)
+        assertEquals(320, pngRes.getOrThrow().width)
+        assertEquals(240, pngRes.getOrThrow().height)
+        pngRes.getOrThrow().recycle()
+
+        val jpgRes = TiledBitmapProcessor.decodeBoundedBitmap(context, Uri.fromFile(jpgFile), 160)
+        assertTrue("Expected JPEG decode success, got: ${jpgRes.exceptionOrNull()}", jpgRes.isSuccess)
+        assertEquals(160, jpgRes.getOrThrow().width)
+        jpgRes.getOrThrow().recycle()
+
+        pngFile.delete()
+        jpgFile.delete()
+    }
+
+    @Test
+    fun modelCatalog_allDownloadUrlsAreValidHttpsAndSupportedFormats() {
+        AiModelId.entries.forEach { spec ->
+            assertTrue("${spec.name} URL must use HTTPS", spec.downloadUrl.startsWith("https://"))
+            val u = spec.downloadUrl.lowercase()
+            assertTrue(
+                "${spec.name} URL should end with .onnx, .tflite, or .zip",
+                u.endsWith(".onnx") || u.endsWith(".tflite") || u.endsWith(".zip")
+            )
+            assertFalse("${spec.name} must not use broken qualcomm/ huggingface path", u.contains("huggingface.co/qualcomm/"))
+        }
+    }
+
     private fun createSamplePhoto(w: Int, h: Int): Bitmap {
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)

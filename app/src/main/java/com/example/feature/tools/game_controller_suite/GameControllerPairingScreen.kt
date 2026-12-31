@@ -890,7 +890,7 @@ private fun ProtocolConnectionCard(
 
         if (state.discoveredHosts.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                state.discoveredHosts.take(4).forEach { host ->
+                state.discoveredHosts.take(8).forEach { host ->
                     val isCurrent = state.isConnected && state.connectedHostAddress == host.address
                     Row(
                         modifier = Modifier
