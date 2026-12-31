@@ -165,3 +165,12 @@
 -keep class net.openvpn.** { *; }
 -dontwarn com.tim.**
 -dontwarn net.openvpn.**
+
+# Keep AI Photo Studio, ONNX Runtime Mobile, and TensorFlow Lite JNI/Delegate classes
+-keep class com.example.feature.tools.aiphotostudio.** { *; }
+-keep class ai.onnxruntime.** { *; }
+-dontwarn ai.onnxruntime.**
+-keep class org.tensorflow.lite.** { *; }
+-dontwarn org.tensorflow.lite.**
+-dontwarn org.tensorflow.lite.gpu.**
+
