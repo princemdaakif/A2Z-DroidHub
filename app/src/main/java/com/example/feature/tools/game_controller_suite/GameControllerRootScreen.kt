@@ -205,6 +205,7 @@ fun GameControllerSuiteScreen(
                         onToggleGyro = viewModel::toggleGyroAiming,
                         onToggleMouse = viewModel::toggleMouseToggle,
                         onCycleGameProfile = viewModel::cycleGameInputProfile,
+                        onSelectGenrePreset = viewModel::selectGenreConsole,
                         onUtilityAction = viewModel::handleUtilityAction
                     )
 

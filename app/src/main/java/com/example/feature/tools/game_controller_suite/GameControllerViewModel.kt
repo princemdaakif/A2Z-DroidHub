@@ -55,7 +55,7 @@ class GameControllerViewModel @Inject constructor(
         }
     }
 
-    private val transport = GameControllerTransportEngine(
+    private val transport: GameControllerTransportEngine = GameControllerTransportEngine(
         context = appContext,
         onHostConnectionChanged = { connected, hostName, hostAddr, proto, isWs, statusText ->
             _uiState.update { state ->
@@ -83,6 +83,9 @@ class GameControllerViewModel @Inject constructor(
                         relayUrl = state.settings.onlineRelayUrl
                     )
                 )
+            }
+            if (connected) {
+                transport.sendActiveGenreMode(_uiState.value.settings.gameInputProfile)
             }
         },
         onLatencyUpdated = { ping ->
@@ -432,10 +435,16 @@ class GameControllerViewModel @Inject constructor(
                 unsupportedGameKeyMap = true,
                 local1v1InputSplit = false
             )
+            GameInputProfile.BROWSER_FIGHTING -> s.settings.copy(
+                gameInputProfile = profile,
+                unsupportedGameKeyMap = true,
+                local1v1InputSplit = false
+            )
         }
         prefsRepo.saveSettings(updatedSettings)
         gyroEngine.setActive(updatedSettings.gyroAimingEnabled, updatedSettings.gyroSensitivity)
-        val mouseOn = profile == GameInputProfile.BROWSER_WASD_MOUSE
+        // Never hijack LT/RT as Mouse Clicks automatically — user enables Mouse explicitly when needed!
+        val mouseOn = false
         _uiState.update { state ->
             state.copy(
                 settings = updatedSettings,
@@ -450,7 +459,15 @@ class GameControllerViewModel @Inject constructor(
                 telemetry = state.telemetry.copy(lastActionBadge = "${profile.title} Active")
             )
         }
+        transport.sendActiveGenreMode(profile)
         dispatchCurrentInput()
+    }
+
+    /**
+     * 1-tap Genre Remote Console switcher used directly from the main controller strip.
+     */
+    fun selectGenreConsole(presetId: String) {
+        switchPreset(presetId)
     }
 
     fun connectOnlineRelay(relayUrl: String) {
@@ -796,8 +813,13 @@ class GameControllerViewModel @Inject constructor(
             heavy = false
         )
         if (label.isNotBlank()) {
-            _uiState.update {
-                it.copy(telemetry = it.telemetry.copy(lastActionBadge = label))
+            _uiState.update { state ->
+                val badge = if (!state.isConnected && !state.isOnlineRelayConnected) {
+                    "$label • Tap Pair to connect PC/TV"
+                } else {
+                    label
+                }
+                state.copy(telemetry = state.telemetry.copy(lastActionBadge = badge))
             }
         }
     }
@@ -954,17 +976,33 @@ class GameControllerViewModel @Inject constructor(
         prefsRepo.saveSettings(filledSettings)
         val newPlacements = preset.placements.map { p ->
             if (!p.visible) return@map p
-            when (p.id) {
-                GameControlId.LT -> p.copy(xFrac = 0.08f, yFrac = 0.17f, scale = 1.32f, opacity = 1.0f)
-                GameControlId.LB -> p.copy(xFrac = 0.21f, yFrac = 0.17f, scale = 1.24f, opacity = 1.0f)
-                GameControlId.LEFT_STICK -> p.copy(xFrac = 0.15f, yFrac = 0.49f, scale = 1.26f, opacity = 1.0f)
-                GameControlId.DPAD -> p.copy(xFrac = 0.15f, yFrac = 0.81f, scale = 1.22f, opacity = 1.0f)
-                GameControlId.CENTER_HUB -> p.copy(xFrac = 0.50f, yFrac = 0.52f, scale = 1.08f, opacity = 1.0f)
-                GameControlId.RB -> p.copy(xFrac = 0.79f, yFrac = 0.17f, scale = 1.24f, opacity = 1.0f)
-                GameControlId.RT -> p.copy(xFrac = 0.92f, yFrac = 0.17f, scale = 1.32f, opacity = 1.0f)
-                GameControlId.ABXY_CLUSTER -> p.copy(xFrac = 0.85f, yFrac = 0.49f, scale = 1.26f, opacity = 1.0f)
-                GameControlId.RIGHT_STICK -> p.copy(xFrac = 0.85f, yFrac = 0.81f, scale = 1.24f, opacity = 1.0f)
-                else -> p.copy(scale = p.scale.coerceAtLeast(1.15f), opacity = 1.0f)
+            when (preset.id) {
+                "racing" -> when (p.id) {
+                    GameControlId.DPAD -> p.copy(xFrac = 0.20f, yFrac = 0.64f, scale = 1.36f, opacity = 1.0f)
+                    GameControlId.LT -> p.copy(xFrac = 0.72f, yFrac = 0.69f, scale = 1.28f, opacity = 1.0f)
+                    GameControlId.RT -> p.copy(xFrac = 0.90f, yFrac = 0.65f, scale = 1.38f, opacity = 1.0f)
+                    GameControlId.ABXY_CLUSTER -> p.copy(xFrac = 0.82f, yFrac = 0.26f, scale = 1.06f, opacity = 1.0f)
+                    GameControlId.CENTER_HUB -> p.copy(xFrac = 0.50f, yFrac = 0.54f, scale = 1.0f, opacity = 1.0f)
+                    else -> p.copy(scale = p.scale.coerceAtLeast(1.15f), opacity = 1.0f)
+                }
+                "fighting" -> when (p.id) {
+                    GameControlId.DPAD -> p.copy(xFrac = 0.18f, yFrac = 0.60f, scale = 1.42f, opacity = 1.0f)
+                    GameControlId.ABXY_CLUSTER -> p.copy(xFrac = 0.80f, yFrac = 0.58f, scale = 1.28f, opacity = 1.0f)
+                    GameControlId.CENTER_HUB -> p.copy(xFrac = 0.50f, yFrac = 0.54f, scale = 1.0f, opacity = 1.0f)
+                    else -> p.copy(scale = p.scale.coerceAtLeast(1.15f), opacity = 1.0f)
+                }
+                else -> when (p.id) {
+                    GameControlId.LT -> p.copy(xFrac = 0.08f, yFrac = 0.17f, scale = 1.32f, opacity = 1.0f)
+                    GameControlId.LB -> p.copy(xFrac = 0.21f, yFrac = 0.17f, scale = 1.24f, opacity = 1.0f)
+                    GameControlId.LEFT_STICK -> p.copy(xFrac = 0.15f, yFrac = 0.49f, scale = 1.26f, opacity = 1.0f)
+                    GameControlId.DPAD -> p.copy(xFrac = 0.15f, yFrac = 0.81f, scale = 1.22f, opacity = 1.0f)
+                    GameControlId.CENTER_HUB -> p.copy(xFrac = 0.50f, yFrac = 0.52f, scale = 1.08f, opacity = 1.0f)
+                    GameControlId.RB -> p.copy(xFrac = 0.79f, yFrac = 0.17f, scale = 1.24f, opacity = 1.0f)
+                    GameControlId.RT -> p.copy(xFrac = 0.92f, yFrac = 0.17f, scale = 1.32f, opacity = 1.0f)
+                    GameControlId.ABXY_CLUSTER -> p.copy(xFrac = 0.85f, yFrac = 0.49f, scale = 1.26f, opacity = 1.0f)
+                    GameControlId.RIGHT_STICK -> p.copy(xFrac = 0.85f, yFrac = 0.81f, scale = 1.24f, opacity = 1.0f)
+                    else -> p.copy(scale = p.scale.coerceAtLeast(1.15f), opacity = 1.0f)
+                }
             }
         }
         val updatedList = _uiState.value.presets.map {
@@ -1011,6 +1049,7 @@ class GameControllerViewModel @Inject constructor(
         _uiState.update { it.copy(activePresetId = presetId) }
         when (presetId) {
             "racing" -> selectGameInputProfile(GameInputProfile.BROWSER_RACING)
+            "fighting" -> selectGameInputProfile(GameInputProfile.BROWSER_FIGHTING)
             "crazygames_1v1" -> selectGameInputProfile(GameInputProfile.BROWSER_WASD_MOUSE)
             "fps_pro" -> selectGameInputProfile(GameInputProfile.FPS_GYRO_AIM)
             "smart_tv" -> selectGameInputProfile(GameInputProfile.TV_TABLET_NAV)

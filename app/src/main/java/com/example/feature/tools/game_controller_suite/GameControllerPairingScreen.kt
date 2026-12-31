@@ -242,13 +242,21 @@ fun GameControllerPairingScreen(
                 }
             }
 
-            // Host Room Banner
+            // Host Room / Connection Status Banner
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
-                    .background(GameCtrlPalette.ConnectedBannerBg)
-                    .border(1.dp, GameCtrlPalette.ConnectedBannerBorder, RoundedCornerShape(14.dp))
+                    .background(
+                        if (state.isConnected) GameCtrlPalette.ConnectedBannerBg
+                        else GameCtrlPalette.CardSlateGlass
+                    )
+                    .border(
+                        1.dp,
+                        if (state.isConnected) GameCtrlPalette.ConnectedBannerBorder
+                        else GameCtrlPalette.BtnYAmber.copy(alpha = 0.45f),
+                        RoundedCornerShape(14.dp)
+                    )
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -257,20 +265,23 @@ fun GameControllerPairingScreen(
                     modifier = Modifier
                         .size(8.dp)
                         .clip(CircleShape)
-                        .background(GameCtrlPalette.ConnectedGreen)
+                        .background(
+                            if (state.isConnected) GameCtrlPalette.ConnectedGreen
+                            else GameCtrlPalette.BtnYAmber
+                        )
                 )
                 Text(
                     text = if (state.isConnected) {
-                        "HOST: ${state.connectedHostName.uppercase()} • 1v1 ROOM ACTIVE"
+                        "CONNECTED: ${state.connectedHostName.uppercase()} • LIVE INPUT"
                     } else {
-                        "HOST: LOCAL 1v1 ROOM • READY (SOLO OR 2P+)"
+                        "NOT CONNECTED • SELECT PC / TV BELOW TO PAIR"
                     },
                     style = MaterialTheme.typography.labelMedium.copy(
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 0.4.sp,
                         fontSize = 11.5.sp
                     ),
-                    color = GameCtrlPalette.ConnectedGreen,
+                    color = if (state.isConnected) GameCtrlPalette.ConnectedGreen else GameCtrlPalette.BtnYAmber,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)

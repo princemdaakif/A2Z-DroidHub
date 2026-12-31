@@ -61,6 +61,7 @@ fun GameControllerMainScreen(
     onToggleGyro: () -> Unit,
     onToggleMouse: () -> Unit,
     onCycleGameProfile: () -> Unit,
+    onSelectGenrePreset: (String) -> Unit,
     onUtilityAction: (String, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -125,6 +126,22 @@ fun GameControllerMainScreen(
             val placements = state.activePreset?.placements
                 ?: GameControlId.entries.map { ControlPlacement(it) }
 
+            val isRacingLayout = state.activePresetId == "racing" ||
+                state.settings.gameInputProfile == GameInputProfile.BROWSER_RACING
+            val isFightingLayout = state.activePresetId == "fighting" ||
+                state.settings.gameInputProfile == GameInputProfile.BROWSER_FIGHTING
+
+            // 1-Tap Genre Remote Console Switcher (Pad | Race | Fight | FPS)
+            GenreConsoleSelectorStrip(
+                activePresetId = state.activePresetId,
+                activeProfile = state.settings.gameInputProfile,
+                onSelectPreset = onSelectGenrePreset,
+                onHapticTick = ::tickHaptic,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 4.dp)
+            )
+
             placements.filter { it.visible }.forEach { placement ->
                 var childSize by remember(placement.id) { mutableStateOf(IntSize.Zero) }
                 val effectiveScale = (placement.scale * autoFitFactor).coerceIn(0.55f, 1.55f)
@@ -151,15 +168,26 @@ fun GameControllerMainScreen(
                         .alpha(placement.opacity.coerceIn(0.20f, 1.0f))
                 ) {
                     when (placement.id) {
-                        GameControlId.LT -> AnalogTriggerPad(
-                            label = "LT",
-                            subLabel = "",
-                            value = state.inputState.lt,
-                            scale = effectiveScale,
-                            onValueChanged = onSetLeftTrigger,
-                            onHapticTick = ::tickHaptic,
-                            onRumblePulse = ::rumblePulse
-                        )
+                        GameControlId.LT -> if (isRacingLayout) {
+                            RacingPedalPad(
+                                isGas = false,
+                                value = state.inputState.lt,
+                                scale = effectiveScale,
+                                onValueChanged = onSetLeftTrigger,
+                                onHapticTick = ::tickHaptic,
+                                onRumblePulse = ::rumblePulse
+                            )
+                        } else {
+                            AnalogTriggerPad(
+                                label = "LT",
+                                subLabel = "",
+                                value = state.inputState.lt,
+                                scale = effectiveScale,
+                                onValueChanged = onSetLeftTrigger,
+                                onHapticTick = ::tickHaptic,
+                                onRumblePulse = ::rumblePulse
+                            )
+                        }
                         GameControlId.LB -> BumperButtonPad(
                             label = "LB",
                             subLabel = "",
@@ -176,21 +204,42 @@ fun GameControllerMainScreen(
                             onHapticTick = ::tickHaptic,
                             onRumblePulse = ::rumblePulse
                         )
-                        GameControlId.DPAD -> ChamferedDPadPad(
-                            activeMask = state.inputState.buttonsMask,
-                            scale = effectiveScale,
-                            onDirectionMaskChanged = { dpadBits ->
-                                val dpadAll = GamepadInputState.BTN_DPAD_UP or
-                                    GamepadInputState.BTN_DPAD_DOWN or
-                                    GamepadInputState.BTN_DPAD_LEFT or
-                                    GamepadInputState.BTN_DPAD_RIGHT
-                                val turnOn = dpadBits
-                                val turnOff = dpadAll and dpadBits.inv()
-                                if (turnOff != 0) onSetButtonPressed(turnOff, false, "")
-                                if (turnOn != 0) onSetButtonPressed(turnOn, true, "D-Pad")
-                            },
-                            onHapticTick = ::tickHaptic
-                        )
+                        GameControlId.DPAD -> if (isRacingLayout) {
+                            SteeringPaddlePairPad(
+                                activeMask = state.inputState.buttonsMask,
+                                scale = effectiveScale,
+                                onDirectionMaskChanged = { steerBits ->
+                                    val lrAll = GamepadInputState.BTN_DPAD_LEFT or GamepadInputState.BTN_DPAD_RIGHT
+                                    val turnOff = lrAll and steerBits.inv()
+                                    if (turnOff != 0) onSetButtonPressed(turnOff, false, "")
+                                    if (steerBits != 0) {
+                                        val lbl = when {
+                                            (steerBits and GamepadInputState.BTN_DPAD_LEFT) != 0 &&
+                                                (steerBits and GamepadInputState.BTN_DPAD_RIGHT) != 0 -> "Left+Right"
+                                            (steerBits and GamepadInputState.BTN_DPAD_LEFT) != 0 -> "Left"
+                                            else -> "Right"
+                                        }
+                                        onSetButtonPressed(steerBits, true, lbl)
+                                    }
+                                },
+                                onHapticTick = ::tickHaptic
+                            )
+                        } else {
+                            ChamferedDPadPad(
+                                activeMask = state.inputState.buttonsMask,
+                                scale = effectiveScale,
+                                onDirectionMaskChanged = { dpadBits ->
+                                    val dpadAll = GamepadInputState.BTN_DPAD_UP or
+                                        GamepadInputState.BTN_DPAD_DOWN or
+                                        GamepadInputState.BTN_DPAD_LEFT or
+                                        GamepadInputState.BTN_DPAD_RIGHT
+                                    val turnOff = dpadAll and dpadBits.inv()
+                                    if (turnOff != 0) onSetButtonPressed(turnOff, false, "")
+                                    if (dpadBits != 0) onSetButtonPressed(dpadBits, true, "D-Pad")
+                                },
+                                onHapticTick = ::tickHaptic
+                            )
+                        }
                         GameControlId.CENTER_HUB -> CenterFrostedHubCluster(
                             state = state,
                             scale = effectiveScale,
@@ -209,37 +258,91 @@ fun GameControllerMainScreen(
                             onPressedChanged = { onSetButtonPressed(GamepadInputState.BTN_RB, it, "RB") },
                             onHapticTick = ::tickHaptic
                         )
-                        GameControlId.RT -> AnalogTriggerPad(
-                            label = "RT",
-                            subLabel = "",
-                            value = state.inputState.rt,
-                            scale = effectiveScale,
-                            onValueChanged = onSetRightTrigger,
-                            onHapticTick = ::tickHaptic,
-                            onRumblePulse = ::rumblePulse
-                        )
-                        GameControlId.ABXY_CLUSTER -> CrystalAbxyClusterPad(
-                            activeMask = state.inputState.buttonsMask,
-                            scale = effectiveScale,
-                            onAbxyMaskChanged = { faceBits ->
-                                val allFace = GamepadInputState.BTN_A or
-                                    GamepadInputState.BTN_B or
-                                    GamepadInputState.BTN_X or
-                                    GamepadInputState.BTN_Y
-                                val turnOff = allFace and faceBits.inv()
-                                if (turnOff != 0) onSetButtonPressed(turnOff, false, "")
-                                if (faceBits != 0) {
-                                    val badge = buildString {
-                                        if ((faceBits and GamepadInputState.BTN_A) != 0) append("A")
-                                        if ((faceBits and GamepadInputState.BTN_B) != 0) append("B")
-                                        if ((faceBits and GamepadInputState.BTN_X) != 0) append("X")
-                                        if ((faceBits and GamepadInputState.BTN_Y) != 0) append("Y")
+                        GameControlId.RT -> if (isRacingLayout) {
+                            RacingPedalPad(
+                                isGas = true,
+                                value = state.inputState.rt,
+                                scale = effectiveScale,
+                                onValueChanged = onSetRightTrigger,
+                                onHapticTick = ::tickHaptic,
+                                onRumblePulse = ::rumblePulse
+                            )
+                        } else {
+                            AnalogTriggerPad(
+                                label = "RT",
+                                subLabel = "",
+                                value = state.inputState.rt,
+                                scale = effectiveScale,
+                                onValueChanged = onSetRightTrigger,
+                                onHapticTick = ::tickHaptic,
+                                onRumblePulse = ::rumblePulse
+                            )
+                        }
+                        GameControlId.ABXY_CLUSTER -> when {
+                            isRacingLayout -> RacingActionClusterPad(
+                                activeMask = state.inputState.buttonsMask,
+                                scale = effectiveScale,
+                                onActionMaskChanged = { bits ->
+                                    val allRace = GamepadInputState.BTN_A or GamepadInputState.BTN_B or GamepadInputState.BTN_Y
+                                    val turnOff = allRace and bits.inv()
+                                    if (turnOff != 0) onSetButtonPressed(turnOff, false, "")
+                                    if (bits != 0) {
+                                        val lbl = when {
+                                            (bits and GamepadInputState.BTN_A) != 0 -> "Drift"
+                                            (bits and GamepadInputState.BTN_Y) != 0 -> "Nitro"
+                                            else -> "Reset"
+                                        }
+                                        onSetButtonPressed(bits, true, lbl)
                                     }
-                                    onSetButtonPressed(faceBits, true, badge)
-                                }
-                            },
-                            onHapticTick = ::tickHaptic
-                        )
+                                },
+                                onHapticTick = ::tickHaptic
+                            )
+                            isFightingLayout -> ArcadeFightClusterPad(
+                                activeMask = state.inputState.buttonsMask,
+                                scale = effectiveScale,
+                                onFightMaskChanged = { bits ->
+                                    val allFight = GamepadInputState.BTN_X or GamepadInputState.BTN_Y or
+                                        GamepadInputState.BTN_RB or GamepadInputState.BTN_A or
+                                        GamepadInputState.BTN_B or GamepadInputState.BTN_LB
+                                    val turnOff = allFight and bits.inv()
+                                    if (turnOff != 0) onSetButtonPressed(turnOff, false, "")
+                                    if (bits != 0) {
+                                        val lbl = buildString {
+                                            if ((bits and GamepadInputState.BTN_X) != 0) append("LP ")
+                                            if ((bits and GamepadInputState.BTN_Y) != 0) append("HP ")
+                                            if ((bits and GamepadInputState.BTN_RB) != 0) append("SP ")
+                                            if ((bits and GamepadInputState.BTN_A) != 0) append("LK ")
+                                            if ((bits and GamepadInputState.BTN_B) != 0) append("HK ")
+                                            if ((bits and GamepadInputState.BTN_LB) != 0) append("BLK")
+                                        }.trim()
+                                        onSetButtonPressed(bits, true, lbl)
+                                    }
+                                },
+                                onHapticTick = ::tickHaptic
+                            )
+                            else -> CrystalAbxyClusterPad(
+                                activeMask = state.inputState.buttonsMask,
+                                scale = effectiveScale,
+                                onAbxyMaskChanged = { faceBits ->
+                                    val allFace = GamepadInputState.BTN_A or
+                                        GamepadInputState.BTN_B or
+                                        GamepadInputState.BTN_X or
+                                        GamepadInputState.BTN_Y
+                                    val turnOff = allFace and faceBits.inv()
+                                    if (turnOff != 0) onSetButtonPressed(turnOff, false, "")
+                                    if (faceBits != 0) {
+                                        val badge = buildString {
+                                            if ((faceBits and GamepadInputState.BTN_A) != 0) append("A")
+                                            if ((faceBits and GamepadInputState.BTN_B) != 0) append("B")
+                                            if ((faceBits and GamepadInputState.BTN_X) != 0) append("X")
+                                            if ((faceBits and GamepadInputState.BTN_Y) != 0) append("Y")
+                                        }
+                                        onSetButtonPressed(faceBits, true, badge)
+                                    }
+                                },
+                                onHapticTick = ::tickHaptic
+                            )
+                        }
                         GameControlId.RIGHT_STICK -> AnalogThumbstickPad(
                             label = "RS / R3",
                             scale = effectiveScale,

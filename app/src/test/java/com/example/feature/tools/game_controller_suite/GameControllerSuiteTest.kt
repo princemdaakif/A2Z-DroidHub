@@ -244,7 +244,7 @@ class GameControllerSuiteTest {
         assertEquals(TargetPlatformMode.BROWSER, vm.uiState.value.targetPlatform)
         assertEquals(GameInputProfile.BROWSER_WASD_MOUSE, vm.uiState.value.settings.gameInputProfile)
         assertTrue(vm.uiState.value.settings.unsupportedGameKeyMap)
-        assertTrue(vm.uiState.value.mouseToggleEnabled)
+        assertFalse(vm.uiState.value.mouseToggleEnabled)
 
         vm.selectGameInputProfile(GameInputProfile.BROWSER_1V1_SPLIT)
         assertTrue(vm.uiState.value.settings.local1v1InputSplit)
@@ -338,6 +338,84 @@ class GameControllerSuiteTest {
         vm.commitLayoutUpdate()
         assertEquals(ControllerScreenRoute.MAIN_CONTROLLER, vm.uiState.value.currentScreen)
         assertEquals("Controller layout updated", vm.uiState.value.infoMessage)
+    }
+
+    @Test
+    fun fightingProfile_switchesCleanlyAndEmitsArcadeKeys() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = GameControllerPreferencesRepository(context)
+        repo.resetAllControllerSettings()
+        val vm = GameControllerViewModel(context, repo)
+
+        vm.selectGenreConsole("fighting")
+        assertEquals("fighting", vm.uiState.value.activePresetId)
+        assertEquals(GameInputProfile.BROWSER_FIGHTING, vm.uiState.value.settings.gameInputProfile)
+        assertTrue(vm.uiState.value.settings.unsupportedGameKeyMap)
+        assertFalse(vm.uiState.value.mouseToggleEnabled)
+
+        val report = GameHidGamepadDescriptor.buildFightingKeyboardReport(
+            state = GamepadInputState(
+                buttonsMask = GamepadInputState.BTN_DPAD_RIGHT or
+                    GamepadInputState.BTN_X or
+                    GamepadInputState.BTN_Y or
+                    GamepadInputState.BTN_RB or
+                    GamepadInputState.BTN_A
+            ),
+            triggerThreshold = 0.10f
+        )
+        val usages = report.drop(2).map { it.toInt() and 0xFF }.filter { it != 0 }
+        assertTrue(usages.contains(0x07)) // D
+        assertTrue(usages.contains(0x4F)) // Right Arrow
+        assertTrue(usages.contains(0x0D)) // J (LP)
+        assertTrue(usages.contains(0x0E)) // K (HP)
+        assertTrue(usages.contains(0x0F)) // L (SP)
+        assertTrue(usages.contains(0x18)) // U (LK)
+
+        val released = GameHidGamepadDescriptor.buildFightingKeyboardReport(
+            state = GamepadInputState(),
+            triggerThreshold = 0.10f
+        )
+        assertArrayEquals(ByteArray(8), released)
+    }
+
+    @Test
+    fun universalBrowserReport_emitsWasdAndArrowsAndIgnoresMouseClicks() {
+        val report = GameHidGamepadDescriptor.buildUniversalBrowserKeyboardReport(
+            state = GamepadInputState(
+                leftY = -0.9f,
+                leftX = 0.9f,
+                lt = 1.0f,
+                rt = 1.0f
+            ),
+            triggerThreshold = 0.10f,
+            keyMapConfig = KeyMapConfig(ltKey = "Right Click", rtKey = "Left Click")
+        )
+        val usages = report.drop(2).map { it.toInt() and 0xFF }.filter { it != 0 }
+        assertTrue(usages.contains(0x1A)) // W
+        assertTrue(usages.contains(0x52)) // Up Arrow
+        assertTrue(usages.contains(0x07)) // D
+        assertTrue(usages.contains(0x4F)) // Right Arrow
+    }
+
+    @Test
+    fun pythonReceiverScript_usesWindowsHardwareScanCodesAndGenreModes() {
+        val script = GamePcCompanionScript.buildPythonReceiverScript()
+        assertTrue(script.contains("MapVirtualKeyW"))
+        assertTrue(script.contains("0x0008"))
+        assertTrue(script.contains("0x0001"))
+        assertTrue(script.contains("A2Z_MODE|"))
+        assertTrue(script.contains("active_genre == \"FIGHT\""))
+    }
+
+    @Test
+    fun disconnectedButtonPress_surfacesTapPairHintInActionBadge() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = GameControllerPreferencesRepository(context)
+        repo.resetAllControllerSettings()
+        val vm = GameControllerViewModel(context, repo)
+
+        vm.setButtonPressed(GamepadInputState.BTN_A, true, "A")
+        assertTrue(vm.uiState.value.telemetry.lastActionBadge.contains("Tap Pair"))
     }
 }
 

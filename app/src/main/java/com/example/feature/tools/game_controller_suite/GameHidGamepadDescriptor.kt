@@ -290,6 +290,90 @@ object GameHidGamepadDescriptor {
         return buildKeyboardReport(mod, keys.toIntArray())
     }
 
+    /**
+     * Builds a composite 6KRO keyboard report for Arcade & Browser Fighting games.
+     * Movement emits both WASD and Arrow keys; 6 fight buttons emit J/K/L/U/I/O.
+     */
+    fun buildFightingKeyboardReport(
+        state: GamepadInputState,
+        triggerThreshold: Float
+    ): ByteArray {
+        val keys = mutableListOf<Int>()
+        var mod = 0
+        fun addUsage(label: String) {
+            val (m, k) = keyLabelToHidUsage(label)
+            mod = mod or m
+            if (k != 0 && keys.size < 6 && !keys.contains(k)) keys += k
+        }
+        val moveDeadzone = 0.24f
+        val up = state.leftY < -moveDeadzone || (state.buttonsMask and GamepadInputState.BTN_DPAD_UP) != 0
+        val down = state.leftY > moveDeadzone || (state.buttonsMask and GamepadInputState.BTN_DPAD_DOWN) != 0
+        val left = state.leftX < -moveDeadzone || (state.buttonsMask and GamepadInputState.BTN_DPAD_LEFT) != 0
+        val right = state.leftX > moveDeadzone || (state.buttonsMask and GamepadInputState.BTN_DPAD_RIGHT) != 0
+
+        if (up) { addUsage("W"); addUsage("Up Arrow") }
+        if (down) { addUsage("S"); addUsage("Down Arrow") }
+        if (left) { addUsage("A"); addUsage("Left Arrow") }
+        if (right) { addUsage("D"); addUsage("Right Arrow") }
+
+        // 6-button arcade mapping: LP(X)=J, HP(Y)=K, SP(RB)=L, LK(A)=U, HK(B)=I, BLK(LB)=O
+        if ((state.buttonsMask and GamepadInputState.BTN_X) != 0) addUsage("J")
+        if ((state.buttonsMask and GamepadInputState.BTN_Y) != 0) addUsage("K")
+        if ((state.buttonsMask and GamepadInputState.BTN_RB) != 0) addUsage("L")
+        if ((state.buttonsMask and GamepadInputState.BTN_A) != 0) addUsage("U")
+        if ((state.buttonsMask and GamepadInputState.BTN_B) != 0) addUsage("I")
+        if ((state.buttonsMask and GamepadInputState.BTN_LB) != 0) addUsage("O")
+        if (state.rt >= triggerThreshold) addUsage("Space")
+        if (state.lt >= triggerThreshold) addUsage("Left Shift")
+        if ((state.buttonsMask and GamepadInputState.BTN_VIEW) != 0) addUsage("Tab")
+        if ((state.buttonsMask and GamepadInputState.BTN_MENU) != 0) addUsage("Esc")
+
+        return buildKeyboardReport(mod, keys.toIntArray())
+    }
+
+    /**
+     * Universal browser keyboard report for CrazyGames/Poki when Mouse Look toggle is OFF.
+     * Emits WASD + Arrows simultaneously so racing, platformer, and action games all respond immediately.
+     */
+    fun buildUniversalBrowserKeyboardReport(
+        state: GamepadInputState,
+        triggerThreshold: Float,
+        keyMapConfig: KeyMapConfig
+    ): ByteArray {
+        val keys = mutableListOf<Int>()
+        var mod = 0
+        fun addUsage(label: String) {
+            if (mouseButtonMaskForLabel(label) != 0) return
+            val (m, k) = keyLabelToHidUsage(label)
+            mod = mod or m
+            if (k != 0 && keys.size < 6 && !keys.contains(k)) keys += k
+        }
+        val moveDeadzone = 0.24f
+        val up = state.rt >= triggerThreshold || state.leftY < -moveDeadzone ||
+            (state.buttonsMask and GamepadInputState.BTN_DPAD_UP) != 0
+        val down = state.lt >= triggerThreshold || state.leftY > moveDeadzone ||
+            (state.buttonsMask and GamepadInputState.BTN_DPAD_DOWN) != 0
+        val left = state.leftX < -moveDeadzone ||
+            (state.buttonsMask and GamepadInputState.BTN_DPAD_LEFT) != 0
+        val right = state.leftX > moveDeadzone ||
+            (state.buttonsMask and GamepadInputState.BTN_DPAD_RIGHT) != 0
+
+        if (up) { addUsage("W"); addUsage("Up Arrow") }
+        if (down) { addUsage("S"); addUsage("Down Arrow") }
+        if (left) { addUsage("A"); addUsage("Left Arrow") }
+        if (right) { addUsage("D"); addUsage("Right Arrow") }
+        if ((state.buttonsMask and GamepadInputState.BTN_A) != 0) addUsage(keyMapConfig.aKey)
+        if ((state.buttonsMask and GamepadInputState.BTN_B) != 0) addUsage(keyMapConfig.bKey)
+        if ((state.buttonsMask and GamepadInputState.BTN_X) != 0) addUsage(keyMapConfig.xKey)
+        if ((state.buttonsMask and GamepadInputState.BTN_Y) != 0) addUsage(keyMapConfig.yKey)
+        if ((state.buttonsMask and GamepadInputState.BTN_LB) != 0) addUsage(keyMapConfig.lbKey)
+        if ((state.buttonsMask and GamepadInputState.BTN_RB) != 0) addUsage(keyMapConfig.rbKey)
+        if ((state.buttonsMask and GamepadInputState.BTN_VIEW) != 0) addUsage("Tab")
+        if ((state.buttonsMask and GamepadInputState.BTN_MENU) != 0) addUsage("Esc")
+
+        return buildKeyboardReport(mod, keys.toIntArray())
+    }
+
     fun keyLabelToHidUsage(label: String): Pair<Int, Int> {
         val trimmed = label.trim()
         return when (trimmed.uppercase()) {

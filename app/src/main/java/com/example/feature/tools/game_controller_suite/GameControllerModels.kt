@@ -32,9 +32,9 @@ enum class GameInputProfile(
         description = "Native Xbox/HID controller for Steam, installed PC, & console games"
     ),
     BROWSER_WASD_MOUSE(
-        shortLabel = "Browser",
-        title = "Browser (WASD + Mouse)",
-        description = "CrazyGames, Poki & HTML5 games (LS=WASD, RS=Mouse Look, RT/LT=Clicks)"
+        shortLabel = "Web",
+        title = "Browser (WASD + Arrows)",
+        description = "Universal CrazyGames & Poki mode (LS/D-Pad=WASD+Arrows, toggle Mouse in hub for FPS)"
     ),
     BROWSER_1V1_SPLIT(
         shortLabel = "1v1 Split",
@@ -47,14 +47,19 @@ enum class GameInputProfile(
         description = "D-Pad & Left Stick navigation with Back, Home & Gamepad hybrid controls"
     ),
     FPS_GYRO_AIM(
-        shortLabel = "FPS Gyro",
+        shortLabel = "FPS",
         title = "FPS & Shooter",
-        description = "Right stick + live Gyro precision aiming with hair-trigger response"
+        description = "Dual-stick + Gyro aiming with hair-trigger ADS & Fire"
     ),
     BROWSER_RACING(
         shortLabel = "Racing",
-        title = "CrazyGames Racing",
-        description = "RT=Gas (W+Up), LT=Brake (S+Down), LS/D-Pad=Steer (A/D+Arrows), A=Space, Y=Shift"
+        title = "Racing Console",
+        description = "Left/Right steer paddles + Gas/Brake pedals (WASD+Arrows + Triggers)"
+    ),
+    BROWSER_FIGHTING(
+        shortLabel = "Fight",
+        title = "Fighting Console",
+        description = "8-way arcade D-Pad + 6-button fight deck (J/K/L/U/I/O + Gamepad)"
     )
 }
 
@@ -439,13 +444,33 @@ object DefaultLayoutPresets {
                 when (id) {
                     GameControlId.RIGHT_STICK,
                     GameControlId.LB,
+                    GameControlId.RB,
+                    GameControlId.LEFT_STICK -> ControlPlacement(id, visible = false)
+                    GameControlId.LT -> ControlPlacement(id, xFrac = 0.72f, yFrac = 0.68f, scale = 1.15f)
+                    GameControlId.RT -> ControlPlacement(id, xFrac = 0.89f, yFrac = 0.64f, scale = 1.25f)
+                    GameControlId.DPAD -> ControlPlacement(id, xFrac = 0.19f, yFrac = 0.65f, scale = 1.22f)
+                    GameControlId.CENTER_HUB -> ControlPlacement(id, xFrac = 0.50f, yFrac = 0.54f, scale = 0.92f)
+                    GameControlId.ABXY_CLUSTER -> ControlPlacement(id, xFrac = 0.83f, yFrac = 0.28f, scale = 0.94f)
+                    else -> ControlPlacement(id)
+                }
+            }
+        )
+
+        val fighting = ControllerLayoutPreset(
+            id = "fighting",
+            name = "Fighting",
+            isBuiltIn = true,
+            placements = GameControlId.entries.map { id ->
+                when (id) {
+                    GameControlId.LEFT_STICK,
+                    GameControlId.RIGHT_STICK,
+                    GameControlId.LT,
+                    GameControlId.RT,
+                    GameControlId.LB,
                     GameControlId.RB -> ControlPlacement(id, visible = false)
-                    GameControlId.LT -> ControlPlacement(id, xFrac = 0.11f, yFrac = 0.24f, scale = 1.28f)
-                    GameControlId.RT -> ControlPlacement(id, xFrac = 0.89f, yFrac = 0.24f, scale = 1.28f)
-                    GameControlId.LEFT_STICK -> ControlPlacement(id, xFrac = 0.16f, yFrac = 0.62f, scale = 1.20f)
-                    GameControlId.DPAD -> ControlPlacement(id, xFrac = 0.34f, yFrac = 0.72f, scale = 0.92f, visible = false)
-                    GameControlId.CENTER_HUB -> ControlPlacement(id, xFrac = 0.50f, yFrac = 0.32f, scale = 0.94f)
-                    GameControlId.ABXY_CLUSTER -> ControlPlacement(id, xFrac = 0.84f, yFrac = 0.62f, scale = 1.15f)
+                    GameControlId.DPAD -> ControlPlacement(id, xFrac = 0.17f, yFrac = 0.62f, scale = 1.32f)
+                    GameControlId.CENTER_HUB -> ControlPlacement(id, xFrac = 0.50f, yFrac = 0.54f, scale = 0.90f)
+                    GameControlId.ABXY_CLUSTER -> ControlPlacement(id, xFrac = 0.80f, yFrac = 0.60f, scale = 1.16f)
                     else -> ControlPlacement(id)
                 }
             }
@@ -473,7 +498,7 @@ object DefaultLayoutPresets {
             placements = GameControlId.entries.map { ControlPlacement(it) }
         )
 
-        return listOf(xbox, fpsPro, crazyGames1v1, racing, smartTv, custom1)
+        return listOf(xbox, racing, fighting, fpsPro, crazyGames1v1, smartTv, custom1)
     }
 }
 

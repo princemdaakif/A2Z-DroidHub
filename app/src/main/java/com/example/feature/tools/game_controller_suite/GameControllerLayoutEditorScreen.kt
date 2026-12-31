@@ -808,15 +808,21 @@ private fun EditorControlPreviewNode(
     scale: Float,
     state: GameControllerUiState
 ) {
+    val isRacing = state.activePresetId == "racing" || state.settings.gameInputProfile == GameInputProfile.BROWSER_RACING
+    val isFighting = state.activePresetId == "fighting" || state.settings.gameInputProfile == GameInputProfile.BROWSER_FIGHTING
     when (placement.id) {
-        GameControlId.LT -> AnalogTriggerPad("LT", "", 0.5f, scale, {}, {})
+        GameControlId.LT -> if (isRacing) RacingPedalPad(false, 0.5f, scale, {}, {}) else AnalogTriggerPad("LT", "", 0.5f, scale, {}, {})
         GameControlId.LB -> BumperButtonPad("LB", "", scale, {}, {})
         GameControlId.LEFT_STICK -> AnalogThumbstickPad("LS / L3", scale, GameCtrlPalette.AccentIndigo, { _, _ -> }, {}, {})
-        GameControlId.DPAD -> ChamferedDPadPad(0, scale, {}, {})
+        GameControlId.DPAD -> if (isRacing) SteeringPaddlePairPad(0, scale, {}, {}) else ChamferedDPadPad(0, scale, {}, {})
         GameControlId.CENTER_HUB -> CenterFrostedHubCluster(state, scale, { _, _, _ -> }, {}, {}, {}, { _, _ -> }, {})
         GameControlId.RB -> BumperButtonPad("RB", "", scale, {}, {})
-        GameControlId.RT -> AnalogTriggerPad("RT", "", 0.5f, scale, {}, {})
-        GameControlId.ABXY_CLUSTER -> CrystalAbxyClusterPad(0, scale, {}, {})
+        GameControlId.RT -> if (isRacing) RacingPedalPad(true, 0.5f, scale, {}, {}) else AnalogTriggerPad("RT", "", 0.5f, scale, {}, {})
+        GameControlId.ABXY_CLUSTER -> when {
+            isRacing -> RacingActionClusterPad(0, scale, {}, {})
+            isFighting -> ArcadeFightClusterPad(0, scale, {}, {})
+            else -> CrystalAbxyClusterPad(0, scale, {}, {})
+        }
         GameControlId.RIGHT_STICK -> AnalogThumbstickPad("RS / R3", scale, GameCtrlPalette.AccentCyan, { _, _ -> }, {}, {})
         GameControlId.MACRO_M1,
         GameControlId.MACRO_M2,
