@@ -52,10 +52,11 @@ class AiModelManagerRepository @Inject constructor(
 
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(45, TimeUnit.SECONDS)
+            .connectTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(90, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
+            .retryOnConnectionFailure(true)
             .build()
     }
 
@@ -159,11 +160,23 @@ class AiModelManagerRepository @Inject constructor(
     }
 
     fun requiredStorageMbFor(spec: AiModelId): Long =
-        (spec.estimatedSizeMb * 1.35f).toLong().coerceAtLeast(10L) + 100L
+        (spec.estimatedSizeMb * 1.15f).toLong().coerceAtLeast(5L) + 25L
 
     fun hasEnoughStorageFor(spec: AiModelId): Boolean {
         val caps = inspectHardwareCapabilities()
         return caps.availStorageMb == 0L || caps.availStorageMb >= requiredStorageMbFor(spec)
+    }
+
+    val essentialLitePackIds: List<AiModelId> =
+        listOf(AiModelId.U2NET, AiModelId.REAL_ESRGAN, AiModelId.MI_GAN)
+
+    fun downloadEssentialLitePack() {
+        essentialLitePackIds.forEach { spec ->
+            val st = _modelsState.value[spec]?.status
+            if (st != ModelInstallStatus.INSTALLED && st != ModelInstallStatus.DOWNLOADING) {
+                downloadOrUpdateModel(spec)
+            }
+        }
     }
 
     fun refreshInstalledModels() {
@@ -261,23 +274,29 @@ class AiModelManagerRepository @Inject constructor(
                 var lastErrMsg = "Network error downloading ${spec.displayName}"
 
                 for (url in urlsToTry) {
-                    val outcome = streamDownload(url, tmpFile) { copied, total ->
-                        val frac = if (total > 0L) (copied.toFloat() / total.toFloat()) else 0.1f
-                        updateModelState(spec) { cur ->
-                            cur.copy(
-                                status = ModelInstallStatus.DOWNLOADING,
-                                progress = frac.coerceIn(0.02f, 0.99f),
-                                downloadedBytes = copied,
-                                totalBytes = if (total > 0L) total else cur.totalBytes
-                            )
+                    for (attempt in 1..2) {
+                        val outcome = streamDownload(url, tmpFile) { copied, total ->
+                            val frac = if (total > 0L) (copied.toFloat() / total.toFloat()) else 0.1f
+                            updateModelState(spec) { cur ->
+                                cur.copy(
+                                    status = ModelInstallStatus.DOWNLOADING,
+                                    progress = frac.coerceIn(0.02f, 0.99f),
+                                    downloadedBytes = copied,
+                                    totalBytes = if (total > 0L) total else cur.totalBytes
+                                )
+                            }
+                        }
+                        if (outcome.isSuccess) {
+                            downloaded = true
+                            break
+                        } else {
+                            lastErrMsg = outcome.exceptionOrNull()?.message ?: lastErrMsg
+                            if (attempt == 1) {
+                                kotlinx.coroutines.delay(700L)
+                            }
                         }
                     }
-                    if (outcome.isSuccess) {
-                        downloaded = true
-                        break
-                    } else {
-                        lastErrMsg = outcome.exceptionOrNull()?.message ?: lastErrMsg
-                    }
+                    if (downloaded) break
                 }
 
                 if (!downloaded) {

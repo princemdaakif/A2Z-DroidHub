@@ -156,8 +156,18 @@ object GamePcCompanionScript {
         |sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         |sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         |sock.bind(("", UDP_PORT))
-        |print(f"A2Z 1v1 Game Receiver ready on {get_local_ip()}:{UDP_PORT} ({HOST_NAME})")
-        |print("Scan on your phone -> Wi-Fi UDP -> Connect!")
+        |local_ip = get_local_ip()
+        |from urllib.parse import quote
+        |pair_uri = f"a2zgame://join?host={local_ip}&port={UDP_PORT}&pc={local_ip}&pcPort={UDP_PORT}&room={quote(HOST_NAME)}"
+        |print(f"A2Z 1v1 Game Receiver ready on {local_ip}:{UDP_PORT} ({HOST_NAME})")
+        |print(f"Quick-Pair URI: {pair_uri}")
+        |try:
+        |    import qrcode
+        |    qr = qrcode.QRCode(border=1)
+        |    qr.add_data(pair_uri)
+        |    qr.print_ascii(invert=True)
+        |except Exception:
+        |    print("Tip: Tap Scan in Wi-Fi UDP or run 'pip install qrcode' to show a scannable QR here.")
         |
         |BTN_MAP = [
         |    (1<<0, "A"), (1<<1, "B"), (1<<2, "X"), (1<<3, "Y"),

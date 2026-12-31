@@ -1,6 +1,7 @@
 package com.example.feature.dashboard
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.CleaningServices
@@ -14,6 +15,7 @@ import androidx.compose.material.icons.rounded.Router
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.ShoppingBag
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.Tv
@@ -285,6 +287,24 @@ object HomeQuickToolsCatalog {
             accentSecondary = Color(0xFF0F766E),
             groupLabel = "Device",
             priority = 19
+        ),
+        "game_controller_suite" to FlagshipVisual(
+            label = "1v1 Gamepad",
+            shortHint = "PC & TV QR",
+            icon = Icons.Rounded.SportsEsports,
+            accent = Color(0xFF6C7BFF),
+            accentSecondary = Color(0xFF4338CA),
+            groupLabel = "Featured",
+            priority = 10
+        ),
+        "ai_photo_studio" to FlagshipVisual(
+            label = "AI Studio",
+            shortHint = "33 AI tools",
+            icon = Icons.Rounded.AutoAwesome,
+            accent = Color(0xFFFF2E93),
+            accentSecondary = Color(0xFF7B2FF7),
+            groupLabel = "Media",
+            priority = 11
         )
     )
 

@@ -23,14 +23,14 @@ val LightTextMuted = Color(0xFF7A83A0)
 val LightHeroCard = Color(0xFF2447D5)
 val LightDivider = Color(0xFFE3E8F3)
 
-val DarkBackground = Color(0xFF0A0F1E)
-val DarkCard = Color(0xFF151B2C)
-val DarkCardElevated = Color(0xFF1E263D)
+val DarkBackground = Color(0xFF0B0F1A)
+val DarkCard = Color(0xFF131929)
+val DarkCardElevated = Color(0xFF1C2338)
 val DarkTextPrimary = Color(0xFFF1F5FF)
 val DarkTextSecondary = Color(0xFF9EAAC9)
 val DarkTextMuted = Color(0xFF7B88AB)
 val DarkHeroCard = Color(0xFF2544D8)
-val DarkDivider = Color(0xFF232C46)
+val DarkDivider = Color(0xFF1F2842)
 
 // AMOLED pure black & crisp cobalt-slate surface tokens
 val AmoledBlack = Color(0xFF000000)
@@ -130,22 +130,22 @@ val DarkDroidHubPalette = DroidHubPalette(
     background = DarkBackground,
     surface = DarkCard,
     surfaceElevated = DarkCardElevated,
-    subCard = Color(0xFF101627),
+    subCard = Color(0xFF0D1220),
     divider = DarkDivider,
-    border = Color(0xFF232C46),
-    borderStrong = Color(0xFF313D5F),
+    border = Color.White.copy(alpha = 0.08f),
+    borderStrong = Color.White.copy(alpha = 0.16f),
     textPrimary = DarkTextPrimary,
     textSecondary = DarkTextSecondary,
     textMuted = DarkTextMuted,
     heroCard = DarkHeroCard,
     heroText = Color(0xFFFFFFFF),
     heroTextMuted = Color(0xFFDCE6FF),
-    navBarBg = Color(0xFF0E1424),
-    navSelected = Color(0xFF7CA4FF),
+    navBarBg = Color(0xFF0D1220),
+    navSelected = Color(0xFF818CF8),
     navUnselected = DarkTextSecondary,
-    activeChipBg = Color(0xFF3B66F5),
+    activeChipBg = Color(0xFF6C7BFF),
     activeChipText = Color(0xFFFFFFFF),
-    countPillBg = Color(0xFF1E2944),
+    countPillBg = Color(0xFF1C2338),
     countPillText = DarkTextSecondary,
     iconBoxAlpha = 0.18f,
     catTransfer = Color(0xFF38BDF8),
@@ -200,11 +200,11 @@ fun buildDroidHubColorScheme(
             onSurface = palette.textPrimary,
             surfaceVariant = palette.surfaceElevated,
             onSurfaceVariant = palette.textSecondary,
-            surfaceContainerLowest = if (isAmoled) AmoledBlack else Color(0xFF0B0E1A),
+            surfaceContainerLowest = if (isAmoled) AmoledBlack else Color(0xFF090D16),
             surfaceContainerLow = card,
             surfaceContainer = card,
             surfaceContainerHigh = palette.surfaceElevated,
-            surfaceContainerHighest = Color(0xFF2B3554),
+            surfaceContainerHighest = Color(0xFF252E47),
             outline = palette.borderStrong,
             outlineVariant = palette.divider
         )

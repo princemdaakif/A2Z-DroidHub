@@ -1,5 +1,6 @@
 package com.example.core.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -104,11 +105,11 @@ fun droidHubTokens(): DroidHubTokens {
         isDark = p.isDark,
         background = p.background,
         card = p.surface,
-        cardSub = if (p.isDark) Color(0xFF242B45) else Color(0xFFEEF1F8),
+        cardSub = if (p.isDark) Color(0xFF1C2338) else Color(0xFFEEF1F8),
         textPrimary = p.textPrimary,
         textSecondary = p.textSecondary,
         textMuted = p.textMuted,
-        accent = if (p.isDark) Color(0xFF7C9BFF) else Color(0xFF2447D5),
+        accent = if (p.isDark) Color(0xFF818CF8) else Color(0xFF2447D5),
         heroCard = p.heroCard,
         heroText = Color.White,
         divider = p.divider,
@@ -222,6 +223,7 @@ fun DroidHubCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val t = droidHubTokens()
+    val borderColor = if (t.isDark) Color.White.copy(alpha = 0.08f) else t.divider
     Surface(
         modifier = modifier
             .fillMaxWidth()
@@ -231,7 +233,8 @@ fun DroidHubCard(
                 } else Modifier
             ),
         shape = shape,
-        color = color ?: t.card
+        color = color ?: t.card,
+        border = BorderStroke(1.dp, borderColor)
     ) {
         Column(modifier = Modifier.padding(contentPadding), content = content)
     }
@@ -405,9 +408,11 @@ fun DroidHubSearchBar(
     testTag: String = "dh_search_input"
 ) {
     val t = droidHubTokens()
+    val borderColor = if (t.isDark) Color.White.copy(alpha = 0.08f) else t.divider
     Surface(
         shape = DroidHubShapes.Pill,
         color = t.card,
+        border = BorderStroke(1.dp, borderColor),
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 50.dp)
@@ -920,11 +925,11 @@ fun fallbackDarkTokens(): DroidHubTokens = DroidHubTokens(
     isDark = true,
     background = DarkDroidHubPalette.background,
     card = DarkDroidHubPalette.surface,
-    cardSub = Color(0xFF242B45),
+    cardSub = Color(0xFF1C2338),
     textPrimary = DarkDroidHubPalette.textPrimary,
     textSecondary = DarkDroidHubPalette.textSecondary,
     textMuted = DarkDroidHubPalette.textMuted,
-    accent = Color(0xFF7C9BFF),
+    accent = Color(0xFF818CF8),
     heroCard = DarkDroidHubPalette.heroCard,
     heroText = Color.White,
     divider = DarkDroidHubPalette.divider,

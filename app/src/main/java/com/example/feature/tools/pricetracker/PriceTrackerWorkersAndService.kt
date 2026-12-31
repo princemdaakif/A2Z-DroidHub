@@ -84,7 +84,8 @@ class PriceTrackerWorker @AssistedInject constructor(
                 quietHoursEnabled = settings.priceQuietHoursEnabled,
                 quietStartHour = settings.priceQuietStartHour,
                 quietEndHour = settings.priceQuietEndHour,
-                allowWebViewFallback = settings.priceAutoWebViewFallback
+                allowWebViewFallback = settings.priceAutoWebViewFallback,
+                forceRefresh = true
             )
         }
         if (checkedAny) {
@@ -140,7 +141,8 @@ class PriceTrackerWorker @AssistedInject constructor(
             quietHoursEnabled: Boolean = false,
             quietStartHour: Int = 23,
             quietEndHour: Int = 7,
-            allowWebViewFallback: Boolean = true
+            allowWebViewFallback: Boolean = true,
+            forceRefresh: Boolean = false
         ): TrackedProductEntity {
             val now = System.currentTimeMillis()
             val extra = PriceProductExtrasStore.get(context, product.id)
@@ -149,6 +151,7 @@ class PriceTrackerWorker @AssistedInject constructor(
                     rawInput = product.resolvedUrl.ifBlank { product.url },
                     previousKnownPrice = product.currentPrice,
                     allowWebViewFallback = allowWebViewFallback,
+                    forceRefresh = forceRefresh,
                     customCssSelector = extra.customCssSelector,
                     watchTextEnabled = extra.watchTextEnabled
                 )
@@ -423,26 +426,32 @@ class LivePriceMonitorService : Service() {
                 }
                 val topProducts = dao.getProducts()
                     .filterNot { it.isPaused }
-                    .sortedByDescending { it.isWatchlisted }
+                    .sortedWith(
+                        compareByDescending<TrackedProductEntity> { it.isWatchlisted }
+                            .thenBy { it.lastCheckedMs }
+                    )
                     .take(5)
                 if (topProducts.isNotEmpty()) {
                     topProducts.forEach { product ->
-                        PriceTrackerWorker.refreshSingleProduct(
-                            context = applicationContext,
-                            dao = dao,
-                            router = router,
-                            notifier = notifier,
-                            product = product,
-                            alertsEnabled = settings.priceAlertsEnabled,
-                            notifyOnTarget = settings.priceNotifyOnTargetReached,
-                            notifyOnSignificant = settings.priceNotifyOnSignificantDrop,
-                            globalSignificantPct = settings.priceSignificantDropPct,
-                            backInStockAlertsEnabled = settings.priceBackInStockAlertsEnabled,
-                            quietHoursEnabled = settings.priceQuietHoursEnabled,
-                            quietStartHour = settings.priceQuietStartHour,
-                            quietEndHour = settings.priceQuietEndHour,
-                            allowWebViewFallback = settings.priceAutoWebViewFallback
-                        )
+                        runCatching {
+                            PriceTrackerWorker.refreshSingleProduct(
+                                context = applicationContext,
+                                dao = dao,
+                                router = router,
+                                notifier = notifier,
+                                product = product,
+                                alertsEnabled = settings.priceAlertsEnabled,
+                                notifyOnTarget = settings.priceNotifyOnTargetReached,
+                                notifyOnSignificant = settings.priceNotifyOnSignificantDrop,
+                                globalSignificantPct = settings.priceSignificantDropPct,
+                                backInStockAlertsEnabled = settings.priceBackInStockAlertsEnabled,
+                                quietHoursEnabled = settings.priceQuietHoursEnabled,
+                                quietStartHour = settings.priceQuietStartHour,
+                                quietEndHour = settings.priceQuietEndHour,
+                                allowWebViewFallback = settings.priceAutoWebViewFallback,
+                                forceRefresh = true
+                            )
+                        }
                     }
                     WidgetRefreshWorker.triggerImmediate(applicationContext)
                 }

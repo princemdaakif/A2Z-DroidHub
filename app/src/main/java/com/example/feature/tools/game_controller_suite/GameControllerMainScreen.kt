@@ -77,6 +77,15 @@ fun GameControllerMainScreen(
         )
     }
 
+    fun rumblePulse() {
+        GameHapticEngine.triggerDualMotorRumble(
+            context = context,
+            enabled = state.settings.hapticRumbleEnabled,
+            intensity = state.settings.hapticIntensity,
+            pulseMs = 28L
+        )
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -102,24 +111,41 @@ fun GameControllerMainScreen(
         ) {
             val canvasWidthPx = with(density) { maxWidth.toPx() }
             val canvasHeightPx = with(density) { maxHeight.toPx() }
+            val edgePadPx = with(density) { 8.dp.toPx() }
+
+            // Dynamic cross-device scaling across 16:9..21:9 phones, 4:3/16:10 tablets, and foldables
             val autoFitFactor = if (state.settings.autoFitAllScreens) {
-                min(maxWidth.value / 780f, maxHeight.value / 360f).coerceIn(0.68f, 1.32f)
+                min(maxWidth.value / 800f, maxHeight.value / 380f).coerceIn(0.68f, 1.24f)
             } else 1.0f
+
+            // On large tablets / unfolded foldables (> 880dp), keep left/right clusters within
+            // natural outer thumb-reach zones instead of over-stretching horizontally.
+            val ergonomicSpanPx = with(density) { 860.dp.toPx() }.coerceAtMost(canvasWidthPx)
 
             val placements = state.activePreset?.placements
                 ?: GameControlId.entries.map { ControlPlacement(it) }
 
             placements.filter { it.visible }.forEach { placement ->
                 var childSize by remember(placement.id) { mutableStateOf(IntSize.Zero) }
-                val effectiveScale = (placement.scale * autoFitFactor).coerceIn(0.55f, 1.65f)
-                val centerX = (placement.xFrac * canvasWidthPx).roundToInt()
+                val effectiveScale = (placement.scale * autoFitFactor).coerceIn(0.55f, 1.55f)
+                val centerX = when {
+                    canvasWidthPx > ergonomicSpanPx && placement.xFrac < 0.36f -> {
+                        (edgePadPx + placement.xFrac * (ergonomicSpanPx - edgePadPx * 2f)).roundToInt()
+                    }
+                    canvasWidthPx > ergonomicSpanPx && placement.xFrac > 0.64f -> {
+                        (canvasWidthPx - edgePadPx - (1f - placement.xFrac) * (ergonomicSpanPx - edgePadPx * 2f)).roundToInt()
+                    }
+                    else -> (placement.xFrac * canvasWidthPx).roundToInt()
+                }
                 val centerY = (placement.yFrac * canvasHeightPx).roundToInt()
 
                 Box(
                     modifier = Modifier
                         .offset {
+                            val maxX = (canvasWidthPx - childSize.width - edgePadPx).roundToInt()
+                                .coerceAtLeast(edgePadPx.roundToInt())
                             IntOffset(
-                                x = (centerX - childSize.width / 2).coerceIn(0, (canvasWidthPx - childSize.width).roundToInt().coerceAtLeast(0)),
+                                x = (centerX - childSize.width / 2).coerceIn(edgePadPx.roundToInt().coerceAtMost(maxX), maxX),
                                 y = (centerY - childSize.height / 2).coerceIn(0, (canvasHeightPx - childSize.height).roundToInt().coerceAtLeast(0))
                             )
                         }
@@ -133,7 +159,8 @@ fun GameControllerMainScreen(
                             value = state.inputState.lt,
                             scale = effectiveScale,
                             onValueChanged = onSetLeftTrigger,
-                            onHapticTick = ::tickHaptic
+                            onHapticTick = ::tickHaptic,
+                            onRumblePulse = ::rumblePulse
                         )
                         GameControlId.LB -> BumperButtonPad(
                             label = "LB",
@@ -148,7 +175,8 @@ fun GameControllerMainScreen(
                             accentHalo = GameCtrlPalette.AccentIndigo,
                             onAxisChanged = onSetLeftStick,
                             onClickStick = { onSetButtonPressed(GamepadInputState.BTN_L3, it, "L3") },
-                            onHapticTick = ::tickHaptic
+                            onHapticTick = ::tickHaptic,
+                            onRumblePulse = ::rumblePulse
                         )
                         GameControlId.DPAD -> ChamferedDPadPad(
                             activeMask = state.inputState.buttonsMask,
@@ -189,7 +217,8 @@ fun GameControllerMainScreen(
                             value = state.inputState.rt,
                             scale = effectiveScale,
                             onValueChanged = onSetRightTrigger,
-                            onHapticTick = ::tickHaptic
+                            onHapticTick = ::tickHaptic,
+                            onRumblePulse = ::rumblePulse
                         )
                         GameControlId.ABXY_CLUSTER -> CrystalAbxyClusterPad(
                             activeMask = state.inputState.buttonsMask,
@@ -219,7 +248,8 @@ fun GameControllerMainScreen(
                             accentHalo = GameCtrlPalette.AccentCyan,
                             onAxisChanged = onSetRightStick,
                             onClickStick = { onSetButtonPressed(GamepadInputState.BTN_R3, it, "R3") },
-                            onHapticTick = ::tickHaptic
+                            onHapticTick = ::tickHaptic,
+                            onRumblePulse = ::rumblePulse
                         )
                         GameControlId.MACRO_M1,
                         GameControlId.MACRO_M2,

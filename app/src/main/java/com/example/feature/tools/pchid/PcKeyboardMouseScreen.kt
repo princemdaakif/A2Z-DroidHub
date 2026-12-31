@@ -349,7 +349,9 @@ fun PcKeyboardMouseScreen(
                         onDismissExternalWarning = viewModel::dismissExternalSettingsWarning,
                         onOpenBtLogs = viewModel::openBtLogs,
                         onConnectPc = viewModel::connectTo,
-                        onOpenSwarm = viewModel::openSwarmStandalone
+                        onOpenSwarm = viewModel::openSwarmStandalone,
+                        onScanQrPayload = viewModel::connectFromQrPayload,
+                        onShowInfo = viewModel::showInfo
                     )
 
                     sub == PcHidSubScreen.MORE_OPTIONS -> MoreOptionsScreen(

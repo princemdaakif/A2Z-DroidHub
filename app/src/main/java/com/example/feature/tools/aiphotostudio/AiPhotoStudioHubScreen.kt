@@ -79,11 +79,13 @@ fun AiPhotoStudioHubScreen(
     onBack: () -> Unit,
     onToggleTheme: () -> Unit,
     onPickPhoto: () -> Unit,
+    onBrowseFiles: () -> Unit,
     onTrySample: () -> Unit,
     onPickCollage: () -> Unit,
     onOpenTool: (AiToolId) -> Unit,
     onOpenWorkspace: () -> Unit,
     onOpenModelManager: () -> Unit,
+    onClearMessages: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colors = LocalAiStudioColors.current
@@ -272,7 +274,7 @@ fun AiPhotoStudioHubScreen(
                                 Button(
                                     onClick = onPickPhoto,
                                     modifier = Modifier
-                                        .weight(1.15f)
+                                        .weight(1.1f)
                                         .minimumInteractiveComponentSize()
                                         .testTag("ai_studio_pick_photo_btn"),
                                     shape = RoundedCornerShape(14.dp),
@@ -287,13 +289,26 @@ fun AiPhotoStudioHubScreen(
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(Modifier.width(5.dp))
-                                    Text("Open Photo", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("Gallery", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+
+                                OutlinedButton(
+                                    onClick = onBrowseFiles,
+                                    modifier = Modifier
+                                        .weight(0.9f)
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("ai_studio_browse_files_btn"),
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, colors.border),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.textPrimary)
+                                ) {
+                                    Text("Files", maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
 
                                 OutlinedButton(
                                     onClick = onTrySample,
                                     modifier = Modifier
-                                        .weight(0.95f)
+                                        .weight(0.9f)
                                         .minimumInteractiveComponentSize()
                                         .testTag("ai_studio_try_sample_btn"),
                                     shape = RoundedCornerShape(14.dp),
@@ -328,6 +343,46 @@ fun AiPhotoStudioHubScreen(
                                     )
                                     Spacer(Modifier.width(4.dp))
                                     Text("Collage", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+
+                            if (!state.errorMessage.isNullOrBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = colors.accentError.copy(alpha = 0.14f),
+                                    border = BorderStroke(1.dp, colors.accentError.copy(alpha = 0.45f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = state.errorMessage,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = colors.accentError,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        OutlinedButton(
+                                            onClick = onBrowseFiles,
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.minimumInteractiveComponentSize()
+                                        ) {
+                                            Text("Files", fontSize = 11.sp)
+                                        }
+                                        IconButton(
+                                            onClick = onClearMessages,
+                                            modifier = Modifier.minimumInteractiveComponentSize()
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = "Dismiss error",
+                                                tint = colors.accentError,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
 

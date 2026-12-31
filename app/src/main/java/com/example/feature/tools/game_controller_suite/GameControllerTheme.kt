@@ -27,14 +27,18 @@ import androidx.compose.ui.unit.dp
 @Immutable
 object GameCtrlPalette {
     val BgDeepNavy = Color(0xFF0B0F1A)
-    val BgDeepNavyAlt = Color(0xFF080C15)
+    val BgDeepNavyAlt = Color(0xFF070A12)
     val CardSlateGlass = Color(0xFF131929)
     val CardElevated = Color(0xFF182034)
-    val ControlSurface = Color(0xFF1C253B)
-    val ControlSurfacePressed = Color(0xFF283454)
-    val ControlRecessed = Color(0xFF0E1422)
+    val ControlSurface = Color(0xFF1D263D)
+    val ControlSurfaceTop = Color(0xFF283350)
+    val ControlSurfaceBottom = Color(0xFF141B2D)
+    val ControlSurfacePressed = Color(0xFF263354)
+    val ControlRecessed = Color(0xFF0C111E)
     val CardHairlineBorder = Color(0xFFFFFFFF).copy(alpha = 0.08f)
     val ControlHairlineBorder = Color(0xFFFFFFFF).copy(alpha = 0.14f)
+    val BevelTopHighlight = Color(0xFFFFFFFF).copy(alpha = 0.20f)
+    val BevelBottomShadow = Color(0xFF03050A).copy(alpha = 0.65f)
 
     val AccentIndigo = Color(0xFF6C7BFF)
     val AccentGlow = Color(0xFF818CF8)
@@ -76,6 +80,18 @@ object GameCtrlPalette {
         colors = listOf(AccentCyan, AccentIndigo)
     )
 
+    val ControlKeycapBrush: Brush = Brush.verticalGradient(
+        colors = listOf(ControlSurfaceTop, ControlSurface, ControlSurfaceBottom)
+    )
+
+    val ControlKeycapPressedBrush: Brush = Brush.verticalGradient(
+        colors = listOf(Color(0xFF121829), Color(0xFF1A233B), Color(0xFF222E4D))
+    )
+
+    val ControlBevelBorderBrush: Brush = Brush.verticalGradient(
+        colors = listOf(BevelTopHighlight, Color(0xFFFFFFFF).copy(alpha = 0.06f), BevelBottomShadow)
+    )
+
     val CardGlassBrush: Brush = Brush.verticalGradient(
         colors = listOf(
             Color(0xFF171F33).copy(alpha = 0.94f),
@@ -85,8 +101,9 @@ object GameCtrlPalette {
 
     val BackgroundMeshBrush: Brush = Brush.radialGradient(
         colors = listOf(
-            Color(0xFF182244).copy(alpha = 0.55f),
-            BgDeepNavy
+            Color(0xFF192446).copy(alpha = 0.50f),
+            BgDeepNavy,
+            BgDeepNavyAlt
         )
     )
 }

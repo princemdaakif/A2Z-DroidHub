@@ -119,16 +119,17 @@ class LanInputTransport(
         phoneName: String,
         tcpPort: Int = LanProtocol.DEFAULT_TCP_PORT,
         udpPort: Int = LanProtocol.DEFAULT_UDP_PORT,
+        silent: Boolean = false,
         onError: (String) -> Unit
     ) {
         val cleanHost = host.trim()
         val cleanPin = pin.trim().filter { it.isDigit() }
         if (!LanProtocol.isAllowedPrivateHost(cleanHost)) {
-            onError("Enter a local PC IP (e.g. 192.168.1.10).")
+            if (!silent) onError("Enter a local PC IP (e.g. 192.168.1.10).")
             return
         }
         if (cleanPin.length < 4) {
-            onError("Enter the 4-digit PIN shown on your PC.")
+            if (!silent) onError("Enter the 4-digit PIN shown on your PC.")
             return
         }
 
@@ -140,7 +141,7 @@ class LanInputTransport(
                 socket = Socket()
                 socket.tcpNoDelay = true
                 socket.trafficClass = 0x10 // IPTOS_LOWDELAY
-                socket.connect(InetSocketAddress(cleanHost, tcpPort), 3_000)
+                socket.connect(InetSocketAddress(cleanHost, tcpPort), if (silent) 1_400 else 3_000)
                 socket.soTimeout = 4_000
 
                 val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.US_ASCII))
@@ -157,12 +158,12 @@ class LanInputTransport(
                         reply.contains("SWARM_FULL") -> "Swarm is full (5/5 phones connected). Disconnect one first."
                         else -> "PC rejected connection."
                     }
-                    onError(msg)
+                    if (!silent) onError(msg) else onError("")
                     runCatching { socket.close() }
                     return@launch
                 }
                 if (!reply.startsWith("AUTH_OK|")) {
-                    onError("Unexpected reply from PC.")
+                    if (!silent) onError("Unexpected reply from PC.") else onError("")
                     runCatching { socket.close() }
                     return@launch
                 }
@@ -171,7 +172,7 @@ class LanInputTransport(
                 val pcName = parts.getOrNull(1)?.trim()?.takeIf { it.isNotBlank() } ?: cleanHost
                 val token = parts.getOrNull(2)?.trim().orEmpty()
                 if (token.isEmpty()) {
-                    onError("Missing session token from PC.")
+                    if (!silent) onError("Missing session token from PC.") else onError("")
                     runCatching { socket.close() }
                     return@launch
                 }
@@ -195,7 +196,8 @@ class LanInputTransport(
                     host = cleanHost,
                     tcpPort = tcpPort,
                     udpPort = udpPort,
-                    isSaved = true
+                    isSaved = true,
+                    savedPin = cleanPin
                 )
                 onConnected(connectedInfo)
                 startReaderAndPing(reader)
@@ -203,7 +205,11 @@ class LanInputTransport(
                 runCatching { socket?.close() }
                 runCatching { udp?.close() }
                 isConnectedFlag.set(false)
-                onError("Couldn't reach $cleanHost. Start the PC file and check Wi-Fi / Hotspot.")
+                if (!silent) {
+                    onError("Couldn't reach $cleanHost. Start the PC file and check Wi-Fi / Hotspot.")
+                } else {
+                    onError("")
+                }
             }
         }
     }

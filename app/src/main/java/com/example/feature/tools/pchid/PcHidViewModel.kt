@@ -47,6 +47,7 @@ class PcHidViewModel @Inject constructor(
             connectionMode = prefsRepo.loadConnectionMode(),
             lanSavedPcs = initialSavedLan,
             lanHostInput = initialSavedLan.firstOrNull()?.host.orEmpty(),
+            lanPinInput = initialSavedLan.firstOrNull()?.savedPin.orEmpty(),
             hasGyroscope = hasGyroscope,
             settings = prefsRepo.loadSettings(),
             favoriteApps = prefsRepo.loadFavoriteApps(),
@@ -314,9 +315,27 @@ class PcHidViewModel @Inject constructor(
         }
         _uiState.update { it.copy(localDeviceName = localPhoneNameSafe()) }
         btController.start()
-        if (!autoScanDone && _uiState.value.connectionMode == PcConnectionMode.WIFI && !_uiState.value.isConnected) {
+        val state = _uiState.value
+        if (!autoScanDone && state.connectionMode == PcConnectionMode.WIFI && !state.isConnected) {
             autoScanDone = true
             scanLanPcs()
+        }
+        if (!autoConnectAttempted &&
+            state.connectionMode == PcConnectionMode.WIFI &&
+            state.settings.autoConnect &&
+            !state.isConnected
+        ) {
+            val savedWithPin = state.lanSavedPcs.firstOrNull { it.savedPin.length >= 4 }
+            if (savedWithPin != null) {
+                autoConnectAttempted = true
+                connectLan(
+                    hostOverride = savedWithPin.host,
+                    pinOverride = savedWithPin.savedPin,
+                    tcpPort = savedWithPin.tcpPort,
+                    udpPort = savedWithPin.udpPort,
+                    silent = true
+                )
+            }
         }
     }
 
@@ -458,7 +477,12 @@ class PcHidViewModel @Inject constructor(
     }
 
     fun selectLanPc(pc: LanPcInfo) {
-        _uiState.update { it.copy(lanHostInput = pc.host) }
+        _uiState.update { prev ->
+            prev.copy(
+                lanHostInput = pc.host,
+                lanPinInput = if (pc.savedPin.length >= 4) pc.savedPin else prev.lanPinInput
+            )
+        }
     }
 
     fun removeSavedLanPc(host: String) {
@@ -466,22 +490,67 @@ class PcHidViewModel @Inject constructor(
         _uiState.update { it.copy(lanSavedPcs = prefsRepo.loadSavedLanPcs()) }
     }
 
+    fun connectFromQrPayload(raw: String) {
+        val parsed = PcQrCodec.parsePairingPayload(raw)
+        if (parsed == null) {
+            _uiState.update {
+                it.copy(errorMessage = "QR code not recognized. Scan an a2zpc:// QR or IP:PIN.")
+            }
+            return
+        }
+        _uiState.update {
+            it.copy(
+                connectionMode = PcConnectionMode.WIFI,
+                lanHostInput = parsed.host,
+                lanPinInput = parsed.pin.ifBlank { it.lanPinInput }
+            )
+        }
+        prefsRepo.saveConnectionMode(PcConnectionMode.WIFI)
+        val effectivePin = parsed.pin.ifBlank { _uiState.value.lanPinInput }
+        if (effectivePin.length < 4) {
+            showInfo("Scanned PC IP ${parsed.host}. Enter the 4-digit PIN shown on PC.")
+            return
+        }
+        connectLan(
+            hostOverride = parsed.host,
+            pinOverride = effectivePin,
+            tcpPort = parsed.tcpPort,
+            udpPort = parsed.udpPort,
+            silent = false
+        )
+    }
+
     fun connectLan(
         hostOverride: String? = null,
+        pinOverride: String? = null,
         tcpPort: Int = LanProtocol.DEFAULT_TCP_PORT,
-        udpPort: Int = LanProtocol.DEFAULT_UDP_PORT
+        udpPort: Int = LanProtocol.DEFAULT_UDP_PORT,
+        silent: Boolean = false
     ) {
         val targetHost = (hostOverride ?: _uiState.value.lanHostInput).trim()
-        val pin = _uiState.value.lanPinInput.trim()
-        _uiState.update { it.copy(lanConnecting = true, lanHostInput = targetHost, errorMessage = null) }
+        val pin = (pinOverride ?: _uiState.value.lanPinInput).trim()
+        _uiState.update {
+            it.copy(
+                lanConnecting = true,
+                lanHostInput = targetHost,
+                lanPinInput = pin,
+                errorMessage = if (silent) it.errorMessage else null
+            )
+        }
         lanTransport.connect(
             host = targetHost,
             pin = pin,
             phoneName = _uiState.value.localDeviceName.ifBlank { localPhoneNameSafe() },
             tcpPort = tcpPort,
             udpPort = udpPort,
+            silent = silent,
             onError = { msg ->
-                _uiState.update { it.copy(lanConnecting = false, errorMessage = msg) }
+                _uiState.update {
+                    it.copy(
+                        lanConnecting = false,
+                        errorMessage = msg.takeIf { m -> !silent && m.isNotBlank() }
+                    )
+                }
             }
         )
     }

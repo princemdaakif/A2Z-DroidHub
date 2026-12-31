@@ -192,7 +192,8 @@ data class ControllerSettings(
     val unsupportedGameKeyMap: Boolean = false,
     val local1v1InputSplit: Boolean = false,
     val gameInputProfile: GameInputProfile = GameInputProfile.GAMEPAD_STANDARD,
-    val onlineRelayUrl: String = ""
+    val onlineRelayUrl: String = "",
+    val autoReconnectOnLaunch: Boolean = true
 )
 
 data class ControllerLiveTelemetry(

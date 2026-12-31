@@ -91,7 +91,9 @@ fun PcConnectScreenContent(
     onDismissExternalWarning: () -> Unit,
     onOpenBtLogs: () -> Unit,
     onConnectPc: (PairedPcInfo) -> Unit,
-    onOpenSwarm: () -> Unit
+    onOpenSwarm: () -> Unit,
+    onScanQrPayload: (String) -> Unit = {},
+    onShowInfo: (String) -> Unit = {}
 ) {
     val palette = LocalDroidHubColors.current
     val warnColor = if (palette.isDark) SemanticWarnDark else SemanticWarn
@@ -157,7 +159,9 @@ fun PcConnectScreenContent(
                 onRemoveSavedPc = onRemoveSavedLanPc,
                 onHostChange = onLanHostChange,
                 onPinChange = onLanPinChange,
-                onConnect = onConnectLan
+                onConnect = onConnectLan,
+                onScanQrPayload = onScanQrPayload,
+                onShowInfo = onShowInfo
             )
         } else {
             BluetoothConnectSection(

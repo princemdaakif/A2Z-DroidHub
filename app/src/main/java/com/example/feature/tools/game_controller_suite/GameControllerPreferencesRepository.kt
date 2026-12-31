@@ -40,7 +40,8 @@ class GameControllerPreferencesRepository @Inject constructor(
                 gameInputProfile = runCatching {
                     GameInputProfile.valueOf(o.optString("gameProfile", GameInputProfile.GAMEPAD_STANDARD.name))
                 }.getOrDefault(GameInputProfile.GAMEPAD_STANDARD),
-                onlineRelayUrl = o.optString("onlineRelayUrl", "")
+                onlineRelayUrl = o.optString("onlineRelayUrl", ""),
+                autoReconnectOnLaunch = o.optBoolean("autoReconnect", true)
             )
         }.getOrDefault(ControllerSettings())
     }
@@ -61,6 +62,7 @@ class GameControllerPreferencesRepository @Inject constructor(
             put("split1v1", settings.local1v1InputSplit)
             put("gameProfile", settings.gameInputProfile.name)
             put("onlineRelayUrl", settings.onlineRelayUrl)
+            put("autoReconnect", settings.autoReconnectOnLaunch)
         }
         prefs.edit().putString(KEY_SETTINGS, o.toString()).apply()
     }

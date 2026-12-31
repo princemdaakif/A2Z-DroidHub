@@ -33,7 +33,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -58,6 +60,7 @@ fun GameControllerSuiteScreen(
     val config = LocalConfiguration.current
     val isTablet = config.smallestScreenWidthDp >= 600
     val snackbarHostState = remember { SnackbarHostState() }
+    var showQuickPairingOverlay by remember { mutableStateOf(false) }
 
     val btPermissionsLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -105,17 +108,52 @@ fun GameControllerSuiteScreen(
     }
 
     BackHandler {
-        when (state.currentScreen) {
-            ControllerScreenRoute.MAIN_CONTROLLER -> onBack()
-            ControllerScreenRoute.PAIRING,
-            ControllerScreenRoute.SETTINGS,
-            ControllerScreenRoute.LAYOUT_EDITOR -> viewModel.navigateTo(ControllerScreenRoute.MAIN_CONTROLLER)
+        when {
+            showQuickPairingOverlay -> showQuickPairingOverlay = false
+            state.currentScreen == ControllerScreenRoute.MAIN_CONTROLLER -> onBack()
+            else -> viewModel.navigateTo(ControllerScreenRoute.MAIN_CONTROLLER)
         }
     }
 
     val safeInsets = WindowInsets.statusBars
         .union(WindowInsets.navigationBars)
         .union(WindowInsets.displayCutout)
+
+    val handleSelectProtocol: (ConnectionProtocol) -> Unit = { proto ->
+        if (proto == ConnectionProtocol.BLUETOOTH && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            btPermissionsLauncher.launch(
+                arrayOf(
+                    Manifest.permission.BLUETOOTH_CONNECT,
+                    Manifest.permission.BLUETOOTH_SCAN,
+                    Manifest.permission.BLUETOOTH_ADVERTISE
+                )
+            )
+        } else if (proto == ConnectionProtocol.WIFI_UDP && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            btPermissionsLauncher.launch(arrayOf(Manifest.permission.NEARBY_WIFI_DEVICES))
+        }
+        viewModel.selectProtocol(proto)
+    }
+
+    val handleRequestBtPermissions: () -> Unit = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            btPermissionsLauncher.launch(
+                arrayOf(
+                    Manifest.permission.BLUETOOTH_CONNECT,
+                    Manifest.permission.BLUETOOTH_SCAN,
+                    Manifest.permission.BLUETOOTH_ADVERTISE
+                )
+            )
+        } else {
+            viewModel.scanHosts()
+        }
+    }
+
+    val handleRequestDiscoverable: () -> Unit = {
+        val intent = Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE).apply {
+            putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 300)
+        }
+        runCatching { discoverableLauncher.launch(intent) }
+    }
 
     Scaffold(
         modifier = modifier
@@ -141,12 +179,19 @@ fun GameControllerSuiteScreen(
                     ControllerScreenRoute.MAIN_CONTROLLER -> GameControllerMainScreen(
                         state = state,
                         onBack = onBack,
-                        onOpenPairing = { viewModel.navigateTo(ControllerScreenRoute.PAIRING) },
+                        onOpenPairing = {
+                            viewModel.scanHosts()
+                            showQuickPairingOverlay = true
+                        },
                         onOpenEditor = { viewModel.navigateTo(ControllerScreenRoute.LAYOUT_EDITOR) },
                         onOpenSettings = { viewModel.navigateTo(ControllerScreenRoute.SETTINGS) },
                         onReconnectTap = {
-                            if (state.isConnected) viewModel.navigateTo(ControllerScreenRoute.PAIRING)
-                            else viewModel.reconnectLastHost()
+                            if (state.isConnected) {
+                                viewModel.scanHosts()
+                                showQuickPairingOverlay = true
+                            } else {
+                                viewModel.reconnectLastHost()
+                            }
                         },
                         onCyclePlayerSlot = viewModel::switchLocalPlayerSlot,
                         onSelectPlatform = viewModel::setTargetPlatform,
@@ -167,20 +212,7 @@ fun GameControllerSuiteScreen(
                         state = state,
                         onBack = { viewModel.navigateTo(ControllerScreenRoute.MAIN_CONTROLLER) },
                         onOpenSettings = { viewModel.navigateTo(ControllerScreenRoute.SETTINGS) },
-                        onSelectProtocol = { proto ->
-                            if (proto == ConnectionProtocol.BLUETOOTH && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                btPermissionsLauncher.launch(
-                                    arrayOf(
-                                        Manifest.permission.BLUETOOTH_CONNECT,
-                                        Manifest.permission.BLUETOOTH_SCAN,
-                                        Manifest.permission.BLUETOOTH_ADVERTISE
-                                    )
-                                )
-                            } else if (proto == ConnectionProtocol.WIFI_UDP && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                btPermissionsLauncher.launch(arrayOf(Manifest.permission.NEARBY_WIFI_DEVICES))
-                            }
-                            viewModel.selectProtocol(proto)
-                        },
+                        onSelectProtocol = handleSelectProtocol,
                         onScanHosts = viewModel::scanHosts,
                         onUpdateManualHost = viewModel::updateManualHost,
                         onUpdateManualPort = viewModel::updateManualPort,
@@ -197,25 +229,8 @@ fun GameControllerSuiteScreen(
                         },
                         onSaveSplitBindings = viewModel::updateSplitBindings,
                         onStartPlaying = { viewModel.navigateTo(ControllerScreenRoute.MAIN_CONTROLLER) },
-                        onRequestBluetoothPermissions = {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                btPermissionsLauncher.launch(
-                                    arrayOf(
-                                        Manifest.permission.BLUETOOTH_CONNECT,
-                                        Manifest.permission.BLUETOOTH_SCAN,
-                                        Manifest.permission.BLUETOOTH_ADVERTISE
-                                    )
-                                )
-                            } else {
-                                viewModel.scanHosts()
-                            }
-                        },
-                        onRequestDiscoverable = {
-                            val intent = Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE).apply {
-                                putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 300)
-                            }
-                            runCatching { discoverableLauncher.launch(intent) }
-                        },
+                        onRequestBluetoothPermissions = handleRequestBtPermissions,
+                        onRequestDiscoverable = handleRequestDiscoverable,
                         onConnectOnlineRelay = viewModel::connectOnlineRelay,
                         onDisconnectOnlineRelay = viewModel::disconnectOnlineRelay,
                         onShowMessage = viewModel::showNotice
@@ -245,6 +260,32 @@ fun GameControllerSuiteScreen(
                         onResetPresetLayout = viewModel::resetActivePresetLayout
                     )
                 }
+            }
+
+            if (showQuickPairingOverlay && state.currentScreen == ControllerScreenRoute.MAIN_CONTROLLER) {
+                GameQuickPairingModalOverlay(
+                    state = state,
+                    onDismiss = { showQuickPairingOverlay = false },
+                    onOpenFullPairing = {
+                        showQuickPairingOverlay = false
+                        viewModel.navigateTo(ControllerScreenRoute.PAIRING)
+                    },
+                    onSelectProtocol = handleSelectProtocol,
+                    onScanHosts = viewModel::scanHosts,
+                    onUpdateManualHost = viewModel::updateManualHost,
+                    onUpdateManualPort = viewModel::updateManualPort,
+                    onConnectHost = viewModel::connectToHost,
+                    onConnectManual = viewModel::connectManualHost,
+                    onDisconnect = viewModel::disconnect,
+                    onRegeneratePin = viewModel::regenerateRoomPin,
+                    onJoinRoomInput = viewModel::joinRoomFromCode,
+                    onToggleSplit1v1 = { enabled ->
+                        viewModel.updateSettings { it.copy(local1v1InputSplit = enabled) }
+                    },
+                    onRequestBluetoothPermissions = handleRequestBtPermissions,
+                    onRequestDiscoverable = handleRequestDiscoverable,
+                    onShowMessage = viewModel::showNotice
+                )
             }
         }
     }

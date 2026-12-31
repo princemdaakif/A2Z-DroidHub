@@ -3,7 +3,20 @@ $tcpPort = __TCP_PORT__
 $udpPort = __UDP_PORT__
 $discPort = __DISC_PORT__
 $maxPhones = 5
-$pin = "{0:D4}" -f (Get-Random -Minimum 1000 -Maximum 9999)
+$pinDir = Join-Path $env:LOCALAPPDATA "A2Z_DroidHub"
+$pinFile = Join-Path $pinDir "pc_pin.txt"
+$pin = $null
+if (-not ($env:DROIDHUB_NEW_PIN -eq "1") -and (Test-Path $pinFile)) {
+  $savedPin = (Get-Content $pinFile -ErrorAction SilentlyContinue | Select-Object -First 1).Trim()
+  if ($savedPin -match '^\d{4}$') { $pin = $savedPin }
+}
+if (-not $pin) {
+  $pin = "{0:D4}" -f (Get-Random -Minimum 1000 -Maximum 9999)
+  try {
+    New-Item -ItemType Directory -Path $pinDir -Force | Out-Null
+    Set-Content -Path $pinFile -Value $pin -Encoding ASCII
+  } catch {}
+}
 $pcName = $env:COMPUTERNAME
 
 Add-Type -TypeDefinition @"
@@ -64,12 +77,17 @@ Write-Host "===============================================" -ForegroundColor Cy
 Write-Host "  A2Z DroidHub Ultra-Fast Swarm PC Receiver" -ForegroundColor Cyan
 Write-Host "===============================================" -ForegroundColor Cyan
 Write-Host "  PC Name : $pcName"
-Write-Host "  PIN     : $pin" -ForegroundColor Green
+Write-Host "  PIN     : $pin (saved for auto-reconnect)" -ForegroundColor Green
 Write-Host "  Swarm   : Up to $maxPhones phones synced simultaneously"
-Write-Host "  Local IP(s):"
+Write-Host "  Local IP(s) & Quick Pair URIs:"
+$encName = [System.Uri]::EscapeDataString($pcName)
 Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
   Where-Object { $_.IPAddress -match '^(192\.168\.|10\.|172\.(1[6-9]|2[0-9]|3[01])\.)' } |
-  ForEach-Object { Write-Host "    - $($_.IPAddress) ($($_.InterfaceAlias))" -ForegroundColor Yellow }
+  ForEach-Object {
+    $ip = $_.IPAddress
+    Write-Host "    - $ip ($($_.InterfaceAlias))" -ForegroundColor Yellow
+    Write-Host "      a2zpc://connect?host=$ip&pin=$pin&tcp=$tcpPort&udp=$udpPort&name=$encName" -ForegroundColor DarkCyan
+  }
 Write-Host "  Keep this window open. Press Ctrl+C to stop."
 Write-Host "===============================================" -ForegroundColor Cyan
 Write-Host ""

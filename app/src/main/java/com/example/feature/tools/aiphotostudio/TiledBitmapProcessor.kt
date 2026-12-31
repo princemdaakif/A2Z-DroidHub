@@ -30,32 +30,39 @@ object TiledBitmapProcessor {
     ): Result<Bitmap> = runCatching {
         val tempFile = File.createTempFile("aips_pick_", ".img", context.cacheDir)
         try {
-            copyUriToFile(context, uri, tempFile)
+            val copiedOk = runCatching { copyUriToFile(context, uri, tempFile) }.isSuccess
 
-            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(tempFile.absolutePath, boundsOpts)
-            val rawW = boundsOpts.outWidth
-            val rawH = boundsOpts.outHeight
+            val decodedFromFile: Bitmap? = if (copiedOk) {
+                val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(tempFile.absolutePath, boundsOpts)
+                val rawW = boundsOpts.outWidth
+                val rawH = boundsOpts.outHeight
 
-            val decoded: Bitmap = if (rawW > 0 && rawH > 0) {
-                var inSampleSize = 1
-                while ((rawW / inSampleSize) > maxDimensionPx * 2 || (rawH / inSampleSize) > maxDimensionPx * 2) {
-                    inSampleSize *= 2
+                if (rawW > 0 && rawH > 0) {
+                    var inSampleSize = 1
+                    while ((rawW / inSampleSize) > maxDimensionPx * 2 || (rawH / inSampleSize) > maxDimensionPx * 2) {
+                        inSampleSize *= 2
+                    }
+                    val decodeOpts = BitmapFactory.Options().apply {
+                        this.inSampleSize = inSampleSize
+                        inPreferredConfig = Bitmap.Config.ARGB_8888
+                        inMutable = false
+                    }
+                    BitmapFactory.decodeFile(tempFile.absolutePath, decodeOpts)
+                        ?: decodeWithImageDecoder(tempFile, maxDimensionPx)
+                } else {
+                    decodeWithImageDecoder(tempFile, maxDimensionPx)
                 }
-                val decodeOpts = BitmapFactory.Options().apply {
-                    this.inSampleSize = inSampleSize
-                    inPreferredConfig = Bitmap.Config.ARGB_8888
-                    inMutable = false
-                }
-                BitmapFactory.decodeFile(tempFile.absolutePath, decodeOpts)
-                    ?: decodeWithImageDecoder(tempFile, maxDimensionPx)
-                    ?: throw IllegalStateException("Unsupported or corrupted image file")
             } else {
-                decodeWithImageDecoder(tempFile, maxDimensionPx)
-                    ?: throw IllegalStateException("Unsupported or corrupted image file")
+                null
             }
 
-            val oriented = applyExifOrientation(tempFile, decoded)
+            val decoded = decodedFromFile
+                ?: decodeUriDirectlyWithImageDecoder(context, uri, maxDimensionPx)
+                ?: decodeUriDirectlyWithStream(context, uri, maxDimensionPx)
+                ?: throw IllegalStateException("Could not open selected image. Try 'Browse Files' or pick a JPG/PNG photo.")
+
+            val oriented = if (copiedOk) applyExifOrientation(tempFile, decoded) else decoded
             val longest = max(oriented.width, oriented.height)
             if (longest > maxDimensionPx) {
                 val scale = maxDimensionPx.toFloat() / longest.toFloat()
@@ -74,10 +81,14 @@ object TiledBitmapProcessor {
 
     private fun copyUriToFile(context: Context, uri: Uri, dest: File) {
         val resolver = context.contentResolver
-        val opened = resolver.openInputStream(uri)
-            ?: resolver.openAssetFileDescriptor(uri, "r")?.createInputStream()
+        val opened = runCatching { resolver.openInputStream(uri) }.getOrNull()
+            ?: runCatching { resolver.openTypedAssetFileDescriptor(uri, "image/*", null)?.createInputStream() }.getOrNull()
+            ?: runCatching { resolver.openAssetFileDescriptor(uri, "r")?.createInputStream() }.getOrNull()
+            ?: runCatching {
+                resolver.openFileDescriptor(uri, "r")?.let { android.os.ParcelFileDescriptor.AutoCloseInputStream(it) }
+            }.getOrNull()
             ?: uri.path?.takeIf { uri.scheme == "file" }?.let { File(it).takeIf(File::exists)?.inputStream() }
-            ?: throw IllegalStateException("Cannot open selected image")
+            ?: throw IllegalStateException("Cannot open selected image stream")
 
         opened.use { input ->
             FileOutputStream(dest).use { output ->
@@ -88,6 +99,53 @@ object TiledBitmapProcessor {
             throw IllegalStateException("Selected image file is empty")
         }
     }
+
+    private fun decodeUriDirectlyWithImageDecoder(
+        context: Context,
+        uri: Uri,
+        maxDimensionPx: Int
+    ): Bitmap? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null
+        return runCatching {
+            val source = ImageDecoder.createSource(context.contentResolver, uri)
+            ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                val w = info.size.width
+                val h = info.size.height
+                val longest = max(w, h)
+                if (longest > maxDimensionPx && longest > 0) {
+                    val scale = maxDimensionPx.toFloat() / longest.toFloat()
+                    decoder.setTargetSize(
+                        (w * scale).roundToInt().coerceAtLeast(1),
+                        (h * scale).roundToInt().coerceAtLeast(1)
+                    )
+                }
+            }
+        }.getOrNull()
+    }
+
+    private fun decodeUriDirectlyWithStream(
+        context: Context,
+        uri: Uri,
+        maxDimensionPx: Int
+    ): Bitmap? = runCatching {
+        val resolver = context.contentResolver
+        val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: return@runCatching null
+        if (bytes.isEmpty()) return@runCatching null
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOpts)
+        var inSampleSize = 1
+        while ((boundsOpts.outWidth / inSampleSize) > maxDimensionPx * 2 ||
+            (boundsOpts.outHeight / inSampleSize) > maxDimensionPx * 2
+        ) {
+            inSampleSize *= 2
+        }
+        val opts = BitmapFactory.Options().apply {
+            this.inSampleSize = inSampleSize
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+    }.getOrNull()
 
     private fun decodeWithImageDecoder(file: File, maxDimensionPx: Int): Bitmap? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null

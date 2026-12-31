@@ -397,9 +397,9 @@ fun UsefulToolBentoTile(
     )
     val shape = RoundedCornerShape(22.dp)
     val cardBorder = if (isDark) {
-        BorderStroke(1.dp, Color.White.copy(alpha = 0.06f))
+        BorderStroke(1.dp, Color.White.copy(alpha = 0.08f))
     } else {
-        BorderStroke(1.dp, ObsidianPalette.Border.copy(alpha = 0.55f))
+        BorderStroke(1.dp, ObsidianPalette.Border)
     }
 
     Surface(
@@ -602,8 +602,8 @@ fun EditTopUsefulToolsSheet(
     }
 
     val isDark = com.example.ui.theme.LocalDroidHubColors.current.isDark
-    val sheetBg = if (isDark) Color(0xFF0A1429) else ObsidianPalette.Background
-    val cardBg = if (isDark) Color(0xFF0F1C36) else ObsidianPalette.Surface
+    val sheetBg = if (isDark) Color(0xFF0B0F1A) else ObsidianPalette.Background
+    val cardBg = if (isDark) Color(0xFF131929) else ObsidianPalette.Surface
     val emerald = Color(0xFF10B981)
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 

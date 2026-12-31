@@ -85,7 +85,7 @@ fun ObsidianGroupedSectionCard(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
         color = ObsidianPalette.Surface,
-        border = null,
+        border = BorderStroke(1.dp, ObsidianPalette.Border),
         tonalElevation = 0.dp,
         shadowElevation = 0.dp
     ) {
@@ -490,7 +490,7 @@ fun QuickFilterToggleBar(
                     .testTag("quick_filter_${filter.name.lowercase()}"),
                 shape = CircleShape,
                 color = if (bg == Color.Transparent) ObsidianPalette.Surface else bg,
-                border = null
+                border = BorderStroke(1.dp, borderColor)
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),

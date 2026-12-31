@@ -81,6 +81,7 @@ fun AiModelManagerScreen(
     onOpenWorkspace: () -> Unit,
     onSetAccelerationMode: (AccelerationMode) -> Unit,
     onDownloadOrUpdate: (AiModelId) -> Unit,
+    onDownloadLitePack: () -> Unit,
     onCancelDownload: (AiModelId) -> Unit,
     onDeleteModel: (AiModelId) -> Unit,
     onImportLocalModel: (AiModelId) -> Unit,
@@ -344,6 +345,63 @@ fun AiModelManagerScreen(
                     }
                 }
 
+                // 1-Tap Essential Lite Pack (~51 MB: U2-Net + Real-ESRGAN + MI-GAN)
+                item(key = "mm_lite_pack_card") {
+                    val liteSpecs = remember { listOf(AiModelId.U2NET, AiModelId.REAL_ESRGAN, AiModelId.MI_GAN) }
+                    val liteInstalled = liteSpecs.count { modelsState[it]?.status == ModelInstallStatus.INSTALLED }
+                    val liteDownloading = liteSpecs.any { modelsState[it]?.status == ModelInstallStatus.DOWNLOADING }
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = colors.surface,
+                        border = BorderStroke(
+                            1.dp,
+                            if (liteInstalled == liteSpecs.size) colors.accentSuccess.copy(alpha = 0.45f)
+                            else colors.accentPink.copy(alpha = 0.40f)
+                        ),
+                        modifier = Modifier.testTag("ai_mm_lite_pack_card")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(
+                                    text = "Essential Lite Pack (3 Models • ~51 MB)",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = colors.textPrimary
+                                )
+                                Text(
+                                    text = "U²-Net Cutout + Real-ESRGAN Upscaler + MI-GAN Eraser ($liteInstalled/3 ready)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.textSecondary
+                                )
+                            }
+                            if (liteInstalled < liteSpecs.size) {
+                                Button(
+                                    onClick = onDownloadLitePack,
+                                    enabled = !liteDownloading,
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = colors.accentPink),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("ai_mm_download_lite_pack_btn")
+                                ) {
+                                    Text(if (liteDownloading) "Installing…" else "Install All 3")
+                                }
+                            } else {
+                                ModelIndicatorPill(
+                                    text = "3/3 Ready",
+                                    bg = colors.accentSuccess.copy(alpha = 0.16f),
+                                    fg = colors.accentSuccess
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // Filter Chips Row
                 item(key = "mm_filter_chips") {
                     LazyRow(
@@ -404,7 +462,7 @@ fun AiModelManagerScreen(
                 items(filteredModels, key = { it.name }) { spec ->
                     val st = modelsState[spec] ?: AiModelState(spec)
                     val ramWarning = capabilities.availRamMb < (spec.minFreeRamMb / 2)
-                    val neededStorageMb = (spec.estimatedSizeMb * 1.35f).toLong().coerceAtLeast(10L) + 100L
+                    val neededStorageMb = (spec.estimatedSizeMb * 1.15f).toLong().coerceAtLeast(5L) + 25L
                     val lowStorage = capabilities.availStorageMb > 0L && capabilities.availStorageMb < neededStorageMb
                     val runtimeUnsupported = spec.runtime == AiModelRuntime.ONNX && !capabilities.onnxAvailable
 

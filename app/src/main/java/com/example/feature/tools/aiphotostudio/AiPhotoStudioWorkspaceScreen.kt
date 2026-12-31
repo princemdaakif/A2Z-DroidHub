@@ -103,6 +103,7 @@ fun AiPhotoStudioWorkspaceScreen(
     onToggleTheme: () -> Unit,
     onOpenModelManager: () -> Unit,
     onPickPhoto: () -> Unit,
+    onBrowseFiles: () -> Unit,
     onLoadSample: () -> Unit,
     onPickCollage: () -> Unit,
     onPickCustomBackground: () -> Unit,
@@ -350,7 +351,7 @@ fun AiPhotoStudioWorkspaceScreen(
                                 color = colors.textPrimary
                             )
                             if (state.activeTool != AiToolId.AI_TEXT_TO_IMAGE) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Button(
                                         onClick = onPickPhoto,
                                         shape = RoundedCornerShape(14.dp),
@@ -358,8 +359,16 @@ fun AiPhotoStudioWorkspaceScreen(
                                         modifier = Modifier.minimumInteractiveComponentSize().testTag("ai_workspace_empty_pick_btn")
                                     ) {
                                         Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null)
-                                        Spacer(Modifier.width(8.dp))
-                                        Text("Choose Photo")
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Gallery")
+                                    }
+                                    OutlinedButton(
+                                        onClick = onBrowseFiles,
+                                        shape = RoundedCornerShape(14.dp),
+                                        border = BorderStroke(1.dp, colors.border),
+                                        modifier = Modifier.minimumInteractiveComponentSize().testTag("ai_workspace_empty_files_btn")
+                                    ) {
+                                        Text("Files", color = colors.textPrimary)
                                     }
                                     OutlinedButton(
                                         onClick = onLoadSample,
@@ -367,7 +376,7 @@ fun AiPhotoStudioWorkspaceScreen(
                                         border = BorderStroke(1.dp, colors.accentCyan),
                                         modifier = Modifier.minimumInteractiveComponentSize().testTag("ai_workspace_empty_sample_btn")
                                     ) {
-                                        Text("Try Sample", color = colors.accentCyan)
+                                        Text("Sample", color = colors.accentCyan)
                                     }
                                 }
                             }

@@ -40,11 +40,11 @@ object PtPalette {
     val BackgroundBottom: Color @Composable get() = droidHubTokens().background
     val Surface: Color @Composable get() = droidHubTokens().card
     val SurfaceAlt: Color @Composable get() = droidHubTokens().cardSub
-    val SurfaceHigh: Color @Composable get() = if (droidHubTokens().isDark) Color(0xFF242B45) else Color(0xFFE5EAF6)
+    val SurfaceHigh: Color @Composable get() = if (droidHubTokens().isDark) Color(0xFF1C2338) else Color(0xFFE5EAF6)
     val NavBarBg: Color @Composable get() = droidHubTokens().card
     val CardBg: Color @Composable get() = droidHubTokens().card
     val Border: Color @Composable get() = droidHubTokens().divider
-    val SurfaceBorder: Color @Composable get() = Color.Transparent
+    val SurfaceBorder: Color @Composable get() = if (droidHubTokens().isDark) Color.White.copy(alpha = 0.08f) else droidHubTokens().divider
     val Divider: Color @Composable get() = droidHubTokens().divider
 
     // Typography
@@ -99,7 +99,7 @@ object PtPalette {
 @Composable
 fun PtGlassCard(
     modifier: Modifier = Modifier,
-    borderColor: Color = Color.Transparent,
+    borderColor: Color = PtPalette.SurfaceBorder,
     containerColor: Color = PtPalette.Surface,
     cornerRadius: Dp = 18.dp,
     contentPadding: PaddingValues = PaddingValues(14.dp),
@@ -109,7 +109,7 @@ fun PtGlassCard(
         modifier = modifier,
         shape = RoundedCornerShape(cornerRadius),
         color = containerColor,
-        border = null
+        border = if (borderColor == Color.Transparent) null else BorderStroke(1.dp, borderColor)
     ) {
         Column(
             modifier = Modifier.padding(contentPadding),

@@ -177,6 +177,30 @@ class GameControllerViewModel @Inject constructor(
         gyroEngine.setActive(initial.settings.gyroAimingEnabled, initial.settings.gyroSensitivity)
         startTelemetryLoop()
         scanHosts()
+        attemptAutoReconnectOnLaunch(initial)
+    }
+
+    private fun attemptAutoReconnectOnLaunch(initial: GameControllerUiState) {
+        if (!initial.settings.autoReconnectOnLaunch) return
+        val last = initial.lastPairedHost ?: return
+        if (last.protocol != ConnectionProtocol.BLUETOOTH && isBluetoothMacAddress(last.address)) return
+        viewModelScope.launch {
+            if (last.protocol == ConnectionProtocol.BLUETOOTH) {
+                // Wait briefly for Bluetooth HID profile registration before attempting silent reconnect
+                repeat(10) {
+                    if (_uiState.value.bluetoothRegistered) return@repeat
+                    delay(250L)
+                }
+                if (!_uiState.value.isConnected && _uiState.value.bluetoothRegistered) {
+                    transport.connect(last, silent = true)
+                }
+            } else {
+                delay(450L)
+                if (!_uiState.value.isConnected) {
+                    transport.connect(last, silent = true)
+                }
+            }
+        }
     }
 
     private fun buildInitialState(): GameControllerUiState {

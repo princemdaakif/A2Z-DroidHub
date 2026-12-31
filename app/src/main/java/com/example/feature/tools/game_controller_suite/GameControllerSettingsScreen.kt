@@ -396,6 +396,15 @@ fun GameControllerSettingsScreen(
                 SettingsHairlineDivider()
 
                 SettingsToggleRow(
+                    title = "Auto-Reconnect on Launch",
+                    checked = s.autoReconnectOnLaunch,
+                    onCheckedChange = { checked -> onUpdateSettings { it.copy(autoReconnectOnLaunch = checked) } },
+                    switchTestTag = "ctrl_settings_auto_reconnect_switch"
+                )
+
+                SettingsHairlineDivider()
+
+                SettingsToggleRow(
                     title = "Auto-Fit All Screens",
                     checked = s.autoFitAllScreens,
                     onCheckedChange = { checked -> onUpdateSettings { it.copy(autoFitAllScreens = checked) } }
@@ -623,7 +632,8 @@ private fun SettingsSliderRow(
 private fun SettingsToggleRow(
     title: String,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+    onCheckedChange: (Boolean) -> Unit,
+    switchTestTag: String? = null
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -635,18 +645,24 @@ private fun SettingsToggleRow(
             color = GameCtrlPalette.TextPrimary,
             modifier = Modifier.weight(1f)
         )
-        SettingsSwitch(checked = checked, onCheckedChange = onCheckedChange)
+        SettingsSwitch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = if (switchTestTag != null) Modifier.testTag(switchTestTag) else Modifier
+        )
     }
 }
 
 @Composable
 private fun SettingsSwitch(
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Switch(
         checked = checked,
         onCheckedChange = onCheckedChange,
+        modifier = modifier,
         colors = SwitchDefaults.colors(
             checkedThumbColor = Color.White,
             checkedTrackColor = GameCtrlPalette.AccentIndigo,

@@ -5,6 +5,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -77,7 +78,7 @@ object ObsidianPalette {
     val SubCard: Color
         @Composable get() = LocalDroidHubColors.current.subCard
     val GroupBorder: Color
-        @Composable get() = Color.Transparent
+        @Composable get() = LocalDroidHubColors.current.border
     val Border: Color
         @Composable get() = LocalDroidHubColors.current.border
     val InsetDivider: Color
@@ -316,7 +317,7 @@ fun DroidHubCategoryGridCard(
             ),
         shape = shape,
         color = ObsidianPalette.Surface,
-        border = null,
+        border = BorderStroke(1.dp, ObsidianPalette.Border),
         tonalElevation = 0.dp,
         shadowElevation = 0.dp
     ) {
@@ -461,7 +462,7 @@ fun ProCategoryListRow(
             ),
         shape = shape,
         color = ObsidianPalette.Surface,
-        border = null
+        border = BorderStroke(1.dp, ObsidianPalette.Border)
     ) {
         Row(
             modifier = Modifier
@@ -586,7 +587,7 @@ fun ProToolListRow(
             ),
         shape = shape,
         color = ObsidianPalette.Surface,
-        border = null
+        border = BorderStroke(1.dp, ObsidianPalette.Border)
     ) {
         Row(
             modifier = Modifier

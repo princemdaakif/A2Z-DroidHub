@@ -44,6 +44,16 @@ fun AiPhotoStudioRootScreen(
         }
     }
 
+    val browseImageFilePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri ->
+        val target = pendingToolAfterPick
+        pendingToolAfterPick = null
+        if (uri != null) {
+            viewModel.loadImageUri(uri, target)
+        }
+    }
+
     val collagePhotoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 4)
     ) { uris ->
@@ -78,11 +88,22 @@ fun AiPhotoStudioRootScreen(
         }
     }
 
+    fun launchBrowseFiles(target: AiToolId? = null) {
+        pendingToolAfterPick = target
+        runCatching { browseImageFilePicker.launch("image/*") }
+    }
+
     fun launchSinglePhoto(target: AiToolId? = null) {
         pendingToolAfterPick = target
-        singlePhotoPicker.launch(
-            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-        )
+        val launched = runCatching {
+            singlePhotoPicker.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+            )
+            true
+        }.getOrDefault(false)
+        if (!launched) {
+            launchBrowseFiles(target)
+        }
     }
 
     fun requestExportToGallery() {
@@ -118,6 +139,7 @@ fun AiPhotoStudioRootScreen(
                     onBack = onBack,
                     onToggleTheme = viewModel::toggleTheme,
                     onPickPhoto = { launchSinglePhoto(null) },
+                    onBrowseFiles = { launchBrowseFiles(null) },
                     onTrySample = { viewModel.loadSampleStudioPhoto() },
                     onPickCollage = {
                         collagePhotoPicker.launch(
@@ -138,6 +160,7 @@ fun AiPhotoStudioRootScreen(
                     },
                     onOpenWorkspace = { viewModel.openToolFromHub(state.activeTool) },
                     onOpenModelManager = viewModel::openModelManager,
+                    onClearMessages = viewModel::clearMessages,
                     modifier = modifier
                 )
             }
@@ -150,6 +173,7 @@ fun AiPhotoStudioRootScreen(
                     onToggleTheme = viewModel::toggleTheme,
                     onOpenModelManager = viewModel::openModelManager,
                     onPickPhoto = { launchSinglePhoto(state.activeTool) },
+                    onBrowseFiles = { launchBrowseFiles(state.activeTool) },
                     onLoadSample = { viewModel.loadSampleStudioPhoto(state.activeTool) },
                     onPickCollage = {
                         collagePhotoPicker.launch(
@@ -210,6 +234,7 @@ fun AiPhotoStudioRootScreen(
                     onOpenWorkspace = { viewModel.openToolFromHub(state.activeTool) },
                     onSetAccelerationMode = viewModel::setAccelerationMode,
                     onDownloadOrUpdate = viewModel::downloadModel,
+                    onDownloadLitePack = viewModel::downloadEssentialLitePack,
                     onCancelDownload = viewModel::cancelModelDownload,
                     onDeleteModel = viewModel::deleteModel,
                     onImportLocalModel = { spec ->

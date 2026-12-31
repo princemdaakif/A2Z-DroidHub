@@ -201,7 +201,9 @@ class AiPhotoStudioSuiteTest {
         assertTrue(caps.totalRamMb >= 1024L)
         assertTrue(caps.availStorageMb >= 0L)
         assertTrue(caps.totalStorageMb >= caps.availStorageMb)
-        assertTrue(modelRepo.requiredStorageMbFor(AiModelId.REAL_ESRGAN) >= 120L)
+        val reqRealEsrgan = modelRepo.requiredStorageMbFor(AiModelId.REAL_ESRGAN)
+        assertTrue("Expected >= 40 MB for 18.2 MB model, got $reqRealEsrgan", reqRealEsrgan >= 40L)
+        assertEquals(3, modelRepo.essentialLitePackIds.size)
 
         // Simulate local .onnx file import via Uri
         val tmpSource = File(context.cacheDir, "fake_u2net.onnx")

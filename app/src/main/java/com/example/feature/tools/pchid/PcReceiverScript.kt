@@ -2,6 +2,7 @@ package com.example.feature.tools.pchid
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import androidx.core.content.FileProvider
 import com.example.R
 import java.io.File
@@ -198,4 +199,68 @@ object PcReceiverScript {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
     }.getOrNull()
+}
+
+data class PcQrPairingPayload(
+    val host: String,
+    val pin: String,
+    val tcpPort: Int = LanProtocol.DEFAULT_TCP_PORT,
+    val udpPort: Int = LanProtocol.DEFAULT_UDP_PORT,
+    val name: String = ""
+)
+
+object PcQrCodec {
+    fun buildPairingUri(
+        host: String,
+        pin: String,
+        tcpPort: Int = LanProtocol.DEFAULT_TCP_PORT,
+        udpPort: Int = LanProtocol.DEFAULT_UDP_PORT,
+        name: String = ""
+    ): String {
+        val builder = Uri.Builder()
+            .scheme("a2zpc")
+            .authority("connect")
+            .appendQueryParameter("host", host.trim())
+            .appendQueryParameter("pin", pin.trim())
+            .appendQueryParameter("tcp", tcpPort.toString())
+            .appendQueryParameter("udp", udpPort.toString())
+        if (name.isNotBlank()) {
+            builder.appendQueryParameter("name", name.trim())
+        }
+        return builder.build().toString()
+    }
+
+    fun parsePairingPayload(raw: String): PcQrPairingPayload? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return null
+        if (trimmed.startsWith("a2zpc://", ignoreCase = true) || trimmed.startsWith("a2zgame://", ignoreCase = true)) {
+            return runCatching {
+                val uri = Uri.parse(trimmed)
+                val host = (uri.getQueryParameter("host") ?: uri.getQueryParameter("pc")).orEmpty().trim()
+                if (!LanProtocol.isAllowedPrivateHost(host)) return null
+                val pin = uri.getQueryParameter("pin").orEmpty().filter { it.isDigit() }.take(6)
+                val tcp = uri.getQueryParameter("tcp")?.toIntOrNull()?.takeIf { it in 1024..65535 }
+                    ?: LanProtocol.DEFAULT_TCP_PORT
+                val udp = uri.getQueryParameter("udp")?.toIntOrNull()?.takeIf { it in 1024..65535 }
+                    ?: LanProtocol.DEFAULT_UDP_PORT
+                val name = (uri.getQueryParameter("name") ?: uri.getQueryParameter("room")).orEmpty().trim()
+                PcQrPairingPayload(host = host, pin = pin, tcpPort = tcp, udpPort = udp, name = name)
+            }.getOrNull()
+        }
+        // Fallback: ip:pin or ip:port:pin
+        val parts = trimmed.split(":")
+        val hostCandidate = parts.getOrNull(0)?.trim().orEmpty()
+        if (LanProtocol.isAllowedPrivateHost(hostCandidate)) {
+            val second = parts.getOrNull(1)?.trim().orEmpty()
+            val third = parts.getOrNull(2)?.trim().orEmpty()
+            if (third.length >= 4 && third.all { it.isDigit() }) {
+                val tcp = second.toIntOrNull()?.takeIf { it in 1024..65535 } ?: LanProtocol.DEFAULT_TCP_PORT
+                return PcQrPairingPayload(host = hostCandidate, pin = third.take(6), tcpPort = tcp)
+            }
+            if (second.length in 4..6 && second.all { it.isDigit() }) {
+                return PcQrPairingPayload(host = hostCandidate, pin = second)
+            }
+        }
+        return null
+    }
 }

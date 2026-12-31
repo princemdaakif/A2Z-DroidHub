@@ -288,6 +288,7 @@ class PcHidPreferencesRepository(context: Context) {
                     put("host", pc.host)
                     put("tcpPort", pc.tcpPort)
                     put("udpPort", pc.udpPort)
+                    if (pc.savedPin.isNotBlank()) put("savedPin", pc.savedPin)
                 })
             }
             return arr.toString()
@@ -303,7 +304,8 @@ class PcHidPreferencesRepository(context: Context) {
                     val name = obj.optString("name").trim().ifBlank { host }
                     val tcp = obj.optInt("tcpPort", LanProtocol.DEFAULT_TCP_PORT).coerceIn(1024, 65535)
                     val udp = obj.optInt("udpPort", LanProtocol.DEFAULT_UDP_PORT).coerceIn(1024, 65535)
-                    add(LanPcInfo(name = name, host = host, tcpPort = tcp, udpPort = udp, isSaved = true))
+                    val savedPin = obj.optString("savedPin").filter { it.isDigit() }.take(6)
+                    add(LanPcInfo(name = name, host = host, tcpPort = tcp, udpPort = udp, isSaved = true, savedPin = savedPin))
                 }
             }
         }.getOrDefault(emptyList())

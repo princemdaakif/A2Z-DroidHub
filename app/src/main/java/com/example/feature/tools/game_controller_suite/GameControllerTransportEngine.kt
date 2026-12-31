@@ -102,6 +102,22 @@ object GameQrCodec {
     fun parseInvitePayload(raw: String): ParsedInvite? {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return null
+        if (trimmed.startsWith("a2zpc://", ignoreCase = true)) {
+            return runCatching {
+                val uri = Uri.parse(trimmed)
+                val host = uri.getQueryParameter("host").orEmpty().trim()
+                if (host.isBlank()) return null
+                ParsedInvite(
+                    hostIp = host,
+                    port = DEFAULT_UDP_PORT_SAFE,
+                    pin = "",
+                    roomName = uri.getQueryParameter("name").orEmpty().ifBlank { host },
+                    pcHost = host,
+                    pcPort = DEFAULT_UDP_PORT_SAFE,
+                    splitMode = false
+                )
+            }.getOrNull()
+        }
         if (trimmed.startsWith("a2zgame://", ignoreCase = true)) {
             return runCatching {
                 val uri = Uri.parse(trimmed)
@@ -183,6 +199,8 @@ object GameQrCodec {
             bmp
         }.getOrNull()
     }
+
+    private const val DEFAULT_UDP_PORT_SAFE = 42100
 }
 
 /**
@@ -919,16 +937,30 @@ class GameControllerTransportEngine(
     // Unified Connect / Disconnect
     // =========================================================================
 
-    fun connect(host: DiscoveredHost, pairingCode: String = "", pairingPort: Int = 0) {
+    private fun isBluetoothMac(value: String): Boolean =
+        value.trim().matches(Regex("^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$"))
+
+    fun connect(
+        host: DiscoveredHost,
+        pairingCode: String = "",
+        pairingPort: Int = 0,
+        silent: Boolean = false
+    ) {
+        if (host.protocol != ConnectionProtocol.BLUETOOTH && isBluetoothMac(host.address)) {
+            if (!silent) {
+                postNotice("Bluetooth MAC address cannot be used for ${host.protocol.label}. Select a local IP or scan hosts.")
+            }
+            return
+        }
         disconnect(silent = true)
         lastAutoReconnectHost = host
         activeProtocol = host.protocol
         activeHostName = host.name
         activeHostAddr = host.address
         when (host.protocol) {
-            ConnectionProtocol.WIFI_UDP -> scope.launch { connectWifiUdpInternal(host, silent = false) }
-            ConnectionProtocol.BLUETOOTH -> connectBluetoothHid(host)
-            ConnectionProtocol.WIRELESS_ADB -> scope.launch { connectWirelessAdb(host, pairingCode, pairingPort) }
+            ConnectionProtocol.WIFI_UDP -> scope.launch { connectWifiUdpInternal(host, silent = silent) }
+            ConnectionProtocol.BLUETOOTH -> connectBluetoothHid(host, silent = silent)
+            ConnectionProtocol.WIRELESS_ADB -> scope.launch { connectWirelessAdb(host, pairingCode, pairingPort, silent = silent) }
         }
     }
 
@@ -1368,24 +1400,24 @@ class GameControllerTransportEngine(
     }
 
     @SuppressLint("MissingPermission")
-    private fun connectBluetoothHid(host: DiscoveredHost) {
+    private fun connectBluetoothHid(host: DiscoveredHost, silent: Boolean = false) {
         if (!hasBtConnectPermission()) {
-            postNotice("Grant Bluetooth permission to connect HID Gamepad.")
+            if (!silent) postNotice("Grant Bluetooth permission to connect HID Gamepad.")
             emitBtDisconnected(host)
             return
         }
         val adapter = btAdapter ?: run {
-            postNotice("Bluetooth adapter unavailable.")
+            if (!silent) postNotice("Bluetooth adapter unavailable.")
             emitBtDisconnected(host)
             return
         }
         if (!adapter.isEnabled) {
-            postNotice("Turn on Bluetooth on your phone first.")
+            if (!silent) postNotice("Turn on Bluetooth on your phone first.")
             emitBtDisconnected(host)
             return
         }
         val device = runCatching { adapter.getRemoteDevice(host.address) }.getOrNull() ?: run {
-            postNotice("Invalid Bluetooth device address.")
+            if (!silent) postNotice("Invalid Bluetooth device address.")
             emitBtDisconnected(host)
             return
         }
@@ -1394,6 +1426,11 @@ class GameControllerTransportEngine(
         initBluetoothHidProfile()
 
         if (device.bondState != BluetoothDevice.BOND_BONDED) {
+            if (silent) {
+                pendingBtConnectHost = null
+                emitBtDisconnected(host)
+                return
+            }
             runCatching { if (adapter.isDiscovering) adapter.cancelDiscovery() }
             runCatching { device.createBond() }
             postNotice("Accept pairing prompt on phone & ${host.name} to link HID Gamepad.")
@@ -1407,7 +1444,7 @@ class GameControllerTransportEngine(
             val timeout = Runnable {
                 if (!btRegistered && pendingBtConnectHost?.address == host.address) {
                     pendingBtConnectHost = null
-                    postNotice("Bluetooth HID Gamepad profile did not respond. Re-toggle Bluetooth or use Wi-Fi UDP.")
+                    if (!silent) postNotice("Bluetooth HID Gamepad profile did not respond. Re-toggle Bluetooth or use Wi-Fi UDP.")
                     emitBtDisconnected(host)
                 }
             }
@@ -1426,7 +1463,7 @@ class GameControllerTransportEngine(
         val started = runCatching { hid.connect(device) }.getOrDefault(false)
         if (!started) {
             pendingBtConnectHost = null
-            postNotice("PC didn't accept HID link. Tap 'Make Discoverable' and pair from ${host.name}, or use Wi-Fi UDP.")
+            if (!silent) postNotice("PC didn't accept HID link. Tap 'Make Discoverable' and pair from ${host.name}, or use Wi-Fi UDP.")
             emitBtDisconnected(host)
             return
         }
@@ -1497,7 +1534,8 @@ class GameControllerTransportEngine(
     private suspend fun connectWirelessAdb(
         host: DiscoveredHost,
         pairingCode: String,
-        pairingPort: Int
+        pairingPort: Int,
+        silent: Boolean = false
     ) {
         val port = host.port.takeIf { it > 0 } ?: DEFAULT_ADB_PORT
         if (pairingCode.isNotBlank() && pairingPort > 0) {
@@ -1507,7 +1545,7 @@ class GameControllerTransportEngine(
                 true
             }.getOrDefault(false)
             if (!pairReachable) {
-                postNotice("Wireless debugging pairing port $pairingPort unreachable on ${host.address}")
+                if (!silent) postNotice("Wireless debugging pairing port $pairingPort unreachable on ${host.address}")
                 return
             }
             postNotice("Pairing port reachable — establish trust on TV, then connect on port $port")
@@ -1517,7 +1555,7 @@ class GameControllerTransportEngine(
             val t0 = System.nanoTime()
             val sock = Socket()
             sock.tcpNoDelay = true
-            sock.connect(InetSocketAddress(host.address, port), 2600)
+            sock.connect(InetSocketAddress(host.address, port), if (silent) 1200 else 2600)
             val input = sock.getInputStream()
             val output = sock.getOutputStream()
 
@@ -1546,7 +1584,7 @@ class GameControllerTransportEngine(
 
             val respCmd = if (readCount == 24) ByteBuffer.wrap(hdr, 0, 4).order(ByteOrder.LITTLE_ENDIAN).int else 0
             val statusMsg = if (respCmd == ADB_CMD_AUTH) {
-                postNotice("Tap 'Always allow USB/Wireless debugging' on ${host.name}")
+                if (!silent) postNotice("Tap 'Always allow USB/Wireless debugging' on ${host.name}")
                 "Wireless ADB • Auth Pending"
             } else {
                 "Wireless ADB • ${rtt}ms"
@@ -1565,7 +1603,9 @@ class GameControllerTransportEngine(
             }
         }.onFailure { err ->
             adbConnectedFlag = false
-            postNotice("Wireless ADB connect failed (${host.address}:$port): ${err.message}")
+            if (!silent) {
+                postNotice("Wireless ADB connect failed (${host.address}:$port): ${err.message}")
+            }
             mainHandler.post {
                 onHostConnectionChanged(false, host.name, host.address, ConnectionProtocol.WIRELESS_ADB, false, "Wireless ADB • Disconnected")
             }

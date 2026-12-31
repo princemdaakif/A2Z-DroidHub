@@ -789,6 +789,7 @@ class AiPhotoStudioViewModel @Inject constructor(
 
     // --- Model Manager actions ---
     fun downloadModel(spec: AiModelId) = modelRepository.downloadOrUpdateModel(spec)
+    fun downloadEssentialLitePack() = modelRepository.downloadEssentialLitePack()
     fun cancelModelDownload(spec: AiModelId) = modelRepository.cancelDownload(spec)
     fun deleteModel(spec: AiModelId) { modelRepository.deleteModel(spec) }
     fun checkModelUpdates() {

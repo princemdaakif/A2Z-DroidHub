@@ -59,7 +59,8 @@ data class LanPcInfo(
     val host: String,
     val tcpPort: Int = LanProtocol.DEFAULT_TCP_PORT,
     val udpPort: Int = LanProtocol.DEFAULT_UDP_PORT,
-    val isSaved: Boolean = false
+    val isSaved: Boolean = false,
+    val savedPin: String = ""
 )
 
 data class SwarmDeviceInfo(

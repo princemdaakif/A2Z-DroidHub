@@ -601,7 +601,8 @@ class PriceTrackerViewModel @Inject constructor(
                 } ?: kotlinx.coroutines.withTimeoutOrNull(20_000L) {
                     router.resolveAndFetch(
                         rawInput = rawUrl,
-                        allowWebViewFallback = settings.value.priceAutoWebViewFallback
+                        allowWebViewFallback = settings.value.priceAutoWebViewFallback,
+                        forceRefresh = true
                     )
                 }
             }
@@ -952,7 +953,8 @@ class PriceTrackerViewModel @Inject constructor(
                 quietHoursEnabled = s.priceQuietHoursEnabled,
                 quietStartHour = s.priceQuietStartHour,
                 quietEndHour = s.priceQuietEndHour,
-                allowWebViewFallback = s.priceAutoWebViewFallback
+                allowWebViewFallback = s.priceAutoWebViewFallback,
+                forceRefresh = true
             )
             WidgetRefreshWorker.triggerImmediate(appContext)
             _ui.update {
@@ -1003,7 +1005,8 @@ class PriceTrackerViewModel @Inject constructor(
                     quietHoursEnabled = s.priceQuietHoursEnabled,
                     quietStartHour = s.priceQuietStartHour,
                     quietEndHour = s.priceQuietEndHour,
-                    allowWebViewFallback = s.priceAutoWebViewFallback
+                    allowWebViewFallback = s.priceAutoWebViewFallback,
+                    forceRefresh = true
                 )
                 if (res.consecutiveFailures == 0) updatedCount++
                 _ui.update { it.copy(bulkRefreshDone = idx + 1) }
@@ -1270,8 +1273,14 @@ class PriceTrackerViewModel @Inject constructor(
         viewModelScope.launch {
             prefs.setPriceTrackerSettings(liveModeEnabled = enabled)
             if (enabled) {
+                notifier.ensureChannels()
                 LivePriceMonitorService.start(appContext)
-                _ui.update { it.copy(bannerMessage = "Live Mode started (checks top 5 items every 1 min)") }
+                val msg = if (notifier.hasNotificationPermission()) {
+                    "Live Mode started (checks top 5 items every 1 min)"
+                } else {
+                    "Live Mode started · allow notifications for drop alerts"
+                }
+                _ui.update { it.copy(bannerMessage = msg) }
             } else {
                 LivePriceMonitorService.stop(appContext)
                 _ui.update { it.copy(bannerMessage = "Live Mode stopped") }

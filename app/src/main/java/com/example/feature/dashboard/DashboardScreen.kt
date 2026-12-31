@@ -64,6 +64,7 @@ import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.ShoppingBag
+import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Wallpaper
@@ -332,7 +333,7 @@ fun DashboardScreen(
                             Surface(
                                 shape = CircleShape,
                                 color = ObsidianPalette.Surface,
-                                border = BorderStroke(1.dp, ObsidianPalette.Border.copy(alpha = 0.55f))
+                                border = BorderStroke(1.dp, ObsidianPalette.Border)
                             ) {
                                 IconButton(
                                     onClick = onOpenWidgets,
@@ -351,7 +352,7 @@ fun DashboardScreen(
                             Surface(
                                 shape = CircleShape,
                                 color = ObsidianPalette.Surface,
-                                border = BorderStroke(1.dp, ObsidianPalette.Border.copy(alpha = 0.55f))
+                                border = BorderStroke(1.dp, ObsidianPalette.Border)
                             ) {
                                 IconButton(
                                     onClick = onOpenSettings,
@@ -649,7 +650,7 @@ fun DashboardScreen(
                                             colors = AssistChipDefaults.assistChipColors(
                                                 containerColor = ObsidianPalette.Surface
                                             ),
-                                            border = null
+                                            border = BorderStroke(1.dp, ObsidianPalette.Border)
                                         )
                                     }
                                 }
@@ -732,6 +733,80 @@ fun DashboardScreen(
                     }
                 }
 
+                // 3c) Standalone Add-On Entry: 1v1 Game Controller
+                item(key = "home_game_controller_suite") {
+                    val (padInteraction, padScale) = rememberSpringPressInteraction(
+                        reduceAnimations = reduceAnimations,
+                        pressedScale = 0.985f
+                    )
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .scale(padScale)
+                            .clip(RoundedCornerShape(20.dp))
+                            .clickable(
+                                interactionSource = padInteraction,
+                                indication = androidx.compose.material3.ripple(),
+                                role = Role.Button,
+                                onClick = {
+                                    ToolRegistry.findById("game_controller_suite")?.let { entry ->
+                                        viewModel.recordToolOpened(entry.id)
+                                        onOpenTool(entry)
+                                    }
+                                }
+                            )
+                            .testTag("dashboard_game_controller_btn"),
+                        shape = RoundedCornerShape(20.dp),
+                        color = ObsidianPalette.Surface,
+                        border = BorderStroke(1.dp, Color(0xFF6C7BFF).copy(alpha = 0.35f)),
+                        tonalElevation = 0.dp,
+                        shadowElevation = 0.dp
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            HomeFlagshipIconBadge(
+                                icon = Icons.Rounded.SportsEsports,
+                                accent = Color(0xFF6C7BFF),
+                                accentSecondary = Color(0xFF38BDF8),
+                                containerSize = 46.dp,
+                                iconSize = 22.dp,
+                                cornerRadius = 14.dp
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "1v1 Game Controller",
+                                    style = MaterialTheme.typography.titleSmall.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 15.5.sp
+                                    ),
+                                    color = ObsidianPalette.TextPrimary
+                                )
+                                Text(
+                                    text = "QR pair PC & Smart TV, Wi-Fi UDP, Bluetooth HID & haptics",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.2.sp),
+                                    color = ObsidianPalette.TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = "Open 1v1 Game Controller",
+                                tint = Color(0xFF818CF8),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+
                 // 4) Clean single card to open All tools tab (no 12-category clutter on Home)
                 item(key = "home_all_tools_shortcut") {
                     val (interactionSource, scale) = rememberSpringPressInteraction(
@@ -752,7 +827,7 @@ fun DashboardScreen(
                             .testTag("dashboard_see_all_tools_btn"),
                         shape = RoundedCornerShape(20.dp),
                         color = ObsidianPalette.Surface,
-                        border = BorderStroke(1.dp, ObsidianPalette.Border.copy(alpha = 0.55f)),
+                        border = BorderStroke(1.dp, ObsidianPalette.Border),
                         tonalElevation = 0.dp,
                         shadowElevation = 0.dp
                     ) {
@@ -1103,7 +1178,7 @@ private fun LiveVpnAndPcStatusPillsRow(
         Surface(
             shape = RoundedCornerShape(18.dp),
             color = ObsidianPalette.Surface,
-            border = BorderStroke(1.dp, ObsidianPalette.Border.copy(alpha = 0.55f)),
+            border = BorderStroke(1.dp, ObsidianPalette.Border),
             modifier = Modifier
                 .weight(1f)
                 .scale(vpnScale)
@@ -1220,7 +1295,7 @@ private fun LiveVpnAndPcStatusPillsRow(
         Surface(
             shape = RoundedCornerShape(18.dp),
             color = ObsidianPalette.Surface,
-            border = BorderStroke(1.dp, ObsidianPalette.Border.copy(alpha = 0.55f)),
+            border = BorderStroke(1.dp, ObsidianPalette.Border),
             modifier = Modifier
                 .weight(1f)
                 .scale(pcScale)
@@ -1342,7 +1417,7 @@ private fun QuickStartSemanticTile(
             ),
         shape = shape,
         color = ObsidianPalette.Surface,
-        border = null,
+        border = BorderStroke(1.dp, ObsidianPalette.Border),
         tonalElevation = 0.dp,
         shadowElevation = 0.dp
     ) {
@@ -1446,7 +1521,7 @@ private fun FeaturedModuleBanner(
             ),
         shape = shape,
         color = ObsidianPalette.Surface,
-        border = null,
+        border = BorderStroke(1.dp, ObsidianPalette.Border),
         tonalElevation = 0.dp,
         shadowElevation = 0.dp
     ) {
@@ -1527,7 +1602,7 @@ private fun CompactBannerCard(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
         color = ObsidianPalette.Surface,
-        border = null
+        border = BorderStroke(1.dp, ObsidianPalette.Border)
     ) {
         Row(
             modifier = Modifier
@@ -1608,7 +1683,7 @@ private fun SearchSimpleRow(
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(18.dp),
         color = ObsidianPalette.Surface,
-        border = null
+        border = BorderStroke(1.dp, ObsidianPalette.Border)
     ) {
         Row(
             modifier = Modifier

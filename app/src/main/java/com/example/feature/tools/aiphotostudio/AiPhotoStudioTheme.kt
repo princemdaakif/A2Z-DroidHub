@@ -44,22 +44,22 @@ data class AiStudioColors(
 
 private val DarkStudioColors = AiStudioColors(
     isDark = true,
-    background = Color(0xFF0A0D16),
-    surface = Color(0xFF131826),
-    surfaceElevated = Color(0xFF1B2234),
-    canvasBackground = Color(0xFF070910),
-    border = Color(0x1FFFFFFF),
+    background = Color(0xFF0B0F1A),
+    surface = Color(0xFF131929),
+    surfaceElevated = Color(0xFF1C2338),
+    canvasBackground = Color(0xFF080B14),
+    border = Color.White.copy(alpha = 0.08f),
     textPrimary = Color(0xFFF5F7FF),
     textSecondary = Color(0xFFAEB7D0),
     textMuted = Color(0xFF707B98),
     accentPink = Color(0xFFFF2E93),
-    accentPurple = Color(0xFF7B2FF7),
+    accentPurple = Color(0xFF818CF8),
     accentCyan = Color(0xFF00E5FF),
     accentSuccess = Color(0xFF10B981),
     accentWarning = Color(0xFFF59E0B),
     accentError = Color(0xFFEF4444),
-    checkerboardA = Color(0xFF161B26),
-    checkerboardB = Color(0xFF1E2432)
+    checkerboardA = Color(0xFF131929),
+    checkerboardB = Color(0xFF1C2338)
 )
 
 private val LightStudioColors = AiStudioColors(

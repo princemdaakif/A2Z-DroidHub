@@ -194,7 +194,6 @@ enum class AiModelId(
         minFreeRamMb = 550,
         primaryTask = "Fast magic eraser & object removal",
         downloadUrl = "https://huggingface.co/litert-community/MI-GAN-512-Places2-LiteRT/resolve/main/migan_fp16.tflite",
-        mirrorUrl = "https://huggingface.co/anyisalin/migan-onnx/resolve/main/migan.onnx",
         inputSize = 512
     ),
     SWINIR(

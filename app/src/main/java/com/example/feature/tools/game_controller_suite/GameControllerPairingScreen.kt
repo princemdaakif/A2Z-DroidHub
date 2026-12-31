@@ -1188,7 +1188,7 @@ private fun SignalStrengthBars(bars: Int, activeColor: Color) {
 }
 
 @Composable
-private fun InAppQrScannerDialog(
+internal fun InAppQrScannerDialog(
     onCodeDetected: (String) -> Unit,
     onDismiss: () -> Unit
 ) {

@@ -229,17 +229,17 @@ object ToolRegistry {
         ),
         ToolRegistryEntry(
             "pc_keyboard_mouse", "PC Keyboard and Mouse",
-            "Use your phone as a Bluetooth touchpad, full keyboard and media remote with no PC software",
+            "Use your phone as a Bluetooth touchpad, full keyboard and media remote with QR pairing",
             Icons.Rounded.Keyboard, ToolCategory.TRANSFER_SHARE, "PC & Diagnostics",
             isPopular = true, shortHint = "PC remote",
-            keywords = "pc keyboard mouse touchpad trackpad bluetooth hid remote media windows mac linux ctrl alt win"
+            keywords = "pc keyboard mouse touchpad trackpad bluetooth hid remote media windows mac linux ctrl alt win qr pair"
         ),
         ToolRegistryEntry(
             "game_controller_suite", "1v1 Game Controller",
             "Play PC and Smart TV games solo or 1v1 over ultra-low latency Wi-Fi UDP, Bluetooth HID, or Wireless ADB",
             Icons.Rounded.SportsEsports, ToolCategory.TRANSFER_SHARE, "PC & Diagnostics",
             isPopular = true, shortHint = "1v1 Gamepad",
-            keywords = "game controller gamepad 1v1 multiplayer xbox gyro turbo udp bluetooth hid wireless adb smart tv crazygames"
+            keywords = "game controller gamepad 1v1 multiplayer xbox gyro turbo udp bluetooth hid wireless adb smart tv crazygames qr"
         ),
         ToolRegistryEntry(
             "pc_monitor", "PC Monitor",

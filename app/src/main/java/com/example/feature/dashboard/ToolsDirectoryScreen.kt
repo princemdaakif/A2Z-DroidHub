@@ -1583,7 +1583,7 @@ internal fun ToolsDirectorySearchBar(
             .height(50.dp),
         shape = CircleShape,
         color = ObsidianPalette.Surface,
-        border = null,
+        border = BorderStroke(1.dp, ObsidianPalette.Border),
         tonalElevation = 0.dp,
         shadowElevation = 0.dp
     ) {
