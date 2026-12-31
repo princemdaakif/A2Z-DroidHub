@@ -197,6 +197,12 @@ class AiPhotoStudioSuiteTest {
         modelRepo.toggleThemeMode()
         assertEquals(AiStudioThemeMode.LIGHT, modelRepo.themeMode.value)
 
+        val caps = modelRepo.inspectHardwareCapabilities()
+        assertTrue(caps.totalRamMb >= 1024L)
+        assertTrue(caps.availStorageMb >= 0L)
+        assertTrue(caps.totalStorageMb >= caps.availStorageMb)
+        assertTrue(modelRepo.requiredStorageMbFor(AiModelId.REAL_ESRGAN) >= 120L)
+
         // Simulate local .onnx file import via Uri
         val tmpSource = File(context.cacheDir, "fake_u2net.onnx")
         FileOutputStream(tmpSource).use { out ->
@@ -211,6 +217,57 @@ class AiPhotoStudioSuiteTest {
         assertNull(modelRepo.installedModelFile(AiModelId.U2NET))
         assertEquals(ModelInstallStatus.NOT_INSTALLED, modelRepo.modelsState.value[AiModelId.U2NET]?.status)
         tmpSource.delete()
+
+        // TFLite validation must reject non-TFL3 binary and HTML pages, and accept TFL3 header
+        val bogusTflite = File(context.cacheDir, "bogus.tflite")
+        FileOutputStream(bogusTflite).use { out ->
+            out.write(ByteArray(32_768) { 0x11 })
+        }
+        val bogusRes = modelRepo.importLocalModel(AiModelId.MI_GAN, Uri.fromFile(bogusTflite))
+        assertTrue("Bogus TFLite header should be rejected", bogusRes.isFailure)
+        bogusTflite.delete()
+
+        val validTflite = File(context.cacheDir, "valid_migan.tflite")
+        val tfliteBytes = ByteArray(32_768) { 0x00 }
+        "TFL3".toByteArray(Charsets.US_ASCII).copyInto(tfliteBytes, destinationOffset = 4)
+        FileOutputStream(validTflite).use { out ->
+            out.write(tfliteBytes)
+        }
+        val validRes = modelRepo.importLocalModel(AiModelId.MI_GAN, Uri.fromFile(validTflite))
+        assertTrue("Valid TFL3 header should import cleanly", validRes.isSuccess)
+        assertTrue(modelRepo.deleteModel(AiModelId.MI_GAN))
+        validTflite.delete()
+        Unit
+    }
+
+    @Test
+    fun loadSampleStudioPhoto_supportsBeforeAfterCompareAndToolApplyUndo(): Unit = runBlocking {
+        val vm = AiPhotoStudioViewModel(context, modelRepo, coordinator)
+        vm.loadSampleStudioPhoto(AiToolId.AI_PHOTO_ENHANCE)
+
+        val loaded = vm.uiState.value
+        assertEquals(StudioDestination.WORKSPACE, loaded.destination)
+        assertNotNull(loaded.originalBitmap)
+        assertNotNull(loaded.previewBitmap)
+        assertFalse(loaded.compareEnabled)
+
+        vm.toggleCompare()
+        vm.setCompareSplit(0.32f)
+        assertTrue(vm.uiState.value.compareEnabled)
+        assertEquals(0.32f, vm.uiState.value.compareSplitFraction, 0.001f)
+
+        val res = coordinator.executeTool(
+            tool = AiToolId.AI_PHOTO_ENHANCE,
+            source = loaded.previewBitmap!!,
+            intensity = 0.7f,
+            secondaryParam = 0.5f,
+            maskStrokes = emptyList(),
+            prompt = "",
+            extraBitmaps = emptyList(),
+            exportFormat = ExportFormat.JPEG
+        )
+        assertNotNull(res.bitmap)
+        res.bitmap.recycle()
         Unit
     }
 

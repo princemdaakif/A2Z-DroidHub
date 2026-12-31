@@ -118,6 +118,7 @@ fun AiPhotoStudioRootScreen(
                     onBack = onBack,
                     onToggleTheme = viewModel::toggleTheme,
                     onPickPhoto = { launchSinglePhoto(null) },
+                    onTrySample = { viewModel.loadSampleStudioPhoto() },
                     onPickCollage = {
                         collagePhotoPicker.launch(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -149,6 +150,7 @@ fun AiPhotoStudioRootScreen(
                     onToggleTheme = viewModel::toggleTheme,
                     onOpenModelManager = viewModel::openModelManager,
                     onPickPhoto = { launchSinglePhoto(state.activeTool) },
+                    onLoadSample = { viewModel.loadSampleStudioPhoto(state.activeTool) },
                     onPickCollage = {
                         collagePhotoPicker.launch(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)

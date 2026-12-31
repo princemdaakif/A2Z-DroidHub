@@ -782,6 +782,8 @@ data class AiModelState(
     val spec: AiModelId,
     val status: ModelInstallStatus = ModelInstallStatus.NOT_INSTALLED,
     val progress: Float = 0f,
+    val downloadedBytes: Long = 0L,
+    val totalBytes: Long = 0L,
     val installedVersion: String? = null,
     val actualSizeBytes: Long = 0L,
     val filePath: String? = null,
@@ -792,6 +794,8 @@ data class AiModelState(
 data class HardwareCapabilities(
     val totalRamMb: Long,
     val availRamMb: Long,
+    val availStorageMb: Long = 0L,
+    val totalStorageMb: Long = 0L,
     val isLowRamDevice: Boolean,
     val supportedAbis: List<String>,
     val nnapiAvailable: Boolean,

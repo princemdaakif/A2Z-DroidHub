@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.content.Context
 import android.net.Uri
 import android.os.Build
+import android.os.StatFs
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import java.io.FileOutputStream
@@ -126,6 +127,10 @@ class AiModelManagerRepository @Inject constructor(
         val gpuOk = runCatching { CompatibilityList().isDelegateSupportedOnThisDevice }.getOrDefault(false)
         val onnxOk = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
 
+        val st = runCatching { StatFs(modelsDir.absolutePath) }.getOrNull()
+        val availStorageMb = ((st?.availableBytes ?: 0L) / (1024L * 1024L)).coerceAtLeast(0L)
+        val totalStorageMb = ((st?.totalBytes ?: 0L) / (1024L * 1024L)).coerceAtLeast(availStorageMb)
+
         val recommendedPreview = when {
             availMb < 800L -> 1080
             isLowRam -> 1440
@@ -140,6 +145,8 @@ class AiModelManagerRepository @Inject constructor(
         return HardwareCapabilities(
             totalRamMb = totalMb,
             availRamMb = availMb,
+            availStorageMb = availStorageMb,
+            totalStorageMb = totalStorageMb,
             isLowRamDevice = isLowRam,
             supportedAbis = abis,
             nnapiAvailable = nnapiOk,
@@ -148,6 +155,14 @@ class AiModelManagerRepository @Inject constructor(
             recommendedMaxPreviewPx = recommendedPreview,
             recommendedTileSize = recommendedTile
         )
+    }
+
+    fun requiredStorageMbFor(spec: AiModelId): Long =
+        (spec.estimatedSizeMb * 1.35f).toLong().coerceAtLeast(10L) + 100L
+
+    fun hasEnoughStorageFor(spec: AiModelId): Boolean {
+        val caps = inspectHardwareCapabilities()
+        return caps.availStorageMb == 0L || caps.availStorageMb >= requiredStorageMbFor(spec)
     }
 
     fun refreshInstalledModels() {
@@ -216,6 +231,16 @@ class AiModelManagerRepository @Inject constructor(
             }
             return
         }
+        val neededMb = requiredStorageMbFor(spec)
+        if (caps.availStorageMb > 0L && caps.availStorageMb < neededMb) {
+            updateModelState(spec) {
+                it.copy(
+                    status = ModelInstallStatus.ERROR,
+                    lastError = "Insufficient storage: needs ~${neededMb} MB free (only ${caps.availStorageMb} MB available)."
+                )
+            }
+            return
+        }
 
         val job = scope.launch {
             val destFile = modelFileFor(spec)
@@ -224,6 +249,8 @@ class AiModelManagerRepository @Inject constructor(
                 it.copy(
                     status = ModelInstallStatus.DOWNLOADING,
                     progress = 0.02f,
+                    downloadedBytes = 0L,
+                    totalBytes = (spec.estimatedSizeMb * 1024L * 1024L).toLong(),
                     lastError = null
                 )
             }
@@ -233,11 +260,14 @@ class AiModelManagerRepository @Inject constructor(
                 var lastErrMsg = "Network error downloading ${spec.displayName}"
 
                 for (url in urlsToTry) {
-                    val outcome = streamDownload(url, tmpFile) { fraction ->
+                    val outcome = streamDownload(url, tmpFile) { copied, total ->
+                        val frac = if (total > 0L) (copied.toFloat() / total.toFloat()) else 0.1f
                         updateModelState(spec) { cur ->
                             cur.copy(
                                 status = ModelInstallStatus.DOWNLOADING,
-                                progress = fraction.coerceIn(0.02f, 0.99f)
+                                progress = frac.coerceIn(0.02f, 0.99f),
+                                downloadedBytes = copied,
+                                totalBytes = if (total > 0L) total else cur.totalBytes
                             )
                         }
                     }
@@ -261,13 +291,14 @@ class AiModelManagerRepository @Inject constructor(
                     return@launch
                 }
 
-                if (tmpFile.length() < MINIMUM_VALID_MODEL_BYTES) {
+                val validationErr = validateModelFile(tmpFile, spec.runtime)
+                if (validationErr != null) {
                     tmpFile.delete()
                     updateModelState(spec) {
                         it.copy(
                             status = ModelInstallStatus.ERROR,
                             progress = 0f,
-                            lastError = "Downloaded file was incomplete or invalid."
+                            lastError = validationErr
                         )
                     }
                     return@launch
@@ -318,7 +349,7 @@ class AiModelManagerRepository @Inject constructor(
     private fun streamDownload(
         url: String,
         tmpFile: File,
-        onProgress: (Float) -> Unit
+        onProgress: (Long, Long) -> Unit
     ): Result<Unit> = runCatching {
         val req = Request.Builder()
             .url(url)
@@ -340,15 +371,37 @@ class AiModelManagerRepository @Inject constructor(
                         if (read <= 0) break
                         output.write(buf, 0, read)
                         copied += read
-                        if (total > 0 && copied - lastEmit >= 128 * 1024) {
+                        if (copied - lastEmit >= 128 * 1024) {
                             lastEmit = copied
-                            onProgress(copied.toFloat() / total.toFloat())
+                            onProgress(copied, total)
                         }
                     }
+                    onProgress(copied, if (total > 0L) total else copied)
                     output.flush()
                 }
             }
         }
+    }
+
+    private fun validateModelFile(file: File, runtime: AiModelRuntime): String? {
+        if (!file.exists() || file.length() < MINIMUM_VALID_MODEL_BYTES) {
+            return "Model file is incomplete or smaller than 16 KB."
+        }
+        val header = ByteArray(64)
+        val n = runCatching { file.inputStream().use { it.read(header) } }.getOrDefault(0)
+        if (n < 8) return "Unreadable model file header."
+        val headText = String(header, 0, minOf(n, 48), Charsets.UTF_8).lowercase()
+        if (headText.contains("<!doctype") || headText.contains("<html") || headText.trimStart().startsWith("{")) {
+            return "Download returned an HTML/JSON error page instead of model weights."
+        }
+        if (runtime == AiModelRuntime.TFLITE) {
+            // FlatBuffer TFLite file identifier at bytes 4..7 is normally "TFL3"
+            val id = String(header, 4, 4, Charsets.US_ASCII)
+            if (id != "TFL3") {
+                return "Invalid TFLite FlatBuffer signature (expected TFL3)."
+            }
+        }
+        return null
     }
 
     fun cancelDownload(spec: AiModelId) {
@@ -371,6 +424,11 @@ class AiModelManagerRepository @Inject constructor(
 
     suspend fun importLocalModel(spec: AiModelId, uri: Uri): Result<AiModelState> = withContext(Dispatchers.IO) {
         runCatching {
+            val caps = inspectHardwareCapabilities()
+            val neededMb = requiredStorageMbFor(spec)
+            if (caps.availStorageMb > 0L && caps.availStorageMb < neededMb) {
+                throw IllegalStateException("Insufficient storage: needs ~${neededMb} MB free (${caps.availStorageMb} MB available)")
+            }
             val dest = modelFileFor(spec)
             val tmp = File(modelsDir, "${spec.fileName}.tmp")
             context.contentResolver.openInputStream(uri)?.use { input ->
@@ -379,9 +437,10 @@ class AiModelManagerRepository @Inject constructor(
                 }
             } ?: throw IllegalStateException("Could not read selected model file")
 
-            if (tmp.length() < MINIMUM_VALID_MODEL_BYTES) {
+            val validationErr = validateModelFile(tmp, spec.runtime)
+            if (validationErr != null) {
                 tmp.delete()
-                throw IllegalStateException("Selected file is too small to be a valid ONNX/TFLite model")
+                throw IllegalStateException(validationErr)
             }
             if (dest.exists()) dest.delete()
             if (!tmp.renameTo(dest)) {

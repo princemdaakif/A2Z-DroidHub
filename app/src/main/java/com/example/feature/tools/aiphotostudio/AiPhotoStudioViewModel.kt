@@ -271,6 +271,37 @@ class AiPhotoStudioViewModel @Inject constructor(
         }
     }
 
+    fun loadSampleStudioPhoto(targetTool: AiToolId? = null) {
+        val sample = AiImageKernels.generateProceduralFromPrompt(
+            prompt = "Neon sunset mountains portrait",
+            width = 960,
+            height = 720,
+            detailIntensity = 0.8f,
+            seedOffset = 0.35f
+        )
+        // Overlay a clean studio portrait/emblem silhouette in center foreground for cutout & enhance tools
+        val mutableSample = sample.copy(Bitmap.Config.ARGB_8888, true)
+        sample.recycle()
+        val canvas = android.graphics.Canvas(mutableSample)
+        val haloPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(120, 255, 224, 178)
+        }
+        canvas.drawCircle(480f, 340f, 155f, haloPaint)
+        val fgPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(38, 44, 72)
+        }
+        canvas.drawCircle(480f, 275f, 76f, fgPaint)
+        canvas.drawOval(345f, 365f, 615f, 670f, fgPaint)
+        val accentPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(255, 64, 129)
+        }
+        canvas.drawCircle(480f, 275f, 24f, accentPaint)
+
+        loadBitmapIntoStudio(mutableSample, targetTool)
+        mutableSample.recycle()
+        _uiState.update { it.copy(lastResultNote = "Sample studio canvas loaded") }
+    }
+
     fun loadCollageUris(uris: List<Uri>) {
         if (uris.isEmpty()) return
         viewModelScope.launch {

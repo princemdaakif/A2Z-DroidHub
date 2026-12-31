@@ -27,7 +27,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Downloading
 import androidx.compose.material.icons.rounded.GridView
@@ -35,6 +37,7 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -44,6 +47,8 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -74,6 +79,7 @@ fun AiPhotoStudioHubScreen(
     onBack: () -> Unit,
     onToggleTheme: () -> Unit,
     onPickPhoto: () -> Unit,
+    onTrySample: () -> Unit,
     onPickCollage: () -> Unit,
     onOpenTool: (AiToolId) -> Unit,
     onOpenWorkspace: () -> Unit,
@@ -82,6 +88,7 @@ fun AiPhotoStudioHubScreen(
 ) {
     val colors = LocalAiStudioColors.current
     var filterSection by remember { mutableStateOf<AiStudioSection?>(null) }
+    var searchQuery by remember { mutableStateOf("") }
 
     val installedCount = remember(modelsState) {
         modelsState.values.count {
@@ -89,12 +96,22 @@ fun AiPhotoStudioHubScreen(
         }
     }
 
-    val displayedSections = remember(filterSection) {
+    val displayedSectionsWithTools = remember(filterSection, searchQuery) {
+        val q = searchQuery.trim().lowercase()
         val allToolSections = AiStudioSection.entries.filter { it != AiStudioSection.AI_MODEL_MANAGER }
-        if (filterSection == null || filterSection == AiStudioSection.AI_MODEL_MANAGER) {
+        val baseSections = if (filterSection == null || filterSection == AiStudioSection.AI_MODEL_MANAGER) {
             allToolSections
         } else {
             listOf(filterSection!!)
+        }
+        baseSections.mapNotNull { sec ->
+            val tools = AiToolId.forSection(sec).filter { tool ->
+                q.isBlank() ||
+                    tool.displayName.lowercase().contains(q) ||
+                    tool.shortLabel.lowercase().contains(q) ||
+                    tool.description.lowercase().contains(q)
+            }
+            if (tools.isEmpty()) null else sec to tools
         }
     }
 
@@ -250,12 +267,12 @@ fun AiPhotoStudioHubScreen(
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Button(
                                     onClick = onPickPhoto,
                                     modifier = Modifier
-                                        .weight(1f)
+                                        .weight(1.15f)
                                         .minimumInteractiveComponentSize()
                                         .testTag("ai_studio_pick_photo_btn"),
                                     shape = RoundedCornerShape(14.dp),
@@ -269,14 +286,34 @@ fun AiPhotoStudioHubScreen(
                                         contentDescription = null,
                                         modifier = Modifier.size(18.dp)
                                     )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Open Photo", maxLines = 1)
+                                    Spacer(Modifier.width(5.dp))
+                                    Text("Open Photo", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+
+                                OutlinedButton(
+                                    onClick = onTrySample,
+                                    modifier = Modifier
+                                        .weight(0.95f)
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("ai_studio_try_sample_btn"),
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, colors.accentPurple.copy(alpha = 0.7f)),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.textPrimary)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AutoFixHigh,
+                                        contentDescription = null,
+                                        tint = colors.accentPurple,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Sample", maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
 
                                 OutlinedButton(
                                     onClick = onPickCollage,
                                     modifier = Modifier
-                                        .weight(1f)
+                                        .weight(0.9f)
                                         .minimumInteractiveComponentSize()
                                         .testTag("ai_studio_pick_collage_btn"),
                                     shape = RoundedCornerShape(14.dp),
@@ -286,10 +323,11 @@ fun AiPhotoStudioHubScreen(
                                     Icon(
                                         imageVector = Icons.Rounded.GridView,
                                         contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
+                                        tint = colors.accentCyan,
+                                        modifier = Modifier.size(17.dp)
                                     )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Collage", maxLines = 1)
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Collage", maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
 
@@ -329,6 +367,56 @@ fun AiPhotoStudioHubScreen(
                     }
                 }
 
+                // Tool Search Field
+                item(key = "hub_search_bar") {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = {
+                            Text(
+                                text = "Search 33 AI tools (e.g. Upscaler, LaMa, Sky, Retouch)...",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = colors.textMuted
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = "Search tools",
+                                tint = colors.accentCyan
+                            )
+                        },
+                        trailingIcon = {
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(
+                                    onClick = { searchQuery = "" },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Clear search",
+                                        tint = colors.textSecondary
+                                    )
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(16.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = colors.accentPink,
+                            unfocusedBorderColor = colors.border,
+                            focusedContainerColor = colors.surface,
+                            unfocusedContainerColor = colors.surface,
+                            focusedTextColor = colors.textPrimary,
+                            unfocusedTextColor = colors.textPrimary
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("ai_studio_search_input")
+                    )
+                }
+
                 // 9-Section Horizontal Category Strip
                 item(key = "hub_section_chips") {
                     LazyRow(
@@ -338,6 +426,7 @@ fun AiPhotoStudioHubScreen(
                         item(key = "sec_all") {
                             SectionFilterChip(
                                 label = "All 9 Sections",
+                                icon = Icons.Rounded.AutoAwesome,
                                 selected = filterSection == null,
                                 accent = colors.accentPink,
                                 onClick = { filterSection = null }
@@ -346,6 +435,7 @@ fun AiPhotoStudioHubScreen(
                         items(AiStudioSection.entries, key = { it.id }) { sec ->
                             SectionFilterChip(
                                 label = sec.title,
+                                icon = sec.icon,
                                 selected = filterSection == sec,
                                 accent = sec.accentStart,
                                 onClick = {
@@ -406,9 +496,26 @@ fun AiPhotoStudioHubScreen(
                     }
                 }
 
-                // Sections 1..8 with all 33 tools
-                items(displayedSections, key = { it.id }) { section ->
-                    val tools = remember(section) { AiToolId.forSection(section) }
+                if (displayedSectionsWithTools.isEmpty()) {
+                    item(key = "hub_no_matches") {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = colors.surface,
+                            border = BorderStroke(1.dp, colors.border),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "No studio tools match \"$searchQuery\". Clear search or pick another category.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.textSecondary,
+                                modifier = Modifier.padding(18.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Sections 1..8 with filtered tools
+                items(displayedSectionsWithTools, key = { it.first.id }) { (section, tools) ->
                     Surface(
                         shape = RoundedCornerShape(20.dp),
                         color = colors.surface,
@@ -480,6 +587,7 @@ fun AiPhotoStudioHubScreen(
 @Composable
 private fun SectionFilterChip(
     label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
     selected: Boolean,
     accent: Color,
     onClick: () -> Unit
@@ -492,14 +600,25 @@ private fun SectionFilterChip(
         border = BorderStroke(1.dp, if (selected) accent else colors.border),
         modifier = Modifier.minimumInteractiveComponentSize()
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium.copy(
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-            ),
-            color = if (selected) colors.textPrimary else colors.textSecondary,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-        )
+        Row(
+            modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (selected) accent else colors.textSecondary,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                ),
+                color = if (selected) colors.textPrimary else colors.textSecondary
+            )
+        }
     }
 }
 

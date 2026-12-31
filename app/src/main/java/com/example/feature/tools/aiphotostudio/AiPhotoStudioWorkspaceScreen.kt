@@ -5,7 +5,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -85,16 +84,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.min
@@ -108,6 +103,7 @@ fun AiPhotoStudioWorkspaceScreen(
     onToggleTheme: () -> Unit,
     onOpenModelManager: () -> Unit,
     onPickPhoto: () -> Unit,
+    onLoadSample: () -> Unit,
     onPickCollage: () -> Unit,
     onPickCustomBackground: () -> Unit,
     onSelectSection: (AiStudioSection) -> Unit,
@@ -218,6 +214,21 @@ fun AiPhotoStudioWorkspaceScreen(
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        IconButton(
+                            onClick = onToggleCompare,
+                            enabled = state.originalBitmap != null,
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("ai_workspace_compare_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Compare,
+                                contentDescription = "Toggle Before and After comparison",
+                                tint = when {
+                                    state.originalBitmap == null -> colors.textMuted
+                                    state.compareEnabled -> colors.accentPink
+                                    else -> colors.textPrimary
+                                }
+                            )
+                        }
                         IconButton(
                             onClick = onPickPhoto,
                             modifier = Modifier.minimumInteractiveComponentSize().testTag("ai_workspace_open_photo_btn")
@@ -339,15 +350,25 @@ fun AiPhotoStudioWorkspaceScreen(
                                 color = colors.textPrimary
                             )
                             if (state.activeTool != AiToolId.AI_TEXT_TO_IMAGE) {
-                                Button(
-                                    onClick = onPickPhoto,
-                                    shape = RoundedCornerShape(14.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = colors.accentPink),
-                                    modifier = Modifier.minimumInteractiveComponentSize().testTag("ai_workspace_empty_pick_btn")
-                                ) {
-                                    Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null)
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("Choose Photo")
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Button(
+                                        onClick = onPickPhoto,
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = colors.accentPink),
+                                        modifier = Modifier.minimumInteractiveComponentSize().testTag("ai_workspace_empty_pick_btn")
+                                    ) {
+                                        Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null)
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Choose Photo")
+                                    }
+                                    OutlinedButton(
+                                        onClick = onLoadSample,
+                                        shape = RoundedCornerShape(14.dp),
+                                        border = BorderStroke(1.dp, colors.accentCyan),
+                                        modifier = Modifier.minimumInteractiveComponentSize().testTag("ai_workspace_empty_sample_btn")
+                                    ) {
+                                        Text("Try Sample", color = colors.accentCyan)
+                                    }
                                 }
                             }
                         }
@@ -370,47 +391,51 @@ fun AiPhotoStudioWorkspaceScreen(
                             }
                         }
 
-                        val gestureModifier = if (brushPaintActive && state.bottomTab == WorkspaceBottomTab.TOOLS) {
-                            Modifier.pointerInput(state.brushRadiusNorm, state.isEraserMode) {
-                                detectDragGestures(
-                                    onDragStart = { start ->
-                                        activeStrokePoints.clear()
-                                        activeStrokePoints.add(
-                                            BrushPoint(
-                                                (start.x / size.width.toFloat()).coerceIn(0f, 1f),
-                                                (start.y / size.height.toFloat()).coerceIn(0f, 1f)
-                                            )
-                                        )
-                                    },
-                                    onDrag = { change, _ ->
-                                        change.consume()
-                                        activeStrokePoints.add(
-                                            BrushPoint(
-                                                (change.position.x / size.width.toFloat()).coerceIn(0f, 1f),
-                                                (change.position.y / size.height.toFloat()).coerceIn(0f, 1f)
-                                            )
-                                        )
-                                    },
-                                    onDragEnd = {
-                                        if (activeStrokePoints.isNotEmpty()) {
-                                            onAddStroke(
-                                                BrushStroke(
-                                                    points = activeStrokePoints.toList(),
-                                                    radiusNorm = state.brushRadiusNorm,
-                                                    isEraser = state.isEraserMode
+                        val gestureModifier = when {
+                            state.compareEnabled && originalBmp != null -> Modifier
+                            brushPaintActive && state.bottomTab == WorkspaceBottomTab.TOOLS -> {
+                                Modifier.pointerInput(state.brushRadiusNorm, state.isEraserMode) {
+                                    detectDragGestures(
+                                        onDragStart = { start ->
+                                            activeStrokePoints.clear()
+                                            activeStrokePoints.add(
+                                                BrushPoint(
+                                                    (start.x / size.width.toFloat()).coerceIn(0f, 1f),
+                                                    (start.y / size.height.toFloat()).coerceIn(0f, 1f)
                                                 )
                                             )
+                                        },
+                                        onDrag = { change, _ ->
+                                            change.consume()
+                                            activeStrokePoints.add(
+                                                BrushPoint(
+                                                    (change.position.x / size.width.toFloat()).coerceIn(0f, 1f),
+                                                    (change.position.y / size.height.toFloat()).coerceIn(0f, 1f)
+                                                )
+                                            )
+                                        },
+                                        onDragEnd = {
+                                            if (activeStrokePoints.isNotEmpty()) {
+                                                onAddStroke(
+                                                    BrushStroke(
+                                                        points = activeStrokePoints.toList(),
+                                                        radiusNorm = state.brushRadiusNorm,
+                                                        isEraser = state.isEraserMode
+                                                    )
+                                                )
+                                            }
+                                            activeStrokePoints.clear()
                                         }
-                                        activeStrokePoints.clear()
-                                    }
-                                )
+                                    )
+                                }
                             }
-                        } else {
-                            Modifier.pointerInput(Unit) {
-                                detectTransformGestures { _, pan, zoom, _ ->
-                                    val nextZoom = (zoomScale * zoom).coerceIn(1f, 5f)
-                                    zoomScale = nextZoom
-                                    panOffset = if (nextZoom <= 1.01f) Offset.Zero else panOffset + pan
+                            else -> {
+                                Modifier.pointerInput(Unit) {
+                                    detectTransformGestures { _, pan, zoom, _ ->
+                                        val nextZoom = (zoomScale * zoom).coerceIn(1f, 5f)
+                                        zoomScale = nextZoom
+                                        panOffset = if (nextZoom <= 1.01f) Offset.Zero else panOffset + pan
+                                    }
                                 }
                             }
                         }
@@ -427,67 +452,20 @@ fun AiPhotoStudioWorkspaceScreen(
                                 .then(gestureModifier),
                             contentAlignment = Alignment.Center
                         ) {
-                            val previewImg = remember(previewBmp) { previewBmp.asImageBitmap() }
-                            val originalImg = remember(originalBmp) { originalBmp?.asImageBitmap() }
-
-                            Image(
-                                bitmap = previewImg,
-                                contentDescription = "Edited photo preview",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .graphicsLayer {
-                                        if (state.bottomTab == WorkspaceBottomTab.CROP) {
-                                            rotationZ = (state.cropState.rotationQuarterTurns * 90f) + state.cropState.straightenDegrees
-                                            scaleX = if (state.cropState.flipHorizontal) -1f else 1f
-                                            scaleY = if (state.cropState.flipVertical) -1f else 1f
-                                        }
+                            BeforeAfterComparisonSlider(
+                                originalBitmap = originalBmp,
+                                editedBitmap = previewBmp,
+                                compareEnabled = state.compareEnabled,
+                                splitFraction = state.compareSplitFraction,
+                                onSplitChange = onCompareSplitChange,
+                                imageModifier = Modifier.graphicsLayer {
+                                    if (state.bottomTab == WorkspaceBottomTab.CROP) {
+                                        rotationZ = (state.cropState.rotationQuarterTurns * 90f) + state.cropState.straightenDegrees
+                                        scaleX = if (state.cropState.flipHorizontal) -1f else 1f
+                                        scaleY = if (state.cropState.flipVertical) -1f else 1f
                                     }
-                            )
-
-                            // Before / After Comparison Overlay
-                            if (state.compareEnabled && originalImg != null) {
-                                Canvas(modifier = Modifier.fillMaxSize()) {
-                                    val splitX = size.width * state.compareSplitFraction
-                                    clipRect(left = 0f, top = 0f, right = splitX, bottom = size.height) {
-                                        val imgW = originalImg.width.toFloat()
-                                        val imgH = originalImg.height.toFloat()
-                                        val fitScale = min(size.width / imgW, size.height / imgH)
-                                        val drawW = (imgW * fitScale).roundToInt()
-                                        val drawH = (imgH * fitScale).roundToInt()
-                                        val dx = ((size.width - drawW) * 0.5f).roundToInt()
-                                        val dy = ((size.height - drawH) * 0.5f).roundToInt()
-                                        drawImage(
-                                            image = originalImg,
-                                            dstOffset = IntOffset(dx, dy),
-                                            dstSize = androidx.compose.ui.unit.IntSize(drawW, drawH)
-                                        )
-                                    }
-                                    drawLine(
-                                        color = colors.accentPink,
-                                        start = Offset(splitX, 0f),
-                                        end = Offset(splitX, size.height),
-                                        strokeWidth = 3.dp.toPx()
-                                    )
-                                    drawCircle(
-                                        color = colors.accentPink,
-                                        radius = 14.dp.toPx(),
-                                        center = Offset(splitX, size.height * 0.5f)
-                                    )
                                 }
-
-                                // Drag compare handle smoothly across canvas
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .pointerInput(Unit) {
-                                            detectDragGestures { change, _ ->
-                                                change.consume()
-                                                onCompareSplitChange((change.position.x / size.width.toFloat()).coerceIn(0.05f, 0.95f))
-                                            }
-                                        }
-                                )
-                            }
+                            )
 
                             // Brush mask strokes overlay
                             if (state.maskStrokes.isNotEmpty() || activeStrokePoints.isNotEmpty()) {
@@ -530,6 +508,39 @@ fun AiPhotoStudioWorkspaceScreen(
                                         topLeft = Offset(l, t),
                                         size = Size(r - l, b - t),
                                         style = Stroke(width = 2.dp.toPx())
+                                    )
+                                }
+                            }
+                        }
+
+                        // Subtle floating Before/After pill when edits exist
+                        if (originalBmp != null && state.canUndo) {
+                            Surface(
+                                onClick = onToggleCompare,
+                                shape = CircleShape,
+                                color = colors.surface.copy(alpha = 0.9f),
+                                border = BorderStroke(1.dp, if (state.compareEnabled) colors.accentPink else colors.border),
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(10.dp)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("ai_workspace_floating_compare_chip")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Compare,
+                                        contentDescription = null,
+                                        tint = if (state.compareEnabled) colors.accentPink else colors.textSecondary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = if (state.compareEnabled) "Before / After On" else "Compare",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = colors.textPrimary
                                     )
                                 }
                             }
