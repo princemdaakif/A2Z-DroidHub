@@ -11,8 +11,12 @@ import com.google.mlkit.vision.face.FaceDetector
 import com.google.mlkit.vision.face.FaceDetectorOptions
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -23,9 +27,9 @@ import javax.inject.Singleton
 import kotlin.coroutines.resume
 
 /**
- * Offline ML Kit Face Detection guard ("Hide photos with people" — locked ON).
- * Inspects decoded thumbnails locally and persists verdict cache (`id -> hasFace`) to disk so
- * checked wallpapers do not need re-scanning on subsequent launches.
+ * Optional offline ML Kit Face Detection guard ("Hide photos with people").
+ * OFF by default so athletes, superheroes, actors, and anime characters appear instantly.
+ * When turned ON in Settings, inspects thumbnails concurrently in bounded batches with timeouts.
  */
 @Singleton
 class WallpaperFaceFilter @Inject constructor(
@@ -45,7 +49,7 @@ class WallpaperFaceFilter @Inject constructor(
         runCatching {
             val opts = FaceDetectorOptions.Builder()
                 .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
-                .setMinFaceSize(0.10f)
+                .setMinFaceSize(0.12f)
                 .build()
             FaceDetection.getClient(opts)
         }.onFailure { err ->
@@ -91,32 +95,53 @@ class WallpaperFaceFilter @Inject constructor(
     }
 
     /**
-     * Filters out any wallpaper whose thumbnail contains a detected human face.
-     * Reuses cached verdicts to avoid repeated decoding/network requests.
+     * Filters out any wallpaper whose thumbnail contains a detected human face when enabled.
+     * Scans uncached items concurrently in chunks of 6 with a 3.5s per-thumbnail timeout for speed.
      */
-    suspend fun filterOutFaces(items: List<WallpaperEntity>): List<WallpaperEntity> = withContext(Dispatchers.IO) {
-        if (items.isEmpty()) return@withContext items
+    suspend fun filterOutFaces(
+        items: List<WallpaperEntity>,
+        enabled: Boolean = true
+    ): List<WallpaperEntity> = withContext(Dispatchers.IO) {
+        if (!enabled || items.isEmpty()) return@withContext items
         ensureLoaded()
 
-        var dirty = false
         val filtered = ArrayList<WallpaperEntity>(items.size)
+        val pending = ArrayList<WallpaperEntity>()
         for (wp in items) {
             val cached = verdictCache[wp.id]
             if (cached != null) {
                 if (!cached) filtered += wp
-                continue
-            }
-
-            // Fast scan of lightweight thumbnail on background IO thread
-            val hasFace = detectFaceInThumbnail(wp.thumbUrl)
-            if (hasFace != null) {
-                verdictCache[wp.id] = hasFace
-                dirty = true
-                if (!hasFace) filtered += wp
             } else {
-                // If offline/runtime unavailable, keep if metadata is strictly safe
-                filtered += wp
+                pending += wp
             }
+        }
+        if (pending.isEmpty()) return@withContext filtered
+
+        var dirty = false
+        val keepById = ConcurrentHashMap<String, Boolean>()
+        pending.chunked(6).forEach { chunk ->
+            coroutineScope {
+                chunk.map { wp ->
+                    async {
+                        val hasFace = withTimeoutOrNull(PER_THUMB_TIMEOUT_MS) {
+                            detectFaceInThumbnail(wp.thumbUrl)
+                        }
+                        if (hasFace != null) {
+                            verdictCache[wp.id] = hasFace
+                            dirty = true
+                            keepById[wp.id] = !hasFace
+                        } else {
+                            // Timeout or detector unavailable: keep item if metadata is strictly safe
+                            keepById[wp.id] = true
+                        }
+                    }
+                }.awaitAll()
+            }
+        }
+
+        // Preserve original item order for scanned items
+        items.forEach { wp ->
+            if (keepById[wp.id] == true) filtered += wp
         }
         if (dirty) persistCache()
         filtered
@@ -172,5 +197,6 @@ class WallpaperFaceFilter @Inject constructor(
 
     companion object {
         private const val TAG = "WallpaperFaceFilter"
+        private const val PER_THUMB_TIMEOUT_MS = 3_500L
     }
 }

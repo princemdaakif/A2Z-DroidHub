@@ -17,6 +17,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -25,6 +26,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.coroutineContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -80,6 +82,7 @@ class WallpaperViewModel @Inject constructor(
     val uiState: StateFlow<WallpaperUiState> = _uiState
 
     private var searchDebounceJob: Job? = null
+    private var activeSearchJob: Job? = null
     private val optimisticFavorites = MutableStateFlow<Map<String, Boolean>>(emptyMap())
 
     private fun List<WallpaperEntity>.withOptimisticFavorites(overrides: Map<String, Boolean>): List<WallpaperEntity> {
@@ -204,33 +207,35 @@ class WallpaperViewModel @Inject constructor(
             val snap = runCatching { preferencesRepository.getSnapshot() }.getOrNull()
             val reportedIds = snap?.wallpaperReportedIds ?: emptySet()
 
-            // First-launch after v3 update: wipe Coil/JSON caches & delete legacy/disallowed Room records
+            // Upgrade to v4: keep all safe wallpapers, purge only reported/18+/nudity rows,
+            // and auto-enable newly added free keyless servers (Openverse, Lexica, Art Institute).
             val needsGuardPurge = snap?.wallpaperGuardVersionCleaned != WallpaperSfwGuard.GUARD_VERSION
             if (needsGuardPurge) {
-                managerHelper.clearImageCaches()
                 faceFilter.clearVerdictCache()
                 val allRows = wallpaperDao.getAllWallpapers()
                 if (allRows.isNotEmpty()) {
                     val badIds = allRows.filter { row ->
-                        WallpaperSfwGuard.shouldPurgeCachedEntity(row, reportedIds) ||
-                            row.category.equals("Anime", ignoreCase = true) ||
-                            row.category.equals("Male Anime", ignoreCase = true) ||
-                            row.sourceProvider.equals("OPENVERSE", ignoreCase = true)
+                        WallpaperSfwGuard.shouldPurgeCachedEntity(row, reportedIds)
                     }.map { it.id }
                     if (badIds.isNotEmpty()) {
                         badIds.chunked(200).forEach { chunk -> wallpaperDao.deleteByIds(chunk) }
                     }
                 }
+                if (snap != null) {
+                    val existing = apiProviders.parseEnabledSources(snap.wallpaperEnabledSourcesCsv).toMutableSet()
+                    existing += WallpaperSourceId.OPENVERSE
+                    existing += WallpaperSourceId.LEXICA
+                    existing += WallpaperSourceId.ARTIC
+                    existing += WallpaperSourceId.WALLHAVEN
+                    existing += WallpaperSourceId.WIKIMEDIA
+                    preferencesRepository.setWallpaperSettings(
+                        enabledSourcesCsv = existing.joinToString(",") { it.name }
+                    )
+                }
                 preferencesRepository.setWallpaperGuardVersionCleaned(WallpaperSfwGuard.GUARD_VERSION)
             }
 
             apiProviders.invalidateStaleFeedCacheIfNeeded()
-
-            // Migrate legacy enabled sources CSV if it still references OPENVERSE
-            if (snap != null && snap.wallpaperEnabledSourcesCsv.contains("OPENVERSE", ignoreCase = true)) {
-                val migratedCsv = WallpaperSourceId.entries.joinToString(",") { it.name }
-                preferencesRepository.setWallpaperSettings(enabledSourcesCsv = migratedCsv)
-            }
 
             // Always filter Room rows on startup against reported IDs + disallowlist
             val existingRoom = wallpaperDao.getAllWallpapers()
@@ -337,6 +342,7 @@ class WallpaperViewModel @Inject constructor(
 
     fun closeSearchOverlay() {
         searchDebounceJob?.cancel()
+        activeSearchJob?.cancel()
         _uiState.value = _uiState.value.copy(
             isSearchOverlayOpen = false,
             isSearching = false,
@@ -354,13 +360,11 @@ class WallpaperViewModel @Inject constructor(
             searchQuery = effectiveQuery,
             searchFilterNotice = when {
                 hasBadWord -> WallpaperSfwGuard.FILTER_APPLIED_NOTICE
-                effectiveQuery.isBlank() -> null
-                !WallpaperSfwGuard.isQueryAllowed(effectiveQuery) && effectiveQuery.trim().length >= 3 ->
-                    WallpaperSfwGuard.UNSUPPORTED_SEARCH_NOTICE
                 else -> null
             }
         )
         searchDebounceJob?.cancel()
+        activeSearchJob?.cancel()
         val trimmed = effectiveQuery.trim()
         if (trimmed.isEmpty()) {
             _uiState.value = _uiState.value.copy(isSearching = false, searchResults = emptyList())
@@ -368,8 +372,10 @@ class WallpaperViewModel @Inject constructor(
         }
         if (trimmed.length < 2) return
         searchDebounceJob = viewModelScope.launch {
-            delay(400L)
-            executeLiveSearch(trimmed, saveToRecent = false)
+            delay(200L)
+            activeSearchJob = launch {
+                executeLiveSearch(trimmed, saveToRecent = false)
+            }
         }
     }
 
@@ -378,12 +384,13 @@ class WallpaperViewModel @Inject constructor(
         val sanitized = WallpaperSfwGuard.sanitizeUserQuery(raw)
         val clean = sanitized.cleanQuery
         searchDebounceJob?.cancel()
+        activeSearchJob?.cancel()
         _uiState.value = _uiState.value.copy(
             searchQuery = clean,
             isSearchOverlayOpen = true,
             searchFilterNotice = when {
                 sanitized.removedTerms.isNotEmpty() -> WallpaperSfwGuard.FILTER_APPLIED_NOTICE
-                sanitized.wasFiltered || clean.isBlank() -> WallpaperSfwGuard.UNSUPPORTED_SEARCH_NOTICE
+                sanitized.wasFiltered -> WallpaperSfwGuard.UNSUPPORTED_SEARCH_NOTICE
                 else -> null
             },
             statusMessage = if (sanitized.removedTerms.isNotEmpty()) WallpaperSfwGuard.FILTER_APPLIED_NOTICE else _uiState.value.statusMessage
@@ -392,7 +399,7 @@ class WallpaperViewModel @Inject constructor(
             _uiState.value = _uiState.value.copy(isSearching = false, searchResults = emptyList())
             return
         }
-        viewModelScope.launch {
+        activeSearchJob = viewModelScope.launch {
             executeLiveSearch(clean, saveToRecent = true)
         }
     }
@@ -413,21 +420,26 @@ class WallpaperViewModel @Inject constructor(
         }
         withContext(Dispatchers.IO) {
             val lower = safeQ.lowercase(Locale.ROOT)
+            val queryTokens = lower.split(Regex("\\s+")).filter { it.length >= 2 }
             val broken = _uiState.value.brokenWallpaperIds
             val reported = settings.value.wallpaperReportedIds
-            val localMatches = allWallpapers.value.filter {
-                it.id !in broken &&
-                    !WallpaperSfwGuard.shouldPurgeCachedEntity(it, reported) &&
-                    (
-                        it.title.lowercase(Locale.ROOT).contains(lower) ||
-                            it.category.lowercase(Locale.ROOT).contains(lower) ||
-                            it.tagsCsv.lowercase(Locale.ROOT).contains(lower) ||
-                            it.author.lowercase(Locale.ROOT).contains(lower)
-                        )
+
+            val diskCached = apiProviders.readLocalFeedCache(
+                WallpaperCategory.ALL,
+                WallpaperFeedMode.TRENDING,
+                safeQ
+            ).filter { it.id !in broken && !WallpaperSfwGuard.shouldPurgeCachedEntity(it, reported) }
+
+            val localMatches = allWallpapers.value.filter { wp ->
+                if (wp.id in broken || WallpaperSfwGuard.shouldPurgeCachedEntity(wp, reported)) return@filter false
+                val haystack = "${wp.title} ${wp.category} ${wp.tagsCsv} ${wp.author}".lowercase(Locale.ROOT)
+                haystack.contains(lower) || (queryTokens.size > 1 && queryTokens.all { haystack.contains(it) })
             }
+            val instantMatches = WallpaperParsingAndValidation.deduplicateWallpapers(diskCached + localMatches)
+            coroutineContext.ensureActive()
             _uiState.value = _uiState.value.copy(
                 isSearching = true,
-                searchResults = localMatches
+                searchResults = instantMatches
             )
 
             if (settings.value.offlineModeEnabled) {
@@ -442,17 +454,19 @@ class WallpaperViewModel @Inject constructor(
                 qualityFilter = _uiState.value.qualityFilter,
                 orientationFilter = _uiState.value.orientationFilter
             )
+            coroutineContext.ensureActive()
             val merged = if (outcome.items.isNotEmpty()) {
                 upsertPreservingUserFlags(outcome.items)
             } else {
                 emptyList()
             }
-            val combined = WallpaperParsingAndValidation.deduplicateWallpapers(merged + localMatches)
+            val combined = WallpaperParsingAndValidation.deduplicateWallpapers(merged + instantMatches)
                 .filter {
                     it.id !in _uiState.value.brokenWallpaperIds &&
                         !WallpaperSfwGuard.shouldPurgeCachedEntity(it, reported)
                 }
 
+            coroutineContext.ensureActive()
             _uiState.value = _uiState.value.copy(
                 isSearching = false,
                 searchResults = combined,
@@ -954,6 +968,19 @@ class WallpaperViewModel @Inject constructor(
                 .toMutableSet()
             if (category.name in current) current.remove(category.name) else current.add(category.name)
             preferencesRepository.setWallpaperSettings(autoChangeCategoriesCsv = current.joinToString(","))
+        }
+    }
+
+    fun toggleHidePeople(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferencesRepository.setWallpaperSettings(hidePeopleEnabled = enabled)
+            _uiState.value = _uiState.value.copy(
+                statusMessage = if (enabled) {
+                    "Hide photos with people turned ON"
+                } else {
+                    "Hide photos with people turned OFF (all safe topics visible)"
+                }
+            )
         }
     }
 

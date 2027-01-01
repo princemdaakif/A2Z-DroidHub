@@ -671,6 +671,7 @@ fun WallpaperSettingsTab(
     ) -> Unit,
     onToggleSource: (WallpaperSourceId, Boolean) -> Unit,
     onToggleAutoChangeCategory: (WallpaperCategory) -> Unit,
+    onToggleHidePeople: (Boolean) -> Unit,
     onOpenFilterDialog: () -> Unit,
     onOpenCredits: () -> Unit,
     onTestNotification: () -> Unit,
@@ -744,7 +745,7 @@ fun WallpaperSettingsTab(
                                 color = WpPalette.TextPrimary
                             )
                             Text(
-                                text = "Sources are filtered · No explicit, suggestive, or anime feeds",
+                                text = "Child-safe filter ON · Blocks 18+, nudity & explicit content only",
                                 style = DsType.labelSmall,
                                 color = WpPalette.SfwEmeraldAccent
                             )
@@ -769,21 +770,19 @@ fun WallpaperSettingsTab(
                                 color = WpPalette.TextPrimary
                             )
                             Text(
-                                text = "Locked ON · Offline ML Kit Face Detection checks thumbnails on your device before showing them.",
+                                text = "Optional · OFF by default so superheroes, athletes, actors, and anime characters appear. Scans thumbnails on-device when ON.",
                                 style = DsType.labelSmall,
                                 color = WpPalette.TextSecondary
                             )
                         }
                         Switch(
-                            checked = true,
-                            onCheckedChange = null,
-                            enabled = false,
+                            checked = settings.wallpaperHidePeopleEnabled,
+                            onCheckedChange = onToggleHidePeople,
                             colors = SwitchDefaults.colors(
-                                disabledCheckedTrackColor = WpPalette.SfwEmeraldFill.copy(alpha = 0.85f),
-                                disabledCheckedThumbColor = Color.White,
-                                disabledCheckedBorderColor = WpPalette.SfwEmeraldAccent
+                                checkedTrackColor = WpPalette.SfwEmeraldFill,
+                                checkedThumbColor = Color.White
                             ),
-                            modifier = Modifier.testTag("wp_hide_people_locked_switch")
+                            modifier = Modifier.testTag("wp_hide_people_switch")
                         )
                     }
 

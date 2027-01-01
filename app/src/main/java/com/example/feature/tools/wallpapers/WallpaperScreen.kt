@@ -217,6 +217,7 @@ fun WallpaperScreen(
                 isSearching = ui.isSearching,
                 results = ui.searchResults,
                 recentSearches = recentSearches,
+                hidePeopleEnabled = settings.wallpaperHidePeopleEnabled,
                 onQueryChange = viewModel::onSearchQueryChange,
                 onSubmitSearch = { q -> viewModel.submitSearch(q) },
                 onRemoveRecent = viewModel::removeRecentSearch,
@@ -355,7 +356,7 @@ fun WallpaperScreen(
                                         modifier = Modifier.size(19.dp)
                                     )
                                     Text(
-                                        text = "Search Mountains, Space, Forests, Minimal...",
+                                        text = "Search Spiderman, Dhoni, One Piece, BMW...",
                                         style = DsType.bodySecondary,
                                         color = WpPalette.TextSecondary,
                                         maxLines = 1,
@@ -398,6 +399,7 @@ fun WallpaperScreen(
                             } else {
                                 WpFamilySafeBanner(
                                     onClick = { showSourcesFilteredDialog = true },
+                                    hidePeopleEnabled = settings.wallpaperHidePeopleEnabled,
                                     modifier = Modifier
                                         .padding(horizontal = 16.dp, vertical = 4.dp)
                                         .testTag("wp_family_safe_banner")
@@ -506,6 +508,7 @@ fun WallpaperScreen(
                             onUpdateSettings = viewModel::updateWallpaperSettings,
                             onToggleSource = viewModel::toggleSourceEnabled,
                             onToggleAutoChangeCategory = viewModel::toggleAutoChangeCategory,
+                            onToggleHidePeople = viewModel::toggleHidePeople,
                             onOpenFilterDialog = { showSourcesFilteredDialog = true },
                             onOpenCredits = { showCreditsSheet = true },
                             onTestNotification = viewModel::triggerManualDailyNotificationTest,
@@ -1036,6 +1039,7 @@ private fun WallpaperSearchScreen(
     isSearching: Boolean,
     results: List<WallpaperEntity>,
     recentSearches: List<String>,
+    hidePeopleEnabled: Boolean = false,
     onQueryChange: (String) -> Unit,
     onSubmitSearch: (String) -> Unit,
     onRemoveRecent: (String) -> Unit,
@@ -1106,7 +1110,7 @@ private fun WallpaperSearchScreen(
                             Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                                 if (query.isEmpty()) {
                                     Text(
-                                        "Search Mountains, Space, Minimal, Dark AMOLED...",
+                                        "Search Spiderman, Dhoni, One Piece, BMW, Space...",
                                         style = DsType.bodySecondary,
                                         color = WpPalette.TextSecondary,
                                         maxLines = 1,
@@ -1143,6 +1147,7 @@ private fun WallpaperSearchScreen(
 
                 WpFamilySafeBanner(
                     onClick = onOpenFilterDialog,
+                    hidePeopleEnabled = hidePeopleEnabled,
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
                 )
 
@@ -1263,7 +1268,7 @@ private fun WallpaperSearchScreen(
                             .padding(horizontal = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text("Suggested Safe Themes", style = DsType.titleSmall, color = WpPalette.TextPrimary)
+                        Text("Popular Safe Searches", style = DsType.titleSmall, color = WpPalette.TextPrimary)
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -1300,7 +1305,7 @@ private fun WallpaperSearchScreen(
                     Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                         DsEmptyState(
                             icon = Icons.Rounded.Search,
-                            message = "No family-safe matches found for \"$query\".",
+                            message = "No child-safe matches found for \"$query\". Try another character, celebrity, car, or theme.",
                             actionLabel = "Clear search",
                             onAction = { onQueryChange("") }
                         )
@@ -1577,6 +1582,7 @@ internal fun WpFamilySafeBadge(
 @Composable
 internal fun WpFamilySafeBanner(
     onClick: () -> Unit,
+    hidePeopleEnabled: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -1602,7 +1608,11 @@ internal fun WpFamilySafeBanner(
                     .background(WpPalette.SfwEmeraldAccent)
             )
             Text(
-                text = "Sources are filtered · People & face hiding ON • Tap for details",
+                text = if (hidePeopleEnabled) {
+                    "Child-safe mode ON · 18+ & nudity blocked · Faces hidden"
+                } else {
+                    "Child-safe mode ON · Only 18+ & nudity blocked • Tap for details"
+                },
                 style = DsType.labelSmall.copy(fontSize = TextUnit(11f, TextUnitType.Sp)),
                 color = WpPalette.SfwEmeraldAccent,
                 maxLines = 1,
@@ -1633,27 +1643,32 @@ internal fun SourcesFilteredExplanationDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "Wallpaper Studio combines multiple layers of protection to keep your feed scenic and family-friendly without accounts or API keys:",
+                    "Wallpaper Studio keeps every search fast, free, and child-safe across multiple keyless public servers:",
                     style = DsType.bodySecondary,
                     color = WpPalette.TextSecondary
                 )
                 Text(
-                    "• Safe Category & Keyword Allowlist: Limited to 14 landscape, space, art, and minimal categories.",
+                    "• Only 18+ & Nudity Blocked: Explicit, adult, nudity, pornography, hentai, ecchi, bikini/lingerie, and gore content are strictly blocked.",
                     style = DsType.labelSmall,
                     color = WpPalette.TextPrimary
                 )
                 Text(
-                    "• Filtered Public Sources: Wallhaven is locked to General SFW results with strict negative exclusions; Wikimedia Commons requires verified author & license metadata.",
+                    "• All Safe Topics Enabled: Search superheroes (Spiderman, Iron Man), anime (One Piece), sports (Dhoni), actors, cars (BMW), gaming, AMOLED, and nature.",
                     style = DsType.labelSmall,
                     color = WpPalette.TextPrimary
                 )
                 Text(
-                    "• Offline Face Check: Hide photos with people is permanently ON using offline ML Kit Face Detection on thumbnails before they appear.",
+                    "• Multi-Server Fast Search: Searches Wallhaven (SFW only), Openverse (mature=false), Lexica Art (nsfw=false), Wikimedia Commons, Art Institute, and NASA in parallel.",
                     style = DsType.labelSmall,
                     color = WpPalette.TextPrimary
                 )
                 Text(
-                    "• Instant Reporting: Automated filters are thorough, though no filter can guarantee 100% accuracy. Use Report this wallpaper in the viewer to permanently hide any image.",
+                    "• Optional Face Hiding: Turn \"Hide photos with people\" ON or OFF in Settings anytime (OFF by default so characters and athletes appear).",
+                    style = DsType.labelSmall,
+                    color = WpPalette.TextPrimary
+                )
+                Text(
+                    "• Instant Reporting: Automated filters are thorough, though no filter is 100%. Use Report this wallpaper in the viewer to permanently hide any image.",
                     style = DsType.labelSmall,
                     color = WpPalette.TextSecondary
                 )

@@ -142,12 +142,13 @@ data class UserSettings(
     val wallpaperAutoApplyTarget: String = "NONE", // NONE, HOME, LOCK, BOTH
     val wallpaperLastSyncMs: Long = 0L,
     val wallpaperLastDailyDate: String = "",
-    val wallpaperEnabledSourcesCsv: String = "BING,NASA,WALLHAVEN,PICSUM,WIKIMEDIA,GITHUB_CURATED",
+    val wallpaperEnabledSourcesCsv: String = "BING,NASA,WALLHAVEN,OPENVERSE,LEXICA,ARTIC,PICSUM,WIKIMEDIA,GITHUB_CURATED",
     val wallpaperRecentSearchesCsv: String = "",
     val wallpaperAutoChangeHours: Int = 24, // 1, 6, 24
     val wallpaperAutoChangeCategoriesCsv: String = "",
     val wallpaperReportedIds: Set<String> = emptySet(),
     val wallpaperGuardVersionCleaned: Int = 0,
+    val wallpaperHidePeopleEnabled: Boolean = false,
     // App Store channel controls (strictly stable-only by default)
     val storeIncludeBetaDev: Boolean = false,
     val storeBetaOptInPackages: Set<String> = emptySet()
@@ -275,6 +276,7 @@ class PreferencesRepository @Inject constructor(
         val WP_AUTO_CHANGE_CATS_CSV = stringPreferencesKey("wp_auto_change_cats_csv")
         val WP_REPORTED_IDS = stringSetPreferencesKey("wp_reported_ids")
         val WP_GUARD_VERSION_CLEANED = intPreferencesKey("wp_guard_version_cleaned")
+        val WP_HIDE_PEOPLE_ENABLED = booleanPreferencesKey("wp_hide_people_enabled")
         val STORE_INCLUDE_BETA_DEV = booleanPreferencesKey("store_include_beta_dev")
         val STORE_BETA_OPT_IN_PKGS = stringSetPreferencesKey("store_beta_opt_in_packages")
     }
@@ -393,12 +395,13 @@ class PreferencesRepository @Inject constructor(
             wallpaperLastDailyDate = prefs[Keys.WP_LAST_DAILY_DATE] ?: "",
             wallpaperEnabledSourcesCsv = prefs[Keys.WP_ENABLED_SOURCES_CSV]
                 ?.takeIf { it.isNotBlank() }
-                ?: "BING,NASA,WALLHAVEN,PICSUM,WIKIMEDIA,GITHUB_CURATED",
+                ?: "BING,NASA,WALLHAVEN,OPENVERSE,LEXICA,ARTIC,PICSUM,WIKIMEDIA,GITHUB_CURATED",
             wallpaperRecentSearchesCsv = prefs[Keys.WP_RECENT_SEARCHES_CSV] ?: "",
             wallpaperAutoChangeHours = (prefs[Keys.WP_AUTO_CHANGE_HOURS] ?: 24).takeIf { it in setOf(1, 6, 24) } ?: 24,
             wallpaperAutoChangeCategoriesCsv = prefs[Keys.WP_AUTO_CHANGE_CATS_CSV] ?: "",
             wallpaperReportedIds = prefs[Keys.WP_REPORTED_IDS] ?: emptySet(),
             wallpaperGuardVersionCleaned = prefs[Keys.WP_GUARD_VERSION_CLEANED] ?: 0,
+            wallpaperHidePeopleEnabled = prefs[Keys.WP_HIDE_PEOPLE_ENABLED] ?: false,
             storeIncludeBetaDev = prefs[Keys.STORE_INCLUDE_BETA_DEV] ?: false,
             storeBetaOptInPackages = prefs[Keys.STORE_BETA_OPT_IN_PKGS] ?: emptySet()
         )
@@ -553,7 +556,8 @@ class PreferencesRepository @Inject constructor(
         enabledSourcesCsv: String? = null,
         recentSearchesCsv: String? = null,
         autoChangeHours: Int? = null,
-        autoChangeCategoriesCsv: String? = null
+        autoChangeCategoriesCsv: String? = null,
+        hidePeopleEnabled: Boolean? = null
     ) {
         context.settingsDataStore.edit { p ->
             dailySyncEnabled?.let { p[Keys.WP_DAILY_SYNC_ENABLED] = it }
@@ -568,6 +572,7 @@ class PreferencesRepository @Inject constructor(
             recentSearchesCsv?.let { p[Keys.WP_RECENT_SEARCHES_CSV] = it }
             autoChangeHours?.let { h -> p[Keys.WP_AUTO_CHANGE_HOURS] = if (h in setOf(1, 6, 24)) h else 24 }
             autoChangeCategoriesCsv?.let { p[Keys.WP_AUTO_CHANGE_CATS_CSV] = it }
+            hidePeopleEnabled?.let { p[Keys.WP_HIDE_PEOPLE_ENABLED] = it }
         }
     }
 

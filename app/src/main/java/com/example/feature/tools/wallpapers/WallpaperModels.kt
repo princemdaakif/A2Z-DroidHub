@@ -173,41 +173,101 @@ enum class WallpaperCategory(
         wallhavenQuery = "colorful texture palette gradient",
         fallbackThumbUrl = "https://picsum.photos/id/1039/360/780.webp",
         gradientColors = 0xFF059669L to 0xFFF59E0BL
+    ),
+    SUPERHEROES(
+        displayName = "Superheroes",
+        fullTitle = "Superheroes",
+        subtitle = "Spiderman, Iron Man, Batman & comic heroes",
+        tagBadge = "Heroes · HD",
+        searchQuery = "superhero spiderman iron man batman",
+        wallhavenQuery = "spiderman iron man batman superhero",
+        fallbackThumbUrl = "https://picsum.photos/id/1042/360/780.webp",
+        gradientColors = 0xFFB91C1CL to 0xFF1D4ED8L
+    ),
+    ANIME(
+        displayName = "Anime",
+        fullTitle = "Anime",
+        subtitle = "One Piece, Naruto & clean child-safe anime art",
+        tagBadge = "SFW Anime",
+        searchQuery = "one piece naruto anime art",
+        wallhavenQuery = "one piece naruto anime",
+        fallbackThumbUrl = "https://picsum.photos/id/1022/360/780.webp",
+        gradientColors = 0xFF7C3AEDL to 0xFFEC4899L
+    ),
+    CARS(
+        displayName = "Cars",
+        fullTitle = "Cars",
+        subtitle = "BMW, supercars, bikes & sleek racing machines",
+        tagBadge = "Auto · 4K",
+        searchQuery = "bmw sports car supercar racing",
+        wallhavenQuery = "bmw supercar sports car",
+        fallbackThumbUrl = "https://picsum.photos/id/1071/360/780.webp",
+        gradientColors = 0xFF0F172AL to 0xFFDC2626L
+    ),
+    SPORTS(
+        displayName = "Sports",
+        fullTitle = "Sports",
+        subtitle = "Cricket, Dhoni, football & stadium action",
+        tagBadge = "Sports · HD",
+        searchQuery = "cricket dhoni football stadium sports",
+        wallhavenQuery = "cricket football stadium sports",
+        fallbackThumbUrl = "https://picsum.photos/id/1058/360/780.webp",
+        gradientColors = 0xFF047857L to 0xFFF59E0BL
+    ),
+    GAMING(
+        displayName = "Gaming",
+        fullTitle = "Gaming",
+        subtitle = "Cyberpunk worlds, game art & setup backdrops",
+        tagBadge = "Game · 4K",
+        searchQuery = "gaming cyber neon fantasy world",
+        wallhavenQuery = "video games fantasy art",
+        fallbackThumbUrl = "https://picsum.photos/id/180/360/780.webp",
+        gradientColors = 0xFF312E81L to 0xFF06B6D4L
     );
 
     companion object {
         val browsableCategories: List<WallpaperCategory> = listOf(
+            SUPERHEROES,
+            ANIME,
+            CARS,
+            SPORTS,
+            GAMING,
+            DARK_AND_AMOLED,
             NATURE,
             MOUNTAINS,
+            SPACE,
             OCEAN_AND_BEACHES,
             FORESTS,
             SKY_AND_CLOUDS,
-            SPACE,
             CITIES_AND_ARCHITECTURE,
             ANIMALS_AND_WILDLIFE,
             FLOWERS,
             ABSTRACT_AND_GRADIENTS,
             MINIMAL,
             TECHNOLOGY,
-            DARK_AND_AMOLED,
             COLORS
         )
 
         val discoverChipCategories: List<WallpaperCategory> = listOf(
             ALL,
+            SUPERHEROES,
+            ANIME,
+            CARS,
+            SPORTS,
+            GAMING,
+            DARK_AND_AMOLED,
             NATURE,
             MOUNTAINS,
+            SPACE,
             OCEAN_AND_BEACHES,
             FORESTS,
             SKY_AND_CLOUDS,
-            SPACE,
             CITIES_AND_ARCHITECTURE,
             ANIMALS_AND_WILDLIFE,
             FLOWERS,
             ABSTRACT_AND_GRADIENTS,
             MINIMAL,
             TECHNOLOGY,
-            DARK_AND_AMOLED,
             COLORS
         )
 
@@ -294,18 +354,21 @@ enum class WallpaperAutoChangeInterval(val hours: Int, val label: String) {
 }
 
 /**
- * Exact 6 free keyless public wallpaper sources.
+ * Free keyless public wallpaper sources (zero API keys or logins required).
  */
 enum class WallpaperSourceId(
     val displayName: String,
     val licenseSummary: String,
     val attributionUrl: String
 ) {
+    WALLHAVEN("Wallhaven", "Wallhaven Public SFW Archive", "https://wallhaven.cc"),
+    OPENVERSE("Openverse", "CC / Public Domain via Openverse", "https://openverse.org"),
+    LEXICA("Lexica Art", "Public SFW Art Search via Lexica", "https://lexica.art"),
+    WIKIMEDIA("Wikimedia Commons", "CC-BY / CC0 / Public Domain", "https://commons.wikimedia.org"),
+    ARTIC("Art Institute", "Public Domain Collection (Chicago)", "https://www.artic.edu"),
     BING("Bing Daily", "Bing Daily Wallpaper Archive", "https://www.bing.com"),
     NASA("NASA", "NASA Public Domain Archive", "https://images.nasa.gov"),
-    WALLHAVEN("Wallhaven", "Wallhaven Public General SFW", "https://wallhaven.cc"),
     PICSUM("Lorem Picsum", "Unsplash License via Lorem Picsum", "https://picsum.photos"),
-    WIKIMEDIA("Wikimedia Commons", "CC-BY / CC0 / Public Domain", "https://commons.wikimedia.org"),
     GITHUB_CURATED("GitHub Curated", "A2Z DroidHub Open Collection", "https://github.com/princemdaakif/A2Z-DroidHub")
 }
 
@@ -520,11 +583,13 @@ object WallpaperParsingAndValidation {
         category: WallpaperCategory,
         feedMode: WallpaperFeedMode,
         lowDataMode: Boolean = true,
+        queryTag: String = "",
         nowMs: Long = System.currentTimeMillis()
     ): List<WallpaperEntity> {
         val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return emptyList()
         val data = root.optJSONArray("data") ?: return emptyList()
         val out = ArrayList<WallpaperEntity>(data.length())
+        val cleanQueryTag = cleanText(queryTag).take(40)
         for (i in 0 until data.length()) {
             val item = data.optJSONObject(i) ?: continue
             val purity = item.optString("purity", "sfw")
@@ -532,8 +597,8 @@ object WallpaperParsingAndValidation {
             val urlStr = item.optString("url")
             val fullUrl = item.optString("path")
 
-            // Strict General + SFW only (zero anime/people/sketchy/nsfw)
-            if (!whCategory.equals("general", ignoreCase = true) || !purity.equals("sfw", ignoreCase = true)) {
+            // Strictly SFW only; allows General, Anime, and People categories for Zedge-style variety
+            if (!purity.equals("sfw", ignoreCase = true)) {
                 continue
             }
             if (!WallpaperSfwGuard.isMetadataSafe(
@@ -563,7 +628,7 @@ object WallpaperParsingAndValidation {
             val w = item.optInt("dimension_x", 0)
             val h = item.optInt("dimension_y", 0)
             if (!isValidImageUrl(fullUrl) || !isValidImageUrl(thumbUrl) || !isSupportedImageMime(mime)) continue
-            if (!meetsMinResolution(w, h, 1080)) continue
+            if (!meetsMinResolution(w, h, 800)) continue
 
             val colorsArr = item.optJSONArray("colors")
             val paletteHexes = buildList {
@@ -579,21 +644,22 @@ object WallpaperParsingAndValidation {
             val views = item.optLong("views", 0L)
             val favs = item.optLong("favorites", 0L)
             val tier = classifyQualityTier(w, h)
-            val resolvedCat = when (category) {
-                WallpaperCategory.ALL -> {
-                    if (dominantHex.equals("#000000", ignoreCase = true)) {
-                        WallpaperCategory.DARK_AND_AMOLED.displayName
-                    } else {
-                        WallpaperCategory.NATURE.displayName
-                    }
-                }
-                else -> category.displayName
+            val resolvedCat = when {
+                category != WallpaperCategory.ALL -> category.displayName
+                whCategory.equals("anime", ignoreCase = true) -> WallpaperCategory.ANIME.displayName
+                dominantHex.equals("#000000", ignoreCase = true) -> WallpaperCategory.DARK_AND_AMOLED.displayName
+                else -> WallpaperCategory.NATURE.displayName
             }
-            val title = "$resolvedCat · #$whId"
+            val title = if (cleanQueryTag.isNotBlank()) {
+                "${cleanQueryTag.replaceFirstChar { it.uppercase(Locale.ROOT) }} · #$whId"
+            } else {
+                "$resolvedCat · #$whId"
+            }
             val tagsWithPalette = buildList {
+                if (cleanQueryTag.isNotBlank()) add(cleanQueryTag.lowercase(Locale.ROOT))
                 add(resolvedCat.lowercase(Locale.ROOT))
+                add(whCategory.lowercase(Locale.ROOT))
                 add("sfw")
-                add("general")
                 add("wallhaven")
                 paletteHexes.forEach { add("hex:$it") }
             }.joinToString(",")
@@ -717,7 +783,7 @@ object WallpaperParsingAndValidation {
             val thumbUrl = info.optString("thumburl")
             val w = info.optInt("width", 0)
             val h = info.optInt("height", 0)
-            if (!isValidImageUrl(fullUrl) || !isValidImageUrl(thumbUrl) || !meetsMinResolution(w, h, 1080)) continue
+            if (!isValidImageUrl(fullUrl) || !isValidImageUrl(thumbUrl) || !meetsMinResolution(w, h, 800)) continue
 
             val previewUrl = if (thumbUrl.contains("/480px-")) {
                 thumbUrl.replace("/480px-", "/1440px-")
@@ -941,6 +1007,257 @@ object WallpaperParsingAndValidation {
                 qualityTier = "QHD_2K",
                 feedTag = feedMode.name,
                 popularityScore = 380L - i * 2L,
+                isDailyNew = feedMode == WallpaperFeedMode.DAILY_NEW,
+                isTrending = feedMode == WallpaperFeedMode.TRENDING,
+                isLatest = feedMode == WallpaperFeedMode.LATEST,
+                validatedAtMs = nowMs,
+                cachedAtMs = nowMs
+            )
+            if (WallpaperSfwGuard.isSafeWallpaper(entity)) {
+                out += entity
+            }
+        }
+        return out
+    }
+
+    /**
+     * Parses Openverse CC / Public Domain search results (strictly rejects `mature == true`).
+     */
+    fun parseOpenverseSearchJson(
+        rawJson: String,
+        category: WallpaperCategory,
+        feedMode: WallpaperFeedMode,
+        queryTag: String = "",
+        nowMs: Long = System.currentTimeMillis()
+    ): List<WallpaperEntity> {
+        val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return emptyList()
+        val results = root.optJSONArray("results") ?: return emptyList()
+        val out = ArrayList<WallpaperEntity>(results.length())
+        val catName = if (category == WallpaperCategory.ALL) WallpaperCategory.NATURE.displayName else category.displayName
+        val cleanQueryTag = cleanText(queryTag).take(40)
+        for (i in 0 until results.length()) {
+            val item = results.optJSONObject(i) ?: continue
+            if (item.optBoolean("mature", false)) continue
+            val fullUrl = item.optString("url")
+            val thumbUrl = item.optString("thumbnail").ifBlank { fullUrl }
+            if (!isValidImageUrl(fullUrl) || !isValidImageUrl(thumbUrl)) continue
+            val w = item.optInt("width", 0)
+            val h = item.optInt("height", 0)
+            if (w > 0 && h > 0 && !meetsMinResolution(w, h, 600)) continue
+
+            val title = cleanText(item.optString("title"))
+                .take(54)
+                .ifBlank { cleanQueryTag.replaceFirstChar { it.uppercase(Locale.ROOT) }.ifBlank { "Openverse Photo" } }
+            val creator = cleanText(item.optString("creator")).take(54).ifBlank { "Openverse Contributor" }
+            val license = cleanText(item.optString("license")).uppercase(Locale.ROOT).ifBlank { "CC" }
+            val pageUrl = item.optString("foreign_landing_url").ifBlank { "https://openverse.org" }
+
+            val tagsArr = item.optJSONArray("tags")
+            val tagNames = buildList {
+                if (tagsArr != null) {
+                    for (t in 0 until min(tagsArr.length(), 8)) {
+                        val name = cleanText(tagsArr.optJSONObject(t)?.optString("name"))
+                        if (name.isNotBlank()) add(name.lowercase(Locale.ROOT))
+                    }
+                }
+            }
+
+            if (!WallpaperSfwGuard.isMetadataSafe(
+                    title = title,
+                    tagsOrDescription = tagNames.joinToString(" "),
+                    author = creator,
+                    url = pageUrl,
+                    matureFlag = item.optBoolean("mature", false)
+                )
+            ) continue
+
+            val id = item.optString("id").ifBlank { "${fullUrl.hashCode()}_$i" }
+            val tagsCsv = buildList {
+                if (cleanQueryTag.isNotBlank()) add(cleanQueryTag.lowercase(Locale.ROOT))
+                add(catName.lowercase(Locale.ROOT))
+                add("openverse")
+                add("sfw")
+                addAll(tagNames.take(5))
+            }.distinct().joinToString(",")
+
+            val entity = WallpaperEntity(
+                id = "ov_$id",
+                sourceProvider = WallpaperSourceId.OPENVERSE.name,
+                title = title,
+                author = creator,
+                sourcePageUrl = pageUrl,
+                licenseName = "$license · Openverse",
+                licenseUrl = item.optString("license_url").ifBlank { pageUrl },
+                category = catName,
+                tagsCsv = tagsCsv,
+                dominantColorHex = "#14161D",
+                thumbUrl = thumbUrl,
+                previewUrl = fullUrl,
+                fullUrl = fullUrl,
+                width = w.coerceAtLeast(1080),
+                height = h.coerceAtLeast(1080),
+                qualityTier = classifyQualityTier(w.coerceAtLeast(1080), h.coerceAtLeast(1080)),
+                feedTag = feedMode.name,
+                popularityScore = 620L - i * 8L,
+                isDailyNew = feedMode == WallpaperFeedMode.DAILY_NEW,
+                isTrending = feedMode == WallpaperFeedMode.TRENDING,
+                isLatest = feedMode == WallpaperFeedMode.LATEST,
+                validatedAtMs = nowMs,
+                cachedAtMs = nowMs
+            )
+            if (WallpaperSfwGuard.isSafeWallpaper(entity)) {
+                out += entity
+            }
+        }
+        return out
+    }
+
+    /**
+     * Parses Lexica Art public search results (strictly rejects `nsfw == true`).
+     */
+    fun parseLexicaSearchJson(
+        rawJson: String,
+        category: WallpaperCategory,
+        feedMode: WallpaperFeedMode,
+        queryTag: String = "",
+        nowMs: Long = System.currentTimeMillis()
+    ): List<WallpaperEntity> {
+        val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return emptyList()
+        val images = root.optJSONArray("images") ?: return emptyList()
+        val out = ArrayList<WallpaperEntity>(images.length())
+        val catName = if (category == WallpaperCategory.ALL) WallpaperCategory.ABSTRACT_AND_GRADIENTS.displayName else category.displayName
+        val cleanQueryTag = cleanText(queryTag).take(40)
+        for (i in 0 until images.length()) {
+            val item = images.optJSONObject(i) ?: continue
+            if (item.optBoolean("nsfw", false)) continue
+            val fullUrl = item.optString("src")
+            val thumbUrl = item.optString("srcSmall").ifBlank { fullUrl }
+            if (!isValidImageUrl(fullUrl) || !isValidImageUrl(thumbUrl)) continue
+
+            val rawPrompt = cleanText(item.optString("prompt"))
+            val title = rawPrompt.substringBefore(',').trim().take(54)
+                .ifBlank { cleanQueryTag.replaceFirstChar { it.uppercase(Locale.ROOT) }.ifBlank { "Art #${i + 1}" } }
+            val id = item.optString("id").ifBlank { "${fullUrl.hashCode()}_$i" }
+
+            if (!WallpaperSfwGuard.isMetadataSafe(
+                    title = title,
+                    tagsOrDescription = rawPrompt,
+                    url = fullUrl,
+                    matureFlag = item.optBoolean("nsfw", false)
+                )
+            ) continue
+
+            val w = item.optInt("width", 1080).coerceAtLeast(512)
+            val h = item.optInt("height", 1080).coerceAtLeast(512)
+            val tagsCsv = buildList {
+                if (cleanQueryTag.isNotBlank()) add(cleanQueryTag.lowercase(Locale.ROOT))
+                add(catName.lowercase(Locale.ROOT))
+                add("lexica")
+                add("sfw")
+                add("art")
+            }.distinct().joinToString(",")
+
+            val entity = WallpaperEntity(
+                id = "lx_$id",
+                sourceProvider = WallpaperSourceId.LEXICA.name,
+                title = title,
+                author = "Lexica Public Art",
+                sourcePageUrl = "https://lexica.art/?q=${cleanQueryTag.replace(' ', '+')}",
+                licenseName = WallpaperSourceId.LEXICA.licenseSummary,
+                licenseUrl = WallpaperSourceId.LEXICA.attributionUrl,
+                category = catName,
+                tagsCsv = tagsCsv,
+                dominantColorHex = "#14161D",
+                thumbUrl = thumbUrl,
+                previewUrl = fullUrl,
+                fullUrl = fullUrl,
+                width = w,
+                height = h,
+                qualityTier = classifyQualityTier(w, h),
+                feedTag = feedMode.name,
+                popularityScore = 720L - i * 8L,
+                isDailyNew = feedMode == WallpaperFeedMode.DAILY_NEW,
+                isTrending = feedMode == WallpaperFeedMode.TRENDING,
+                isLatest = feedMode == WallpaperFeedMode.LATEST,
+                validatedAtMs = nowMs,
+                cachedAtMs = nowMs
+            )
+            if (WallpaperSfwGuard.isSafeWallpaper(entity)) {
+                out += entity
+            }
+        }
+        return out
+    }
+
+    /**
+     * Parses Art Institute of Chicago public domain search results via IIIF image API.
+     */
+    fun parseArticSearchJson(
+        rawJson: String,
+        category: WallpaperCategory,
+        feedMode: WallpaperFeedMode,
+        queryTag: String = "",
+        nowMs: Long = System.currentTimeMillis()
+    ): List<WallpaperEntity> {
+        val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return emptyList()
+        val data = root.optJSONArray("data") ?: return emptyList()
+        val iiifBase = root.optJSONObject("config")?.optString("iiif_url")
+            ?.takeIf { it.startsWith("http") } ?: "https://www.artic.edu/iiif/2"
+        val out = ArrayList<WallpaperEntity>(data.length())
+        val catName = if (category == WallpaperCategory.ALL) WallpaperCategory.ABSTRACT_AND_GRADIENTS.displayName else category.displayName
+        val cleanQueryTag = cleanText(queryTag).take(40)
+        for (i in 0 until data.length()) {
+            val item = data.optJSONObject(i) ?: continue
+            if (!item.optBoolean("is_public_domain", true)) continue
+            val imageId = item.optString("image_id").takeIf { it.isNotBlank() } ?: continue
+            val thumbUrl = "$iiifBase/$imageId/full/400,/0/default.jpg"
+            val previewUrl = "$iiifBase/$imageId/full/843,/0/default.jpg"
+            val fullUrl = "$iiifBase/$imageId/full/1686,/0/default.jpg"
+            if (!isValidImageUrl(fullUrl) || !isValidImageUrl(thumbUrl)) continue
+
+            val title = cleanText(item.optString("title")).take(54).ifBlank { "Art Institute Work" }
+            val artist = cleanText(item.optString("artist_display")).substringBefore('\n').take(54).ifBlank { "Public Domain" }
+            val thumbMeta = item.optJSONObject("thumbnail")
+            val altText = cleanText(thumbMeta?.optString("alt_text"))
+            val w = thumbMeta?.optInt("width", 1200)?.coerceAtLeast(800) ?: 1200
+            val h = thumbMeta?.optInt("height", 1600)?.coerceAtLeast(800) ?: 1600
+
+            if (!WallpaperSfwGuard.isMetadataSafe(
+                    title = title,
+                    tagsOrDescription = altText,
+                    author = artist,
+                    url = fullUrl
+                )
+            ) continue
+
+            val artId = item.optString("id").ifBlank { imageId }
+            val tagsCsv = buildList {
+                if (cleanQueryTag.isNotBlank()) add(cleanQueryTag.lowercase(Locale.ROOT))
+                add(catName.lowercase(Locale.ROOT))
+                add("artic")
+                add("public domain")
+                add("sfw")
+            }.distinct().joinToString(",")
+
+            val entity = WallpaperEntity(
+                id = "artic_$artId",
+                sourceProvider = WallpaperSourceId.ARTIC.name,
+                title = title,
+                author = artist,
+                sourcePageUrl = "https://www.artic.edu/artworks/$artId",
+                licenseName = "CC0 · Public Domain",
+                licenseUrl = "https://www.artic.edu/open-access/open-access-images",
+                category = catName,
+                tagsCsv = tagsCsv,
+                dominantColorHex = "#14161D",
+                thumbUrl = thumbUrl,
+                previewUrl = previewUrl,
+                fullUrl = fullUrl,
+                width = w,
+                height = h,
+                qualityTier = classifyQualityTier(w, h),
+                feedTag = feedMode.name,
+                popularityScore = 540L - i * 6L,
                 isDailyNew = feedMode == WallpaperFeedMode.DAILY_NEW,
                 isTrending = feedMode == WallpaperFeedMode.TRENDING,
                 isLatest = feedMode == WallpaperFeedMode.LATEST,

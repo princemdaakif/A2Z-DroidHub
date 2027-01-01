@@ -11,32 +11,43 @@ data class SanitizedQueryResult(
 )
 
 /**
- * Always-on Family-Safe Content Guard for Wallpaper Studio (GUARD_VERSION = 3).
- * - Enforces strict allowlist categories (14 family-safe categories only)
- * - Strips/blocks adult, suggestive, anime, and people/portrait terms across queries & metadata
- * - Ensures all legacy unsafe/anime/Openverse Room rows and disk caches are purged on upgrade
+ * Child-Safe Adult/Nudity Guard for Wallpaper Studio (GUARD_VERSION = 4).
+ * - Strictly blocks ONLY nudity, 18+, adult, pornography, hentai, ecchi, bikini/lingerie, and gore
+ * - Allows ALL safe Zedge-style topics: superheroes (Spiderman, Iron Man), anime (One Piece),
+ *   sports/athletes (Dhoni), celebrities/actors (Salman Khan), cars (BMW), gaming, nature, AMOLED, etc.
  */
 object WallpaperSfwGuard {
 
-    const val GUARD_VERSION = 3
+    const val GUARD_VERSION = 4
 
-    const val FILTER_APPLIED_NOTICE = "Sources are filtered for family-safe scenic & art wallpapers."
-    const val UNSUPPORTED_SEARCH_NOTICE = "Try a family-safe theme like Nature, Mountains, Space, Flowers, Minimal, or Dark AMOLED."
+    const val FILTER_APPLIED_NOTICE = "18+ & nudity terms were removed to keep wallpapers child-safe."
+    const val UNSUPPORTED_SEARCH_NOTICE = "18+ and adult searches are blocked for child safety. Try Spiderman, One Piece, Dhoni, BMW, or Nature."
 
     /**
-     * Exact negative exclusion keywords appended to Wallhaven and general search queries.
+     * Strict adult/nudity negative exclusion keywords appended to Wallhaven searches.
+     * Does NOT exclude anime, superheroes, people, or athletes so all safe topics work.
      */
     val WALLHAVEN_NEGATIVE_KEYWORDS = listOf(
-        "girl", "woman", "women", "anime", "manga", "hentai", "nsfw", "nude"
+        "nsfw", "nude", "nudity", "hentai", "ecchi", "porn", "xxx", "bikini", "lingerie"
     )
 
     val STRICT_NEGATIVE_KEYWORDS = (
         WALLHAVEN_NEGATIVE_KEYWORDS + listOf(
-            "female", "waifu", "bikini", "swimsuit", "lingerie", "underwear",
-            "undergarment", "thigh", "stocking", "sexy", "sketchy", "ecchi",
-            "nudity", "naked", "lewd", "scant", "suggestive", "panties",
-            "breast", "cleavage", "glamour", "hot", "cosplay", "portrait",
-            "people", "person", "selfie", "model", "fashion"
+            "naked", "pornography", "erotic", "erotica", "fetish", "sex", "sexy",
+            "swimsuit", "swimsuits", "swimwear", "underwear", "undergarment",
+            "undergarments", "panties", "panty", "bra", "braless", "topless",
+            "boob", "boobs", "breast", "breasts", "cleavage", "tits", "ass",
+            "booty", "oppai", "ahegao", "lewd", "boudoir", "seductive", "pinup",
+            "pin-up", "onlyfans", "playboy", "strip", "stripper", "bdsm",
+            "adult", "r18", "r-18", "nsfl", "gore", "snuff", "rule34", "r34",
+            "doujin", "yuri", "yaoi", "suggestive", "sketchy", "scant",
+            "scantily", "thong", "corset", "thighhigh", "thigh-high", "upskirt",
+            "cameltoe", "milf", "cum", "dick", "cock", "pussy", "vagina",
+            "penis", "nipple", "nipples", "areola", "genital", "genitals",
+            "intercourse", "orgasm", "horny", "slut", "whore", "escort",
+            "incest", "loli", "shota", "chaturbate", "pornhub", "xvideos",
+            "xnxx", "brazzers", "nudes", "bikinis", "lingeries", "waifu",
+            "waifus", "schoolgirl", "catgirl", "bunnygirl"
         )
     ).distinct()
 
@@ -47,59 +58,42 @@ object WallpaperSfwGuard {
         STRICT_NEGATIVE_KEYWORDS.joinToString(" ") { "-$it" }
 
     /**
-     * Safe curated trending search chips shown in Discover & Search (strictly allowlisted).
+     * Popular Zedge-style child-safe trending search chips shown in Search.
      */
     val CURATED_TRENDING_TAGS: List<String> = listOf(
-        "Mountains",
-        "Dark and AMOLED",
+        "Spiderman",
+        "One Piece",
+        "Iron Man",
+        "Dhoni",
+        "BMW",
+        "Dark AMOLED",
+        "Nature",
         "Space",
-        "Ocean and Beaches",
-        "Forests",
         "Minimal",
-        "Flowers",
-        "Animals and Wildlife"
+        "Mountains"
     )
 
-    /**
-     * Allowlist of safe descriptive tokens/themes for user search input.
-     */
-    val ALLOWED_SEARCH_THEMES: Set<String> = setOf(
-        "nature", "mountain", "mountains", "alps", "peak", "peaks", "valley", "canyon", "cliff",
-        "ocean", "oceans", "beach", "beaches", "sea", "coast", "wave", "waves", "island", "lagoon",
-        "forest", "forests", "woods", "pine", "trees", "jungle", "moss", "autumn", "mist",
-        "sky", "clouds", "sunset", "sunrise", "aurora", "northern", "lights", "twilight", "rainbow",
-        "space", "galaxy", "nebula", "cosmos", "stars", "starry", "earth", "moon", "mars", "planet", "planets", "milky", "way",
-        "city", "cities", "architecture", "building", "buildings", "bridge", "skyline", "tower", "street", "urban", "modern",
-        "animal", "animals", "wildlife", "bird", "birds", "eagle", "lion", "tiger", "wolf", "fox", "deer", "owl", "whale", "butterfly",
-        "flower", "flowers", "floral", "rose", "lotus", "cherry", "blossom", "botanical", "garden", "leaf", "leaves", "plant",
-        "abstract", "gradient", "gradients", "fluid", "waves", "geometry", "geometric", "texture", "glass", "3d", "render", "pattern",
-        "minimal", "minimalist", "minimalism", "clean", "simple", "monochrome", "line", "zen",
-        "technology", "tech", "circuit", "hardware", "code", "server", "macro", "chip", "matrix", "futuristic",
-        "dark", "amoled", "oled", "black", "night", "shadow", "midnight", "obsidian", "slate",
-        "color", "colors", "colour", "colorful", "blue", "emerald", "green", "cyan", "indigo", "amber", "gold", "violet", "teal", "orange", "red",
-        "lake", "river", "waterfall", "snow", "winter", "desert", "glacier", "volcano", "rain", "fog", "landscape", "scenic", "wallpaper", "4k", "hd"
+    private val extraBlockedPatterns = listOf(
+        "18+",
+        "18 plus",
+        "r-18",
+        "nsfw",
+        "masturbat\\w*",
+        "prostitut\\w*",
+        "strip\\s*club",
+        "nude\\s*art",
+        "softcore",
+        "hardcore",
+        "hentai\\w*",
+        "furry\\s*nsfw",
+        "bondage",
+        "handjob",
+        "blowjob",
+        "anal\\s*sex"
     )
-
-    private val extraBlockedTerms = listOf(
-        "girls", "females", "women", "waifus", "bikinis", "swimsuits", "swimwear",
-        "lingeries", "undergarments", "thighs", "thighhigh", "thigh-high", "stockings",
-        "nudes", "breasts", "boob", "boobs", "tits", "ass", "booty", "oppai",
-        "ahegao", "yuri", "yaoi", "pinup", "pin-up", "erotic", "erotica",
-        "fetish", "boudoir", "seductive", "topless", "braless", "bra", "panty",
-        "corset", "scantily", "glamor", "babe", "babes", "lady", "ladies",
-        "bishoujo", "shoujo", "shonen", "shounen", "otaku", "schoolgirl",
-        "catgirl", "bunnygirl", "maid", "bikini", "nudity", "porn", "xxx",
-        "adult", "18+", "nsfl", "gore", "blood", "weapon", "gun", "cars",
-        "supercar", "babe", "model", "models", "actress", "actor", "man",
-        "men", "boy", "boys", "guy", "guys", "human", "humans", "face", "faces",
-        "portraits", "selfies", "couple", "couples", "wedding", "bride", "kiss"
-    )
-
-    private val allBlockedTokens: List<String> =
-        (STRICT_NEGATIVE_KEYWORDS + extraBlockedTerms).distinct()
 
     private val blockedWordRegex: Regex = Regex(
-        "\\b(${allBlockedTokens.joinToString("|") { Regex.escape(it) }})\\b",
+        "(?:\\b(?:${STRICT_NEGATIVE_KEYWORDS.joinToString("|") { Regex.escape(it) }})\\b|(?<!\\w)18\\+|\\b(?:${extraBlockedPatterns.joinToString("|")})\\b)",
         RegexOption.IGNORE_CASE
     )
 
@@ -111,47 +105,36 @@ object WallpaperSfwGuard {
     }
 
     /**
-     * Checks whether a user search query matches the family-safe allowlist (every word either
-     * matches an allowed scenic/abstract/nature/color term or is a safe category name) with zero blocked tokens.
+     * Allows ANY safe non-empty query that does not contain 18+, nudity, or explicit terms.
      */
     fun isQueryAllowed(rawQuery: String): Boolean {
         val trimmed = rawQuery.trim()
         if (trimmed.isEmpty()) return false
         if (containsBlockedTerms(trimmed)) return false
-        val tokens = trimmed.lowercase(Locale.ROOT)
-            .split(Regex("[^a-z0-9]+"))
-            .filter { it.length >= 2 }
-        if (tokens.isEmpty()) return false
-        return tokens.all { it in ALLOWED_SEARCH_THEMES }
+        return trimmed.any { it.isLetterOrDigit() }
     }
 
     /**
-     * Enforces allowlist + strips blocked keywords from search queries.
+     * Strips ONLY blocked 18+/nudity/explicit words while preserving all safe queries
+     * such as Spiderman, Dhoni, One Piece, Iron Man, BMW, Salman Khan, Nature, etc.
      */
     fun sanitizeUserQuery(rawQuery: String): SanitizedQueryResult {
         val blockedMatches = blockedWordRegex.findAll(rawQuery).map { it.value }.toList()
-        val words = rawQuery
+        val clean = rawQuery
             .replace(blockedWordRegex, " ")
+            .replace(Regex("\\s+"), " ")
             .trim()
-            .split(Regex("\\s+"))
-            .filter { it.isNotBlank() }
-
-        val allowedWords = words.filter { token ->
-            val norm = token.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]"), "")
-            norm in ALLOWED_SEARCH_THEMES
-        }
-        val droppedNonAllowlisted = words.size != allowedWords.size
-        val clean = allowedWords.joinToString(" ").trim()
+        val hasSafeContent = clean.any { it.isLetterOrDigit() }
         return SanitizedQueryResult(
-            cleanQuery = clean,
-            wasFiltered = blockedMatches.isNotEmpty() || droppedNonAllowlisted,
+            cleanQuery = if (hasSafeContent) clean else "",
+            wasFiltered = blockedMatches.isNotEmpty(),
             removedTerms = blockedMatches,
-            isAllowedSearch = clean.isNotBlank()
+            isAllowedSearch = hasSafeContent
         )
     }
 
     /**
-     * Builds Wallhaven search query with strict `-girl -woman -women -anime -manga -hentai -nsfw -nude`.
+     * Builds Wallhaven search query with strict adult/nudity negative exclusions only.
      */
     fun buildWallhavenQuery(rawQuery: String, category: WallpaperCategory): String {
         val sanitized = sanitizeUserQuery(rawQuery)
@@ -164,7 +147,7 @@ object WallpaperSfwGuard {
     }
 
     /**
-     * Builds a safe search query for general image APIs without people/anime/NSFW noise.
+     * Builds a safe search query for general image APIs.
      */
     fun buildGeneralApiSearchQuery(
         rawQuery: String,
@@ -181,7 +164,8 @@ object WallpaperSfwGuard {
     }
 
     /**
-     * Strict client-side filter applied to every incoming metadata payload before caching or display.
+     * Strict client-side child-safety filter applied to every incoming metadata payload before display.
+     * Allows Wallhaven General, Anime, and People categories ONLY when purity == "sfw".
      */
     fun isMetadataSafe(
         title: String? = null,
@@ -194,8 +178,11 @@ object WallpaperSfwGuard {
     ): Boolean {
         if (matureFlag) return false
         if (!purity.isNullOrBlank() && !purity.equals("sfw", ignoreCase = true)) return false
-        if (!wallhavenCategory.isNullOrBlank() && !wallhavenCategory.equals("general", ignoreCase = true)) {
-            return false
+        if (!wallhavenCategory.isNullOrBlank()) {
+            val catLower = wallhavenCategory.trim().lowercase(Locale.ROOT)
+            if (catLower !in ALLOWED_WALLHAVEN_CATEGORIES) {
+                return false
+            }
         }
 
         val combined = listOfNotNull(title, tagsOrDescription, author, url)
@@ -206,8 +193,10 @@ object WallpaperSfwGuard {
         return true
     }
 
+    private val ALLOWED_WALLHAVEN_CATEGORIES = setOf("general", "anime", "people")
+
     /**
-     * Validates a [WallpaperEntity] against allowed sources, allowed categories, and blocked terms.
+     * Validates a [WallpaperEntity] against allowed sources, allowed categories, and strict 18+/nudity terms.
      */
     fun isSafeWallpaper(entity: WallpaperEntity): Boolean {
         if (entity.sourceProvider !in allowedSourceNames) return false
@@ -228,13 +217,10 @@ object WallpaperSfwGuard {
     }
 
     /**
-     * Determines whether a cached Room/JSON entry should be purged on upgrade (`GUARD_VERSION = 3`)
-     * or due to user report / disallowlisted category or source.
+     * Determines whether a cached Room/JSON entry should be purged due to user report or adult/nudity filter.
      */
     fun shouldPurgeCachedEntity(entity: WallpaperEntity, reportedIds: Set<String> = emptySet()): Boolean {
         if (entity.id in reportedIds) return true
-        if (entity.id.startsWith("curated_male_anime", ignoreCase = true)) return true
-        if (entity.id.startsWith("ov_", ignoreCase = true)) return true
         if (!isSafeWallpaper(entity)) return true
         return false
     }
