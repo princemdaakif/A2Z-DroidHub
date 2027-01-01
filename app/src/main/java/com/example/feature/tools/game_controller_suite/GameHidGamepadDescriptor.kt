@@ -338,6 +338,7 @@ object GameHidGamepadDescriptor {
      */
     fun buildUniqueSdpName(deviceLabel: String?): String {
         val clean = deviceLabel
+            ?.replace(Regex("""[^A-Za-z0-9 _-]"""), " ")
             ?.replace(Regex("""\s+"""), " ")
             ?.trim()
             ?.takeIf { it.isNotBlank() }

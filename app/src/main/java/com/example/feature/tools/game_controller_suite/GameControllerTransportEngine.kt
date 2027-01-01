@@ -1396,7 +1396,7 @@ class GameControllerTransportEngine(
                             if (!connectedFlag.get() && btRegistered) {
                                 connectBluetoothHid(retryHost, silent = false, isCompatRetry = true)
                             }
-                        }, 320L)
+                        }, postRegisterDelayMs())
                         return
                     }
 
@@ -1487,7 +1487,7 @@ class GameControllerTransportEngine(
             }
         }
         btReregisterRunnable = r
-        mainHandler.postDelayed(r, 380L)
+        mainHandler.postDelayed(r, unregisterTeardownDelayMs())
 
         // Safety watchdog: never leave Bluetooth HID stuck if re-register callback never fires
         val watchdog = Runnable {
@@ -1503,7 +1503,7 @@ class GameControllerTransportEngine(
             }
         }
         btReregisterTimeoutRunnable = watchdog
-        mainHandler.postDelayed(watchdog, 4500L)
+        mainHandler.postDelayed(watchdog, if (isLegacyBtStack()) 6500L else 4500L)
     }
 
     @SuppressLint("MissingPermission")
@@ -1571,6 +1571,10 @@ class GameControllerTransportEngine(
                 }
             }
             BluetoothProfile.STATE_DISCONNECTED -> {
+                if (intentionalBtReregister) {
+                    // Ignore expected DISCONNECTED from our own disconnect/unregisterApp() during compat switch
+                    return
+                }
                 val pending = pendingBtConnectHost
                 val samePending = pending != null && device?.address == pending.address
                 if (activeProtocol == ConnectionProtocol.BLUETOOTH && (btConnectedDevice?.address == device?.address || samePending)) {
@@ -2452,5 +2456,17 @@ class GameControllerTransportEngine(
         private const val ADB_CMD_CNXN = 0x4E584E43 // "CNXN"
         private const val ADB_CMD_OPEN = 0x4E45504F // "OPEN"
         private const val ADB_CMD_AUTH = 0x48545541 // "AUTH"
+
+        private fun isLegacyBtStack(): Boolean {
+            if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.S) return true
+            val m = Build.MANUFACTURER.orEmpty().lowercase()
+            val b = Build.BRAND.orEmpty().lowercase()
+            val hw = Build.HARDWARE.orEmpty().lowercase()
+            return m.contains("xiaomi") || b.contains("redmi") || b.contains("poco") ||
+                hw.contains("mt") || hw.contains("mediatek")
+        }
+
+        private fun unregisterTeardownDelayMs(): Long = if (isLegacyBtStack()) 850L else 480L
+        private fun postRegisterDelayMs(): Long = if (isLegacyBtStack()) 650L else 380L
     }
 }

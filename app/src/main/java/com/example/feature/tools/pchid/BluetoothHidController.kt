@@ -84,6 +84,9 @@ class BluetoothHidController(
     private var reregisterFallbackRunnable: Runnable? = null
     private var reregisterTimeoutRunnable: Runnable? = null
     private var lastAttemptedCompatForAddress: String? = null
+    private var lastAttemptedKeyboardOnlyForAddress: String? = null
+    @Volatile private var useKeyboardSubclass: Boolean = false
+    private var testKeyRunnable: Runnable? = null
 
     private fun log(category: String, message: String) {
         mainHandler.post {
@@ -445,15 +448,26 @@ class BluetoothHidController(
                                 }
                                 connectingAddress = target.address
                                 scheduleConnectTimeout(target)
-                                val modeLabel = if (usingCompatDescriptor) "Windows compat" else "standard"
+                                val modeLabel = when {
+                                    useKeyboardSubclass -> "legacy keyboard"
+                                    usingCompatDescriptor -> "Windows compat"
+                                    else -> "standard"
+                                }
                                 log("CONNECT", "Retry ($modeLabel) calling hid.connect(${target.address})")
                                 emit(HidSupportStatus.SUPPORTED, "Retrying ($modeLabel mode)...")
                                 val ok = runCatching { hid.connect(target) }.getOrDefault(false)
                                 log("CONNECT", "Retry ($modeLabel) hid.connect -> $ok")
                                 if (!ok) {
+                                    if (!useKeyboardSubclass && lastAttemptedKeyboardOnlyForAddress != target.address) {
+                                        lastAttemptedKeyboardOnlyForAddress = target.address
+                                        autoRetriedAddress = target.address
+                                        triggerCompatDescriptorReconnect(hid, target, compatMode = true, keyboardSubclass = true)
+                                        return@Runnable
+                                    }
                                     cancelConnectTimeout()
                                     connectingAddress = null
                                     lastAttemptedCompatForAddress = null
+                                    lastAttemptedKeyboardOnlyForAddress = null
                                     val pcName = target.name?.takeIf { it.isNotBlank() } ?: "PC"
                                     emit(
                                         HidSupportStatus.SUPPORTED,
@@ -465,6 +479,7 @@ class BluetoothHidController(
                                 cancelConnectTimeout()
                                 connectingAddress = null
                                 lastAttemptedCompatForAddress = null
+                                lastAttemptedKeyboardOnlyForAddress = null
                                 log("CONNECT", "Retry target $retryAddr no longer bonded")
                                 emit(
                                     HidSupportStatus.SUPPORTED,
@@ -475,7 +490,7 @@ class BluetoothHidController(
                         }
                     }
                     retryActionRunnable = delayedConnect
-                    mainHandler.postDelayed(delayedConnect, 380L)
+                    mainHandler.postDelayed(delayedConnect, postRegisterConnectDelayMs())
                     return
                 }
                 syncAlreadyConnectedFromProxy(hid)
@@ -542,19 +557,32 @@ class BluetoothHidController(
         when (state) {
             BluetoothProfile.STATE_CONNECTED -> {
                 cancelConnectTimeout()
+                intentionalReregister = false
+                activeProtocol = BluetoothHidDevice.PROTOCOL_REPORT_MODE
+                lastAttemptedCompatForAddress = null
+                lastAttemptedKeyboardOnlyForAddress = null
                 currentConnected = device
                 connectingAddress = null
                 inAppPairingActive = false
                 bondFailureCount = 0
                 emitPairingState(step = BtPairingStep.TESTING_KEY, message = "Sending test key to confirm...")
-                val testOk = sendHarmlessTestKey(device)
-                testKeyConfirmed = testOk
-                log("TEST_KEY", if (testOk) "Test key sent (HID verified)" else "Test key send returned false")
-                emitPairingState(
-                    step = BtPairingStep.CONNECTED,
-                    message = if (testOk) "Connected & test key verified" else "Connected"
-                )
                 emit(HidSupportStatus.SUPPORTED, "Connected")
+                // Delay 150ms so older MediaTek/MIUI chips finish opening L2CAP Interrupt channel (PSM 0x13)
+                testKeyRunnable?.let { mainHandler.removeCallbacks(it) }
+                val tk = Runnable {
+                    testKeyRunnable = null
+                    if (currentConnected?.address == device.address && hasConnectPermission()) {
+                        val testOk = sendHarmlessTestKey(device)
+                        testKeyConfirmed = testOk
+                        log("TEST_KEY", if (testOk) "Test key sent (HID verified)" else "Test key send returned false")
+                        emitPairingState(
+                            step = BtPairingStep.CONNECTED,
+                            message = if (testOk) "Connected & test key verified" else "Connected"
+                        )
+                    }
+                }
+                testKeyRunnable = tk
+                mainHandler.postDelayed(tk, 150L)
             }
             BluetoothProfile.STATE_CONNECTING -> {
                 if (currentConnected?.address != device.address) {
@@ -564,6 +592,12 @@ class BluetoothHidController(
                 }
             }
             BluetoothProfile.STATE_DISCONNECTED -> {
+                if (intentionalReregister) {
+                    // Ignore expected teardown DISCONNECTED events triggered by our own disconnect/unregisterApp()
+                    // during compat or legacy-keyboard fallback so the retry completes on MIUI/MediaTek/older Android.
+                    log("HID_STATE", "Ignoring expected DISCONNECTED during HID mode switch (${device.address})")
+                    return
+                }
                 val wasConnectingThis = connectingAddress == device.address
                 val wasConnectedThis = currentConnected?.address == device.address
                 if (wasConnectingThis || wasConnectedThis) {
@@ -576,16 +610,26 @@ class BluetoothHidController(
                 }
                 if (wasConnectingThis) {
                     val hid = hidDevice
-                    // Attempt ONE automatic fallback using Windows-safe Keyboard+Mouse-only descriptor
-                    if (autoRetriedAddress != device.address && hid != null && hasConnectPermission() && !usingCompatDescriptor) {
+                    // Stage 2: Windows-safe Keyboard+Mouse-only descriptor
+                    if (hid != null && hasConnectPermission() && !usingCompatDescriptor && lastAttemptedCompatForAddress != device.address) {
+                        lastAttemptedCompatForAddress = device.address
                         autoRetriedAddress = device.address
-                        triggerCompatDescriptorReconnect(hid, device)
+                        triggerCompatDescriptorReconnect(hid, device, compatMode = true, keyboardSubclass = false)
+                        return
+                    }
+                    // Stage 3: Legacy SUBCLASS1_KEYBOARD fallback for older MIUI/MediaTek/Android 9-12 phones
+                    if (hid != null && hasConnectPermission() && !useKeyboardSubclass && lastAttemptedKeyboardOnlyForAddress != device.address) {
+                        lastAttemptedKeyboardOnlyForAddress = device.address
+                        autoRetriedAddress = device.address
+                        triggerCompatDescriptorReconnect(hid, device, compatMode = true, keyboardSubclass = true)
                         return
                     }
                     bondFailureCount++
                     connectingAddress = null
                     autoRetriedAddress = null
                     pendingReconnectAddress = null
+                    lastAttemptedCompatForAddress = null
+                    lastAttemptedKeyboardOnlyForAddress = null
                     val suggestWifi = BluetoothPairingFormatter.shouldSuggestWifiUltra(bondFailureCount, hidSupportedFlag)
                     val msg = if (suggestWifi) {
                         "PC refused Bluetooth input ($bondFailureCount times). Switch to Wi-Fi Ultra."
@@ -697,7 +741,7 @@ class BluetoothHidController(
                             }
                         }
                         retryTimeoutRunnable = retryTimeout
-                        mainHandler.postDelayed(retryTimeout, RETRY_TIMEOUT_MS)
+                        mainHandler.postDelayed(retryTimeout, retryTimeoutMs())
                         emit(HidSupportStatus.SUPPORTED, "Retrying...")
                         return@Runnable
                     }
@@ -715,7 +759,7 @@ class BluetoothHidController(
             }
         }
         timeoutRunnable = r
-        mainHandler.postDelayed(r, CONNECT_TIMEOUT_MS)
+        mainHandler.postDelayed(r, connectTimeoutMs())
     }
 
     private fun cancelConnectTimeout() {
@@ -731,20 +775,28 @@ class BluetoothHidController(
         reregisterFallbackRunnable = null
         reregisterTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
         reregisterTimeoutRunnable = null
+        testKeyRunnable?.let { mainHandler.removeCallbacks(it) }
+        testKeyRunnable = null
     }
 
     @SuppressLint("MissingPermission")
     private fun triggerCompatDescriptorReconnect(
         hid: BluetoothHidDevice,
         device: BluetoothDevice,
-        compatMode: Boolean = true
+        compatMode: Boolean = true,
+        keyboardSubclass: Boolean = false
     ) {
         cancelConnectTimeout()
         usingCompatDescriptor = compatMode
+        useKeyboardSubclass = keyboardSubclass
         intentionalReregister = true
         pendingReconnectAddress = device.address
         connectingAddress = device.address
-        val modeLabel = if (compatMode) "Windows compat" else "standard"
+        val modeLabel = when {
+            keyboardSubclass -> "legacy keyboard"
+            compatMode -> "Windows compat"
+            else -> "standard"
+        }
         log("CONNECT", "Re-registering HID app ($modeLabel mode) for ${device.address}")
         emit(HidSupportStatus.SUPPORTED, "Retrying ($modeLabel mode)...")
         runCatching { bluetoothAdapter?.cancelDiscovery() }
@@ -752,11 +804,11 @@ class BluetoothHidController(
         runCatching { hid.unregisterApp() }
         val r = Runnable {
             if (pendingReconnectAddress == device.address && currentConnected == null) {
-                registerHidApp(hid, compatMode = compatMode)
+                registerHidApp(hid, compatMode = compatMode, keyboardSubclass = keyboardSubclass)
             }
         }
         reregisterFallbackRunnable = r
-        mainHandler.postDelayed(r, 420L)
+        mainHandler.postDelayed(r, unregisterTeardownDelayMs())
 
         // Safety watchdog so re-registration can never leave the UI stuck on Retrying.
         val watchdog = Runnable {
@@ -765,7 +817,9 @@ class BluetoothHidController(
                 connectingAddress = null
                 intentionalReregister = false
                 usingCompatDescriptor = false
+                useKeyboardSubclass = false
                 lastAttemptedCompatForAddress = null
+                lastAttemptedKeyboardOnlyForAddress = null
                 log("ERROR", "HID re-register timed out for ${device.address}")
                 emit(
                     HidSupportStatus.SUPPORTED,
@@ -775,7 +829,7 @@ class BluetoothHidController(
             }
         }
         reregisterTimeoutRunnable = watchdog
-        mainHandler.postDelayed(watchdog, 4_500L)
+        mainHandler.postDelayed(watchdog, reregisterWatchdogMs())
     }
 
     private fun ensureReceiverRegistered() {
@@ -883,6 +937,11 @@ class BluetoothHidController(
     @SuppressLint("MissingPermission")
     fun start() {
         ensureReceiverRegistered()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            hidSupportedFlag = false
+            emit(HidSupportStatus.UNSUPPORTED, "Bluetooth keyboard mode requires Android 9 or newer. Use Wi-Fi Ultra on this phone.")
+            return
+        }
         val adapter = bluetoothAdapter
         if (adapter == null) {
             emit(HidSupportStatus.UNSUPPORTED, "This device does not have Bluetooth.")
@@ -939,7 +998,11 @@ class BluetoothHidController(
     }
 
     @SuppressLint("MissingPermission")
-    private fun registerHidApp(hid: BluetoothHidDevice, compatMode: Boolean = usingCompatDescriptor) {
+    private fun registerHidApp(
+        hid: BluetoothHidDevice,
+        compatMode: Boolean = usingCompatDescriptor,
+        keyboardSubclass: Boolean = useKeyboardSubclass
+    ) {
         try {
             val sdpName = buildUniqueSdpName(localPhoneName())
             val descriptor = if (compatMode) {
@@ -947,17 +1010,22 @@ class BluetoothHidController(
             } else {
                 HidReportDescriptor.DESCRIPTOR
             }
+            val subclass = if (keyboardSubclass) {
+                BluetoothHidDevice.SUBCLASS1_KEYBOARD
+            } else {
+                BluetoothHidDevice.SUBCLASS1_COMBO
+            }
             val sdp = BluetoothHidDeviceAppSdpSettings(
                 sdpName,
                 "Wireless keyboard & mouse",
                 "A2Z DroidHub",
-                BluetoothHidDevice.SUBCLASS1_COMBO,
+                subclass,
                 descriptor
             )
             // Pass null QoS settings so phone Bluetooth HAL & Windows negotiate default L2CAP MTU reliably.
             val registered = hid.registerApp(sdp, null, null, mainExecutor, hidCallback)
             if (!registered) {
-                // Async BT stack teardown: unregister prior HID app (e.g. Gamepad/TV Remote) and retry after 280ms
+                // Async BT stack teardown: unregister prior HID app (e.g. Gamepad/TV Remote) and retry
                 intentionalReregister = true
                 runCatching { hid.unregisterApp() }
                 mainHandler.postDelayed({
@@ -974,7 +1042,7 @@ class BluetoothHidController(
                             )
                         }
                     }
-                }, 280L)
+                }, unregisterTeardownDelayMs())
             }
         } catch (_: SecurityException) {
             intentionalReregister = false
@@ -1175,7 +1243,9 @@ class BluetoothHidController(
         connectingAddress = null
         pendingReconnectAddress = null
         autoRetriedAddress = null
+        intentionalReregister = false
         lastAttemptedCompatForAddress = null
+        lastAttemptedKeyboardOnlyForAddress = null
         onNumLockChanged(null)
         emit(HidSupportStatus.SUPPORTED, "Disconnected")
     }
@@ -1316,16 +1386,35 @@ class BluetoothHidController(
     }
 
     companion object {
-        private const val CONNECT_TIMEOUT_MS = 5_000L
+        private const val CONNECT_TIMEOUT_MS = 5_500L
+        private const val LEGACY_CONNECT_TIMEOUT_MS = 8_000L
         private const val RETRY_TIMEOUT_MS = 4_500L
+        private const val LEGACY_RETRY_TIMEOUT_MS = 6_500L
         private const val CONNECT_POLL_INTERVAL_MS = 750L
 
+        /** Detects older Android / MIUI / MediaTek stacks that need longer SDP & L2CAP teardown settle windows. */
+        fun isLegacyBtStack(): Boolean {
+            if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.S) return true
+            val m = Build.MANUFACTURER.orEmpty().lowercase()
+            val b = Build.BRAND.orEmpty().lowercase()
+            val hw = Build.HARDWARE.orEmpty().lowercase()
+            return m.contains("xiaomi") || b.contains("redmi") || b.contains("poco") ||
+                hw.contains("mt") || hw.contains("mediatek")
+        }
+
+        private fun connectTimeoutMs(): Long = if (isLegacyBtStack()) LEGACY_CONNECT_TIMEOUT_MS else CONNECT_TIMEOUT_MS
+        private fun retryTimeoutMs(): Long = if (isLegacyBtStack()) LEGACY_RETRY_TIMEOUT_MS else RETRY_TIMEOUT_MS
+        private fun unregisterTeardownDelayMs(): Long = if (isLegacyBtStack()) 850L else 480L
+        private fun postRegisterConnectDelayMs(): Long = if (isLegacyBtStack()) 650L else 420L
+        private fun reregisterWatchdogMs(): Long = if (isLegacyBtStack()) 6_500L else 4_800L
+
         /**
-         * Builds a unique, short SDP HID name per phone (<= 32 chars) so connecting
-         * 5 Android phones simultaneously to one Windows/Mac/Linux PC never collides.
+         * Builds a unique, pure-ASCII short SDP HID name per phone (<= 32 chars) so older
+         * SDP parsers and 5-phone multi-device setups never choke or collide.
          */
         fun buildUniqueSdpName(deviceLabel: String?): String {
             val clean = deviceLabel
+                ?.replace(Regex("""[^A-Za-z0-9 _-]"""), " ")
                 ?.replace(Regex("""\s+"""), " ")
                 ?.trim()
                 ?.takeIf { it.isNotBlank() }
