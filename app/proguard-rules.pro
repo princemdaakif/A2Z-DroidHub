@@ -175,3 +175,35 @@
 -dontwarn org.tensorflow.lite.**
 -dontwarn org.tensorflow.lite.gpu.**
 
+# Keep Game Controller Suite, TV Remote, Wallpapers & Audio Adapters
+-keep class com.example.feature.tools.game_controller_suite.** { *; }
+-keep class com.example.feature.tvremote.** { *; }
+-keep class com.example.feature.tools.wallpapers.** { *; }
+-keep class com.example.audioadapter.** { *; }
+
+# Keep Android Bluetooth HID callbacks, service listeners & reflective removeBond()
+-keepclassmembers class android.bluetooth.BluetoothDevice {
+    public boolean removeBond();
+}
+-keep class * extends android.bluetooth.BluetoothHidDevice$Callback { *; }
+-keep class * extends android.bluetooth.BluetoothProfile$ServiceListener { *; }
+-dontwarn android.bluetooth.**
+
+# Keep Parcelable CREATOR & Serializable members for safe MIUI / older Android state restoration
+-keepclassmembers class * implements android.os.Parcelable {
+    public static final ** CREATOR;
+}
+-keepclassmembers class * implements java.io.Serializable {
+    static final long serialVersionUID;
+    private static final java.io.ObjectStreamField[] serialPersistentFields;
+    private void writeObject(java.io.ObjectOutputStream);
+    private void readObject(java.io.ObjectInputStream);
+    java.lang.Object writeReplace();
+    java.lang.Object readResolve();
+}
+
+# Keep ZXing QR code engine & suppress benign optional compile-time warnings
+-keep class com.google.zxing.** { *; }
+-dontwarn com.google.zxing.**
+-dontwarn org.slf4j.**
+-dontwarn javax.lang.model.**

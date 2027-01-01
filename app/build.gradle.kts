@@ -31,8 +31,12 @@ android {
     versionName = propVersionName ?: parsedTag?.versionName ?: versionFileText.ifBlank { "2.1.0" }
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    multiDexEnabled = true
+    vectorDrawables {
+      useSupportLibrary = true
+    }
     ndk {
-      abiFilters += listOf("arm64-v8a")
+      abiFilters += listOf("arm64-v8a", "armeabi-v7a")
     }
     fun escapeBuildConfig(raw: String?): String =
       "\"" + (raw ?: "").replace("\\", "\\\\").replace("\"", "\\\"") + "\""
@@ -48,7 +52,6 @@ android {
     jniLibs {
       useLegacyPackaging = true
       excludes += setOf(
-        "lib/armeabi-v7a/**",
         "lib/x86/**",
         "lib/x86_64/**"
       )
