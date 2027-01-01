@@ -38,6 +38,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
@@ -327,7 +328,7 @@ fun PcHidConnectedHeader(
         modifier = Modifier
             .fillMaxWidth()
             .statusBarsPadding()
-            .padding(horizontal = 6.dp, vertical = 6.dp),
+            .padding(horizontal = 4.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         IconButton(
@@ -338,7 +339,7 @@ fun PcHidConnectedHeader(
                 imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                 contentDescription = stringResource(R.string.cd_back),
                 tint = colors.textPrimary,
-                modifier = Modifier.size(22.dp)
+                modifier = Modifier.size(21.dp)
             )
         }
         Column(modifier = Modifier.weight(1f)) {
@@ -346,7 +347,7 @@ fun PcHidConnectedHeader(
                 text = computerName,
                 style = MaterialTheme.typography.titleMedium.copy(
                     fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp,
+                    fontSize = 14.sp,
                     letterSpacing = 0.2.sp
                 ),
                 color = colors.textPrimary,
@@ -355,7 +356,7 @@ fun PcHidConnectedHeader(
             )
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Box(
                     modifier = Modifier
@@ -367,7 +368,7 @@ fun PcHidConnectedHeader(
                     text = statusLabel,
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontWeight = FontWeight.Medium,
-                        fontSize = 11.sp
+                        fontSize = 10.5.sp
                     ),
                     color = colors.connectedGreen,
                     maxLines = 1,
@@ -375,28 +376,28 @@ fun PcHidConnectedHeader(
                 )
             }
         }
-        Surface(
-            shape = RoundedCornerShape(10.dp),
-            color = colors.keyBg,
-            border = BorderStroke(1.dp, colors.cardBorder),
+        Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
-                .defaultMinSize(minHeight = 48.dp)
+                .minimumInteractiveComponentSize()
                 .clip(RoundedCornerShape(10.dp))
                 .clickable(onClick = onDisconnect)
                 .testTag("pc_hid_disconnect_btn")
         ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier.padding(horizontal = 12.dp)
+            Surface(
+                shape = RoundedCornerShape(9.dp),
+                color = colors.keyBg,
+                border = BorderStroke(1.dp, colors.cardBorder)
             ) {
                 Text(
                     text = "Disconnect",
                     style = MaterialTheme.typography.labelMedium.copy(
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 12.sp
+                        fontSize = 11.5.sp
                     ),
                     color = colors.textPrimary,
-                    maxLines = 1
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                 )
             }
         }
@@ -408,7 +409,7 @@ fun PcHidConnectedHeader(
                 imageVector = Icons.Rounded.Settings,
                 contentDescription = "Settings and Controls",
                 tint = colors.textSecondary,
-                modifier = Modifier.size(21.dp)
+                modifier = Modifier.size(20.dp)
             )
         }
         IconButton(
@@ -419,7 +420,7 @@ fun PcHidConnectedHeader(
                 imageVector = Icons.Rounded.MoreVert,
                 contentDescription = "More options",
                 tint = colors.textSecondary,
-                modifier = Modifier.size(21.dp)
+                modifier = Modifier.size(20.dp)
             )
         }
     }

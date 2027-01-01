@@ -33,9 +33,10 @@ class PcHidViewModel @Inject constructor(
     @ApplicationContext context: Context
 ) : ViewModel() {
 
-    private val prefsRepo = PcHidPreferencesRepository(context)
+    private val appContext = context.applicationContext
+    private val prefsRepo = PcHidPreferencesRepository(appContext)
     private val hasGyroscope: Boolean =
-        (context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager)
+        (appContext.getSystemService(Context.SENSOR_SERVICE) as? SensorManager)
             ?.getDefaultSensor(Sensor.TYPE_GYROSCOPE) != null
 
     // Offload Bluetooth HID sendReport calls off the UI thread so trackpad drags stay buttery smooth.
@@ -80,6 +81,12 @@ class PcHidViewModel @Inject constructor(
                 )
             }
             lanTransport.requestSwarmList()
+            PcHidForegroundService.startOrUpdate(
+                context = appContext,
+                pcName = pc.name,
+                transportLabel = "Wi-Fi Ultra",
+                isWifi = true
+            )
         },
         onDisconnected = { reason ->
             textSendJob?.cancel()
@@ -105,6 +112,9 @@ class PcHidViewModel @Inject constructor(
                         errorMessage = reason
                     )
                 }
+            }
+            if (_uiState.value.connectedTransport == null) {
+                PcHidForegroundService.stop(appContext)
             }
         },
         onLatencyMs = { ms ->
@@ -244,7 +254,15 @@ class PcHidViewModel @Inject constructor(
                         }
                     )
                 }
-            if (connected == null && _uiState.value.connectedTransport == null) {
+            if (connected != null && _uiState.value.connectedTransport == PcConnectionMode.BLUETOOTH) {
+                PcHidForegroundService.startOrUpdate(
+                    context = appContext,
+                    pcName = connected.name,
+                    transportLabel = "Bluetooth HID",
+                    isWifi = false
+                )
+            } else if (connected == null && _uiState.value.connectedTransport == null) {
+                PcHidForegroundService.stop(appContext)
                 if (textSendJob?.isActive == true || timerJob?.isActive == true) {
                     textSendJob?.cancel()
                     timerJob?.cancel()
@@ -255,6 +273,14 @@ class PcHidViewModel @Inject constructor(
             }
         }
     )
+
+    init {
+        PcHidForegroundService.setDisconnectHandler {
+            viewModelScope.launch(Dispatchers.Main.immediate) {
+                disconnect()
+            }
+        }
+    }
 
     private fun localPhoneNameSafe(): String = runCatching { btController.localPhoneName() }.getOrDefault("This phone")
 
@@ -601,6 +627,7 @@ class PcHidViewModel @Inject constructor(
         } else {
             btController.disconnect()
         }
+        PcHidForegroundService.stop(appContext)
     }
 
     // -------------------------------------------------------------------------
@@ -1012,24 +1039,34 @@ class PcHidViewModel @Inject constructor(
     // -------------------------------------------------------------------------
 
     /**
-     * Launches a Windows app using the universal Win + R -> command -> Enter macro.
-     * Works identically over both Bluetooth HID and Wi-Fi Ultra with zero extra PC tools.
+     * Launches a Windows app using Win + R -> command -> Enter.
+     * For hybrid apps (YouTube, WhatsApp, Instagram, etc.), checks if the native Windows
+     * app / PWA is installed first and opens it; otherwise opens the web URL in Chrome.
      */
     fun launchFavoriteApp(app: FavoriteApp) {
         if (!_uiState.value.isConnected) {
             showInfo("Connect to a PC first to launch ${app.name}.")
             return
         }
-        val cleanCmd = app.command.trim().take(160)
+        val plan = PcQuickLaunchHelper.resolveLaunchPlan(app)
+        val cleanCmd = plan.command.trim().take(PcQuickLaunchHelper.MAX_WIN_R_COMMAND_LENGTH)
         if (cleanCmd.isBlank()) return
         val isWifi = _uiState.value.connectedTransport == PcConnectionMode.WIFI
-        val downMs = if (isWifi) 8L else 14L
-        val gapMs = if (isWifi) 6L else 12L
+        val downMs = when {
+            isWifi -> 5L
+            plan.usesNativeFallback -> 10L
+            else -> 13L
+        }
+        val gapMs = when {
+            isWifi -> 4L
+            plan.usesNativeFallback -> 8L
+            else -> 10L
+        }
 
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 dispatchKeyboard(HidReportDescriptor.MOD_LEFT_GUI, listOf(HidReportDescriptor.usageForLetter('R')))
-                delay(75L)
+                delay(70L)
                 dispatchKeyboard(0, emptyList())
                 delay(280L)
                 for (ch in cleanCmd) {
@@ -1040,7 +1077,7 @@ class PcHidViewModel @Inject constructor(
                     dispatchKeyboard(0, emptyList())
                     delay(gapMs)
                 }
-                delay(40L)
+                delay(45L)
                 dispatchKeyboard(0, listOf(HidReportDescriptor.KEY_ENTER))
                 delay(downMs)
                 dispatchKeyboard(0, emptyList())
@@ -1048,7 +1085,7 @@ class PcHidViewModel @Inject constructor(
                 dispatchKeyboard(0, emptyList())
             }
         }
-        showInfo("Launching ${app.name}...")
+        showInfo(plan.statusLabel)
     }
 
     fun sendImeText(text: String, appendEnter: Boolean = false) {
@@ -1169,6 +1206,8 @@ class PcHidViewModel @Inject constructor(
     }
 
     override fun onCleared() {
+        PcHidForegroundService.setDisconnectHandler(null)
+        PcHidForegroundService.stop(appContext)
         scanJob?.cancel()
         stopSwarmPolling()
         stopPresentationTimer()

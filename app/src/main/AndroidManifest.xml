@@ -543,6 +543,12 @@
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
 
+        <!-- 9g. PC Keyboard & Mouse Keep-Alive Foreground Service (connectedDevice) -->
+        <service
+            android:name=".feature.tools.pchid.PcHidForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
+
         <!-- Battery Charge Session Broadcast Receiver -->
         <receiver
             android:name=".feature.home.BatterySessionReceiver"

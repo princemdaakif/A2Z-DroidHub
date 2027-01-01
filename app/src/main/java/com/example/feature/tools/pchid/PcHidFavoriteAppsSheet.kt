@@ -104,6 +104,133 @@ fun FavoriteAppIcon(
     size: Dp = 28.dp
 ) {
     when (iconKey.lowercase()) {
+        "youtube" -> Canvas(modifier = modifier.size(size)) {
+            val w = this.size.width
+            val h = this.size.height
+            val rectTop = h * 0.14f
+            val rectH = h * 0.72f
+            drawRoundRect(
+                color = Color(0xFFFF0033),
+                topLeft = Offset(0f, rectTop),
+                size = Size(w, rectH),
+                cornerRadius = CornerRadius(w * 0.24f, w * 0.24f)
+            )
+            val playPath = Path().apply {
+                moveTo(w * 0.40f, h * 0.34f)
+                lineTo(w * 0.70f, h * 0.50f)
+                lineTo(w * 0.40f, h * 0.66f)
+                close()
+            }
+            drawPath(playPath, color = Color.White)
+        }
+        "whatsapp" -> Canvas(modifier = modifier.size(size)) {
+            val w = this.size.width
+            val h = this.size.height
+            val c = Offset(w / 2f, h * 0.48f)
+            val r = minOf(w, h) * 0.44f
+            drawCircle(Color(0xFF25D366), radius = r, center = c)
+            val tail = Path().apply {
+                moveTo(w * 0.16f, h * 0.70f)
+                lineTo(w * 0.08f, h * 0.94f)
+                lineTo(w * 0.34f, h * 0.84f)
+                close()
+            }
+            drawPath(tail, color = Color(0xFF25D366))
+            drawCircle(Color.White, radius = r * 0.70f, center = c, style = Stroke(width = w * 0.08f))
+            val handset = Path().apply {
+                moveTo(w * 0.37f, h * 0.34f)
+                quadraticTo(w * 0.35f, h * 0.52f, w * 0.58f, h * 0.62f)
+                lineTo(w * 0.66f, h * 0.55f)
+            }
+            drawPath(handset, color = Color.White, style = Stroke(width = w * 0.11f, cap = StrokeCap.Round))
+        }
+        "instagram" -> Canvas(modifier = modifier.size(size)) {
+            val w = this.size.width
+            val h = this.size.height
+            drawRoundRect(
+                color = Color(0xFFE1306C),
+                size = this.size,
+                cornerRadius = CornerRadius(w * 0.28f, w * 0.28f)
+            )
+            drawRoundRect(
+                color = Color.White,
+                topLeft = Offset(w * 0.18f, h * 0.18f),
+                size = Size(w * 0.64f, h * 0.64f),
+                cornerRadius = CornerRadius(w * 0.18f, w * 0.18f),
+                style = Stroke(width = w * 0.085f)
+            )
+            drawCircle(Color.White, radius = w * 0.16f, center = Offset(w * 0.5f, h * 0.5f), style = Stroke(width = w * 0.085f))
+            drawCircle(Color.White, radius = w * 0.05f, center = Offset(w * 0.68f, h * 0.32f))
+        }
+        "telegram" -> Canvas(modifier = modifier.size(size)) {
+            val w = this.size.width
+            val h = this.size.height
+            drawCircle(Color(0xFF26A5E4), radius = minOf(w, h) / 2f, center = Offset(w / 2f, h / 2f))
+            val plane = Path().apply {
+                moveTo(w * 0.20f, h * 0.50f)
+                lineTo(w * 0.78f, h * 0.27f)
+                lineTo(w * 0.66f, h * 0.77f)
+                lineTo(w * 0.45f, h * 0.61f)
+                close()
+            }
+            drawPath(plane, color = Color.White)
+        }
+        "netflix" -> Box(
+            contentAlignment = Alignment.Center,
+            modifier = modifier
+                .size(size)
+                .clip(RoundedCornerShape(7.dp))
+                .background(Color(0xFF141414))
+                .border(1.dp, Color(0xFFE50914).copy(alpha = 0.55f), RoundedCornerShape(7.dp))
+        ) {
+            Text("N", color = Color(0xFFE50914), fontWeight = FontWeight.ExtraBold, fontSize = (size.value * 0.62f).sp)
+        }
+        "discord" -> Box(
+            contentAlignment = Alignment.Center,
+            modifier = modifier
+                .size(size)
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color(0xFF5865F2))
+        ) {
+            Text("D", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = (size.value * 0.54f).sp)
+        }
+        "gmail" -> Canvas(modifier = modifier.size(size)) {
+            val w = this.size.width
+            val h = this.size.height
+            drawRoundRect(
+                color = Color.White,
+                topLeft = Offset(0f, h * 0.14f),
+                size = Size(w, h * 0.72f),
+                cornerRadius = CornerRadius(w * 0.14f)
+            )
+            val mPath = Path().apply {
+                moveTo(w * 0.10f, h * 0.76f)
+                lineTo(w * 0.10f, h * 0.28f)
+                lineTo(w * 0.50f, h * 0.56f)
+                lineTo(w * 0.90f, h * 0.28f)
+                lineTo(w * 0.90f, h * 0.76f)
+            }
+            drawPath(mPath, color = Color(0xFFEA4335), style = Stroke(width = w * 0.13f, cap = StrokeCap.Round))
+        }
+        "twitter" -> Box(
+            contentAlignment = Alignment.Center,
+            modifier = modifier
+                .size(size)
+                .clip(RoundedCornerShape(7.dp))
+                .background(Color(0xFF0F172A))
+                .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(7.dp))
+        ) {
+            Text("X", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = (size.value * 0.56f).sp)
+        }
+        "facebook" -> Box(
+            contentAlignment = Alignment.Center,
+            modifier = modifier
+                .size(size)
+                .clip(CircleShape)
+                .background(Color(0xFF1877F2))
+        ) {
+            Text("f", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = (size.value * 0.66f).sp)
+        }
         "chrome" -> Canvas(modifier = modifier.size(size)) {
             val w = this.size.width
             val h = this.size.height
@@ -270,7 +397,7 @@ fun FavoriteAppsManagerSheet(
         mutableIntStateOf(
             if (initialModeEdit) 0
             else if (pinnedApps.size < PcHidPreferencesRepository.MAX_FAVORITE_APPS) -1
-            else 2
+            else (PcHidPreferencesRepository.MAX_FAVORITE_APPS - 1)
         )
     }
     var customName by remember { mutableStateOf("") }
@@ -340,7 +467,9 @@ fun FavoriteAppsManagerSheet(
                                 .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            FavoriteAppIcon(iconKey = app.iconKey, size = 26.dp)
+                            val resolvedIcon = PcQuickLaunchHelper.inferIconKey(app.name, app.command, app.iconKey)
+                            val launchPlan = remember(app) { PcQuickLaunchHelper.resolveLaunchPlan(app) }
+                            FavoriteAppIcon(iconKey = resolvedIcon, size = 26.dp)
                             Spacer(Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
@@ -351,7 +480,7 @@ fun FavoriteAppsManagerSheet(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "Win+R → ${app.command}",
+                                    text = if (launchPlan.usesNativeFallback) "Native app → else Chrome" else "Win+R → ${app.command}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = colors.textSecondary,
                                     maxLines = 1,
@@ -384,8 +513,10 @@ fun FavoriteAppsManagerSheet(
             }
 
             if (pinnedApps.size == PcHidPreferencesRepository.MAX_FAVORITE_APPS) {
+                val maxSlots = PcHidPreferencesRepository.MAX_FAVORITE_APPS
+                val activeNum = if (selectedSlot in 0 until maxSlots) selectedSlot + 1 else maxSlots
                 Text(
-                    text = "Tap a slot above to choose which favorite to replace (Slot ${if (selectedSlot in 0..2) selectedSlot + 1 else 3} selected).",
+                    text = "Tap a slot above to replace (Slot $activeNum selected).",
                     style = MaterialTheme.typography.labelSmall,
                     color = colors.primaryGlow
                 )
@@ -491,12 +622,14 @@ fun FavoriteAppsManagerSheet(
                     if (customName.isNotBlank() && customCmd.isNotBlank()) {
                         val targetSlot = if (pinnedApps.size < PcHidPreferencesRepository.MAX_FAVORITE_APPS) null
                         else selectedSlot.takeIf { it in pinnedApps.indices } ?: pinnedApps.lastIndex
+                        val trimmedName = customName.trim()
+                        val trimmedCmd = customCmd.trim()
                         onSaveApp(
                             FavoriteApp(
                                 id = "custom_${UUID.randomUUID().toString().take(8)}",
-                                name = customName.trim(),
-                                command = customCmd.trim(),
-                                iconKey = "app"
+                                name = trimmedName,
+                                command = trimmedCmd,
+                                iconKey = PcQuickLaunchHelper.inferIconKey(trimmedName, trimmedCmd)
                             ),
                             targetSlot
                         )
@@ -521,9 +654,11 @@ fun FavoriteAppsManagerSheet(
             ) {
                 Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
+                val maxSlots = PcHidPreferencesRepository.MAX_FAVORITE_APPS
+                val activeNum = if (selectedSlot in 0 until maxSlots) selectedSlot + 1 else maxSlots
                 Text(
-                    text = if (pinnedApps.size < PcHidPreferencesRepository.MAX_FAVORITE_APPS) "Pin Custom App"
-                    else "Pin to Slot ${if (selectedSlot in 0..2) selectedSlot + 1 else 3}",
+                    text = if (pinnedApps.size < maxSlots) "Pin Custom App"
+                    else "Pin to Slot $activeNum",
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
                 )
             }

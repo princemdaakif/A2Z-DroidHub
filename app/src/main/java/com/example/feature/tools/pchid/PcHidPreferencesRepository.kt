@@ -124,7 +124,7 @@ class PcHidPreferencesRepository(context: Context) {
     }
 
     companion object {
-        const val MAX_FAVORITE_APPS = 3
+        const val MAX_FAVORITE_APPS = 4
         val ALLOWED_DRAG_DELAYS = listOf(200, 300, 500)
 
         private const val PREFS_NAME = "a2z_pc_hid_prefs"
@@ -158,10 +158,17 @@ class PcHidPreferencesRepository(context: Context) {
         )
 
         fun popularFavoriteApps(): List<FavoriteApp> = listOf(
+            FavoriteApp(id = "pop_youtube", name = "YouTube", command = "youtube", iconKey = "youtube"),
+            FavoriteApp(id = "pop_whatsapp", name = "WhatsApp", command = "whatsapp", iconKey = "whatsapp"),
             FavoriteApp(id = "pop_chrome", name = "Chrome", command = "chrome", iconKey = "chrome"),
             FavoriteApp(id = "pop_explorer", name = "Explorer", command = "explorer", iconKey = "explorer"),
             FavoriteApp(id = "pop_vscode", name = "VS Code", command = "code", iconKey = "vscode"),
             FavoriteApp(id = "pop_spotify", name = "Spotify", command = "spotify", iconKey = "spotify"),
+            FavoriteApp(id = "pop_instagram", name = "Instagram", command = "instagram", iconKey = "instagram"),
+            FavoriteApp(id = "pop_telegram", name = "Telegram", command = "telegram", iconKey = "telegram"),
+            FavoriteApp(id = "pop_netflix", name = "Netflix", command = "netflix", iconKey = "netflix"),
+            FavoriteApp(id = "pop_discord", name = "Discord", command = "discord", iconKey = "discord"),
+            FavoriteApp(id = "pop_gmail", name = "Gmail", command = "gmail", iconKey = "gmail"),
             FavoriteApp(id = "pop_notepad", name = "Notepad", command = "notepad", iconKey = "notepad"),
             FavoriteApp(id = "pop_terminal", name = "Terminal", command = "wt", iconKey = "terminal"),
             FavoriteApp(id = "pop_calc", name = "Calculator", command = "calc", iconKey = "calc"),
@@ -193,12 +200,13 @@ class PcHidPreferencesRepository(context: Context) {
                     val name = obj.optString("name").trim()
                     val command = obj.optString("command").trim()
                     if (name.isBlank() || command.isBlank()) continue
+                    val rawIcon = obj.optString("iconKey").ifBlank { "app" }
                     add(
                         FavoriteApp(
                             id = obj.optString("id").ifBlank { UUID.randomUUID().toString() },
                             name = name.take(18),
                             command = command.take(160),
-                            iconKey = obj.optString("iconKey").ifBlank { "app" }
+                            iconKey = PcQuickLaunchHelper.inferIconKey(name, command, rawIcon)
                         )
                     )
                 }

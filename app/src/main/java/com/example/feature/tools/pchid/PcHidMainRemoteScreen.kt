@@ -147,8 +147,8 @@ fun PcHidMainRemoteScreen(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(scrollState)
-            .padding(horizontal = 12.dp, vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .padding(horizontal = 10.dp, vertical = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp)
     ) {
         QuickLaunchFavoritesCard(
             favorites = state.favoriteApps,
@@ -194,7 +194,7 @@ fun PcHidMainRemoteScreen(
             onMouseButtonUp = onMouseButtonUp
         )
 
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(6.dp))
     }
 }
 
@@ -211,21 +211,21 @@ private fun QuickLaunchFavoritesCard(
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
 
-    RemoteGlassCard(colors = colors, contentPadding = 10.dp) {
+    RemoteGlassCard(colors = colors, contentPadding = 8.dp) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            WindowsGlyph(tint = colors.textSecondary, size = 13.dp)
-            Spacer(Modifier.width(7.dp))
+            WindowsGlyph(tint = colors.textSecondary, size = 12.dp)
+            Spacer(Modifier.width(6.dp))
             Text(
                 text = "QUICK LAUNCH • FAVORITES",
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontWeight = FontWeight.Bold,
-                    fontSize = 11.5.sp,
-                    letterSpacing = 0.6.sp
+                    fontSize = 10.5.sp,
+                    letterSpacing = 0.5.sp
                 ),
                 color = colors.textPrimary,
                 maxLines = 1,
@@ -238,33 +238,34 @@ private fun QuickLaunchFavoritesCard(
                     .minimumInteractiveComponentSize()
                     .clip(RoundedCornerShape(6.dp))
                     .clickable(onClick = onEdit)
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                    .padding(horizontal = 8.dp, vertical = 2.dp)
                     .testTag("fav_edit_btn")
             ) {
                 Text(
                     text = "Edit",
                     style = MaterialTheme.typography.labelMedium.copy(
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 12.sp
+                        fontSize = 11.5.sp
                     ),
                     color = colors.primaryGlow
                 )
             }
         }
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(3.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             val slots = favorites.take(PcHidPreferencesRepository.MAX_FAVORITE_APPS)
             slots.forEach { app ->
+                val resolvedIcon = PcQuickLaunchHelper.inferIconKey(app.name, app.command, app.iconKey)
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = colors.keyBg,
                     border = BorderStroke(1.dp, colors.cardBorder),
                     modifier = Modifier
                         .weight(1f)
-                        .height(64.dp)
+                        .height(54.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .clickable {
                             performRemoteHaptic(context, haptic, vibrate, hapticIntensity)
@@ -275,15 +276,15 @@ private fun QuickLaunchFavoritesCard(
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
+                        modifier = Modifier.padding(horizontal = 3.dp, vertical = 4.dp)
                     ) {
-                        FavoriteAppIcon(iconKey = app.iconKey, size = 26.dp)
-                        Spacer(Modifier.height(5.dp))
+                        FavoriteAppIcon(iconKey = resolvedIcon, size = 22.dp)
+                        Spacer(Modifier.height(3.dp))
                         Text(
                             text = app.name,
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontWeight = FontWeight.Medium,
-                                fontSize = 11.sp
+                                fontSize = 10.sp
                             ),
                             color = colors.textPrimary,
                             maxLines = 1,
@@ -293,24 +294,17 @@ private fun QuickLaunchFavoritesCard(
                 }
             }
 
-            repeat((PcHidPreferencesRepository.MAX_FAVORITE_APPS - slots.size).coerceAtLeast(0)) {
+            val remaining = (PcHidPreferencesRepository.MAX_FAVORITE_APPS - slots.size).coerceAtLeast(0)
+            repeat(remaining) { idx ->
                 DashedAddTile(
                     colors = colors,
                     modifier = Modifier
                         .weight(1f)
-                        .height(64.dp),
+                        .height(54.dp)
+                        .let { if (idx == 0) it.testTag("fav_add_btn") else it },
                     onClick = onAdd
                 )
             }
-
-            DashedAddTile(
-                colors = colors,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(64.dp)
-                    .testTag("fav_add_btn"),
-                onClick = onAdd
-            )
         }
     }
 }
@@ -375,10 +369,10 @@ private fun PcKeyboardCard(
     val settings = state.settings
     val kbScale = settings.keyboardScale.coerceIn(0.75f, 1.25f)
     val fontScale = settings.keyLabelSize.scale
-    val keyHeight = (36f * kbScale).dp
-    val fnKeyHeight = (30f * kbScale).dp
-    val rowGap = (4f * kbScale.coerceAtLeast(0.88f)).dp
-    val keyGap = 3.dp
+    val keyHeight = (31f * kbScale).dp
+    val fnKeyHeight = (24f * kbScale).dp
+    val rowGap = (3f * kbScale.coerceAtLeast(0.88f)).dp
+    val keyGap = 2.5.dp
     val vibrate = settings.vibrateOnTap
     val hapticIntensity = settings.hapticIntensity
 
@@ -386,25 +380,25 @@ private fun PcKeyboardCard(
     val focusRequester = remember { FocusRequester() }
     var imeText by remember { mutableStateOf("") }
 
-    RemoteGlassCard(colors = colors, contentPadding = 10.dp) {
+    RemoteGlassCard(colors = colors, contentPadding = 8.dp) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Icon(
                 imageVector = Icons.Rounded.Keyboard,
                 contentDescription = null,
                 tint = colors.textSecondary,
-                modifier = Modifier.size(15.dp)
+                modifier = Modifier.size(14.dp)
             )
             Text(
                 text = "PC KEYBOARD • Tap to type",
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontWeight = FontWeight.Bold,
-                    fontSize = 11.5.sp,
+                    fontSize = 10.5.sp,
                     letterSpacing = 0.4.sp
                 ),
                 color = colors.textPrimary,
@@ -412,15 +406,15 @@ private fun PcKeyboardCard(
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(5.dp))
 
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(38.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .height(34.dp)
+                .clip(RoundedCornerShape(9.dp))
                 .background(colors.recessedBg)
-                .border(1.dp, colors.cardBorder, RoundedCornerShape(10.dp))
+                .border(1.dp, colors.cardBorder, RoundedCornerShape(9.dp))
                 .padding(start = 10.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -495,7 +489,7 @@ private fun PcKeyboardCard(
                 )
             }
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(5.dp))
 
         Column(verticalArrangement = Arrangement.spacedBy(rowGap)) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(keyGap)) {
@@ -509,10 +503,8 @@ private fun PcKeyboardCard(
 
             AnimatedVisibility(visible = settings.showFunctionRow) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(keyGap)
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     val fKeys = listOf(
                         "F1" to HidReportDescriptor.KEY_F1,
@@ -529,7 +521,20 @@ private fun PcKeyboardCard(
                         "F12" to HidReportDescriptor.KEY_F12
                     )
                     fKeys.forEach { (label, usage) ->
-                        CompactKeyCap(label, usage, colors, fnKeyHeight, fontScale, vibrate, hapticIntensity, Modifier.width(34.dp), onPressKey, onReleaseKey, onTapKey, smallLabel = true)
+                        CompactKeyCap(
+                            label = label,
+                            usage = usage,
+                            colors = colors,
+                            height = fnKeyHeight,
+                            fontScale = fontScale * 0.85f,
+                            vibrate = vibrate,
+                            hapticIntensity = hapticIntensity,
+                            modifier = Modifier.weight(1f),
+                            onPress = onPressKey,
+                            onRelease = onReleaseKey,
+                            onTap = onTapKey,
+                            smallLabel = true
+                        )
                     }
                 }
             }
@@ -756,93 +761,76 @@ private fun MediaAndShortcutsCard(
     val haptic = LocalHapticFeedback.current
     var playingState by remember { mutableStateOf(false) }
 
-    val mediaItems = listOf(
+    val primaryMediaRow = listOf(
         RemoteActionItem(Icons.AutoMirrored.Rounded.VolumeOff, "Mute") { onTapMedia(HidReportDescriptor.MEDIA_MUTE) },
         RemoteActionItem(Icons.AutoMirrored.Rounded.VolumeDown, "Vol-") { onTapMedia(HidReportDescriptor.MEDIA_VOLUME_DOWN) },
         RemoteActionItem(Icons.Rounded.FastRewind, "Prev") { onTapMedia(HidReportDescriptor.MEDIA_PREV_TRACK) },
-        RemoteActionItem(if (playingState) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Play", isAccent = true) {
+        RemoteActionItem(if (playingState) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playingState) "Pause" else "Play", isAccent = true) {
             playingState = !playingState
             onTapMedia(HidReportDescriptor.MEDIA_PLAY_PAUSE)
         },
         RemoteActionItem(Icons.Rounded.FastForward, "Next") { onTapMedia(HidReportDescriptor.MEDIA_NEXT_TRACK) },
-        RemoteActionItem(Icons.AutoMirrored.Rounded.VolumeUp, "Vol+") { onTapMedia(HidReportDescriptor.MEDIA_VOLUME_UP) },
-        RemoteActionItem(Icons.Rounded.Fullscreen, "Full") { onTapKey(HidReportDescriptor.KEY_F11) },
-        RemoteActionItem(Icons.Rounded.SkipPrevious, "Slide-") { onTapKey(HidReportDescriptor.KEY_LEFT) },
-        RemoteActionItem(Icons.Rounded.SkipNext, "Slide+") { onTapKey(HidReportDescriptor.KEY_RIGHT) }
+        RemoteActionItem(Icons.AutoMirrored.Rounded.VolumeUp, "Vol+") { onTapMedia(HidReportDescriptor.MEDIA_VOLUME_UP) }
     )
 
-    val shortcutItems = listOf(
+    val secondaryRow = listOf(
+        RemoteActionItem(Icons.Rounded.Fullscreen, "Full") { onTapKey(HidReportDescriptor.KEY_F11) },
+        RemoteActionItem(Icons.Rounded.SkipPrevious, "Slide-") { onTapKey(HidReportDescriptor.KEY_LEFT) },
+        RemoteActionItem(Icons.Rounded.SkipNext, "Slide+") { onTapKey(HidReportDescriptor.KEY_RIGHT) },
         RemoteActionItem(Icons.Rounded.ContentCopy, "Copy") { onTapShortcut(HidReportDescriptor.MOD_LEFT_CTRL, HidReportDescriptor.usageForLetter('C')) },
-        RemoteActionItem(Icons.Rounded.ContentPaste, "Paste") { onTapShortcut(HidReportDescriptor.MOD_LEFT_CTRL, HidReportDescriptor.usageForLetter('V')) },
+        RemoteActionItem(Icons.Rounded.ContentPaste, "Paste") { onTapShortcut(HidReportDescriptor.MOD_LEFT_CTRL, HidReportDescriptor.usageForLetter('V')) }
+    )
+
+    val shortcutRow = listOf(
         RemoteActionItem(Icons.AutoMirrored.Rounded.Undo, "Undo") { onTapShortcut(HidReportDescriptor.MOD_LEFT_CTRL, HidReportDescriptor.usageForLetter('Z')) },
         RemoteActionItem(Icons.Rounded.Save, "Save") { onTapShortcut(HidReportDescriptor.MOD_LEFT_CTRL, HidReportDescriptor.usageForLetter('S')) },
         RemoteActionItem(Icons.Rounded.SwapHoriz, "Switch") { onTapShortcut(HidReportDescriptor.MOD_LEFT_ALT, HidReportDescriptor.KEY_TAB) },
-        RemoteActionItem(Icons.Rounded.Lock, "Lock PC") { onTapShortcut(HidReportDescriptor.MOD_LEFT_GUI, HidReportDescriptor.usageForLetter('L')) },
-        RemoteActionItem(Icons.Rounded.DesktopWindows, "Desktop") { onTapShortcut(HidReportDescriptor.MOD_LEFT_GUI, HidReportDescriptor.usageForLetter('D')) }
+        RemoteActionItem(Icons.Rounded.Lock, "Lock") { onTapShortcut(HidReportDescriptor.MOD_LEFT_GUI, HidReportDescriptor.usageForLetter('L')) },
+        RemoteActionItem(Icons.Rounded.DesktopWindows, "Desk") { onTapShortcut(HidReportDescriptor.MOD_LEFT_GUI, HidReportDescriptor.usageForLetter('D')) }
     )
 
-    RemoteGlassCard(colors = colors, contentPadding = 10.dp) {
+    RemoteGlassCard(colors = colors, contentPadding = 8.dp) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Icon(imageVector = Icons.Rounded.Videocam, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(15.dp))
+            Icon(imageVector = Icons.Rounded.Videocam, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(14.dp))
             Text(
                 text = "MEDIA & SHORTCUTS",
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontWeight = FontWeight.Bold,
-                    fontSize = 11.5.sp,
-                    letterSpacing = 0.6.sp
+                    fontSize = 10.5.sp,
+                    letterSpacing = 0.5.sp
                 ),
                 color = colors.textPrimary
             )
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(6.dp))
 
-        if (compact) {
+        val mediaTileHeight = if (compact) 42.dp else 48.dp
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                mediaItems.forEach { item ->
-                    CompactActionTile(item, colors, false, Modifier.weight(1f)) {
+                primaryMediaRow.forEach { item ->
+                    CompactActionTile(item, colors, showLabel = true, tileHeight = mediaTileHeight, modifier = Modifier.weight(1f)) {
                         performRemoteHaptic(context, haptic, vibrate, hapticIntensity)
                         item.onClick()
                     }
                 }
             }
-            Spacer(Modifier.height(7.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                shortcutItems.forEach { item ->
-                    CompactActionTile(item, colors, false, Modifier.weight(1f)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                secondaryRow.forEach { item ->
+                    CompactActionTile(item, colors, showLabel = true, tileHeight = mediaTileHeight, modifier = Modifier.weight(1f)) {
                         performRemoteHaptic(context, haptic, vibrate, hapticIntensity)
                         item.onClick()
                     }
                 }
             }
-        } else {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                mediaItems.forEach { item ->
-                    CompactActionTile(item, colors, true) {
-                        performRemoteHaptic(context, haptic, vibrate, hapticIntensity)
-                        item.onClick()
-                    }
-                }
-            }
-            Spacer(Modifier.height(7.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                shortcutItems.forEach { item ->
-                    CompactActionTile(item, colors, true) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                shortcutRow.forEach { item ->
+                    CompactActionTile(item, colors, showLabel = true, tileHeight = mediaTileHeight, modifier = Modifier.weight(1f)) {
                         performRemoteHaptic(context, haptic, vibrate, hapticIntensity)
                         item.onClick()
                     }
@@ -858,13 +846,14 @@ private fun CompactActionTile(
     colors: PcHidVisualTokens,
     showLabel: Boolean,
     modifier: Modifier = Modifier,
+    tileHeight: Dp = 44.dp,
     onClick: () -> Unit
 ) {
-    val shape = RoundedCornerShape(9.dp)
+    val shape = RoundedCornerShape(8.dp)
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .height(if (showLabel) 46.dp else 36.dp)
+            .height(if (showLabel) tileHeight else 36.dp)
             .clip(shape)
             .let { base -> if (item.isAccent) base.background(colors.accentBrush) else base.background(colors.keyBg) }
             .border(
@@ -873,14 +862,30 @@ private fun CompactActionTile(
                 shape = shape
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = if (showLabel) 10.dp else 2.dp)
+            .padding(horizontal = 2.dp, vertical = 2.dp)
             .testTag("media_${item.label.lowercase().replace(" ", "_")}")
     ) {
         if (showLabel) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(item.icon, contentDescription = item.label, tint = if (item.isAccent) colors.onPrimary else colors.textPrimary, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.height(2.dp))
-                Text(item.label, fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold, color = if (item.isAccent) colors.onPrimary else colors.textSecondary, maxLines = 1)
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Icon(
+                    imageVector = item.icon,
+                    contentDescription = item.label,
+                    tint = if (item.isAccent) colors.onPrimary else colors.textPrimary,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.height(1.dp))
+                Text(
+                    text = item.label,
+                    fontSize = 8.5.sp,
+                    lineHeight = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (item.isAccent) colors.onPrimary else colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         } else {
             Icon(item.icon, contentDescription = item.label, tint = if (item.isAccent) colors.onPrimary else colors.textPrimary, modifier = Modifier.size(16.dp))
@@ -906,7 +911,7 @@ private fun PrecisionTouchpadCard(
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
 
-    val padHeight = (120f + (settings.touchpadScale.coerceIn(0.4f, 1.0f) - 0.4f) / 0.6f * 165f).dp
+    val padHeight = (108f + (settings.touchpadScale.coerceIn(0.4f, 1.0f) - 0.4f) / 0.6f * 140f).dp
     var isDragHolding by remember { mutableStateOf(false) }
     var isFingerActive by remember { mutableStateOf(false) }
     var reticlePos by remember { mutableStateOf<Offset?>(null) }
@@ -936,36 +941,36 @@ private fun PrecisionTouchpadCard(
         }
     }
 
-    RemoteGlassCard(colors = colors, contentPadding = 10.dp) {
+    RemoteGlassCard(colors = colors, contentPadding = 8.dp) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Icon(imageVector = Icons.Rounded.Mouse, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(16.dp))
+            Icon(imageVector = Icons.Rounded.Mouse, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(14.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "PRECISION TOUCHPAD",
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontWeight = FontWeight.Bold,
-                        fontSize = 11.5.sp,
-                        letterSpacing = 0.6.sp
+                        fontSize = 10.5.sp,
+                        letterSpacing = 0.5.sp
                     ),
                     color = colors.textPrimary
                 )
                 Text(
                     text = if (isDragHolding) "Drag lock active • release to drop"
                     else "Slide to move • Tap to click • Gestures",
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                     color = if (isDragHolding) colors.primaryGlow else colors.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(6.dp))
 
         Row(
             modifier = Modifier
@@ -1160,7 +1165,7 @@ private fun PrecisionTouchpadCard(
             )
         }
 
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(7.dp))
 
         val primaryMask = if (settings.leftHandedMouse) HidReportDescriptor.MOUSE_RIGHT else HidReportDescriptor.MOUSE_LEFT
         val secondaryMask = if (settings.leftHandedMouse) HidReportDescriptor.MOUSE_LEFT else HidReportDescriptor.MOUSE_RIGHT
@@ -1250,7 +1255,7 @@ private fun MachinedScrollTrack(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .padding(vertical = 4.dp)
+                .padding(vertical = 3.dp)
                 .onSizeChanged { trackHeightPx = it.height.toFloat().coerceAtLeast(1f) }
                 .pointerInput(Unit) {
                     detectVerticalDragGestures(
@@ -1273,23 +1278,15 @@ private fun MachinedScrollTrack(
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val cx = size.width / 2f
                 val tickColor = Color.White.copy(alpha = 0.22f)
-                val count = 11
-                val usable = size.height - 10.dp.toPx()
+                val count = 9
+                val usable = size.height - 8.dp.toPx()
                 for (i in 0..count) {
-                    val y = 5.dp.toPx() + usable * (i.toFloat() / count)
+                    val y = 4.dp.toPx() + usable * (i.toFloat() / count)
                     val isCenter = i == count / 2 || i == count / 2 + 1
-                    val halfW = if (isCenter) 7.dp.toPx() else 4.5.dp.toPx()
+                    val halfW = if (isCenter) 6.5.dp.toPx() else 4.dp.toPx()
                     drawLine(tickColor, Offset(cx - halfW, y), Offset(cx + halfW, y), strokeWidth = 1.dp.toPx())
                 }
             }
-            Text(
-                text = "Scroll",
-                fontSize = 8.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = colors.textSecondary.copy(alpha = 0.9f),
-                maxLines = 1,
-                modifier = Modifier.offset { IntOffset(0, (thumbOffsetPx + 24f).roundToInt()) }
-            )
             Box(
                 modifier = Modifier
                     .offset { IntOffset(0, thumbOffsetPx.roundToInt()) }
@@ -1299,6 +1296,14 @@ private fun MachinedScrollTrack(
                     .background(colors.accentBrush)
             )
         }
+        Text(
+            text = "Scroll",
+            fontSize = 8.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = colors.textSecondary.copy(alpha = 0.85f),
+            maxLines = 1,
+            modifier = Modifier.padding(bottom = 2.dp)
+        )
 
         Box(
             contentAlignment = Alignment.Center,
@@ -1342,7 +1347,7 @@ private fun SculptedMouseButton(
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .height(42.dp)
+            .height(38.dp)
             .clip(shape)
             .background(if (pressed) colors.primarySoftBg else colors.keyBg)
             .border(

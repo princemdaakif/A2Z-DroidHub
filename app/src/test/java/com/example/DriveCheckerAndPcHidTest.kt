@@ -5,10 +5,12 @@ import com.example.feature.tools.drivechecker.DriveCheckOutcome
 import com.example.feature.tools.drivechecker.DriveCheckReport
 import com.example.feature.tools.drivechecker.DriveFormatters
 import com.example.feature.tools.drivechecker.DrivePatternCodec
+import com.example.feature.tools.pchid.FavoriteApp
 import com.example.feature.tools.pchid.HidReportDescriptor
 import com.example.feature.tools.pchid.HidSupportStatus
 import com.example.feature.tools.pchid.PairedPcInfo
 import com.example.feature.tools.pchid.PcHidUiState
+import com.example.feature.tools.pchid.PcQuickLaunchHelper
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -243,5 +245,62 @@ class DriveCheckerAndPcHidTest {
         assertEquals(1, state.otherPairedDevices.size)
         assertTrue(state.pairedComputers.first().isComputerClass)
         assertFalse(state.otherPairedDevices.first().isComputerClass)
+    }
+
+    @Test
+    fun quickLaunch_resolvesYouTubeAndWhatsAppWithNativeOrChromeFallback() {
+        val yt = FavoriteApp(id = "1", name = "Youtube", command = "youtube", iconKey = "app")
+        val ytPlan = PcQuickLaunchHelper.resolveLaunchPlan(yt)
+        assertTrue(ytPlan.usesNativeFallback)
+        assertEquals("youtube", ytPlan.resolvedIconKey)
+        assertTrue(ytPlan.command.contains("Get-StartApps"))
+        assertTrue(ytPlan.command.contains("YouTube*"))
+        assertTrue(ytPlan.command.contains("Music"))
+        assertTrue(ytPlan.command.contains("saps chrome 'https://www.youtube.com'"))
+        assertTrue(ytPlan.command.contains("catch{saps 'https://www.youtube.com'}"))
+        assertTrue(ytPlan.command.length <= PcQuickLaunchHelper.MAX_WIN_R_COMMAND_LENGTH)
+        assertTrue(HidReportDescriptor.findUnsupportedUsChars(ytPlan.command).isEmpty())
+
+        val wa = FavoriteApp(id = "2", name = "WhatsApp", command = "whatsapp", iconKey = "app")
+        val waPlan = PcQuickLaunchHelper.resolveLaunchPlan(wa)
+        assertTrue(waPlan.usesNativeFallback)
+        assertEquals("whatsapp", waPlan.resolvedIconKey)
+        assertTrue(waPlan.command.contains("*WhatsApp*"))
+        assertTrue(waPlan.command.contains("saps chrome 'https://web.whatsapp.com'"))
+        assertTrue(waPlan.command.length <= PcQuickLaunchHelper.MAX_WIN_R_COMMAND_LENGTH)
+        assertTrue(HidReportDescriptor.findUnsupportedUsChars(waPlan.command).isEmpty())
+    }
+
+    @Test
+    fun quickLaunch_handlesDesktopAppsCustomUrlsAndSanitization() {
+        val chrome = FavoriteApp(id = "3", name = "Chrome", command = "chrome", iconKey = "chrome")
+        val chromePlan = PcQuickLaunchHelper.resolveLaunchPlan(chrome)
+        assertFalse(chromePlan.usesNativeFallback)
+        assertEquals("chrome", chromePlan.command)
+
+        val url = FavoriteApp(id = "4", name = "Docs", command = "www.example.com/guide", iconKey = "app")
+        val urlPlan = PcQuickLaunchHelper.resolveLaunchPlan(url)
+        assertTrue(urlPlan.usesNativeFallback)
+        assertTrue(urlPlan.command.contains("saps chrome 'https://www.example.com/guide'"))
+        assertTrue(HidReportDescriptor.findUnsupportedUsChars(urlPlan.command).isEmpty())
+
+        val injected = PcQuickLaunchHelper.buildNativeOrChromeCommand(
+            startAppPattern = "*App'`;whoami*",
+            webUrl = "https://example.com/';calc"
+        )
+        assertFalse(injected.contains("`"))
+        assertFalse(injected.contains("';"))
+        assertTrue(injected.contains("Get-StartApps '*Appwhoami*'"))
+        assertTrue(injected.contains("saps chrome 'https://example.com/calc'"))
+    }
+
+    @Test
+    fun quickLaunch_infersMissingIconKeys() {
+        assertEquals("youtube", PcQuickLaunchHelper.inferIconKey("Youtube", "https://youtube.com", "app"))
+        assertEquals("whatsapp", PcQuickLaunchHelper.inferIconKey("WA", "whatsapp:", "app"))
+        assertEquals("instagram", PcQuickLaunchHelper.inferIconKey("Instagram", "ig", "app"))
+        assertEquals("telegram", PcQuickLaunchHelper.inferIconKey("Telegram", "tg", "app"))
+        assertEquals("vscode", PcQuickLaunchHelper.inferIconKey("VS Code", "code", "app"))
+        assertEquals("spotify", PcQuickLaunchHelper.inferIconKey("Music", "spotify", "spotify"))
     }
 }
