@@ -497,7 +497,7 @@ fun ChargeGuardScreen(
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Allow full-screen alarm on lock screen")
+                        Text("Allow full-screen charging screen on lock screen")
                     }
                 }
 
@@ -511,7 +511,7 @@ fun ChargeGuardScreen(
                     Column(Modifier.weight(1f)) {
                         Text("Live charging notification", style = DsType.body.copy(fontWeight = FontWeight.Medium))
                         Text(
-                            "Shows watts, temp, ETA & 1-tap Disable button on plug-in",
+                            "Always shows temp, speed, watts, time & left ETA on plug-in",
                             style = DsType.bodySecondary,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -533,7 +533,7 @@ fun ChargeGuardScreen(
                     Column(Modifier.weight(1f)) {
                         Text("Lock screen charging HUD", style = DsType.body.copy(fontWeight = FontWeight.Medium))
                         Text(
-                            "Full cobalt & emerald gauge on lock screen with target status",
+                            "Auto-opens on locked screen with Stop (this charger) or permanent disable",
                             style = DsType.bodySecondary,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

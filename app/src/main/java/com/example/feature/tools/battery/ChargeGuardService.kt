@@ -20,6 +20,7 @@ import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -74,6 +75,7 @@ class ChargeGuardAlarmActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         configureLockScreenWindow()
+        ChargeGuardService.cancelHudLaunchNotification(this)
 
         val initialAlarmMode = intent.getBooleanExtra(EXTRA_ALARM_MODE, true)
         val initialTarget = intent.getIntExtra(EXTRA_TARGET, 80)
@@ -87,17 +89,21 @@ class ChargeGuardAlarmActivity : ComponentActivity() {
                 }
                 var peakWatts by remember { mutableFloatStateOf(snapshot.powerWatts) }
                 var peakTempC by remember { mutableFloatStateOf(snapshot.temperatureC) }
+                var elapsedMs by remember {
+                    mutableStateOf(ChargeGuardService.getElapsedChargingMs(this@ChargeGuardAlarmActivity))
+                }
 
                 LaunchedEffect(cfg.targetPct) {
                     while (isActive) {
                         val next = ChargingTelemetryFormatter.readLiveSnapshot(this@ChargeGuardAlarmActivity, cfg.targetPct)
                         snapshot = next
+                        elapsedMs = ChargeGuardService.getElapsedChargingMs(this@ChargeGuardAlarmActivity)
                         if (next.powerWatts > peakWatts) peakWatts = next.powerWatts
                         if (next.temperatureC > peakTempC) peakTempC = next.temperatureC
                         if (alarmMode && !next.isPlugged) {
                             alarmMode = false
                         }
-                        delay(2_000L)
+                        delay(1_000L)
                     }
                 }
 
@@ -110,6 +116,7 @@ class ChargeGuardAlarmActivity : ComponentActivity() {
                     alarmMode = alarmMode,
                     peakWatts = peakWatts,
                     peakTempC = peakTempC,
+                    elapsedChargingMs = elapsedMs,
                     onSelectTargetPct = { newTarget ->
                         systemToolsPrefs.updateChargeGuard {
                             it.copy(targetPct = newTarget, enabled = true)
@@ -134,6 +141,18 @@ class ChargeGuardAlarmActivity : ComponentActivity() {
                         )
                         finish()
                     },
+                    onStopForThisCharger = {
+                        ChargeGuardService.sendAction(
+                            this@ChargeGuardAlarmActivity,
+                            ChargeGuardService.ACTION_STOP_FOR_SESSION
+                        )
+                        Toast.makeText(
+                            this@ChargeGuardAlarmActivity,
+                            "Stopped for this charger. Will show again next time you plug in.",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        finish()
+                    },
                     onDisableHudForever = {
                         ChargeGuardService.sendAction(
                             this@ChargeGuardAlarmActivity,
@@ -141,7 +160,7 @@ class ChargeGuardAlarmActivity : ComponentActivity() {
                         )
                         Toast.makeText(
                             this@ChargeGuardAlarmActivity,
-                            "Charging HUD & notification disabled",
+                            "Charging HUD & notification disabled permanently",
                             Toast.LENGTH_SHORT
                         ).show()
                         finish()
@@ -152,9 +171,15 @@ class ChargeGuardAlarmActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        ChargeGuardService.cancelHudLaunchNotification(this)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        ChargeGuardService.cancelHudLaunchNotification(this)
     }
 
     private fun configureLockScreenWindow() {
@@ -237,13 +262,29 @@ class ChargeGuardService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
+        val action = intent?.action
+        when (action) {
             ACTION_STOP_SERVICE -> {
                 stopAlarmPlayback()
                 stopLiveTicker()
+                cancelHudLaunchNotification(this)
                 restoreRootChargingOnStop()
                 AndroidCompatHelpers.stopForegroundCompat(this, removeNotification = true)
                 stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_STOP_FOR_SESSION -> {
+                setStoppedForSession(this, true)
+                stopAlarmPlayback()
+                stopLiveTicker()
+                cancelHudLaunchNotification(this)
+                cancelAlarmNotification()
+                cancelMonitorNotification()
+                val cfgNow = systemToolsPrefs.getChargeGuardSnapshot()
+                if (!cfgNow.enabled) {
+                    AndroidCompatHelpers.stopForegroundCompat(this, removeNotification = true)
+                    stopSelf()
+                }
                 return START_NOT_STICKY
             }
             ACTION_DISABLE_CHARGING_HUD -> {
@@ -255,6 +296,7 @@ class ChargeGuardService : Service() {
                     )
                 }
                 stopLiveTicker()
+                cancelHudLaunchNotification(this)
                 cancelMonitorNotification()
                 val cfgNow = systemToolsPrefs.getChargeGuardSnapshot()
                 if (!cfgNow.enabled) {
@@ -298,15 +340,25 @@ class ChargeGuardService : Service() {
                     )
                 }
             }
-            ACTION_POWER_CONNECTED_EVENT -> {
-                handlePowerConnected()
+            ACTION_POWER_DISCONNECTED_EVENT -> {
+                handlePowerDisconnected()
+                return START_NOT_STICKY
             }
         }
 
         val cfg = systemToolsPrefs.getChargeGuardSnapshot()
         val toolsCfg = systemToolsPrefs.getToolsSnapshot()
+        val isPowerConnectedAction = action == ACTION_POWER_CONNECTED_EVENT
+
+        if (isPowerConnectedAction) {
+            // Reset per-charger session stop so the screen & notification ALWAYS show on a fresh plug-in
+            setStoppedForSession(this, false)
+            ensureSessionStartMs(this, forceReset = true)
+        }
+
         val shouldStayRunning = cfg.enabled ||
             cfg.liveChargingNotifEnabled ||
+            cfg.lockScreenHudEnabled ||
             toolsCfg.chargingAnimEnabled ||
             toolsCfg.smartOvernightReminderEnabled ||
             toolsCfg.smartFullOverOneHourAlert
@@ -318,27 +370,36 @@ class ChargeGuardService : Service() {
         }
 
         val snap = ChargingTelemetryFormatter.readLiveSnapshot(this, cfg.targetPct)
-        if (!cfg.enabled && !snap.isPlugged && !toolsCfg.smartOvernightReminderEnabled && !toolsCfg.smartFullOverOneHourAlert) {
+        if (!cfg.enabled && !isPowerConnectedAction && !snap.isPlugged && !toolsCfg.smartOvernightReminderEnabled && !toolsCfg.smartFullOverOneHourAlert) {
             AndroidCompatHelpers.stopForegroundCompat(this, removeNotification = true)
             stopSelf()
             return START_NOT_STICKY
         }
 
+        if (snap.isPlugged || isPowerConnectedAction) {
+            ensureSessionStartMs(this, forceReset = false)
+        }
+
+        // Always promote foreground immediately on Android 12-16 before launching HUD or async work
         ensureForeground(cfg, snap)
-        if (snap.isPlugged && cfg.liveChargingNotifEnabled) {
+
+        if (isPowerConnectedAction) {
+            handlePowerConnected()
+        } else if (snap.isPlugged && cfg.liveChargingNotifEnabled && !isStoppedForSession(this)) {
             startLiveTicker()
         } else {
             stopLiveTicker()
         }
-        return START_NOT_STICKY
+        return if (snap.isPlugged || isPowerConnectedAction || cfg.enabled) START_STICKY else START_NOT_STICKY
     }
 
     private fun startLiveTicker() {
         if (liveTickerJob?.isActive == true) return
         liveTickerJob = scope.launch {
             while (isActive) {
-                delay(3_000L)
+                delay(2_000L)
                 val cfg = systemToolsPrefs.getChargeGuardSnapshot()
+                if (isStoppedForSession(this@ChargeGuardService) && !alarmActive) break
                 if (!cfg.liveChargingNotifEnabled && !alarmActive) break
                 val snap = ChargingTelemetryFormatter.readLiveSnapshot(this@ChargeGuardService, cfg.targetPct)
                 if (!snap.isPlugged) break
@@ -353,7 +414,14 @@ class ChargeGuardService : Service() {
     }
 
     private fun handlePowerConnected() {
+        val now = System.currentTimeMillis()
+        // Deduplicate rapid double broadcasts from BatterySessionReceiver + AutomationBootAndSystemReceiver
+        val isDuplicateBurst = wasPlugged && (now - lastHudLaunchAtMs in 0..3_500L)
         wasPlugged = true
+        if (!isDuplicateBurst) {
+            setStoppedForSession(this, false)
+            ensureSessionStartMs(this, forceReset = true)
+        }
         alarmStoppedForSession = false
         snoozeUntilMs = 0L
         sessionReachedTargetAtMs = 0L
@@ -363,10 +431,10 @@ class ChargeGuardService : Service() {
 
         val cfg = systemToolsPrefs.getChargeGuardSnapshot()
         val toolsCfg = systemToolsPrefs.getToolsSnapshot()
-        if (toolsCfg.chargingAnimEnabled) {
+        if (toolsCfg.chargingAnimEnabled && !isDuplicateBurst) {
             ChargingAnimationOverlay.showBriefly(this, toolsCfg.chargingAnimStyle, toolsCfg.chargingAnimDurationSec)
         }
-        if (cfg.liveChargingNotifEnabled) {
+        if (cfg.liveChargingNotifEnabled && !isStoppedForSession(this)) {
             startLiveTicker()
             refreshMonitorNotificationNow()
         }
@@ -375,30 +443,105 @@ class ChargeGuardService : Service() {
 
     private fun maybeOpenLockScreenHudOnPlugIn(cfg: com.example.feature.tools.system.ChargeGuardConfig) {
         if (!cfg.lockScreenHudEnabled || !cfg.autoOpenLockScreenHud) return
+        if (isStoppedForSession(this)) return
         val now = System.currentTimeMillis()
-        if (now - lastHudLaunchAtMs < 6_000L) return
+        if (now - lastHudLaunchAtMs < 4_500L) return
         val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
         val isLocked = km?.isKeyguardLocked == true
-        if (!isLocked) return
+        val isScreenOff = pm?.isInteractive == false
+        if (!isLocked && !isScreenOff) return
         lastHudLaunchAtMs = now
+
         val snap = ChargingTelemetryFormatter.readLiveSnapshot(this, cfg.targetPct)
+        wakeScreenBriefly()
+        postFullScreenHudLaunchNotification(cfg, snap)
+
+        // Belt-and-suspenders direct launch (succeeds immediately when overlay permission granted / older Android)
         runCatching {
             startActivity(
                 Intent(this, ChargeGuardAlarmActivity::class.java).apply {
                     putExtra(ChargeGuardAlarmActivity.EXTRA_LEVEL, snap.levelPct)
                     putExtra(ChargeGuardAlarmActivity.EXTRA_TARGET, cfg.targetPct)
                     putExtra(ChargeGuardAlarmActivity.EXTRA_ALARM_MODE, false)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                 }
             )
         }
     }
 
+    @Suppress("DEPRECATION")
+    private fun wakeScreenBriefly() {
+        runCatching {
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+            val wl = pm.newWakeLock(
+                PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.ON_AFTER_RELEASE,
+                "a2z:charging_hud_wake"
+            )
+            wl.setReferenceCounted(false)
+            wl.acquire(4_000L)
+        }
+    }
+
+    private fun postFullScreenHudLaunchNotification(
+        cfg: com.example.feature.tools.system.ChargeGuardConfig,
+        snap: LiveChargingSnapshot
+    ) {
+        AndroidCompatHelpers.ensureNotificationChannelCompat(
+            context = this,
+            channelId = CHANNEL_HUD_LAUNCH,
+            name = "Lock-Screen Charging Display",
+            importance = NotificationManager.IMPORTANCE_HIGH
+        )
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val fullScreenIntent = Intent(this, ChargeGuardAlarmActivity::class.java).apply {
+            putExtra(ChargeGuardAlarmActivity.EXTRA_LEVEL, snap.levelPct)
+            putExtra(ChargeGuardAlarmActivity.EXTRA_TARGET, cfg.targetPct)
+            putExtra(ChargeGuardAlarmActivity.EXTRA_ALARM_MODE, false)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+        val fsiPi = PendingIntent.getActivity(
+            this, 8530, fullScreenIntent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val stopSessionPi = PendingIntent.getService(
+            this, 8531,
+            Intent(this, ChargeGuardService::class.java).apply { action = ACTION_STOP_FOR_SESSION },
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val copy = ChargingTelemetryFormatter.buildNotificationCopy(
+            snap = snap,
+            targetPct = cfg.targetPct,
+            alarmEnabled = cfg.enabled,
+            alarmActive = false,
+            rootHoldActive = rootStoppedCharging,
+            elapsedChargingMs = getElapsedChargingMs(this)
+        )
+        val notif = NotificationCompat.Builder(this, CHANNEL_HUD_LAUNCH)
+            .setSmallIcon(R.drawable.ic_stat_droidhub)
+            .setContentTitle(copy.title)
+            .setContentText(copy.summaryLine)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setSilent(true)
+            .setAutoCancel(true)
+            .setTimeoutAfter(8_000L)
+            .setFullScreenIntent(fsiPi, true)
+            .setContentIntent(fsiPi)
+            .addAction(0, "Stop (Now)", stopSessionPi)
+            .build()
+        runCatching { nm.notify(NOTIF_HUD_LAUNCH_ID, notif) }
+    }
+
     private fun handlePowerDisconnected() {
         val wasTrackingPlugged = wasPlugged
         wasPlugged = false
+        setStoppedForSession(this, false)
+        clearSessionStartMs(this)
         stopAlarmPlayback()
         stopLiveTicker()
+        cancelHudLaunchNotification(this)
         cancelAlarmNotification()
 
         val cfg = systemToolsPrefs.getChargeGuardSnapshot()
@@ -455,13 +598,14 @@ class ChargeGuardService : Service() {
 
         if (isPlugged) {
             wasPlugged = true
+            ensureSessionStartMs(this, forceReset = false)
             sessionMaxLevelPct = maxOf(sessionMaxLevelPct, pct)
         }
 
         val cfg = systemToolsPrefs.getChargeGuardSnapshot()
         val toolsCfg = systemToolsPrefs.getToolsSnapshot()
 
-        if (isPlugged && cfg.liveChargingNotifEnabled) {
+        if (isPlugged && cfg.liveChargingNotifEnabled && !isStoppedForSession(this)) {
             val snap = ChargingTelemetryFormatter.readLiveSnapshot(this, cfg.targetPct, intent)
             postMonitorNotification(cfg, snap)
             startLiveTicker()
@@ -850,6 +994,11 @@ class ChargeGuardService : Service() {
             },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
+        val stopSessionPi = PendingIntent.getService(
+            this, 8504,
+            Intent(this, ChargeGuardService::class.java).apply { action = ACTION_STOP_FOR_SESSION },
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
         val disablePi = PendingIntent.getService(
             this, 8503,
             Intent(this, ChargeGuardService::class.java).apply { action = ACTION_DISABLE_CHARGING_HUD },
@@ -871,7 +1020,8 @@ class ChargeGuardService : Service() {
                 targetPct = cfg.targetPct,
                 alarmEnabled = cfg.enabled,
                 alarmActive = alarmActive,
-                rootHoldActive = rootStoppedCharging
+                rootHoldActive = rootStoppedCharging,
+                elapsedChargingMs = getElapsedChargingMs(this)
             )
             builder
                 .setContentTitle(copy.title)
@@ -880,6 +1030,7 @@ class ChargeGuardService : Service() {
                 .setSubText(copy.subText)
                 .setProgress(100, snap.levelPct.coerceIn(0, 100), false)
                 .addAction(0, "Lock HUD", openHudPi)
+                .addAction(0, "Stop", stopSessionPi)
                 .addAction(0, "Disable", disablePi)
         } else {
             builder
@@ -954,17 +1105,61 @@ class ChargeGuardService : Service() {
     }
 
     companion object {
+        private const val RUNTIME_PREFS = "a2z_charge_guard_runtime"
+        private const val KEY_SESSION_START_MS = "session_start_ms"
+        private const val KEY_STOPPED_FOR_SESSION = "stopped_for_session"
         private const val CHANNEL_MONITOR = "a2z_charge_guard_monitor"
+        private const val CHANNEL_HUD_LAUNCH = "a2z_charge_guard_hud_launch"
         private const val CHANNEL_ALARM = "a2z_charge_guard_alarm"
         private const val CHANNEL_REMINDER = "a2z_charge_guard_reminder"
         private const val NOTIF_MONITOR_ID = 8500
         private const val NOTIF_ALARM_ID = 8510
+        private const val NOTIF_HUD_LAUNCH_ID = 8530
         const val ACTION_STOP_SERVICE = "com.example.chargeguard.STOP_SERVICE"
+        const val ACTION_STOP_FOR_SESSION = "com.example.chargeguard.STOP_FOR_SESSION"
         const val ACTION_STOP_ALARM = "com.example.chargeguard.STOP_ALARM"
         const val ACTION_SNOOZE = "com.example.chargeguard.SNOOZE"
         const val ACTION_DISABLE_CHARGING_HUD = "com.example.chargeguard.DISABLE_HUD"
         const val ACTION_POWER_CONNECTED_EVENT = "com.example.chargeguard.POWER_CONNECTED"
+        const val ACTION_POWER_DISCONNECTED_EVENT = "com.example.chargeguard.POWER_DISCONNECTED"
         const val EXTRA_SNOOZE_MIN = "extra_snooze_min"
+
+        fun getSessionStartMs(context: Context): Long =
+            context.getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE)
+                .getLong(KEY_SESSION_START_MS, 0L)
+
+        fun getElapsedChargingMs(context: Context): Long {
+            val start = getSessionStartMs(context)
+            return if (start > 0L) (System.currentTimeMillis() - start).coerceAtLeast(0L) else 0L
+        }
+
+        private fun ensureSessionStartMs(context: Context, forceReset: Boolean) {
+            val prefs = context.getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE)
+            if (forceReset || prefs.getLong(KEY_SESSION_START_MS, 0L) <= 0L) {
+                prefs.edit().putLong(KEY_SESSION_START_MS, System.currentTimeMillis()).apply()
+            }
+        }
+
+        private fun clearSessionStartMs(context: Context) {
+            context.getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE)
+                .edit().putLong(KEY_SESSION_START_MS, 0L).apply()
+        }
+
+        fun isStoppedForSession(context: Context): Boolean =
+            context.getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE)
+                .getBoolean(KEY_STOPPED_FOR_SESSION, false)
+
+        private fun setStoppedForSession(context: Context, stopped: Boolean) {
+            context.getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE)
+                .edit().putBoolean(KEY_STOPPED_FOR_SESSION, stopped).apply()
+        }
+
+        fun cancelHudLaunchNotification(context: Context) {
+            runCatching {
+                (context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)
+                    ?.cancel(NOTIF_HUD_LAUNCH_ID)
+            }
+        }
 
         fun start(context: Context) {
             runCatching {
@@ -978,6 +1173,16 @@ class ChargeGuardService : Service() {
                     context,
                     Intent(context, ChargeGuardService::class.java).apply {
                         action = ACTION_POWER_CONNECTED_EVENT
+                    }
+                )
+            }
+        }
+
+        fun onPowerDisconnected(context: Context) {
+            runCatching {
+                context.startService(
+                    Intent(context, ChargeGuardService::class.java).apply {
+                        action = ACTION_POWER_DISCONNECTED_EVENT
                     }
                 )
             }

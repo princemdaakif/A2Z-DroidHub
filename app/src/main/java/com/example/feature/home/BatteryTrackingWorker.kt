@@ -186,11 +186,20 @@ class BatteryTrackingWorker @AssistedInject constructor(
 
 class BatterySessionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        val appCtx = context.applicationContext
         when (intent.action) {
-            Intent.ACTION_POWER_CONNECTED,
+            Intent.ACTION_POWER_CONNECTED -> {
+                BatteryTrackingWorker.triggerImmediate(appCtx)
+                com.example.feature.home.widget.WidgetRefreshWorker.triggerImmediate(appCtx)
+                val cg = com.example.feature.tools.system.SystemToolsPrefs(appCtx).getChargeGuardSnapshot()
+                if (cg.enabled || cg.liveChargingNotifEnabled || cg.lockScreenHudEnabled) {
+                    com.example.feature.tools.battery.ChargeGuardService.onPowerConnected(appCtx)
+                }
+            }
             Intent.ACTION_POWER_DISCONNECTED -> {
-                BatteryTrackingWorker.triggerImmediate(context)
-                com.example.feature.home.widget.WidgetRefreshWorker.triggerImmediate(context)
+                BatteryTrackingWorker.triggerImmediate(appCtx)
+                com.example.feature.home.widget.WidgetRefreshWorker.triggerImmediate(appCtx)
+                com.example.feature.tools.battery.ChargeGuardService.onPowerDisconnected(appCtx)
             }
         }
     }

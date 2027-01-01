@@ -107,4 +107,41 @@ class ChargingLockScreenHudComposeTest {
         composeTestRule.onNodeWithTag("hud_snooze_5_btn").performScrollTo().performClick()
         assertEquals(5, snoozedMin)
     }
+
+    @Test
+    fun topStopButton_asksForThisChargerOnlyOrPermanentDisable() {
+        var stoppedThisCharger = false
+        var disabledForever = false
+
+        composeTestRule.setContent {
+            DroidHubTheme {
+                ChargingLockScreenHudContent(
+                    snapshot = sampleSnapshot(level = 58),
+                    targetPct = 80,
+                    alarmEnabled = true,
+                    vibrateEnabled = true,
+                    rootHoldActive = false,
+                    alarmMode = false,
+                    peakWatts = 45.2f,
+                    peakTempC = 35.1f,
+                    elapsedChargingMs = 12L * 60_000L + 8_000L,
+                    onSelectTargetPct = {},
+                    onStopAlarm = {},
+                    onSnooze = {},
+                    onOpenChargeGuard = {},
+                    onStopForThisCharger = { stoppedThisCharger = true },
+                    onDisableHudForever = { disabledForever = true },
+                    onClose = {}
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag("hud_top_stop_btn").assertIsDisplayed().performClick()
+        composeTestRule.onNodeWithTag("hud_stop_this_session_btn").assertIsDisplayed().performClick()
+        assertTrue(stoppedThisCharger)
+
+        composeTestRule.onNodeWithTag("hud_top_stop_btn").performClick()
+        composeTestRule.onNodeWithTag("hud_stop_permanent_btn").assertIsDisplayed().performClick()
+        assertTrue(disabledForever)
+    }
 }

@@ -137,4 +137,42 @@ class ChargingTelemetryFormatterTest {
         assertTrue(rootCopy.title.contains("Holding at 80%"))
         assertTrue(rootCopy.expandedText.contains("hold", ignoreCase = true))
     }
+
+    @Test
+    fun formatElapsedDuration_andNotificationElapsedCopy_workCorrectly() {
+        assertEquals("0s", ChargingTelemetryFormatter.formatElapsedDuration(0L))
+        assertEquals("45s", ChargingTelemetryFormatter.formatElapsedDuration(45_000L))
+        assertEquals("12m 05s", ChargingTelemetryFormatter.formatElapsedDuration(725_000L))
+        assertEquals("1h 05m 09s", ChargingTelemetryFormatter.formatElapsedDuration(3_909_000L))
+
+        val snap = LiveChargingSnapshot(
+            levelPct = 55,
+            isCharging = true,
+            isPlugged = true,
+            plugTypeLabel = "AC Fast",
+            temperatureC = 41.2f,
+            voltageMv = 8900,
+            currentMa = 3200,
+            powerWatts = 28.5f,
+            speedLabel = "Fast Charge",
+            thermalLabel = "Hot",
+            isHot = true,
+            etaToFullMinutes = 42L,
+            etaToTargetMinutes = 20L
+        )
+        val copy = ChargingTelemetryFormatter.buildNotificationCopy(
+            snap = snap,
+            targetPct = 80,
+            alarmEnabled = true,
+            alarmActive = false,
+            rootHoldActive = false,
+            elapsedChargingMs = 15L * 60_000L + 30_000L
+        )
+        assertTrue(copy.summaryLine.contains("15m 30s"))
+        assertTrue(copy.summaryLine.contains("42m"))
+        assertTrue(copy.expandedText.contains("15m 30s"))
+        assertTrue(copy.expandedText.contains("41.2°C"))
+        assertTrue(copy.expandedText.contains("28.5 W"))
+        assertTrue(copy.subText.contains("Hot"))
+    }
 }

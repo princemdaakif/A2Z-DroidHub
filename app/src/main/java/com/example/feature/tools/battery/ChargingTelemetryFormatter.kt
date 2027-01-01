@@ -100,6 +100,18 @@ object ChargingTelemetryFormatter {
         }
     }
 
+    fun formatElapsedDuration(elapsedMs: Long): String {
+        val totalSec = (elapsedMs / 1000L).coerceAtLeast(0L)
+        val hrs = totalSec / 3600L
+        val mins = (totalSec % 3600L) / 60L
+        val secs = totalSec % 60L
+        return when {
+            hrs > 0L -> String.format(Locale.US, "%dh %02dm %02ds", hrs, mins, secs)
+            mins > 0L -> String.format(Locale.US, "%02dm %02ds", mins, secs)
+            else -> String.format(Locale.US, "%ds", secs)
+        }
+    }
+
     /**
      * Estimates minutes needed to climb from [currentPct] to [targetPct] using OS ETA when available,
      * falling back to real [currentMa] & battery capacity with realistic CV taper above 80%.
@@ -245,19 +257,21 @@ object ChargingTelemetryFormatter {
         targetPct: Int,
         alarmEnabled: Boolean,
         alarmActive: Boolean,
-        rootHoldActive: Boolean
+        rootHoldActive: Boolean,
+        elapsedChargingMs: Long = 0L
     ): ChargingNotificationCopy {
         val wattText = formatWatts(snap.powerWatts)
         val tempText = formatTempC(snap.temperatureC)
         val fullEtaText = formatEtaMinutes(snap.etaToFullMinutes)
         val targetEtaText = formatEtaMinutes(snap.etaToTargetMinutes)
+        val elapsedText = if (elapsedChargingMs > 0L) formatElapsedDuration(elapsedChargingMs) else null
 
         val guardStatus = when {
             alarmActive -> "ALERT: ${targetPct}% reached — unplug now!"
             rootHoldActive -> "${targetPct}% hardware hold active"
             alarmEnabled && snap.levelPct >= targetPct -> "${targetPct}% Guard reached"
             alarmEnabled -> "${targetPct}% Guard armed (sound + vibrate)"
-            else -> "Live charging monitor"
+            else -> "Live charging monitor · tap Stop to hide for this charger"
         }
 
         val title = when {
@@ -268,9 +282,9 @@ object ChargingTelemetryFormatter {
         }
 
         val summaryLine = buildList {
-            if (snap.levelPct < 100) add("Full $fullEtaText")
-            if (alarmEnabled && snap.levelPct < targetPct) add("$targetPct% in $targetEtaText")
-            else if (alarmEnabled) add("$targetPct% Guard")
+            if (elapsedText != null) add("Time $elapsedText")
+            if (snap.levelPct < 100) add("Left $fullEtaText")
+            add(snap.speedLabel)
             val maStr = formatCurrentMa(snap.currentMa)
             if (maStr != "—") add(maStr)
         }.joinToString(" · ").ifBlank { guardStatus }
@@ -279,23 +293,28 @@ object ChargingTelemetryFormatter {
             append("${snap.speedLabel} (${snap.plugTypeLabel})")
             if (wattText != "—") append(" · $wattText")
             append("\n")
-            append("Temp: $tempText (${snap.thermalLabel})")
-            val vStr = formatVolts(snap.voltageMv)
-            if (vStr != "—") append(" · Voltage: $vStr")
-            val mStr = formatCurrentMa(snap.currentMa)
-            if (mStr != "—") append(" · Current: $mStr")
-            append("\n")
-            append("To Full: $fullEtaText")
+            if (elapsedText != null) {
+                append("Charging: $elapsedText")
+                if (snap.levelPct < 100) append(" · Left: $fullEtaText")
+            } else {
+                append("To Full: $fullEtaText")
+            }
             if (alarmEnabled) {
                 append(" · To $targetPct%: ${if (snap.levelPct >= targetPct) "Reached" else targetEtaText}")
             }
+            append("\n")
+            append("Temp: $tempText (${snap.thermalLabel})")
+            val vStr = formatVolts(snap.voltageMv)
+            if (vStr != "—") append(" · $vStr")
+            val mStr = formatCurrentMa(snap.currentMa)
+            if (mStr != "—") append(" · $mStr")
             append("\n")
             append(guardStatus)
         }
 
         val subText = when {
             alarmActive -> "Alarm"
-            snap.isHot -> "Warm"
+            snap.isHot -> "Hot $tempText"
             rootHoldActive -> "Hold $targetPct%"
             alarmEnabled -> "Guard $targetPct%"
             else -> snap.plugTypeLabel

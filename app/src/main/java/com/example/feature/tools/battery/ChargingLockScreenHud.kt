@@ -41,8 +41,11 @@ import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Snooze
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.Thermostat
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Vibration
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -50,8 +53,12 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -99,13 +106,17 @@ fun ChargingLockScreenHudContent(
     alarmMode: Boolean,
     peakWatts: Float,
     peakTempC: Float,
+    elapsedChargingMs: Long = 0L,
     onSelectTargetPct: (Int) -> Unit,
     onStopAlarm: () -> Unit,
     onSnooze: (Int) -> Unit,
     onOpenChargeGuard: () -> Unit,
     onDisableHudForever: () -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    onStopForThisCharger: () -> Unit = onClose
 ) {
+    var showStopOptionsDialog by remember { mutableStateOf(false) }
+
     val accent = when {
         alarmMode -> HudAmber
         snapshot.isHot -> HudRed
@@ -142,7 +153,7 @@ fun ChargingLockScreenHudContent(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Top Header
+            // Top Header with Speed Badge + Top-Side Stop Button (This Charger vs Permanent Disable)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -179,17 +190,51 @@ fun ChargingLockScreenHudContent(
                     }
                 }
 
-                IconButton(
-                    onClick = onClose,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("hud_close_btn")
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "Close charging screen",
-                        tint = HudTextSecondary
-                    )
+                    Surface(
+                        onClick = { showStopOptionsDialog = true },
+                        shape = RoundedCornerShape(999.dp),
+                        color = HudRed.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, HudRed.copy(alpha = 0.5f)),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("hud_top_stop_btn")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.StopCircle,
+                                contentDescription = "Stop charging screen",
+                                tint = HudRed,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Stop",
+                                color = HudTextPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    IconButton(
+                        onClick = onClose,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("hud_close_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Minimize charging screen",
+                            tint = HudTextSecondary
+                        )
+                    }
                 }
             }
 
@@ -323,23 +368,31 @@ fun ChargingLockScreenHudContent(
                 }
             }
 
-            // Dual ETA Banner (Time to Full + Time to Target)
+            // Triple Time Strip: Charging Time Elapsed + Time Left to Full + To Target %
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 HudEtaCard(
-                    title = "TIME TO FULL",
+                    title = "CHARGING",
+                    value = ChargingTelemetryFormatter.formatElapsedDuration(elapsedChargingMs),
+                    subtitle = "Session time",
+                    icon = Icons.Rounded.Timer,
+                    tint = HudEmerald,
+                    modifier = Modifier.weight(1f)
+                )
+                HudEtaCard(
+                    title = "TIME LEFT",
                     value = ChargingTelemetryFormatter.formatEtaMinutes(snapshot.etaToFullMinutes),
-                    subtitle = "100% estimate",
+                    subtitle = "To 100%",
                     icon = Icons.Rounded.BatteryChargingFull,
                     tint = HudCyan,
                     modifier = Modifier.weight(1f)
                 )
                 HudEtaCard(
-                    title = "TO $targetPct% GUARD",
-                    value = if (snapshot.levelPct >= targetPct) "Reached" else ChargingTelemetryFormatter.formatEtaMinutes(snapshot.etaToTargetMinutes),
-                    subtitle = if (rootHoldActive) "Hardware hold" else if (alarmEnabled) "Sound + vibrate" else "Monitor only",
+                    title = "TO $targetPct%",
+                    value = if (snapshot.levelPct >= targetPct) "Done" else ChargingTelemetryFormatter.formatEtaMinutes(snapshot.etaToTargetMinutes),
+                    subtitle = if (rootHoldActive) "Hold" else if (alarmEnabled) "Alarm on" else "Target",
                     icon = Icons.Rounded.Shield,
                     tint = if (snapshot.levelPct >= targetPct) HudAmber else HudEmerald,
                     modifier = Modifier.weight(1f)
@@ -552,13 +605,87 @@ fun ChargingLockScreenHudContent(
             }
 
             Text(
-                text = "Tap Disable anytime to stop showing the charging HUD & notification automatically.",
+                text = "Top Stop hides for this charger only (shows again next plug-in) or disables permanently.",
                 color = HudTextSecondary.copy(alpha = 0.72f),
                 fontSize = 11.sp,
                 textAlign = TextAlign.Center
             )
             Spacer(Modifier.height(6.dp))
         }
+    }
+
+    if (showStopOptionsDialog) {
+        AlertDialog(
+            onDismissRequest = { showStopOptionsDialog = false },
+            containerColor = HudCard,
+            titleContentColor = HudTextPrimary,
+            textContentColor = HudTextSecondary,
+            title = {
+                Text(
+                    text = "Stop charging screen?",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Choose whether to stop only for this charger session or disable it permanently.",
+                        fontSize = 13.sp,
+                        color = HudTextSecondary
+                    )
+                    Button(
+                        onClick = {
+                            showStopOptionsDialog = false
+                            onStopForThisCharger()
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = HudEmerald,
+                            contentColor = Color(0xFF042F2E)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("hud_stop_this_session_btn")
+                    ) {
+                        Text(
+                            text = "Stop for this charger only",
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            showStopOptionsDialog = false
+                            onDisableHudForever()
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, HudRed.copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("hud_stop_permanent_btn")
+                    ) {
+                        Text(
+                            text = "Disable permanently",
+                            color = HudRed,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(
+                    onClick = { showStopOptionsDialog = false },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("hud_stop_cancel_btn")
+                ) {
+                    Text("Cancel", color = HudTextSecondary)
+                }
+            }
+        )
     }
 }
 
