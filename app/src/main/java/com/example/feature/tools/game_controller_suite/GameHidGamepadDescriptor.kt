@@ -4,17 +4,20 @@ package com.example.feature.tools.game_controller_suite
  * Self-contained USB HID composite descriptor for native Bluetooth HID Gamepad + Keyboard + Mouse + Consumer Control.
  * Zero dependency on any other module in the app.
  *
- * Report ID 1: Gamepad (7 bytes: [buttonsLow, buttonsHigh, hatAndPad, leftX, leftY, rightX, rightY, lt, rt] -> 9 bytes)
- * Report ID 2: Keyboard (8 bytes: [modifier, reserved, k0..k5])
- * Report ID 3: Relative Mouse (4 bytes: [buttons, dx, dy, wheel])
- * Report ID 4: Consumer Media (2 bytes: [usageLow, usageHigh])
+ * Report ID 1: Keyboard (8 bytes: [modifier, reserved, k0..k5]; 1-byte LED output)
+ * Report ID 2: Relative Mouse (4 bytes: [buttons, dx, dy, wheel])
+ * Report ID 3: Consumer Media (2 bytes: [usageLow, usageHigh])
+ * Report ID 4: Gamepad (9 bytes: [buttonsLow, buttonsHigh, hatAndPad, leftX, leftY, rightX, rightY, lt, rt])
+ *
+ * Report IDs 1, 2, and 3 intentionally match `pchid/HidReportDescriptor` (and `COMPAT_COMBO_DESCRIPTOR`
+ * IDs 1 and 2) byte-for-byte so Windows' per-MAC Bluetooth HID descriptor cache never drops keys.
  */
 object GameHidGamepadDescriptor {
 
-    const val REPORT_ID_GAMEPAD: Int = 1
-    const val REPORT_ID_KEYBOARD: Int = 2
-    const val REPORT_ID_MOUSE: Int = 3
-    const val REPORT_ID_CONSUMER: Int = 4
+    const val REPORT_ID_KEYBOARD: Int = 1
+    const val REPORT_ID_MOUSE: Int = 2
+    const val REPORT_ID_CONSUMER: Int = 3
+    const val REPORT_ID_GAMEPAD: Int = 4
 
     const val MEDIA_PLAY_PAUSE: Int = 0x00CD
     const val MEDIA_MUTE: Int = 0x00E2
@@ -23,12 +26,98 @@ object GameHidGamepadDescriptor {
 
     val DESCRIPTOR: ByteArray = byteArrayOf(
         // =====================================================================
-        // Report ID 1: Standard Gamepad (16 buttons, 8-way Hat, LS X/Y, RS X/Y, LT/RT)
+        // Report ID 1: Standard Keyboard (matches pchid & compat descriptor ID 1)
+        // =====================================================================
+        0x05.toByte(), 0x01.toByte(), // Usage Page (Generic Desktop)
+        0x09.toByte(), 0x06.toByte(), // Usage (Keyboard)
+        0xA1.toByte(), 0x01.toByte(), // Collection (Application)
+        0x85.toByte(), 0x01.toByte(), //   Report ID (1)
+        0x05.toByte(), 0x07.toByte(), //   Usage Page (Keyboard/Keypad)
+        0x19.toByte(), 0xE0.toByte(), //   Usage Minimum (Left Ctrl)
+        0x29.toByte(), 0xE7.toByte(), //   Usage Maximum (Right GUI)
+        0x15.toByte(), 0x00.toByte(), //   Logical Minimum (0)
+        0x25.toByte(), 0x01.toByte(), //   Logical Maximum (1)
+        0x75.toByte(), 0x01.toByte(), //   Report Size (1)
+        0x95.toByte(), 0x08.toByte(), //   Report Count (8)
+        0x81.toByte(), 0x02.toByte(), //   Input (Data, Var, Abs)
+        0x95.toByte(), 0x01.toByte(), //   Report Count (1)
+        0x75.toByte(), 0x08.toByte(), //   Report Size (8)
+        0x81.toByte(), 0x01.toByte(), //   Input (Const)
+        // LED Output report (Num Lock / Caps Lock / Scroll Lock) required by Windows hidbth.sys
+        0x95.toByte(), 0x05.toByte(), //   Report Count (5)
+        0x75.toByte(), 0x01.toByte(), //   Report Size (1)
+        0x05.toByte(), 0x08.toByte(), //   Usage Page (LEDs)
+        0x19.toByte(), 0x01.toByte(), //   Usage Minimum (Num Lock)
+        0x29.toByte(), 0x05.toByte(), //   Usage Maximum (Kana)
+        0x91.toByte(), 0x02.toByte(), //   Output (Data, Var, Abs)
+        0x95.toByte(), 0x01.toByte(), //   Report Count (1)
+        0x75.toByte(), 0x03.toByte(), //   Report Size (3)
+        0x91.toByte(), 0x01.toByte(), //   Output (Const)
+        0x95.toByte(), 0x06.toByte(), //   Report Count (6)
+        0x75.toByte(), 0x08.toByte(), //   Report Size (8)
+        0x15.toByte(), 0x00.toByte(), //   Logical Minimum (0)
+        0x25.toByte(), 0x65.toByte(), //   Logical Maximum (101)
+        0x05.toByte(), 0x07.toByte(), //   Usage Page (Keyboard/Keypad)
+        0x19.toByte(), 0x00.toByte(), //   Usage Minimum (0)
+        0x29.toByte(), 0x65.toByte(), //   Usage Maximum (101)
+        0x81.toByte(), 0x00.toByte(), //   Input (Data, Array)
+        0xC0.toByte(),                // End Collection
+
+        // =====================================================================
+        // Report ID 2: Relative Mouse (matches pchid & compat descriptor ID 2)
+        // =====================================================================
+        0x05.toByte(), 0x01.toByte(), // Usage Page (Generic Desktop)
+        0x09.toByte(), 0x02.toByte(), // Usage (Mouse)
+        0xA1.toByte(), 0x01.toByte(), // Collection (Application)
+        0x85.toByte(), 0x02.toByte(), //   Report ID (2)
+        0x09.toByte(), 0x01.toByte(), //   Usage (Pointer)
+        0xA1.toByte(), 0x00.toByte(), //   Collection (Physical)
+        0x05.toByte(), 0x09.toByte(), //     Usage Page (Button)
+        0x19.toByte(), 0x01.toByte(), //     Usage Minimum (Button 1)
+        0x29.toByte(), 0x03.toByte(), //     Usage Maximum (Button 3)
+        0x15.toByte(), 0x00.toByte(), //     Logical Minimum (0)
+        0x25.toByte(), 0x01.toByte(), //     Logical Maximum (1)
+        0x95.toByte(), 0x03.toByte(), //     Report Count (3)
+        0x75.toByte(), 0x01.toByte(), //     Report Size (1)
+        0x81.toByte(), 0x02.toByte(), //     Input (Data, Var, Abs)
+        0x95.toByte(), 0x01.toByte(), //     Report Count (1)
+        0x75.toByte(), 0x05.toByte(), //     Report Size (5)
+        0x81.toByte(), 0x01.toByte(), //     Input (Const)
+        0x05.toByte(), 0x01.toByte(), //     Usage Page (Generic Desktop)
+        0x09.toByte(), 0x30.toByte(), //     Usage (X)
+        0x09.toByte(), 0x31.toByte(), //     Usage (Y)
+        0x09.toByte(), 0x38.toByte(), //     Usage (Wheel)
+        0x15.toByte(), 0x81.toByte(), //     Logical Minimum (-127)
+        0x25.toByte(), 0x7F.toByte(), //     Logical Maximum (127)
+        0x75.toByte(), 0x08.toByte(), //     Report Size (8)
+        0x95.toByte(), 0x03.toByte(), //     Report Count (3)
+        0x81.toByte(), 0x06.toByte(), //     Input (Data, Var, Rel)
+        0xC0.toByte(),                //   End Collection
+        0xC0.toByte(),                // End Collection
+
+        // =====================================================================
+        // Report ID 3: Consumer Media Controls (matches pchid descriptor ID 3)
+        // =====================================================================
+        0x05.toByte(), 0x0C.toByte(), // Usage Page (Consumer)
+        0x09.toByte(), 0x01.toByte(), // Usage (Consumer Control)
+        0xA1.toByte(), 0x01.toByte(), // Collection (Application)
+        0x85.toByte(), 0x03.toByte(), //   Report ID (3)
+        0x15.toByte(), 0x00.toByte(), //   Logical Minimum (0)
+        0x26.toByte(), 0xFF.toByte(), 0x03.toByte(), // Logical Maximum (0x03FF)
+        0x19.toByte(), 0x00.toByte(), //   Usage Minimum (0)
+        0x2A.toByte(), 0xFF.toByte(), 0x03.toByte(), // Usage Maximum (0x03FF)
+        0x75.toByte(), 0x10.toByte(), //   Report Size (16)
+        0x95.toByte(), 0x01.toByte(), //   Report Count (1)
+        0x81.toByte(), 0x00.toByte(), //   Input (Data, Array)
+        0xC0.toByte(),                // End Collection
+
+        // =====================================================================
+        // Report ID 4: Standard Gamepad (16 buttons, 8-way Hat, LS X/Y, RS X/Y, LT/RT)
         // =====================================================================
         0x05.toByte(), 0x01.toByte(), // Usage Page (Generic Desktop)
         0x09.toByte(), 0x05.toByte(), // Usage (Game Pad)
         0xA1.toByte(), 0x01.toByte(), // Collection (Application)
-        0x85.toByte(), 0x01.toByte(), //   Report ID (1)
+        0x85.toByte(), 0x04.toByte(), //   Report ID (4)
         // 16 Buttons (2 bytes)
         0x05.toByte(), 0x09.toByte(), //   Usage Page (Button)
         0x19.toByte(), 0x01.toByte(), //   Usage Minimum (Button 1)
@@ -71,92 +160,6 @@ object GameHidGamepadDescriptor {
         0x75.toByte(), 0x08.toByte(), //   Report Size (8)
         0x95.toByte(), 0x02.toByte(), //   Report Count (2)
         0x81.toByte(), 0x02.toByte(), //   Input (Data, Var, Abs)
-        0xC0.toByte(),                // End Collection
-
-        // =====================================================================
-        // Report ID 2: Standard Keyboard (for Unsupported Key-Map & Split Mode)
-        // =====================================================================
-        0x05.toByte(), 0x01.toByte(), // Usage Page (Generic Desktop)
-        0x09.toByte(), 0x06.toByte(), // Usage (Keyboard)
-        0xA1.toByte(), 0x01.toByte(), // Collection (Application)
-        0x85.toByte(), 0x02.toByte(), //   Report ID (2)
-        0x05.toByte(), 0x07.toByte(), //   Usage Page (Keyboard/Keypad)
-        0x19.toByte(), 0xE0.toByte(), //   Usage Minimum (Left Ctrl)
-        0x29.toByte(), 0xE7.toByte(), //   Usage Maximum (Right GUI)
-        0x15.toByte(), 0x00.toByte(), //   Logical Minimum (0)
-        0x25.toByte(), 0x01.toByte(), //   Logical Maximum (1)
-        0x75.toByte(), 0x01.toByte(), //   Report Size (1)
-        0x95.toByte(), 0x08.toByte(), //   Report Count (8)
-        0x81.toByte(), 0x02.toByte(), //   Input (Data, Var, Abs)
-        0x95.toByte(), 0x01.toByte(), //   Report Count (1)
-        0x75.toByte(), 0x08.toByte(), //   Report Size (8)
-        0x81.toByte(), 0x01.toByte(), //   Input (Const)
-        // LED Output report (Num Lock / Caps Lock / Scroll Lock) required by Windows hidbth.sys
-        0x95.toByte(), 0x05.toByte(), //   Report Count (5)
-        0x75.toByte(), 0x01.toByte(), //   Report Size (1)
-        0x05.toByte(), 0x08.toByte(), //   Usage Page (LEDs)
-        0x19.toByte(), 0x01.toByte(), //   Usage Minimum (Num Lock)
-        0x29.toByte(), 0x05.toByte(), //   Usage Maximum (Kana)
-        0x91.toByte(), 0x02.toByte(), //   Output (Data, Var, Abs)
-        0x95.toByte(), 0x01.toByte(), //   Report Count (1)
-        0x75.toByte(), 0x03.toByte(), //   Report Size (3)
-        0x91.toByte(), 0x01.toByte(), //   Output (Const)
-        0x95.toByte(), 0x06.toByte(), //   Report Count (6)
-        0x75.toByte(), 0x08.toByte(), //   Report Size (8)
-        0x15.toByte(), 0x00.toByte(), //   Logical Minimum (0)
-        0x25.toByte(), 0x65.toByte(), //   Logical Maximum (101)
-        0x05.toByte(), 0x07.toByte(), //   Usage Page (Keyboard/Keypad)
-        0x19.toByte(), 0x00.toByte(), //   Usage Minimum (0)
-        0x29.toByte(), 0x65.toByte(), //   Usage Maximum (101)
-        0x81.toByte(), 0x00.toByte(), //   Input (Data, Array)
-        0xC0.toByte(),                // End Collection
-
-        // =====================================================================
-        // Report ID 3: Relative Mouse (Air-Mouse / Mouse Toggle mode)
-        // =====================================================================
-        0x05.toByte(), 0x01.toByte(), // Usage Page (Generic Desktop)
-        0x09.toByte(), 0x02.toByte(), // Usage (Mouse)
-        0xA1.toByte(), 0x01.toByte(), // Collection (Application)
-        0x85.toByte(), 0x03.toByte(), //   Report ID (3)
-        0x09.toByte(), 0x01.toByte(), //   Usage (Pointer)
-        0xA1.toByte(), 0x00.toByte(), //   Collection (Physical)
-        0x05.toByte(), 0x09.toByte(), //     Usage Page (Button)
-        0x19.toByte(), 0x01.toByte(), //     Usage Minimum (Button 1)
-        0x29.toByte(), 0x03.toByte(), //     Usage Maximum (Button 3)
-        0x15.toByte(), 0x00.toByte(), //     Logical Minimum (0)
-        0x25.toByte(), 0x01.toByte(), //     Logical Maximum (1)
-        0x95.toByte(), 0x03.toByte(), //     Report Count (3)
-        0x75.toByte(), 0x01.toByte(), //     Report Size (1)
-        0x81.toByte(), 0x02.toByte(), //     Input (Data, Var, Abs)
-        0x95.toByte(), 0x01.toByte(), //     Report Count (1)
-        0x75.toByte(), 0x05.toByte(), //     Report Size (5)
-        0x81.toByte(), 0x01.toByte(), //     Input (Const)
-        0x05.toByte(), 0x01.toByte(), //     Usage Page (Generic Desktop)
-        0x09.toByte(), 0x30.toByte(), //     Usage (X)
-        0x09.toByte(), 0x31.toByte(), //     Usage (Y)
-        0x09.toByte(), 0x38.toByte(), //     Usage (Wheel)
-        0x15.toByte(), 0x81.toByte(), //     Logical Minimum (-127)
-        0x25.toByte(), 0x7F.toByte(), //     Logical Maximum (127)
-        0x75.toByte(), 0x08.toByte(), //     Report Size (8)
-        0x95.toByte(), 0x03.toByte(), //     Report Count (3)
-        0x81.toByte(), 0x06.toByte(), //     Input (Data, Var, Rel)
-        0xC0.toByte(),                //   End Collection
-        0xC0.toByte(),                // End Collection
-
-        // =====================================================================
-        // Report ID 4: Consumer Media Controls (Vol-, Vol+, Mute)
-        // =====================================================================
-        0x05.toByte(), 0x0C.toByte(), // Usage Page (Consumer)
-        0x09.toByte(), 0x01.toByte(), // Usage (Consumer Control)
-        0xA1.toByte(), 0x01.toByte(), // Collection (Application)
-        0x85.toByte(), 0x04.toByte(), //   Report ID (4)
-        0x19.toByte(), 0x00.toByte(), //   Usage Minimum (0)
-        0x2A.toByte(), 0xFF.toByte(), 0x02.toByte(), // Usage Maximum (0x02FF)
-        0x15.toByte(), 0x00.toByte(), //   Logical Minimum (0)
-        0x26.toByte(), 0xFF.toByte(), 0x02.toByte(), // Logical Maximum (0x02FF)
-        0x75.toByte(), 0x10.toByte(), //   Report Size (16)
-        0x95.toByte(), 0x01.toByte(), //   Report Count (1)
-        0x81.toByte(), 0x00.toByte(), //   Input (Data, Array)
         0xC0.toByte()                 // End Collection
     )
 

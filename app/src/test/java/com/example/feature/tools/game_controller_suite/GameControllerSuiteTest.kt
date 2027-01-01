@@ -303,6 +303,26 @@ class GameControllerSuiteTest {
         assertTrue(keyUsages.contains(0x04)) // A
         assertTrue(keyUsages.contains(0x50)) // Left Arrow
 
+        // Verify Drift (Space) + Nitro (Left Shift) + Gas + Steer all fit simultaneously in 6KRO
+        val driftReport = GameHidGamepadDescriptor.buildRacingKeyboardReport(
+            state = GamepadInputState(
+                buttonsMask = GamepadInputState.BTN_A or GamepadInputState.BTN_Y or
+                    GamepadInputState.BTN_DPAD_LEFT or GamepadInputState.BTN_DPAD_RIGHT,
+                rt = 1.0f,
+                lt = 1.0f
+            ),
+            triggerThreshold = 0.10f
+        )
+        assertEquals(0x02, driftReport[0].toInt() and 0xFF) // Left Shift (Nitro)
+        val driftKeys = driftReport.drop(2).map { it.toInt() and 0xFF }
+        assertTrue(driftKeys.contains(0x2C)) // Space (Drift) never dropped by opposing overlap
+
+        // Verify Report IDs 1-3 match pchid descriptor so Windows' per-MAC cache never drops keys
+        assertEquals(1, GameHidGamepadDescriptor.REPORT_ID_KEYBOARD)
+        assertEquals(2, GameHidGamepadDescriptor.REPORT_ID_MOUSE)
+        assertEquals(3, GameHidGamepadDescriptor.REPORT_ID_CONSUMER)
+        assertEquals(4, GameHidGamepadDescriptor.REPORT_ID_GAMEPAD)
+
         // Released -> empty zero report
         val released = GameHidGamepadDescriptor.buildRacingKeyboardReport(
             state = GamepadInputState(),

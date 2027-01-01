@@ -313,6 +313,7 @@ class GameControllerTransportEngine(
     @Volatile private var pendingBtConnectHost: DiscoveredHost? = null
     @Volatile private var pendingBtReconnectHost: DiscoveredHost? = null
     @Volatile private var usingCompatDescriptor = false
+    @Volatile private var btActiveProtocol: Byte = BluetoothHidDevice.PROTOCOL_REPORT_MODE
     @Volatile private var intentionalBtReregister = false
     @Volatile private var autoRetriedBtAddress: String? = null
     private var btProxyRequested = false
@@ -1425,14 +1426,17 @@ class GameControllerTransportEngine(
                         GameHidGamepadDescriptor.REPORT_ID_KEYBOARD -> ByteArray(8)
                         GameHidGamepadDescriptor.REPORT_ID_MOUSE -> ByteArray(4)
                         GameHidGamepadDescriptor.REPORT_ID_CONSUMER -> ByteArray(2)
-                        else -> ByteArray(9)
+                        GameHidGamepadDescriptor.REPORT_ID_GAMEPAD -> ByteArray(9)
+                        else -> ByteArray(8)
                     }
                 }
                 val safe = if (bufferSize in 1 until report.size) report.copyOf(bufferSize) else report
                 runCatching { hid.replyReport(device, type, id, safe) }
             }
 
-            override fun onSetProtocol(device: BluetoothDevice?, protocol: Byte) = Unit
+            override fun onSetProtocol(device: BluetoothDevice?, protocol: Byte) {
+                btActiveProtocol = protocol
+            }
             override fun onSetReport(device: BluetoothDevice?, type: Byte, id: Byte, data: ByteArray?) = Unit
             override fun onVirtualCableUnplug(device: BluetoothDevice?) {
                 handleBtHidConnectionState(device, BluetoothProfile.STATE_DISCONNECTED)
@@ -1531,6 +1535,7 @@ class GameControllerTransportEngine(
                 lastDispatchedButtonsMask = 0
                 lastDispatchedTrigBits = 0
                 lastDispatchedNavBits = 0
+                btActiveProtocol = BluetoothHidDevice.PROTOCOL_REPORT_MODE
                 btConnectedDevice = device
                 connectedFlag.set(true)
                 if (device != null && usingCompatDescriptor && hasBtConnectPermission()) {
@@ -1941,7 +1946,8 @@ class GameControllerTransportEngine(
             mouseToggleMode = mouseToggle,
             keyMapMode = settings.unsupportedGameKeyMap ||
                 settings.gameInputProfile == GameInputProfile.BROWSER_RACING ||
-                settings.gameInputProfile == GameInputProfile.BROWSER_FIGHTING,
+                settings.gameInputProfile == GameInputProfile.BROWSER_FIGHTING ||
+                (settings.gameInputProfile == GameInputProfile.BROWSER_WASD_MOUSE && !mouseToggle),
             isTvTarget = activeHostName.contains("TV", ignoreCase = true)
         )
 
@@ -2077,15 +2083,15 @@ class GameControllerTransportEngine(
         val isFightingMode = profile == GameInputProfile.BROWSER_FIGHTING
         val isBrowserUniversal = profile == GameInputProfile.BROWSER_WASD_MOUSE && !mouseToggle
 
-        val kbReportId = if (usingCompatDescriptor) {
-            GameHidGamepadDescriptor.COMPAT_REPORT_ID_KEYBOARD
-        } else {
-            GameHidGamepadDescriptor.REPORT_ID_KEYBOARD
+        val kbReportId = when {
+            btActiveProtocol == BluetoothHidDevice.PROTOCOL_BOOT_MODE -> 0
+            usingCompatDescriptor -> GameHidGamepadDescriptor.COMPAT_REPORT_ID_KEYBOARD
+            else -> GameHidGamepadDescriptor.REPORT_ID_KEYBOARD
         }
-        val mouseReportId = if (usingCompatDescriptor) {
-            GameHidGamepadDescriptor.COMPAT_REPORT_ID_MOUSE
-        } else {
-            GameHidGamepadDescriptor.REPORT_ID_MOUSE
+        val mouseReportId = when {
+            btActiveProtocol == BluetoothHidDevice.PROTOCOL_BOOT_MODE -> 0
+            usingCompatDescriptor -> GameHidGamepadDescriptor.COMPAT_REPORT_ID_MOUSE
+            else -> GameHidGamepadDescriptor.REPORT_ID_MOUSE
         }
 
         // Only emit Mouse movement & clicks when the user EXPLICITLY enables Mouse toggle!
@@ -2263,10 +2269,10 @@ class GameControllerTransportEngine(
                     if (command.startsWith("MACRO|")) {
                         val macroCmd = command.substringAfter("MACRO|")
                         val (mod, keys) = GameHidGamepadDescriptor.parseMacroSequence(macroCmd)
-                        val kbId = if (usingCompatDescriptor) {
-                            GameHidGamepadDescriptor.COMPAT_REPORT_ID_KEYBOARD
-                        } else {
-                            GameHidGamepadDescriptor.REPORT_ID_KEYBOARD
+                        val kbId = when {
+                            btActiveProtocol == BluetoothHidDevice.PROTOCOL_BOOT_MODE -> 0
+                            usingCompatDescriptor -> GameHidGamepadDescriptor.COMPAT_REPORT_ID_KEYBOARD
+                            else -> GameHidGamepadDescriptor.REPORT_ID_KEYBOARD
                         }
                         if (mod != 0 || keys.isNotEmpty()) {
                             runCatching {
@@ -2380,6 +2386,7 @@ class GameControllerTransportEngine(
         lastBtGamepadReport = null
         btConsecutiveSendFailures = 0
         btSendFailureNotified = false
+        btActiveProtocol = BluetoothHidDevice.PROTOCOL_REPORT_MODE
         btConnectedDevice = null
 
         if (!silent) {
