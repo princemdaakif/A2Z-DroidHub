@@ -465,7 +465,13 @@ class GameControllerViewModel @Inject constructor(
                     split = updatedSettings.local1v1InputSplit,
                     relayUrl = updatedSettings.onlineRelayUrl
                 ),
-                telemetry = state.telemetry.copy(lastActionBadge = "${profile.title} Active")
+                telemetry = state.telemetry.copy(
+                    lastActionBadge = if (profile == GameInputProfile.BROWSER_RACING) {
+                        "Racing (WASD+Arrows) • Click game window"
+                    } else {
+                        "${profile.title} Active"
+                    }
+                )
             )
         }
         transport.sendActiveGenreMode(profile)
@@ -683,6 +689,30 @@ class GameControllerViewModel @Inject constructor(
         }
         if (prev != rawButtonsMask) {
             if (pressed) {
+                triggerButtonFeedback(actionLabel)
+            }
+            dispatchCurrentInput()
+        }
+    }
+
+    /**
+     * Atomically clears [clearMask] and sets [setMask] in a single input frame so
+     * fast steering/D-Pad reversals and multi-button swaps never emit an intermediate zero-gap packet.
+     */
+    fun replaceButtonsMask(clearMask: Int, setMask: Int, actionLabel: String = "") {
+        val prev = rawButtonsMask
+        val next = (rawButtonsMask and clearMask.inv()) or setMask
+        rawButtonsMask = next
+        val clearedOnly = clearMask and setMask.inv()
+        if (clearedOnly != 0) {
+            turboTargetMask = turboTargetMask and clearedOnly.inv()
+        }
+        if (setMask != 0 && _uiState.value.turboEnabled && isTurboEligible(setMask)) {
+            turboTargetMask = turboTargetMask or setMask
+            ensureTurboLoopRunning()
+        }
+        if (prev != next) {
+            if (setMask != 0 && actionLabel.isNotBlank()) {
                 triggerButtonFeedback(actionLabel)
             }
             dispatchCurrentInput()

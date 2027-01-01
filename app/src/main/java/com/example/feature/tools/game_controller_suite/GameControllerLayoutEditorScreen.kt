@@ -819,7 +819,7 @@ private fun EditorControlPreviewNode(
         GameControlId.RB -> BumperButtonPad("RB", "", scale, {}, {})
         GameControlId.RT -> if (isRacing) RacingPedalPad(true, 0.5f, scale, {}, {}) else AnalogTriggerPad("RT", "", 0.5f, scale, {}, {})
         GameControlId.ABXY_CLUSTER -> when {
-            isRacing -> RacingActionClusterPad(0, scale, {}, {})
+            isRacing -> RacingActionClusterPad(0, scale, { _, _, _ -> }, {})
             isFighting -> ArcadeFightClusterPad(0, scale, {}, {})
             else -> CrystalAbxyClusterPad(0, scale, {}, {})
         }

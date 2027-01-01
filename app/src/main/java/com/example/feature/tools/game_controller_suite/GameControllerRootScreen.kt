@@ -196,6 +196,7 @@ fun GameControllerSuiteScreen(
                         onCyclePlayerSlot = viewModel::switchLocalPlayerSlot,
                         onSelectPlatform = viewModel::setTargetPlatform,
                         onSetButtonPressed = viewModel::setButtonPressed,
+                        onReplaceButtonsMask = viewModel::replaceButtonsMask,
                         onSetLeftStick = viewModel::setLeftStick,
                         onSetRightStick = viewModel::setRightStick,
                         onSetLeftTrigger = viewModel::setLeftTrigger,

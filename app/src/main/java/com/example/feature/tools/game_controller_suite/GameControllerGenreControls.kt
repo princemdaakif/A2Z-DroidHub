@@ -359,6 +359,7 @@ fun RacingPedalPad(
                     val down = awaitFirstDown(requireUnconsumed = false)
                     down.consume()
                     localPressed = true
+                    var lastEmitted = 1f
                     dragLevel = 1f
                     currentOnValue(1f)
                     currentOnHaptic()
@@ -377,11 +378,18 @@ fun RacingPedalPad(
                             (1f - ((dy - 20.dp.toPx()) / (size.height.toFloat() * 1.6f))).coerceIn(0.45f, 1f)
                         } else 1f
                         dragLevel = level
-                        currentOnValue(level)
+                        if (abs(level - lastEmitted) >= 0.04f || level == 0f || level == 1f) {
+                            if (level != lastEmitted) {
+                                lastEmitted = level
+                                currentOnValue(level)
+                            }
+                        }
                     }
                     localPressed = false
                     dragLevel = 0f
-                    currentOnValue(0f)
+                    if (lastEmitted != 0f) {
+                        currentOnValue(0f)
+                    }
                     currentOnHaptic()
                 }
             }
@@ -483,7 +491,7 @@ fun RacingPedalPad(
 fun RacingActionClusterPad(
     activeMask: Int,
     scale: Float,
-    onActionMaskChanged: (Int) -> Unit,
+    onActionButtonChanged: (Int, Boolean, String) -> Unit,
     onHapticTick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -492,7 +500,7 @@ fun RacingActionClusterPad(
         Triple(GamepadInputState.BTN_Y, "NITRO", GameCtrlPalette.BtnYAmber),
         Triple(GamepadInputState.BTN_B, "RESET", GameCtrlPalette.BtnBRed)
     )
-    val currentOnMask by rememberUpdatedState(onActionMaskChanged)
+    val currentOnButton by rememberUpdatedState(onActionButtonChanged)
     val currentOnHaptic by rememberUpdatedState(onHapticTick)
 
     Row(
@@ -532,7 +540,8 @@ fun RacingActionClusterPad(
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             down.consume()
-                            currentOnMask(bit)
+                            val actionTitle = label.lowercase().replaceFirstChar { it.uppercase() }
+                            currentOnButton(bit, true, actionTitle)
                             currentOnHaptic()
                             while (true) {
                                 val ev = awaitPointerEvent()
@@ -543,7 +552,7 @@ fun RacingActionClusterPad(
                                 }
                                 ch.consume()
                             }
-                            currentOnMask(0)
+                            currentOnButton(bit, false, "")
                         }
                     }
             ) {

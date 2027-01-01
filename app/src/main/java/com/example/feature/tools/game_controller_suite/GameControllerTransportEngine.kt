@@ -274,6 +274,7 @@ class GameControllerTransportEngine(
     private var lastBtMouseButtons: Int = 0
     private var lastBtKeyboardActive: Boolean = false
     private var lastBtKeyboardReport: ByteArray = ByteArray(8)
+    private var lastBtGamepadReport: ByteArray? = null
     private var btConsecutiveSendFailures: Int = 0
     private var btSendFailureNotified: Boolean = false
 
@@ -291,6 +292,7 @@ class GameControllerTransportEngine(
     private val drainScheduled = AtomicBoolean(false)
     @Volatile private var lastDispatchedButtonsMask: Int = 0
     @Volatile private var lastDispatchedTrigBits: Int = 0
+    @Volatile private var lastDispatchedNavBits: Int = 0
 
     // --- NSD (mDNS) discovery ---
     private val nsdManager: NsdManager? = context.getSystemService(Context.NSD_SERVICE) as? NsdManager
@@ -319,7 +321,9 @@ class GameControllerTransportEngine(
     private var btConnectTimeoutRunnable: Runnable? = null
     private var btPollRunnable: Runnable? = null
     private var btReregisterRunnable: Runnable? = null
+    private var btReregisterTimeoutRunnable: Runnable? = null
     private var btFastRetryRunnable: Runnable? = null
+    private var btRetrySendRunnable: Runnable? = null
 
     // --- Wireless ADB state ---
     private var adbSocket: Socket? = null
@@ -1480,6 +1484,22 @@ class GameControllerTransportEngine(
         }
         btReregisterRunnable = r
         mainHandler.postDelayed(r, 380L)
+
+        // Safety watchdog: never leave Bluetooth HID stuck if re-register callback never fires
+        val watchdog = Runnable {
+            if (pendingBtReconnectHost?.address == host.address && !connectedFlag.get()) {
+                intentionalBtReregister = false
+                usingCompatDescriptor = false
+                autoRetriedBtAddress = null
+                pendingBtReconnectHost = null
+                pendingBtConnectHost = null
+                mainHandler.post { onBluetoothCompatChanged(false, true) }
+                postNotice("Bluetooth HID restart timed out for ${host.name}. Tap Connect again or use Wi-Fi UDP.")
+                emitBtDisconnected(host)
+            }
+        }
+        btReregisterTimeoutRunnable = watchdog
+        mainHandler.postDelayed(watchdog, 4500L)
     }
 
     @SuppressLint("MissingPermission")
@@ -1502,6 +1522,15 @@ class GameControllerTransportEngine(
                 pendingBtConnectHost = null
                 pendingBtReconnectHost = null
                 autoRetriedBtAddress = null
+                lastBtMouseButtons = 0
+                lastBtKeyboardActive = false
+                lastBtKeyboardReport = ByteArray(8)
+                lastBtGamepadReport = null
+                btConsecutiveSendFailures = 0
+                btSendFailureNotified = false
+                lastDispatchedButtonsMask = 0
+                lastDispatchedTrigBits = 0
+                lastDispatchedNavBits = 0
                 btConnectedDevice = device
                 connectedFlag.set(true)
                 if (device != null && usingCompatDescriptor && hasBtConnectPermission()) {
@@ -1642,6 +1671,21 @@ class GameControllerTransportEngine(
             handleBtHidConnectionState(device, BluetoothProfile.STATE_CONNECTED)
             return
         }
+        if (currentState == BluetoothProfile.STATE_CONNECTING) {
+            scheduleBtConnectTimeout(hid, device, host)
+            return
+        }
+        if (currentState == BluetoothProfile.STATE_DISCONNECTING) {
+            btFastRetryRunnable?.let { mainHandler.removeCallbacks(it) }
+            val retry = Runnable {
+                if (pendingBtConnectHost?.address == host.address && !connectedFlag.get()) {
+                    connectBluetoothHid(host, silent = silent, isCompatRetry = isCompatRetry)
+                }
+            }
+            btFastRetryRunnable = retry
+            mainHandler.postDelayed(retry, 400L)
+            return
+        }
 
         // Disconnect any other active HID link first so single-slot BT stacks don't stall
         btConnectedDevice?.let { prev ->
@@ -1654,9 +1698,22 @@ class GameControllerTransportEngine(
         runCatching { if (adapter.isDiscovering) adapter.cancelDiscovery() }
         val started = runCatching { hid.connect(device) }.getOrDefault(false)
         if (!started) {
-            if (!usingCompatDescriptor && autoRetriedBtAddress != device.address) {
+            if (!isCompatRetry && !usingCompatDescriptor && autoRetriedBtAddress != device.address) {
+                // Retry once with the same descriptor before falling back to Windows-safe compat mode
                 autoRetriedBtAddress = device.address
-                triggerCompatDescriptorReconnect(hid, device, host)
+                btFastRetryRunnable?.let { mainHandler.removeCallbacks(it) }
+                val retry = Runnable {
+                    if (pendingBtConnectHost?.address == host.address && !connectedFlag.get()) {
+                        val again = runCatching { hid.connect(device) }.getOrDefault(false)
+                        if (again) {
+                            scheduleBtConnectTimeout(hid, device, host)
+                        } else {
+                            triggerCompatDescriptorReconnect(hid, device, host)
+                        }
+                    }
+                }
+                btFastRetryRunnable = retry
+                mainHandler.postDelayed(retry, 350L)
                 return
             }
             pendingBtConnectHost = null
@@ -1734,8 +1791,12 @@ class GameControllerTransportEngine(
         btPollRunnable = null
         btReregisterRunnable?.let { mainHandler.removeCallbacks(it) }
         btReregisterRunnable = null
+        btReregisterTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+        btReregisterTimeoutRunnable = null
         btFastRetryRunnable?.let { mainHandler.removeCallbacks(it) }
         btFastRetryRunnable = null
+        btRetrySendRunnable?.let { mainHandler.removeCallbacks(it) }
+        btRetrySendRunnable = null
     }
 
     // =========================================================================
@@ -1893,9 +1954,16 @@ class GameControllerTransportEngine(
 
         val trigBits = (if (state.lt >= settings.triggerThreshold) 1 else 0) or
             (if (state.rt >= settings.triggerThreshold) 2 else 0)
-        val isEdge = state.buttonsMask != lastDispatchedButtonsMask || trigBits != lastDispatchedTrigBits
+        val navBits = (if (state.leftX < -0.24f) 1 else 0) or
+            (if (state.leftX > 0.24f) 2 else 0) or
+            (if (state.leftY < -0.24f) 4 else 0) or
+            (if (state.leftY > 0.24f) 8 else 0)
+        val isEdge = state.buttonsMask != lastDispatchedButtonsMask ||
+            trigBits != lastDispatchedTrigBits ||
+            navBits != lastDispatchedNavBits
         lastDispatchedButtonsMask = state.buttonsMask
         lastDispatchedTrigBits = trigBits
+        lastDispatchedNavBits = navBits
 
         val frame = DispatchFrame(state, pkt16, settings, mouseToggle, splitBindings, keyMapConfig)
         if (isEdge) {
@@ -1955,17 +2023,41 @@ class GameControllerTransportEngine(
         dev: BluetoothDevice,
         reportId: Int,
         payload: ByteArray
-    ) {
+    ): Boolean {
         val ok = runCatching { hid.sendReport(dev, reportId, payload) }.getOrDefault(false)
         if (ok) {
             btConsecutiveSendFailures = 0
         } else {
             btConsecutiveSendFailures++
+            scheduleBtRetrySend()
             if (btConsecutiveSendFailures >= 12 && !btSendFailureNotified) {
                 btSendFailureNotified = true
                 postNotice("PC rejected Bluetooth HID reports. Reconnect PC or switch to Wi-Fi UDP.")
             }
         }
+        return ok
+    }
+
+    private fun scheduleBtRetrySend() {
+        if (!connectedFlag.get() || activeProtocol != ConnectionProtocol.BLUETOOTH) return
+        if (btRetrySendRunnable != null) return
+        val r = Runnable {
+            btRetrySendRunnable = null
+            if (!connectedFlag.get() || activeProtocol != ConnectionProtocol.BLUETOOTH) return@Runnable
+            sendExecutor.execute {
+                if (connectedFlag.get() && activeProtocol == ConnectionProtocol.BLUETOOTH) {
+                    sendBluetoothState(
+                        lastLocalInputForBt,
+                        lastBtSettings,
+                        lastBtMouseToggle,
+                        lastBtSplitBindings,
+                        lastBtKeyMapConfig
+                    )
+                }
+            }
+        }
+        btRetrySendRunnable = r
+        mainHandler.postDelayed(r, 16L)
     }
 
     @SuppressLint("MissingPermission")
@@ -2004,13 +2096,15 @@ class GameControllerTransportEngine(
             if (state.rt >= settings.triggerThreshold) mBtns = mBtns or 0x01
             if (state.lt >= settings.triggerThreshold) mBtns = mBtns or 0x02
             if (dx != 0 || dy != 0 || mBtns != lastBtMouseButtons) {
-                lastBtMouseButtons = mBtns
                 val report = GameHidGamepadDescriptor.buildMouseReport(mBtns, dx, dy)
-                sendHidReportChecked(hid, dev, mouseReportId, report)
+                if (sendHidReportChecked(hid, dev, mouseReportId, report)) {
+                    lastBtMouseButtons = mBtns
+                }
             }
         } else if (lastBtMouseButtons != 0) {
-            lastBtMouseButtons = 0
-            sendHidReportChecked(hid, dev, mouseReportId, GameHidGamepadDescriptor.buildMouseReport(0, 0, 0))
+            if (sendHidReportChecked(hid, dev, mouseReportId, GameHidGamepadDescriptor.buildMouseReport(0, 0, 0))) {
+                lastBtMouseButtons = 0
+            }
         }
 
         val useKeyboardReport = usingCompatDescriptor ||
@@ -2055,22 +2149,38 @@ class GameControllerTransportEngine(
                 isRacingMode -> GameHidGamepadDescriptor.buildRacingKeyboardReport(state, settings.triggerThreshold)
                 else -> GameHidGamepadDescriptor.buildUniversalBrowserKeyboardReport(state, settings.triggerThreshold, keyMapConfig)
             }
+            if (!usingCompatDescriptor) {
+                val prevGp = lastBtGamepadReport
+                if (prevGp != null && prevGp.any { it.toInt() != 0 }) {
+                    val zeroGp = ByteArray(9)
+                    if (sendHidReportChecked(hid, dev, GameHidGamepadDescriptor.REPORT_ID_GAMEPAD, zeroGp)) {
+                        lastBtGamepadReport = zeroGp
+                    }
+                }
+            }
             if (!lastBtKeyboardActive || !kReport.contentEquals(lastBtKeyboardReport)) {
-                lastBtKeyboardActive = true
-                lastBtKeyboardReport = kReport
-                sendHidReportChecked(hid, dev, kbReportId, kReport)
+                if (sendHidReportChecked(hid, dev, kbReportId, kReport)) {
+                    lastBtKeyboardActive = true
+                    lastBtKeyboardReport = kReport
+                }
             }
             return
         }
 
         if (lastBtKeyboardActive) {
-            lastBtKeyboardActive = false
-            lastBtKeyboardReport = ByteArray(8)
-            sendHidReportChecked(hid, dev, kbReportId, ByteArray(8))
+            val zeroKb = ByteArray(8)
+            if (sendHidReportChecked(hid, dev, kbReportId, zeroKb)) {
+                lastBtKeyboardActive = false
+                lastBtKeyboardReport = zeroKb
+            }
         }
 
         val gpReport = GameHidGamepadDescriptor.buildGamepadReport(state)
-        sendHidReportChecked(hid, dev, GameHidGamepadDescriptor.REPORT_ID_GAMEPAD, gpReport)
+        if (lastBtGamepadReport == null || !gpReport.contentEquals(lastBtGamepadReport)) {
+            if (sendHidReportChecked(hid, dev, GameHidGamepadDescriptor.REPORT_ID_GAMEPAD, gpReport)) {
+                lastBtGamepadReport = gpReport
+            }
+        }
     }
 
     private var lastAdbButtonsMask = 0
@@ -2263,9 +2373,11 @@ class GameControllerTransportEngine(
         pendingAnalogFrame.set(null)
         lastDispatchedButtonsMask = 0
         lastDispatchedTrigBits = 0
+        lastDispatchedNavBits = 0
         lastBtMouseButtons = 0
         lastBtKeyboardActive = false
         lastBtKeyboardReport = ByteArray(8)
+        lastBtGamepadReport = null
         btConsecutiveSendFailures = 0
         btSendFailureNotified = false
         btConnectedDevice = null

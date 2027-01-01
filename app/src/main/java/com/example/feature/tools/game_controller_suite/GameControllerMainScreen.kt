@@ -63,7 +63,12 @@ fun GameControllerMainScreen(
     onCycleGameProfile: () -> Unit,
     onSelectGenrePreset: (String) -> Unit,
     onUtilityAction: (String, String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onReplaceButtonsMask: (Int, Int, String) -> Unit = { clearMask, setMask, label ->
+        val turnOff = clearMask and setMask.inv()
+        if (turnOff != 0) onSetButtonPressed(turnOff, false, "")
+        if (setMask != 0) onSetButtonPressed(setMask, true, label)
+    }
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -210,17 +215,14 @@ fun GameControllerMainScreen(
                                 scale = effectiveScale,
                                 onDirectionMaskChanged = { steerBits ->
                                     val lrAll = GamepadInputState.BTN_DPAD_LEFT or GamepadInputState.BTN_DPAD_RIGHT
-                                    val turnOff = lrAll and steerBits.inv()
-                                    if (turnOff != 0) onSetButtonPressed(turnOff, false, "")
-                                    if (steerBits != 0) {
-                                        val lbl = when {
-                                            (steerBits and GamepadInputState.BTN_DPAD_LEFT) != 0 &&
-                                                (steerBits and GamepadInputState.BTN_DPAD_RIGHT) != 0 -> "Left+Right"
-                                            (steerBits and GamepadInputState.BTN_DPAD_LEFT) != 0 -> "Left"
-                                            else -> "Right"
-                                        }
-                                        onSetButtonPressed(steerBits, true, lbl)
+                                    val lbl = when {
+                                        (steerBits and GamepadInputState.BTN_DPAD_LEFT) != 0 &&
+                                            (steerBits and GamepadInputState.BTN_DPAD_RIGHT) != 0 -> "Left+Right"
+                                        (steerBits and GamepadInputState.BTN_DPAD_LEFT) != 0 -> "Left"
+                                        (steerBits and GamepadInputState.BTN_DPAD_RIGHT) != 0 -> "Right"
+                                        else -> ""
                                     }
+                                    onReplaceButtonsMask(lrAll, steerBits, lbl)
                                 },
                                 onHapticTick = ::tickHaptic
                             )
@@ -233,9 +235,7 @@ fun GameControllerMainScreen(
                                         GamepadInputState.BTN_DPAD_DOWN or
                                         GamepadInputState.BTN_DPAD_LEFT or
                                         GamepadInputState.BTN_DPAD_RIGHT
-                                    val turnOff = dpadAll and dpadBits.inv()
-                                    if (turnOff != 0) onSetButtonPressed(turnOff, false, "")
-                                    if (dpadBits != 0) onSetButtonPressed(dpadBits, true, "D-Pad")
+                                    onReplaceButtonsMask(dpadAll, dpadBits, if (dpadBits != 0) "D-Pad" else "")
                                 },
                                 onHapticTick = ::tickHaptic
                             )
@@ -282,19 +282,7 @@ fun GameControllerMainScreen(
                             isRacingLayout -> RacingActionClusterPad(
                                 activeMask = state.inputState.buttonsMask,
                                 scale = effectiveScale,
-                                onActionMaskChanged = { bits ->
-                                    val allRace = GamepadInputState.BTN_A or GamepadInputState.BTN_B or GamepadInputState.BTN_Y
-                                    val turnOff = allRace and bits.inv()
-                                    if (turnOff != 0) onSetButtonPressed(turnOff, false, "")
-                                    if (bits != 0) {
-                                        val lbl = when {
-                                            (bits and GamepadInputState.BTN_A) != 0 -> "Drift"
-                                            (bits and GamepadInputState.BTN_Y) != 0 -> "Nitro"
-                                            else -> "Reset"
-                                        }
-                                        onSetButtonPressed(bits, true, lbl)
-                                    }
-                                },
+                                onActionButtonChanged = onSetButtonPressed,
                                 onHapticTick = ::tickHaptic
                             )
                             isFightingLayout -> ArcadeFightClusterPad(
@@ -304,10 +292,8 @@ fun GameControllerMainScreen(
                                     val allFight = GamepadInputState.BTN_X or GamepadInputState.BTN_Y or
                                         GamepadInputState.BTN_RB or GamepadInputState.BTN_A or
                                         GamepadInputState.BTN_B or GamepadInputState.BTN_LB
-                                    val turnOff = allFight and bits.inv()
-                                    if (turnOff != 0) onSetButtonPressed(turnOff, false, "")
-                                    if (bits != 0) {
-                                        val lbl = buildString {
+                                    val lbl = if (bits != 0) {
+                                        buildString {
                                             if ((bits and GamepadInputState.BTN_X) != 0) append("LP ")
                                             if ((bits and GamepadInputState.BTN_Y) != 0) append("HP ")
                                             if ((bits and GamepadInputState.BTN_RB) != 0) append("SP ")
@@ -315,8 +301,8 @@ fun GameControllerMainScreen(
                                             if ((bits and GamepadInputState.BTN_B) != 0) append("HK ")
                                             if ((bits and GamepadInputState.BTN_LB) != 0) append("BLK")
                                         }.trim()
-                                        onSetButtonPressed(bits, true, lbl)
-                                    }
+                                    } else ""
+                                    onReplaceButtonsMask(allFight, bits, lbl)
                                 },
                                 onHapticTick = ::tickHaptic
                             )
@@ -328,17 +314,15 @@ fun GameControllerMainScreen(
                                         GamepadInputState.BTN_B or
                                         GamepadInputState.BTN_X or
                                         GamepadInputState.BTN_Y
-                                    val turnOff = allFace and faceBits.inv()
-                                    if (turnOff != 0) onSetButtonPressed(turnOff, false, "")
-                                    if (faceBits != 0) {
-                                        val badge = buildString {
+                                    val badge = if (faceBits != 0) {
+                                        buildString {
                                             if ((faceBits and GamepadInputState.BTN_A) != 0) append("A")
                                             if ((faceBits and GamepadInputState.BTN_B) != 0) append("B")
                                             if ((faceBits and GamepadInputState.BTN_X) != 0) append("X")
                                             if ((faceBits and GamepadInputState.BTN_Y) != 0) append("Y")
                                         }
-                                        onSetButtonPressed(faceBits, true, badge)
-                                    }
+                                    } else ""
+                                    onReplaceButtonsMask(allFace, faceBits, badge)
                                 },
                                 onHapticTick = ::tickHaptic
                             )

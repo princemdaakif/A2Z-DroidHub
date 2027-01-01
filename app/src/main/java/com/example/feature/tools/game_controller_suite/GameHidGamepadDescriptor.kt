@@ -455,26 +455,30 @@ object GameHidGamepadDescriptor {
         val steerRight = state.leftX > steerDeadzone ||
             (state.buttonsMask and GamepadInputState.BTN_DPAD_RIGHT) != 0
 
-        if (gas) {
+        if (gas && brake) {
+            // Brake override avoids wasting 2 HID slots when thumbs briefly overlap pedals
+            addUsage("S")
+            addUsage("Down Arrow")
+        } else if (gas) {
             addUsage("W")
             addUsage("Up Arrow")
-        }
-        if (brake) {
+        } else if (brake) {
             addUsage("S")
             addUsage("Down Arrow")
         }
-        if (steerLeft) {
+        // Only emit steering when left and right are not simultaneously conflicting, keeping 6KRO clear for Drift/Reset
+        if (steerLeft && !steerRight) {
             addUsage("A")
             addUsage("Left Arrow")
-        }
-        if (steerRight) {
+        } else if (steerRight && !steerLeft) {
             addUsage("D")
             addUsage("Right Arrow")
         }
+        // Core actions: Drift (Space) and Nitro (Left Shift modifier, uses 0 slots) fit reliably in 6KRO
         if ((state.buttonsMask and GamepadInputState.BTN_A) != 0) addUsage("Space")
+        if ((state.buttonsMask and GamepadInputState.BTN_Y) != 0) addUsage("Left Shift")
         if ((state.buttonsMask and GamepadInputState.BTN_B) != 0) addUsage("R")
         if ((state.buttonsMask and GamepadInputState.BTN_X) != 0) addUsage("E")
-        if ((state.buttonsMask and GamepadInputState.BTN_Y) != 0) addUsage("Left Shift")
         if ((state.buttonsMask and GamepadInputState.BTN_LB) != 0) addUsage("Q")
         if ((state.buttonsMask and GamepadInputState.BTN_RB) != 0) addUsage("C")
         if ((state.buttonsMask and GamepadInputState.BTN_VIEW) != 0) addUsage("Tab")
