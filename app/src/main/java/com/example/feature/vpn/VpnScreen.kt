@@ -24,15 +24,21 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -46,6 +52,7 @@ import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -53,6 +60,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -60,6 +68,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -86,6 +95,7 @@ import com.example.core.ui.CleanCard
 import com.example.core.ui.CleanEmptyState
 import com.example.core.ui.DsType
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GlobalVpnScreen(
     modifier: Modifier = Modifier,
@@ -94,7 +104,8 @@ fun GlobalVpnScreen(
     val context = LocalContext.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
-    var expandedCountryCode by rememberSaveable { mutableStateOf<String?>(null) }
+    var showCountrySheet by remember { mutableStateOf(false) }
+    var showOptionsSheet by remember { mutableStateOf(false) }
     var showSplitTunnelSheet by remember { mutableStateOf(false) }
 
     val vpnPermissionLauncher = rememberLauncherForActivityResult(
@@ -117,12 +128,14 @@ fun GlobalVpnScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
+            showOptionsSheet = false
+            showCountrySheet = false
             viewModel.importOvpnProfile(uri)
         }
     }
 
     LaunchedEffect(state.pendingConnectAfterPermission) {
-        val pending = state.pendingConnectAfterPermission ?: return@LaunchedEffect
+        if (state.pendingConnectAfterPermission == null) return@LaunchedEffect
         val prepIntent = VpnService.prepare(context)
         if (prepIntent == null) {
             viewModel.onPermissionResult(true)
@@ -143,247 +156,163 @@ fun GlobalVpnScreen(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets(0, 0, 0, 0)
     ) { innerPadding ->
-        LazyColumn(
+        androidx.compose.foundation.layout.BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
-                .testTag("vpn_country_list"),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(innerPadding),
+            contentAlignment = Alignment.TopCenter
         ) {
-            // 1. Hero Connection Orb + Stats + Connect/Fastest
-            item(key = "vpn_hero_card") {
-                VpnHeroStatusCard(
+            val minViewportHeight = maxHeight
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 560.dp)
+                    .heightIn(min = minViewportHeight)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                // 1. Compact IP Verification Pill + Options Gear
+                VpnTopUtilityBar(
                     state = state,
-                    onPrimaryToggle = viewModel::connectOrTogglePrimary,
-                    onFastestConnect = viewModel::connectFastest,
-                    onCheckPublicIp = viewModel::checkPublicIp
+                    onCheckPublicIp = viewModel::checkPublicIp,
+                    onOpenOptions = { showOptionsSheet = true }
                 )
-            }
 
-            // 2. Notification Bar Toggle, Auto-Failover & Auto-Reconnect
-            item(key = "vpn_quick_controls_card") {
-                VpnQuickControlsCard(
-                    notificationToggleEnabled = state.notificationToggleEnabled,
-                    autoFailoverEnabled = state.autoFailoverEnabled,
-                    autoReconnectEnabled = state.autoReconnectEnabled,
-                    onToggleNotification = { wantOn ->
-                        if (wantOn && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            val granted = ContextCompat.checkSelfPermission(
-                                context,
-                                Manifest.permission.POST_NOTIFICATIONS
-                            ) == PackageManager.PERMISSION_GRANTED
-                            if (!granted) {
-                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                return@VpnQuickControlsCard
-                            }
-                        }
-                        viewModel.setNotificationToggleEnabled(wantOn)
-                    },
-                    onToggleAutoFailover = viewModel::setAutoFailoverEnabled,
-                    onToggleAutoReconnect = viewModel::setAutoReconnectEnabled,
-                    onAddQuickTile = {
-                        VpnQuickTileService.requestAddTileToQuickSettings(context) { msg ->
-                            viewModel.postBanner(msg)
-                        }
-                    }
-                )
-            }
+                // 2. Centered TurboVPN-Style One-Tap Connect Orb
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 20.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    VpnTurboConnectOrbSection(
+                        state = state,
+                        onPrimaryToggle = viewModel::connectOrTogglePrimary
+                    )
+                }
 
-            // 2b. Per-App Split Tunneling
-            item(key = "vpn_split_tunnel_card") {
-                VpnSplitTunnelCard(
-                    mode = state.splitTunnelMode,
-                    selectedCount = state.splitTunnelPackages.size,
-                    onConfigureClick = {
-                        viewModel.loadInstalledAppsIfNeeded()
-                        showSplitTunnelSheet = true
-                    }
-                )
-            }
-
-            // 3. Directory Header + Refresh + Ping Probe + Import .ovpn
-            item(key = "vpn_directory_controls") {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "All Countries (${state.totalCountryCount})",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onBackground
-                            )
-                            Text(
-                                text = "${state.totalServerCount} live no-registration OpenVPN relays",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            IconButton(
-                                onClick = { importOvpnLauncher.launch(arrayOf("*/*")) },
-                                modifier = Modifier.testTag("vpn_import_ovpn_btn")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.FileUpload,
-                                    contentDescription = "Import .ovpn file"
-                                )
-                            }
-                            IconButton(
-                                onClick = { viewModel.probeVisibleLatencies() },
-                                enabled = !state.isProbingPing,
-                                modifier = Modifier.testTag("vpn_ping_test_btn")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Speed,
-                                    contentDescription = "Measure live ping"
-                                )
-                            }
-                            IconButton(
-                                onClick = { viewModel.refreshCatalog(showSpinner = true) },
-                                enabled = !state.isRefreshing,
-                                modifier = Modifier.testTag("vpn_refresh_servers_btn")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Refresh,
-                                    contentDescription = "Refresh servers"
-                                )
-                            }
-                        }
-                    }
-
-                    if (state.isRefreshing || state.isProbingPing) {
-                        LinearProgressIndicator(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(3.dp)
-                                .clip(CircleShape)
-                        )
-                    }
-
-                    VpnCountrySearchField(
-                        query = state.searchQuery,
-                        onQueryChange = viewModel::onSearchQueryChange,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("vpn_search_input")
+                // 3. Bottom Location Selector + Fastest Shortcut
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    VpnSelectedCountryCard(
+                        server = state.activeServer,
+                        countryCount = state.totalCountryCount,
+                        isLoading = state.isLoading,
+                        onClick = { showCountrySheet = true }
                     )
 
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
+                    AnimatedVisibility(
+                        visible = !state.stage.isActiveOrTransitioning,
+                        enter = fadeIn(tween(180)) + expandVertically(tween(200)),
+                        exit = fadeOut(tween(120)) + shrinkVertically(tween(160))
                     ) {
-                        items(VpnFilterMode.entries, key = { it.name }) { mode ->
-                            FilterChip(
-                                selected = state.filterMode == mode,
-                                onClick = { viewModel.onFilterModeChange(mode) },
-                                label = { Text(mode.label) },
-                                modifier = Modifier.testTag("vpn_filter_${mode.name.lowercase()}")
-                            )
-                        }
-                    }
-
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        items(VpnRegion.entries, key = { it.name }) { region ->
-                            FilterChip(
-                                selected = state.regionFilter == region,
-                                onClick = { viewModel.onRegionChange(region) },
-                                label = { Text(region.label) },
-                                modifier = Modifier.testTag("vpn_region_${region.name.lowercase()}")
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 4. Country List / Loading / Empty
-            if (state.isLoading && state.countryGroups.isEmpty()) {
-                item(key = "vpn_loading") {
-                    CleanCard {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 28.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                CircularProgressIndicator()
-                                Text(
-                                    text = "Fetching live global VPN relays…",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                }
-            } else if (state.countryGroups.isEmpty()) {
-                item(key = "vpn_empty") {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        CleanEmptyState(
-                            icon = Icons.Rounded.Public,
-                            title = "No matching countries",
-                            subtitle = "Clear your filter/search or tap Refresh to load live global servers."
-                        )
                         FilledTonalButton(
-                            onClick = { viewModel.refreshCatalog(showSpinner = true) },
-                            modifier = Modifier.height(48.dp)
+                            onClick = viewModel::connectFastest,
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 12.dp)
+                                .height(50.dp)
+                                .testTag("vpn_fastest_btn")
                         ) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(
+                                imageVector = Icons.Rounded.Bolt,
+                                contentDescription = "Connect fastest server",
+                                modifier = Modifier.size(18.dp)
+                            )
                             Spacer(Modifier.width(8.dp))
-                            Text("Refresh Servers")
+                            Text(
+                                text = "Connect Fastest Server",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+                            )
                         }
                     }
-                }
-            } else {
-                items(
-                    items = state.countryGroups,
-                    key = { "${it.countryCode}_${it.countryName}" }
-                ) { group ->
-                    val isExpanded = expandedCountryCode == group.countryCode
-                    val isCountryActive = state.activeServer?.countryShort.equals(group.countryCode, ignoreCase = true) &&
-                        state.stage.isActiveOrTransitioning
 
-                    VpnCountryCard(
-                        group = group,
-                        isExpanded = isExpanded,
-                        isActiveCountry = isCountryActive,
-                        activeServerId = state.activeServer?.id,
-                        activeStage = state.stage,
-                        favoriteIds = state.favoriteIds,
-                        onToggleExpand = {
-                            expandedCountryCode = if (isExpanded) null else group.countryCode
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = when {
+                            state.totalServerCount > 0 && state.autoFailoverEnabled ->
+                                "${state.totalServerCount} live free relays · Auto-failover on"
+                            state.totalServerCount > 0 ->
+                                "${state.totalServerCount} live free relays · Auto-failover off"
+                            else -> "Free OpenVPN relays · No sign-up needed"
                         },
-                        onQuickConnectCountry = {
-                            if (isCountryActive) viewModel.disconnect()
-                            else viewModel.requestConnect(group.primaryServer)
-                        },
-                        onSelectServer = { server -> viewModel.requestConnect(server) },
-                        onToggleFavorite = viewModel::toggleFavorite,
-                        onRemoveCustom = viewModel::removeCustomServer
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 8.dp)
                     )
                 }
             }
+        }
+    }
 
-            item(key = "vpn_bottom_spacer") {
-                Spacer(Modifier.height(24.dp))
-            }
+    // Country Directory Bottom Sheet
+    if (showCountrySheet) {
+        VpnCountryPickerSheet(
+            state = state,
+            onDismiss = { showCountrySheet = false },
+            onSearchQueryChange = viewModel::onSearchQueryChange,
+            onFilterModeChange = viewModel::onFilterModeChange,
+            onSelectAndConnect = { server ->
+                showCountrySheet = false
+                viewModel.requestConnect(server)
+            },
+            onDisconnect = {
+                showCountrySheet = false
+                viewModel.disconnect()
+            },
+            onToggleFavorite = viewModel::toggleFavorite,
+            onRemoveCustom = viewModel::removeCustomServer,
+            onRefresh = { viewModel.refreshCatalog(showSpinner = true) },
+            onProbePing = { viewModel.probeVisibleLatencies() },
+            onImportOvpn = { importOvpnLauncher.launch(arrayOf("*/*")) }
+        )
+    }
+
+    // Settings & Tools Bottom Sheet
+    if (showOptionsSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showOptionsSheet = false },
+            sheetState = sheetState
+        ) {
+            VpnOptionsSheetContent(
+                state = state,
+                modifier = Modifier.navigationBarsPadding(),
+                onToggleNotification = { wantOn ->
+                    if (wantOn && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        val granted = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.POST_NOTIFICATIONS
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (!granted) {
+                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            return@VpnOptionsSheetContent
+                        }
+                    }
+                    viewModel.setNotificationToggleEnabled(wantOn)
+                },
+                onToggleAutoFailover = viewModel::setAutoFailoverEnabled,
+                onToggleAutoReconnect = viewModel::setAutoReconnectEnabled,
+                onAddQuickTile = {
+                    showOptionsSheet = false
+                    VpnQuickTileService.requestAddTileToQuickSettings(context) { msg ->
+                        viewModel.postBanner(msg)
+                    }
+                },
+                onOpenSplitTunnel = {
+                    showOptionsSheet = false
+                    viewModel.loadInstalledAppsIfNeeded()
+                    showSplitTunnelSheet = true
+                },
+                onImportOvpn = { importOvpnLauncher.launch(arrayOf("*/*")) },
+                onProbePing = { viewModel.probeVisibleLatencies() },
+                onRefreshServers = { viewModel.refreshCatalog(showSpinner = true) }
+            )
         }
     }
 
@@ -399,6 +328,194 @@ fun GlobalVpnScreen(
                 showSplitTunnelSheet = false
             }
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun VpnCountryPickerSheet(
+    state: VpnUiState,
+    onDismiss: () -> Unit,
+    onSearchQueryChange: (String) -> Unit,
+    onFilterModeChange: (VpnFilterMode) -> Unit,
+    onSelectAndConnect: (VpnServer) -> Unit,
+    onDisconnect: () -> Unit,
+    onToggleFavorite: (String) -> Unit,
+    onRemoveCustom: (String) -> Unit,
+    onRefresh: () -> Unit,
+    onProbePing: () -> Unit,
+    onImportOvpn: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var expandedCountryCode by rememberSaveable { mutableStateOf<String?>(null) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Select Location (${state.totalCountryCount})",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "${state.totalServerCount} live free OpenVPN relays",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onImportOvpn,
+                        modifier = Modifier.testTag("vpn_sheet_import_ovpn_btn")
+                    ) {
+                        Icon(Icons.Rounded.FileUpload, contentDescription = "Import .ovpn file")
+                    }
+                    IconButton(
+                        onClick = onProbePing,
+                        enabled = !state.isProbingPing,
+                        modifier = Modifier.testTag("vpn_sheet_ping_btn")
+                    ) {
+                        Icon(Icons.Rounded.Speed, contentDescription = "Measure live ping")
+                    }
+                    IconButton(
+                        onClick = onRefresh,
+                        enabled = !state.isRefreshing,
+                        modifier = Modifier.testTag("vpn_sheet_refresh_btn")
+                    ) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "Refresh servers")
+                    }
+                }
+            }
+
+            if (state.isRefreshing || state.isProbingPing) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .clip(CircleShape)
+                )
+            }
+
+            VpnCountrySearchField(
+                query = state.searchQuery,
+                onQueryChange = onSearchQueryChange,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("vpn_search_input")
+            )
+
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                items(VpnFilterMode.entries, key = { it.name }) { mode ->
+                    FilterChip(
+                        selected = state.filterMode == mode,
+                        onClick = { onFilterModeChange(mode) },
+                        label = { Text(mode.label) },
+                        modifier = Modifier.testTag("vpn_filter_${mode.name.lowercase()}")
+                    )
+                }
+            }
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 240.dp, max = 460.dp)
+                    .testTag("vpn_country_list"),
+                contentPadding = PaddingValues(bottom = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (state.isLoading && state.countryGroups.isEmpty()) {
+                    item(key = "sheet_loading") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 36.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                CircularProgressIndicator()
+                                Text(
+                                    text = "Fetching live global VPN relays…",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                } else if (state.countryGroups.isEmpty()) {
+                    item(key = "sheet_empty") {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 20.dp)
+                        ) {
+                            CleanEmptyState(
+                                icon = Icons.Rounded.Public,
+                                title = "No matching countries",
+                                subtitle = "Clear your search or tap Update List to fetch fresh relays."
+                            )
+                            FilledTonalButton(
+                                onClick = onRefresh,
+                                modifier = Modifier.height(48.dp)
+                            ) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Update List")
+                            }
+                        }
+                    }
+                } else {
+                    items(
+                        items = state.countryGroups,
+                        key = { "${it.countryCode}_${it.countryName}" }
+                    ) { group ->
+                        val isExpanded = expandedCountryCode == group.countryCode
+                        val isCountryActive = state.activeServer?.countryShort.equals(group.countryCode, ignoreCase = true) &&
+                            state.stage.isActiveOrTransitioning
+
+                        VpnCountryCard(
+                            group = group,
+                            isExpanded = isExpanded,
+                            isActiveCountry = isCountryActive,
+                            activeServerId = state.activeServer?.id,
+                            activeStage = state.stage,
+                            favoriteIds = state.favoriteIds,
+                            onToggleExpand = {
+                                expandedCountryCode = if (isExpanded) null else group.countryCode
+                            },
+                            onQuickConnectCountry = {
+                                if (isCountryActive) onDisconnect()
+                                else onSelectAndConnect(group.primaryServer)
+                            },
+                            onSelectServer = onSelectAndConnect,
+                            onToggleFavorite = onToggleFavorite,
+                            onRemoveCustom = onRemoveCustom
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -434,7 +551,7 @@ private fun VpnCountrySearchField(
                 onQueryChange(next.text)
             }
         },
-        placeholder = { Text("Search country, flag code, IP, operator") },
+        placeholder = { Text("Search country or code") },
         leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
         trailingIcon = {
             if (tfv.text.isNotEmpty()) {
@@ -471,7 +588,7 @@ private fun VpnCountryCard(
 ) {
     val pingColor = latencyColor(group.bestPingMs)
     val cardColor = if (isActiveCountry) {
-        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
     } else {
         MaterialTheme.colorScheme.surfaceContainer
     }
@@ -484,51 +601,32 @@ private fun VpnCountryCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
-                .clickable(onClick = onToggleExpand),
+                .clickable(onClick = onQuickConnectCountry),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Surface(
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                modifier = Modifier.size(44.dp)
+                modifier = Modifier.size(42.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    Text(text = group.flagEmoji, fontSize = 23.sp)
+                    Text(text = group.flagEmoji, fontSize = 22.sp)
                 }
             }
 
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = group.countryName,
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh
-                    ) {
-                        Text(
-                            text = group.countryCode,
-                            style = DsType.monoLabel.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                        )
-                    }
-                }
+                Text(
+                    text = group.countryName,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
 
-                val speedMbps = (group.bestSpeedBps / 1_000_000.0).toInt()
-                val speedText = if (speedMbps > 0) " · ${speedMbps} Mbps" else ""
                 val pingText = if (group.bestPingMs < 999) "${group.bestPingMs} ms" else "—"
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -540,7 +638,7 @@ private fun VpnCountryCard(
                         color = pingColor
                     )
                     Text(
-                        text = "· ${group.servers.size} servers$speedText",
+                        text = "· ${group.servers.size} relays",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -564,29 +662,15 @@ private fun VpnCountryCard(
                     )
                 }
             } else {
-                FilledTonalButton(
-                    onClick = onQuickConnectCountry,
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("vpn_connect_country_${group.countryCode}")
+                IconButton(
+                    onClick = onToggleExpand,
+                    modifier = Modifier.testTag("vpn_expand_country_${group.countryCode}")
                 ) {
-                    Text(
-                        text = "Connect",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+                    Icon(
+                        imageVector = if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = if (isExpanded) "Collapse relays" else "Show relays"
                     )
                 }
-            }
-
-            IconButton(
-                onClick = onToggleExpand,
-                modifier = Modifier.testTag("vpn_expand_country_${group.countryCode}")
-            ) {
-                Icon(
-                    imageVector = if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                    contentDescription = if (isExpanded) "Collapse servers" else "Show servers"
-                )
             }
         }
 
@@ -600,7 +684,7 @@ private fun VpnCountryCard(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-                group.servers.take(25).forEach { server ->
+                group.servers.take(20).forEach { server ->
                     val isNodeActive = server.id == activeServerId && activeStage.isActiveOrTransitioning
                     VpnServerNodeRow(
                         server = server,
@@ -664,7 +748,6 @@ private fun VpnServerNodeRow(
                     append(pingLabel)
                     if (speedMbps > 0) append(" · ${speedMbps} Mbps")
                     if (server.numVpnSessions > 0) append(" · ${server.numVpnSessions} users")
-                    if (server.operator.isNotBlank()) append(" · ${server.operator}")
                 }
                 Text(
                     text = sub,

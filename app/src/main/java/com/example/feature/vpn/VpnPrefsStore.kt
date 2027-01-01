@@ -67,15 +67,16 @@ class VpnPrefsStore @Inject constructor(
 
     fun isAutoFailoverEnabled(): Boolean {
         val json = readSettingsJson()
-        return if (json.has("autoFailoverV2")) {
-            json.optBoolean("autoFailoverV2", false)
+        return if (json.has("autoFailoverV3")) {
+            json.optBoolean("autoFailoverV3", true)
         } else {
-            false
+            true
         }
     }
 
     fun setAutoFailoverEnabled(enabled: Boolean) {
         updateSettings {
+            put("autoFailoverV3", enabled)
             put("autoFailoverV2", enabled)
             put("autoFailover", enabled)
         }
@@ -83,15 +84,16 @@ class VpnPrefsStore @Inject constructor(
 
     fun isAutoReconnectEnabled(): Boolean {
         val json = readSettingsJson()
-        return if (json.has("autoReconnectV2")) {
-            json.optBoolean("autoReconnectV2", false)
+        return if (json.has("autoReconnectV3")) {
+            json.optBoolean("autoReconnectV3", true)
         } else {
-            false
+            true
         }
     }
 
     fun setAutoReconnectEnabled(enabled: Boolean) {
         updateSettings {
+            put("autoReconnectV3", enabled)
             put("autoReconnectV2", enabled)
             put("autoReconnect", enabled)
         }

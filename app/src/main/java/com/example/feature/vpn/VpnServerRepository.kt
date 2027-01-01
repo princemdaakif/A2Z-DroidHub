@@ -101,6 +101,26 @@ class VpnServerRepository @Inject constructor(
         )
     }
 
+    private val failedRelayCooldownUntil = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    fun markServerFailed(serverId: String, ttlMs: Long = DEFAULT_FAIL_COOLDOWN_MS) {
+        if (serverId.isBlank()) return
+        failedRelayCooldownUntil[serverId] = System.currentTimeMillis() + ttlMs
+    }
+
+    fun isServerCoolingDown(serverId: String): Boolean {
+        val until = failedRelayCooldownUntil[serverId] ?: return false
+        if (System.currentTimeMillis() >= until) {
+            failedRelayCooldownUntil.remove(serverId)
+            return false
+        }
+        return true
+    }
+
+    fun clearFailedCooldowns() {
+        failedRelayCooldownUntil.clear()
+    }
+
     /**
      * Probes top candidate servers per country using lightweight socket connect + RTT
      * to identify real on-device latency & reachability quickly.
@@ -132,7 +152,7 @@ class VpnServerRepository @Inject constructor(
             candidates.map { server ->
                 async {
                     semaphore.withPermit {
-                        val ms = probeServerPingMs(server, timeoutMs = 900)
+                        val ms = probeServerPingMs(server, timeoutMs = 800)
                         server.id to ms
                     }
                 }
@@ -149,6 +169,7 @@ class VpnServerRepository @Inject constructor(
         }
         updated.sortedWith(
             compareBy<VpnServer>(
+                { isServerCoolingDown(it.id) },
                 { it.isReachable == false },
                 { it.effectivePingMs },
                 { -it.speedBps },
@@ -158,38 +179,58 @@ class VpnServerRepository @Inject constructor(
     }
 
     /**
-     * Pre-connect 850ms latency race across up to [maxCandidates] relays so dead nodes are
-     * bypassed immediately instead of stalling the OpenVPN handshake.
+     * Pre-connect 750ms latency race across up to [maxCandidates] relays so dead or
+     * auth-rejected nodes are bypassed immediately instead of stalling the OpenVPN handshake.
      */
     suspend fun selectFastestReachableOrder(
         primary: VpnServer,
         pool: List<VpnServer>,
         allowCrossCountry: Boolean,
-        maxCandidates: Int = 8
+        maxCandidates: Int = 12
     ): List<VpnServer> = withContext(Dispatchers.IO) {
         if (primary.isCustom) return@withContext listOf(primary)
 
-        val sameCountry = pool.filter {
+        val healthyPool = pool.filterNot { isServerCoolingDown(it.id) }
+        val effectivePool = healthyPool.ifEmpty { pool }
+
+        val includePrimary = !isServerCoolingDown(primary.id) || healthyPool.isEmpty()
+
+        val sameCountry = effectivePool.filter {
             it.id != primary.id && it.countryShort.equals(primary.countryShort, ignoreCase = true)
-        }
+        }.sortedWith(
+            compareBy<VpnServer>(
+                { it.isReachable == false },
+                { if (it.proto.equals("TCP", ignoreCase = true)) 0 else 1 },
+                { it.effectivePingMs },
+                { -it.speedBps }
+            )
+        )
+
         val crossCountry = if (allowCrossCountry) {
-            pool.filter {
+            effectivePool.filter {
                 it.id != primary.id && !it.countryShort.equals(primary.countryShort, ignoreCase = true)
-            }
+            }.sortedWith(
+                compareBy<VpnServer>(
+                    { it.isReachable == false },
+                    { if (it.proto.equals("TCP", ignoreCase = true)) 0 else 1 },
+                    { it.effectivePingMs },
+                    { -it.speedBps }
+                )
+            )
         } else {
             emptyList()
         }
 
         val raceList = buildList {
-            add(primary)
-            addAll(sameCountry)
+            if (includePrimary) add(primary)
+            addAll(sameCountry.take(maxCandidates))
             addAll(crossCountry)
         }.distinctBy { it.id }.take(maxCandidates)
 
         val measured = coroutineScope {
             raceList.map { srv ->
                 async {
-                    val ms = probeServerPingMs(srv, timeoutMs = 850)
+                    val ms = probeServerPingMs(srv, timeoutMs = 750)
                     srv to ms
                 }
             }.awaitAll()
@@ -389,6 +430,8 @@ class VpnServerRepository @Inject constructor(
 
     companion object {
         private const val CACHE_FILE_NAME = "vpn_catalog_cache.json"
+        const val DEFAULT_FAIL_COOLDOWN_MS = 5 * 60_000L
+        const val AUTH_FAIL_COOLDOWN_MS = 15 * 60_000L
         private val FEED_ENDPOINTS = listOf(
             "https://www.vpngate.net/api/iphone/",
             "http://www.vpngate.net/api/iphone/",

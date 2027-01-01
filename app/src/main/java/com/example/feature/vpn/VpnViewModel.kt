@@ -48,6 +48,7 @@ data class VpnUiState(
     val installedApps: List<InstalledAppChoice> = emptyList(),
     val isLoadingApps: Boolean = false,
     val pendingConnectAfterPermission: VpnServer? = null,
+    val statusHint: String? = null,
     val statusMessage: String? = null
 )
 
@@ -119,7 +120,8 @@ class VpnViewModel @Inject constructor(
         isCheckingIp,
         pendingServerAfterPermission,
         localBanner,
-        controller.statusBanner
+        controller.statusBanner,
+        controller.statusHint
     ) { arr ->
         StatusSlice(
             isLoading = arr[0] as Boolean,
@@ -129,7 +131,8 @@ class VpnViewModel @Inject constructor(
             publicIpInfo = arr[4] as VpnPublicIpInfo?,
             isCheckingIp = arr[5] as Boolean,
             pendingServer = arr[6] as VpnServer?,
-            banner = (arr[7] as String?) ?: (arr[8] as String?)
+            banner = (arr[7] as String?) ?: (arr[8] as String?),
+            hint = arr[9] as String?
         )
     }
 
@@ -177,6 +180,7 @@ class VpnViewModel @Inject constructor(
             installedApps = pro.apps,
             isLoadingApps = pro.loadingApps,
             pendingConnectAfterPermission = slice.pendingServer,
+            statusHint = slice.hint,
             statusMessage = slice.banner
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), VpnUiState())
@@ -239,6 +243,7 @@ class VpnViewModel @Inject constructor(
         viewModelScope.launch {
             if (showSpinner && rawServers.value.isEmpty()) isLoading.value = true
             isRefreshing.value = true
+            repository.clearFailedCooldowns()
 
             val result = repository.refreshFromNetwork()
             if (result.servers.isNotEmpty()) {
@@ -323,11 +328,15 @@ class VpnViewModel @Inject constructor(
             controller.disconnect(userInitiated = true)
             return
         }
-        val target = controller.activeServer.value
-            ?: uiState.value.fastestServer
-            ?: rawServers.value.firstOrNull()
+        val current = controller.activeServer.value
+        val target = when {
+            current != null && !repository.isServerCoolingDown(current.id) -> current
+            else -> rawServers.value.firstOrNull {
+                !repository.isServerCoolingDown(it.id) && it.isReachable != false
+            } ?: current ?: uiState.value.fastestServer ?: rawServers.value.firstOrNull()
+        }
         if (target == null) {
-            localBanner.value = "Refreshing server list… tap again in a second."
+            localBanner.value = "Updating live server list… please wait a moment."
             refreshCatalog(showSpinner = true)
             return
         }
@@ -335,13 +344,19 @@ class VpnViewModel @Inject constructor(
     }
 
     fun connectFastest() {
-        val target = rawServers.value.firstOrNull { it.isReachable != false }
+        val target = rawServers.value.firstOrNull {
+            !repository.isServerCoolingDown(it.id) && it.isReachable != false
+        } ?: rawServers.value.firstOrNull { it.isReachable != false }
             ?: rawServers.value.firstOrNull()
         if (target == null) {
             refreshCatalog(showSpinner = true)
             return
         }
         requestConnect(target)
+    }
+
+    fun selectServerOnly(server: VpnServer) {
+        controller.setSelectedServer(server)
     }
 
     fun requestConnect(server: VpnServer) {
@@ -464,6 +479,7 @@ class VpnViewModel @Inject constructor(
         val publicIpInfo: VpnPublicIpInfo?,
         val isCheckingIp: Boolean,
         val pendingServer: VpnServer?,
-        val banner: String?
+        val banner: String?,
+        val hint: String?
     )
 }

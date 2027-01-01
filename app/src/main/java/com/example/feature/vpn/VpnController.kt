@@ -50,6 +50,9 @@ class VpnController @Inject constructor(
     private val _statusBanner = MutableStateFlow<String?>(null)
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
 
+    private val _statusHint = MutableStateFlow<String?>(null)
+    val statusHint: StateFlow<String?> = _statusHint.asStateFlow()
+
     private val _standbyNotificationEnabled = MutableStateFlow(prefsStore.isNotificationToggleEnabled())
     val standbyNotificationEnabled: StateFlow<Boolean> = _standbyNotificationEnabled.asStateFlow()
 
@@ -70,7 +73,13 @@ class VpnController @Inject constructor(
     @Volatile
     private var reconnectAttemptCount = 0
     @Volatile
+    private var failoverAttemptCount = 0
+    @Volatile
+    private var didRefreshDuringFailover = false
+    @Volatile
     private var lastFailoverPool: List<VpnServer> = emptyList()
+    @Volatile
+    private var currentFailoverBackups: List<VpnServer> = emptyList()
     @Volatile
     private var networkCallbackRegistered = false
     @Volatile
@@ -79,6 +88,7 @@ class VpnController @Inject constructor(
     private var watchdogJob: Job? = null
     private var connectJob: Job? = null
     private var autoReconnectJob: Job? = null
+    private var bgRefreshJob: Job? = null
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
@@ -120,11 +130,23 @@ class VpnController @Inject constructor(
             }
         }
         scope.launch {
+            VpnEngineBridge.connectFailures.collect { failure ->
+                if (userRequestedStop) return@collect
+                val active = _activeServer.value
+                // Ignore stale teardown failures from a previous relay already replaced by failover
+                if (failure.serverId.isNotBlank() && active != null && failure.serverId != active.id) {
+                    return@collect
+                }
+                handleConnectFailure(failure)
+            }
+        }
+        scope.launch {
             VpnEngineBridge.revokedBySystem.collect {
                 userRequestedStop = true
                 autoReconnectJob?.cancel()
                 watchdogJob?.cancel()
                 unregisterNetworkMonitor()
+                _statusHint.value = null
                 _statusBanner.value = "VPN permission revoked by system"
             }
         }
@@ -133,8 +155,9 @@ class VpnController @Inject constructor(
                 if (userRequestedStop) return@collect
                 val srv = _activeServer.value
                 if (_autoReconnectEnabled.value && srv != null && VpnService.prepare(context) == null) {
-                    scheduleAutoReconnect(srv, lastFailoverPool, delayMs = 1_200L, reason = reason)
+                    scheduleAutoReconnect(srv, lastFailoverPool, delayMs = 900L, reason = reason)
                 } else {
+                    _statusHint.value = null
                     _statusBanner.value = reason ?: "VPN tunnel dropped"
                     handleEngineStage(VpnConnectionStage.ERROR)
                 }
@@ -178,7 +201,8 @@ class VpnController @Inject constructor(
     fun connect(
         server: VpnServer,
         candidatesForFailover: List<VpnServer> = emptyList(),
-        skipFastRace: Boolean = false
+        skipFastRace: Boolean = false,
+        isFailoverHop: Boolean = false
     ) {
         if (VpnService.prepare(context) != null) {
             _statusBanner.value = "Approve Android VPN permission first"
@@ -189,15 +213,36 @@ class VpnController @Inject constructor(
         watchdogJob?.cancel()
         autoReconnectJob?.cancel()
         userRequestedStop = false
-        reconnectAttemptCount = 0
+        if (!isFailoverHop) {
+            reconnectAttemptCount = 0
+            failoverAttemptCount = 0
+            didRefreshDuringFailover = false
+            _statusBanner.value = null
+        }
 
         connectJob = scope.launch {
-            val pool = candidatesForFailover.ifEmpty { repository.loadCachedCatalog().servers }
+            var pool = candidatesForFailover
+            if (pool.isEmpty()) {
+                val cached = repository.loadCachedCatalog()
+                pool = cached.servers
+                val stale = cached.fetchedAtMs == 0L ||
+                    (System.currentTimeMillis() - cached.fetchedAtMs) > AUTO_REFRESH_MAX_AGE_MS
+                if (pool.isEmpty()) {
+                    _stage.value = VpnConnectionStage.PREPARING
+                    _statusHint.value = "Updating live servers…"
+                    val fresh = repository.refreshFromNetwork()
+                    pool = fresh.servers
+                } else if (stale && !isFailoverHop) {
+                    triggerBackgroundCatalogRefresh()
+                }
+            } else if (!isFailoverHop) {
+                triggerBackgroundCatalogRefresh()
+            }
             lastFailoverPool = pool
 
             if (LocalAdBlockVpnService.isRunning.value) {
                 LocalAdBlockVpnService.stop(context)
-                delay(220L)
+                delay(180L)
             }
 
             if (_stage.value.isActiveOrTransitioning || VpnEngineBridge.isServiceRunning()) {
@@ -208,15 +253,18 @@ class VpnController @Inject constructor(
                         }
                     )
                 }
-                delay(250L)
+                delay(180L)
             }
 
             _stage.value = VpnConnectionStage.PREPARING
             _activeServer.value = server
+            if (!isFailoverHop) {
+                _statusHint.value = "Finding fastest ${server.displayCountry} relay…"
+            }
             cancelStandbyNotification()
             VpnQuickTileService.requestTileRefresh(context)
 
-            // Fast <850ms TCP/UDP pre-check race so dead VPNGate IPs are skipped automatically
+            // Fast 750ms TCP/UDP pre-check race so dead/auth-rejected IPs are skipped automatically
             val rankedCandidates = if (skipFastRace || server.isCustom) {
                 listOf(server)
             } else {
@@ -224,18 +272,26 @@ class VpnController @Inject constructor(
                     primary = server,
                     pool = pool,
                     allowCrossCountry = _autoFailoverEnabled.value,
-                    maxCandidates = 8
+                    maxCandidates = 12
                 )
             }
 
             val chosen = rankedCandidates.firstOrNull() ?: server
-            val remainingBackups = rankedCandidates.drop(1) +
-                pool.filter { p -> rankedCandidates.none { it.id == p.id } }
+            val remainingBackups = (rankedCandidates.drop(1) +
+                pool.filter { p -> rankedCandidates.none { it.id == p.id } && p.id != chosen.id })
+                .distinctBy { it.id }
+            currentFailoverBackups = remainingBackups
 
             val rawOvpn = VpnConfigSanitizer.decodeBase64Config(chosen.ovpnConfigBase64)
             if (rawOvpn.isNullOrBlank()) {
-                _stage.value = VpnConnectionStage.ERROR
-                _statusBanner.value = "Invalid OpenVPN profile for ${chosen.displayCountry}"
+                repository.markServerFailed(chosen.id, VpnServerRepository.AUTH_FAIL_COOLDOWN_MS)
+                handleConnectFailure(
+                    VpnConnectFailure(
+                        serverId = chosen.id,
+                        message = "Invalid OpenVPN profile for ${chosen.displayCountry}",
+                        isAuthFailure = false
+                    )
+                )
                 return@launch
             }
 
@@ -243,6 +299,11 @@ class VpnController @Inject constructor(
             _activeServer.value = chosen
             prefsStore.setSelectedServerId(chosen.id)
             _traffic.value = VpnTrafficStats()
+            _statusHint.value = if (isFailoverHop) {
+                "Trying ${chosen.displayCountry} backup (${failoverAttemptCount}/$MAX_FAILOVER_ATTEMPTS)…"
+            } else {
+                "Connecting to ${chosen.displayCountry}…"
+            }
             persistMeta(chosen, VpnConnectionStage.CONNECTING, _traffic.value)
             registerNetworkMonitor()
 
@@ -250,6 +311,8 @@ class VpnController @Inject constructor(
                 action = DroidHubOpenVpnService.ACTION_START
                 putExtra(DroidHubOpenVpnService.EXTRA_OVPN_CONFIG, sanitizedOvpn)
                 putExtra(DroidHubOpenVpnService.EXTRA_SPLIT_MODE, _splitTunnelMode.value.name)
+                putExtra(DroidHubOpenVpnService.EXTRA_SERVER_ID, chosen.id)
+                putExtra(DroidHubOpenVpnService.EXTRA_IS_CUSTOM, chosen.isCustom)
                 putStringArrayListExtra(
                     DroidHubOpenVpnService.EXTRA_SPLIT_PACKAGES,
                     ArrayList(_splitTunnelPackages.value)
@@ -259,6 +322,7 @@ class VpnController @Inject constructor(
             runCatching {
                 ContextCompat.startForegroundService(context, startIntent)
             }.onFailure { err ->
+                _statusHint.value = null
                 _stage.value = VpnConnectionStage.ERROR
                 _statusBanner.value = "Could not start VPN service: ${err.localizedMessage ?: "error"}"
                 restoreStandbyIfEnabled()
@@ -272,31 +336,110 @@ class VpnController @Inject constructor(
         }
     }
 
+    private fun triggerBackgroundCatalogRefresh() {
+        if (bgRefreshJob?.isActive == true) return
+        bgRefreshJob = scope.launch {
+            val fresh = repository.refreshFromNetwork()
+            if (fresh.servers.isNotEmpty()) {
+                lastFailoverPool = fresh.servers
+            }
+        }
+    }
+
+    private fun handleConnectFailure(failure: VpnConnectFailure) {
+        if (userRequestedStop) return
+        watchdogJob?.cancel()
+        val current = _activeServer.value
+        val failedId = failure.serverId.ifBlank { current?.id.orEmpty() }
+        if (failedId.isNotBlank()) {
+            repository.markServerFailed(
+                serverId = failedId,
+                ttlMs = if (failure.isAuthFailure) {
+                    VpnServerRepository.AUTH_FAIL_COOLDOWN_MS
+                } else {
+                    VpnServerRepository.DEFAULT_FAIL_COOLDOWN_MS
+                }
+            )
+        }
+
+        val canFailover = _autoFailoverEnabled.value &&
+            current?.isCustom != true &&
+            failoverAttemptCount < MAX_FAILOVER_ATTEMPTS
+
+        if (canFailover) {
+            scope.launch {
+                val backup = pickNextHealthyBackup(current)
+                if (backup != null) {
+                    failoverAttemptCount++
+                    _stage.value = VpnConnectionStage.CONNECTING
+                    _statusHint.value = if (failure.isAuthFailure) {
+                        "Switching relay for ${backup.displayCountry}…"
+                    } else {
+                        "Trying faster ${backup.displayCountry} relay…"
+                    }
+                    val remaining = currentFailoverBackups.filterNot { it.id == failedId || it.id == backup.id }
+                    connect(
+                        server = backup,
+                        candidatesForFailover = remaining.ifEmpty { lastFailoverPool.filterNot { it.id == failedId } },
+                        skipFastRace = true,
+                        isFailoverHop = true
+                    )
+                } else if (!didRefreshDuringFailover) {
+                    didRefreshDuringFailover = true
+                    _statusHint.value = "Updating fresh server list…"
+                    val fresh = repository.refreshFromNetwork()
+                    val freshPool = fresh.servers.filterNot { repository.isServerCoolingDown(it.id) }
+                    val next = freshPool.firstOrNull {
+                        current != null && it.countryShort.equals(current.countryShort, ignoreCase = true)
+                    } ?: freshPool.firstOrNull()
+                    if (next != null) {
+                        failoverAttemptCount++
+                        lastFailoverPool = fresh.servers
+                        connect(next, fresh.servers, skipFastRace = false, isFailoverHop = true)
+                    } else {
+                        finishWithError(failure.message)
+                    }
+                } else {
+                    finishWithError(failure.message)
+                }
+            }
+        } else {
+            finishWithError(failure.message)
+        }
+    }
+
+    private fun pickNextHealthyBackup(current: VpnServer?): VpnServer? {
+        val candidates = (currentFailoverBackups + lastFailoverPool).distinctBy { it.id }
+            .filter { it.id != current?.id && !repository.isServerCoolingDown(it.id) && it.isReachable != false }
+        if (candidates.isEmpty()) return null
+        return candidates.firstOrNull {
+            current != null && it.countryShort.equals(current.countryShort, ignoreCase = true)
+        } ?: candidates.firstOrNull()
+    }
+
+    private fun finishWithError(reason: String) {
+        _statusHint.value = null
+        _stage.value = VpnConnectionStage.ERROR
+        _statusBanner.value = reason.ifBlank { "Could not connect right now. Tap to try another server." }
+        restoreStandbyIfEnabled()
+        VpnQuickTileService.requestTileRefresh(context)
+    }
+
     private fun startHandshakeWatchdog(current: VpnServer, backups: List<VpnServer>) {
         watchdogJob?.cancel()
         watchdogJob = scope.launch {
-            delay(10_500L)
+            delay(7_500L)
             if (!isActive || userRequestedStop) return@launch
             val curStage = _stage.value
             if (curStage == VpnConnectionStage.CONNECTING || curStage == VpnConnectionStage.PREPARING) {
-                val backup = if (_autoFailoverEnabled.value) {
-                    backups.firstOrNull {
-                        it.id != current.id &&
-                            it.countryShort.equals(current.countryShort, ignoreCase = true) &&
-                            it.isReachable != false
-                    } ?: backups.firstOrNull { it.id != current.id && it.isReachable != false }
-                } else {
-                    null
-                }
-
-                if (backup != null && backup.id != current.id) {
-                    _statusBanner.value = "${current.displayCountry} relay slow — switching to ${backup.ip}"
-                    connect(backup, backups.filterNot { it.id == current.id }, skipFastRace = true)
-                } else {
-                    disconnect(userInitiated = true)
-                    _stage.value = VpnConnectionStage.ERROR
-                    _statusBanner.value = "Connection timed out for ${current.displayCountry}. Tap Connect when ready."
-                }
+                currentFailoverBackups = backups
+                handleConnectFailure(
+                    VpnConnectFailure(
+                        serverId = current.id,
+                        message = "Connection timed out for ${current.displayCountry}. Tap to retry.",
+                        isAuthFailure = false
+                    )
+                )
             }
         }
     }
@@ -335,6 +478,8 @@ class VpnController @Inject constructor(
     fun disconnect(userInitiated: Boolean = true) {
         userRequestedStop = userInitiated
         reconnectAttemptCount = 0
+        failoverAttemptCount = 0
+        _statusHint.value = null
         connectJob?.cancel()
         watchdogJob?.cancel()
         autoReconnectJob?.cancel()
@@ -492,6 +637,9 @@ class VpnController @Inject constructor(
             VpnConnectionStage.CONNECTED -> {
                 watchdogJob?.cancel()
                 reconnectAttemptCount = 0
+                failoverAttemptCount = 0
+                _statusHint.value = null
+                _statusBanner.value = null
                 if (server != null) persistMeta(server, newStage, _traffic.value)
                 cancelStandbyNotification()
             }
@@ -503,7 +651,10 @@ class VpnController @Inject constructor(
 
             VpnConnectionStage.DISCONNECTED -> {
                 watchdogJob?.cancel()
-                if (userRequestedStop) autoReconnectJob?.cancel()
+                if (userRequestedStop) {
+                    autoReconnectJob?.cancel()
+                    _statusHint.value = null
+                }
                 unregisterNetworkMonitor()
                 _traffic.value = VpnTrafficStats()
                 if (server != null) persistMeta(server, newStage, _traffic.value)
@@ -512,7 +663,10 @@ class VpnController @Inject constructor(
 
             VpnConnectionStage.ERROR -> {
                 watchdogJob?.cancel()
-                if (userRequestedStop) autoReconnectJob?.cancel()
+                if (userRequestedStop) {
+                    autoReconnectJob?.cancel()
+                    _statusHint.value = null
+                }
                 unregisterNetworkMonitor()
                 _traffic.value = VpnTrafficStats()
                 if (server != null) persistMeta(server, newStage, _traffic.value)
@@ -613,5 +767,7 @@ class VpnController @Inject constructor(
 
     companion object {
         private const val MAX_AUTO_RECONNECT_ATTEMPTS = 4
+        private const val MAX_FAILOVER_ATTEMPTS = 6
+        private const val AUTO_REFRESH_MAX_AGE_MS = 3 * 60_000L
     }
 }

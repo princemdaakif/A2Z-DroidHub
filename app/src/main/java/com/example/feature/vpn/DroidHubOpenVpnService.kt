@@ -16,6 +16,7 @@ import net.openvpn.ovpn3.ClientAPI_ExternalPKICertRequest
 import net.openvpn.ovpn3.ClientAPI_ExternalPKISignRequest
 import net.openvpn.ovpn3.ClientAPI_LogInfo
 import net.openvpn.ovpn3.ClientAPI_OpenVPNClient
+import net.openvpn.ovpn3.ClientAPI_ProvideCreds
 import net.openvpn.ovpn3.ClientAPI_StringVec
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -37,6 +38,12 @@ import java.net.InetAddress
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
+data class VpnConnectFailure(
+    val serverId: String,
+    val message: String,
+    val isAuthFailure: Boolean
+)
+
 /**
  * In-process state/telemetry bridge between [DroidHubOpenVpnService] and [VpnController].
  */
@@ -49,6 +56,9 @@ object VpnEngineBridge {
 
     private val _errors = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val errors: SharedFlow<String> = _errors.asSharedFlow()
+
+    private val _connectFailures = MutableSharedFlow<VpnConnectFailure>(extraBufferCapacity = 8)
+    val connectFailures: SharedFlow<VpnConnectFailure> = _connectFailures.asSharedFlow()
 
     private val _revokedBySystem = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
     val revokedBySystem: SharedFlow<Unit> = _revokedBySystem.asSharedFlow()
@@ -79,6 +89,16 @@ object VpnEngineBridge {
 
     internal fun emitError(message: String) {
         if (message.isNotBlank()) _errors.tryEmit(message)
+    }
+
+    internal fun emitConnectFailure(serverId: String, message: String, isAuthFailure: Boolean) {
+        _connectFailures.tryEmit(
+            VpnConnectFailure(
+                serverId = serverId,
+                message = message,
+                isAuthFailure = isAuthFailure
+            )
+        )
     }
 
     internal fun emitRevoked() {
@@ -245,6 +265,8 @@ class DroidHubOpenVpnService : VpnService() {
                 val ovpnConfig = intent.getStringExtra(EXTRA_OVPN_CONFIG).orEmpty()
                 val splitModeName = intent.getStringExtra(EXTRA_SPLIT_MODE).orEmpty()
                 val splitPkgs = intent.getStringArrayListExtra(EXTRA_SPLIT_PACKAGES).orEmpty().toSet()
+                val serverId = intent.getStringExtra(EXTRA_SERVER_ID).orEmpty()
+                val isCustom = intent.getBooleanExtra(EXTRA_IS_CUSTOM, false)
 
                 activeSplitMode = VpnSplitTunnelMode.entries.firstOrNull { it.name == splitModeName }
                     ?: VpnSplitTunnelMode.ALL_APPS
@@ -253,13 +275,12 @@ class DroidHubOpenVpnService : VpnService() {
                 promoteForeground(isConnected = false)
 
                 if (ovpnConfig.isBlank()) {
-                    VpnEngineBridge.emitError("Empty OpenVPN profile.")
-                    VpnEngineBridge.emitStage(VpnConnectionStage.ERROR)
+                    VpnEngineBridge.emitConnectFailure(serverId, "Empty OpenVPN profile.", isAuthFailure = false)
                     stopSelfAndForeground()
                     return START_NOT_STICKY
                 }
 
-                startTunnelSession(ovpnConfig)
+                startTunnelSession(ovpnConfig, serverId, isCustom)
                 return START_NOT_STICKY
             }
 
@@ -289,7 +310,7 @@ class DroidHubOpenVpnService : VpnService() {
         runCatching { currentClient.get()?.reconnect(0) }
     }
 
-    private fun startTunnelSession(sanitizedConfig: String) {
+    private fun startTunnelSession(sanitizedConfig: String, serverId: String, isCustom: Boolean) {
         if (!ensureNativeLoaded()) {
             VpnEngineBridge.emitError("Native OpenVPN3 engine unavailable on this CPU ABI.")
             VpnEngineBridge.emitStage(VpnConnectionStage.ERROR)
@@ -308,7 +329,7 @@ class DroidHubOpenVpnService : VpnService() {
         VpnEngineBridge.emitTraffic(VpnTrafficStats())
         VpnEngineBridge.emitStage(VpnConnectionStage.CONNECTING)
 
-        val runner = OvpnClientRunner(myToken, sanitizedConfig)
+        val runner = OvpnClientRunner(myToken, sanitizedConfig, serverId, isCustom)
         currentClient.set(runner)
         Thread(runner, "A2Z-OpenVPN3-$myToken").apply {
             isDaemon = true
@@ -417,7 +438,9 @@ class DroidHubOpenVpnService : VpnService() {
 
     private inner class OvpnClientRunner(
         private val token: Long,
-        private val sanitizedConfig: String
+        private val sanitizedConfig: String,
+        private val serverId: String,
+        private val isCustom: Boolean
     ) : ClientAPI_OpenVPNClient(), Runnable {
 
         private val stoppedFlag = AtomicBoolean(false)
@@ -433,6 +456,7 @@ class DroidHubOpenVpnService : VpnService() {
         private var remoteIsIpv6 = false
         private var reachedConnected = false
         private var capturedErrorMsg: String? = null
+        private var capturedAuthFailure = false
 
         fun stopClient() {
             if (stoppedFlag.compareAndSet(false, true)) {
@@ -443,10 +467,13 @@ class DroidHubOpenVpnService : VpnService() {
         override fun run() {
             val cfg = ClientAPI_Config().apply {
                 content = sanitizedConfig
-                guiVersion = "A2Z-DroidHub-VPN/1.0"
+                guiVersion = "A2Z-DroidHub-VPN/1.1"
                 platformVersion = "Android ${Build.VERSION.RELEASE}"
-                connTimeout = 8
+                connTimeout = 7
                 tunPersist = true
+                dco = false
+                autologinSessions = true
+                retryOnAuthFailed = false
                 googleDnsFallback = true
                 allowLocalLanAccess = true
                 allowLocalDnsResolvers = true
@@ -462,11 +489,24 @@ class DroidHubOpenVpnService : VpnService() {
             if (eval.error) {
                 val msg = eval.message.ifBlank { "Invalid OpenVPN profile configuration" }
                 if (sessionToken == token) {
-                    VpnEngineBridge.emitError(msg)
-                    VpnEngineBridge.emitStage(VpnConnectionStage.ERROR)
+                    VpnEngineBridge.emitConnectFailure(serverId, msg, isAuthFailure = false)
                     stopSelfAndForeground()
                 }
                 return
+            }
+
+            // Supply official public VPNGate credentials ("vpn"/"vpn") when profile requires auth
+            // so OpenVPN3 doesn't immediately fail with AUTH_FAILED on relays enforcing auth-user-pass.
+            if (!isCustom) {
+                val creds = ClientAPI_ProvideCreds().apply {
+                    username = VPNGATE_PUBLIC_USER
+                    password = VPNGATE_PUBLIC_PASS
+                    cachePassword = true
+                }
+                val credsStatus = runCatching { provide_creds(creds) }.getOrNull()
+                if (credsStatus != null && credsStatus.error) {
+                    Log.w(TAG, "provide_creds notice: ${credsStatus.message}")
+                }
             }
 
             val status = connect()
@@ -474,19 +514,19 @@ class DroidHubOpenVpnService : VpnService() {
 
             statsJob?.cancel()
             val errorText = capturedErrorMsg ?: if (status.error) {
-                status.message.ifBlank { status.status }
+                humanizeOpenVpnError(status.status.orEmpty(), status.message.orEmpty())
             } else null
 
             if (!stopRequestedExplicitly && !stoppedFlag.get()) {
-                if (errorText != null) {
-                    VpnEngineBridge.emitError(errorText)
-                }
                 if (reachedConnected) {
                     VpnEngineBridge.emitUnexpectedDrop(errorText)
-                } else if (errorText != null) {
-                    VpnEngineBridge.emitStage(VpnConnectionStage.ERROR)
                 } else {
-                    VpnEngineBridge.emitStage(VpnConnectionStage.DISCONNECTED)
+                    VpnEngineBridge.emitConnectFailure(
+                        serverId = serverId,
+                        message = errorText ?: "Connection failed on this relay.",
+                        isAuthFailure = capturedAuthFailure ||
+                            errorText?.contains("credentials", ignoreCase = true) == true
+                    )
                 }
             }
             stopSelfAndForeground()
@@ -702,7 +742,10 @@ class DroidHubOpenVpnService : VpnService() {
             val name = event.name.orEmpty()
             val info = event.info.orEmpty()
 
-            if (event.error) {
+            if (event.error || name == "AUTH_FAILED") {
+                if (name == "AUTH_FAILED" || info.contains("AUTH_FAILED", ignoreCase = true)) {
+                    capturedAuthFailure = true
+                }
                 capturedErrorMsg = humanizeOpenVpnError(name, info)
             }
 
@@ -719,10 +762,14 @@ class DroidHubOpenVpnService : VpnService() {
                     VpnEngineBridge.emitStage(VpnConnectionStage.CONNECTING)
                 }
 
+                "AUTH_FAILED" -> {
+                    capturedAuthFailure = true
+                    capturedErrorMsg = humanizeOpenVpnError(name, info)
+                    stopClient()
+                }
+
                 "DISCONNECTED" -> {
-                    if (event.error && !stopRequestedExplicitly) {
-                        capturedErrorMsg?.let { VpnEngineBridge.emitError(it) }
-                    }
+                    // Handled uniformly in run() once connect() returns so failover works cleanly without UI flicker
                 }
             }
         }
@@ -775,6 +822,10 @@ class DroidHubOpenVpnService : VpnService() {
         const val EXTRA_OVPN_CONFIG = "extra_ovpn_config"
         const val EXTRA_SPLIT_MODE = "extra_split_mode"
         const val EXTRA_SPLIT_PACKAGES = "extra_split_packages"
+        const val EXTRA_SERVER_ID = "extra_server_id"
+        const val EXTRA_IS_CUSTOM = "extra_is_custom"
+        private const val VPNGATE_PUBLIC_USER = "vpn"
+        private const val VPNGATE_PUBLIC_PASS = "vpn"
 
         private val nativeLoaded = AtomicBoolean(false)
 
