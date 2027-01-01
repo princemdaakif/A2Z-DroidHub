@@ -1,5 +1,6 @@
 # A2Z DroidHub — Crash-Safe Release ProGuard / R8 Rules
 -dontobfuscate
+-dontoptimize
 
 # Keep LineNumbers, Generics, MethodParameters & Reflection attributes for crash reports, Retrofit, Moshi & Kotlin Reflect
 -keepattributes SourceFile,LineNumberTable,Signature,InnerClasses,EnclosingMethod,Exceptions,MethodParameters,AnnotationDefault,RuntimeVisibleAnnotations,RuntimeVisibleParameterAnnotations,RuntimeVisibleTypeAnnotations,*Annotation*

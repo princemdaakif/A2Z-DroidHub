@@ -9,7 +9,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -44,7 +43,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -70,21 +68,32 @@ fun BeforeAfterComparisonSlider(
     imageModifier: Modifier = Modifier
 ) {
     val colors = LocalAiStudioColors.current
-    val safeEdited = editedBitmap.takeUnless { it.isRecycled } ?: return
-    val safeOriginal = originalBitmap?.takeUnless { it.isRecycled }
+    val safeEdited = editedBitmap.takeUnless { it.isRecycled || it.width <= 0 || it.height <= 0 } ?: return
+    val safeOriginal = originalBitmap?.takeUnless { it.isRecycled || it.width <= 0 || it.height <= 0 }
     val previewImg = remember(safeEdited) { safeEdited.asImageBitmap() }
     val originalImg = remember(safeOriginal) { safeOriginal?.asImageBitmap() }
 
     if (!compareEnabled || originalImg == null || safeOriginal == null) {
-        if (!safeEdited.isRecycled) {
-            Image(
-                bitmap = previewImg,
-                contentDescription = "Edited photo preview",
-                contentScale = ContentScale.Fit,
-                modifier = modifier
-                    .fillMaxSize()
-                    .then(imageModifier)
-            )
+        Canvas(
+            modifier = modifier
+                .fillMaxSize()
+                .then(imageModifier)
+                .testTag("ai_preview_canvas")
+        ) {
+            if (!safeEdited.isRecycled && size.width > 0f && size.height > 0f) {
+                val imgW = previewImg.width.toFloat().coerceAtLeast(1f)
+                val imgH = previewImg.height.toFloat().coerceAtLeast(1f)
+                val fitScale = min(size.width / imgW, size.height / imgH)
+                val drawW = (imgW * fitScale).coerceAtLeast(1f)
+                val drawH = (imgH * fitScale).coerceAtLeast(1f)
+                val imgLeft = (size.width - drawW) * 0.5f
+                val imgTop = (size.height - drawH) * 0.5f
+                drawImage(
+                    image = previewImg,
+                    dstOffset = IntOffset(imgLeft.roundToInt(), imgTop.roundToInt()),
+                    dstSize = IntSize(drawW.roundToInt(), drawH.roundToInt())
+                )
+            }
         }
         return
     }

@@ -88,8 +88,15 @@ object AiImageKernels {
             )
             y = end
         }
-        for (f in futures) {
-            f.get()
+        try {
+            for (f in futures) {
+                f.get()
+            }
+        } catch (t: Throwable) {
+            for (f in futures) {
+                f.cancel(true)
+            }
+            throw t
         }
     }
 
@@ -556,7 +563,7 @@ object AiImageKernels {
                     xfermode = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
                 }
                 canvas.drawBitmap(glow, 0f, 0f, p)
-                glow.recycle()
+                if (glow !== src && glow !== out) glow.recycle()
                 onProgress(0.98f)
                 out
             }
@@ -724,8 +731,8 @@ object AiImageKernels {
             createBackdropBitmap(w, h, sceneIndex)
         }
         val out = TiledBitmapProcessor.blendWithAlphaMask(fg, bg)
-        fg.recycle()
-        if (bg !== customBg) bg.recycle()
+        if (fg !== src && fg !== out) fg.recycle()
+        if (bg !== customBg && bg !== src && bg !== out) bg.recycle()
         return out
     }
 
@@ -1033,10 +1040,10 @@ object AiImageKernels {
         onProgress(0.50f)
 
         val maskPix = maskBitmap?.let {
-            val s = Bitmap.createScaledBitmap(it, w, h, false)
+            val s = if (it.width != w || it.height != h) Bitmap.createScaledBitmap(it, w, h, false) else it
             IntArray(w * h).also { arr ->
                 s.getPixels(arr, 0, w, 0, 0, w, h)
-                s.recycle()
+                if (s !== it && s !== src) s.recycle()
             }
         }
         val hasMask = maskPix?.any { ((it ushr 16) and 0xFF) > 64 } == true
@@ -1081,10 +1088,10 @@ object AiImageKernels {
         val zoomedBg = Bitmap.createScaledBitmap(src, newW, newH, true)
         val blurRadius = if (mirrorTexture) (6 + edgeBlurAmount * 22).roundToInt() else (8 + edgeBlurAmount * 28).roundToInt()
         val blurredEdge = stackBlur(zoomedBg, blurRadius)
-        zoomedBg.recycle()
+        if (zoomedBg !== src && zoomedBg !== out) zoomedBg.recycle()
         onProgress(0.68f)
         canvas.drawBitmap(blurredEdge, 0f, 0f, null)
-        blurredEdge.recycle()
+        if (blurredEdge !== src && blurredEdge !== out) blurredEdge.recycle()
 
         if (mirrorTexture) {
             val stripW = min(padX, src.width)
@@ -1095,8 +1102,8 @@ object AiImageKernels {
             val edgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { alpha = 190 }
             canvas.drawBitmap(leftStrip, mLeft, edgePaint)
             canvas.drawBitmap(rightStrip, mRight, edgePaint)
-            leftStrip.recycle()
-            rightStrip.recycle()
+            if (leftStrip !== src && leftStrip !== out) leftStrip.recycle()
+            if (rightStrip !== src && rightStrip !== out) rightStrip.recycle()
         }
         canvas.drawBitmap(src, padX.toFloat(), padY.toFloat(), null)
         onProgress(0.98f)
@@ -1171,7 +1178,7 @@ object AiImageKernels {
         val sharp = unblurPhoto(smoothed, intensity * 0.5f, 0.3f) { p ->
             onProgress(0.55f + p * 0.40f)
         }
-        smoothed.recycle()
+        if (smoothed !== src && smoothed !== sharp) smoothed.recycle()
 
         if (faceBoxes.isEmpty() && !addPortraitBokeh) {
             onProgress(0.98f)
@@ -1179,7 +1186,7 @@ object AiImageKernels {
         }
 
         val out = sharp.copy(Bitmap.Config.ARGB_8888, true)
-        sharp.recycle()
+        if (sharp !== src && sharp !== out) sharp.recycle()
         if (faceBoxes.isNotEmpty()) {
             val canvas = Canvas(out)
             val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -1255,7 +1262,7 @@ object AiImageKernels {
         val resized = Bitmap.createScaledBitmap(src, targetW, targetH, true)
         return if (sharpenEdge > 0.15f) {
             unblurPhoto(resized, sharpenEdge * 0.45f, 0.2f).also {
-                if (it !== resized) resized.recycle()
+                if (it !== resized && resized !== src) resized.recycle()
             }
         } else resized
     }
@@ -1486,12 +1493,12 @@ object AiImageKernels {
             else -> {
                 val fx = applyPhotoFilter(src, 0, styleStrength * 0.7f) { onProgress(it * 0.45f) }
                 val out = enhancePhoto(fx, styleStrength, intensity) { onProgress(0.45f + it * 0.50f) }
-                fx.recycle()
+                if (fx !== src && fx !== out) fx.recycle()
                 out
             }
         }
         return blendBitmaps(src, styled, intensity).also {
-            if (styled !== it) styled.recycle()
+            if (styled !== it && styled !== src) styled.recycle()
             onProgress(0.98f)
         }
     }

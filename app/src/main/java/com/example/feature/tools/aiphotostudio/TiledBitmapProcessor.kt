@@ -207,6 +207,7 @@ object TiledBitmapProcessor {
         tileSize: Int = 256,
         overlap: Int = 24,
         scaleFactor: Int = 1,
+        isCancelled: () -> Boolean = { false },
         onTileProgress: (Float) -> Unit = {},
         transformTile: (tile: Bitmap) -> Bitmap
     ): Bitmap {
@@ -216,6 +217,10 @@ object TiledBitmapProcessor {
         val outW = (source.width * scaleFactor).coerceAtLeast(1)
         val outH = (source.height * scaleFactor).coerceAtLeast(1)
 
+        if (isCancelled() || Thread.currentThread().isInterrupted) {
+            throw kotlinx.coroutines.CancellationException("Tiled processing cancelled")
+        }
+
         if (source.width <= safeTile && source.height <= safeTile) {
             onTileProgress(0.25f)
             val result = transformTile(source)
@@ -224,7 +229,7 @@ object TiledBitmapProcessor {
                 result
             } else {
                 Bitmap.createScaledBitmap(result, outW, outH, true).also {
-                    if (it != result) result.recycle()
+                    if (it !== result && result !== source) result.recycle()
                 }
             }
         }
@@ -242,24 +247,30 @@ object TiledBitmapProcessor {
         val accumA = FloatArray(outW * outH)
 
         for (row in 0 until rows) {
+            if (isCancelled() || Thread.currentThread().isInterrupted) {
+                throw kotlinx.coroutines.CancellationException("Tiled processing cancelled")
+            }
             val y0 = (row * step - safeOverlap).coerceIn(0, max(0, source.height - 1))
             val y1 = min(source.height, y0 + safeTile)
             val cropH = (y1 - y0).coerceAtLeast(1)
 
             for (col in 0 until cols) {
+                if (isCancelled() || Thread.currentThread().isInterrupted) {
+                    throw kotlinx.coroutines.CancellationException("Tiled processing cancelled")
+                }
                 val x0 = (col * step - safeOverlap).coerceIn(0, max(0, source.width - 1))
                 val x1 = min(source.width, x0 + safeTile)
                 val cropW = (x1 - x0).coerceAtLeast(1)
 
                 val tileBitmap = Bitmap.createBitmap(source, x0, y0, cropW, cropH)
                 val processed = transformTile(tileBitmap)
-                if (processed !== tileBitmap) tileBitmap.recycle()
+                if (processed !== tileBitmap && tileBitmap !== source) tileBitmap.recycle()
 
                 val pOutW = cropW * scaleFactor
                 val pOutH = cropH * scaleFactor
                 val aligned = if (processed.width != pOutW || processed.height != pOutH) {
                     Bitmap.createScaledBitmap(processed, pOutW, pOutH, true).also {
-                        processed.recycle()
+                        if (it !== processed && processed !== source) processed.recycle()
                     }
                 } else {
                     processed
@@ -267,7 +278,7 @@ object TiledBitmapProcessor {
 
                 val tilePixels = IntArray(pOutW * pOutH)
                 aligned.getPixels(tilePixels, 0, pOutW, 0, 0, pOutW, pOutH)
-                aligned.recycle()
+                if (aligned !== source) aligned.recycle()
 
                 val dstX0 = x0 * scaleFactor
                 val dstY0 = y0 * scaleFactor
@@ -333,7 +344,7 @@ object TiledBitmapProcessor {
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         canvas.drawBitmap(bgScaled, 0f, 0f, paint)
         canvas.drawBitmap(foreground, 0f, 0f, paint)
-        if (bgScaled !== background) bgScaled.recycle()
+        if (bgScaled !== background && bgScaled !== foreground && bgScaled !== out) bgScaled.recycle()
         return out
     }
 }

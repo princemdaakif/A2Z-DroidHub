@@ -13,6 +13,7 @@ import kotlin.coroutines.coroutineContext
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -98,7 +99,7 @@ class AiPhotoInferenceCoordinator @Inject constructor(
                 val out = if (neural != null) {
                     report(0.84f, "Blending enhanced detail...")
                     val blended = AiImageKernels.blendBitmaps(source, neural.first, intensity)
-                    neural.first.recycle()
+                    if (neural.first !== source && neural.first !== blended) neural.first.recycle()
                     blended
                 } else {
                     AiImageKernels.enhancePhoto(source, intensity, secondaryParam) { p ->
@@ -250,7 +251,7 @@ class AiPhotoInferenceCoordinator @Inject constructor(
                         else ->
                             AiImageKernels.blurBackground(source, mask, intensity, secondaryParam)
                     }
-                    neuralSeg?.first?.recycle()
+                    neuralSeg?.first?.let { if (it !== source && it !== out) it.recycle() }
                     report(1f, "Done")
                     ToolExecutionResult(
                         bitmap = out,
@@ -372,7 +373,7 @@ class AiPhotoInferenceCoordinator @Inject constructor(
                     val mlMask = runtimeRunner.detectSubjectMask(baseOut)
                     val mask = mlMask ?: AiImageKernels.estimateSalientForegroundMask(baseOut)
                     val bokeh = AiImageKernels.blurBackground(baseOut, mask, secondaryParam * 0.7f, 0.5f)
-                    baseOut.recycle()
+                    if (baseOut !== source && baseOut !== bokeh) baseOut.recycle()
                     bokeh
                 } else baseOut
 
@@ -410,7 +411,7 @@ class AiPhotoInferenceCoordinator @Inject constructor(
                     report(0.88f, "Blending retouch...")
                     val blended = blendByMask(source, smooth, maskBmp, intensity)
                     maskBmp.recycle()
-                    smooth.recycle()
+                    if (smooth !== source && smooth !== blended) smooth.recycle()
                     blended
                 } else {
                     AiImageKernels.restorePhoto(source, intensity * 0.75f, 0.65f) { p ->
@@ -567,7 +568,7 @@ class AiPhotoInferenceCoordinator @Inject constructor(
         return result.getOrNull()
     }
 
-    private fun tryRunInstalledNeuralTiled(
+    private suspend fun tryRunInstalledNeuralTiled(
         modelId: AiModelId?,
         source: Bitmap,
         tileSize: Int,
@@ -575,7 +576,8 @@ class AiPhotoInferenceCoordinator @Inject constructor(
         accelMode: AccelerationMode,
         onProgress: (Float) -> Unit
     ): Pair<Bitmap, NeuralExecutionMeta>? {
-        if (modelId == null) return null
+        if (modelId == null || source.isRecycled) return null
+        val ctx = coroutineContext
         var lastMeta: NeuralExecutionMeta? = null
         val out = runCatching {
             TiledBitmapProcessor.processTiled(
@@ -583,6 +585,7 @@ class AiPhotoInferenceCoordinator @Inject constructor(
                 tileSize = tileSize,
                 overlap = 16,
                 scaleFactor = scaleFactor,
+                isCancelled = { !ctx.isActive },
                 onTileProgress = onProgress
             ) { tile ->
                 val res = runNeuralSinglePass(modelId, tile, null, accelMode)
@@ -590,6 +593,8 @@ class AiPhotoInferenceCoordinator @Inject constructor(
                 lastMeta = res.second
                 res.first
             }
+        }.onFailure { err ->
+            if (err is kotlinx.coroutines.CancellationException) throw err
         }.getOrNull() ?: return null
         return Pair(out, lastMeta ?: NeuralExecutionMeta(modelId.displayName, modelId))
     }

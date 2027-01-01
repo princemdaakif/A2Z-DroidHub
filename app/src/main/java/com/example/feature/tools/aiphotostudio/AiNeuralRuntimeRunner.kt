@@ -194,13 +194,13 @@ class AiNeuralRuntimeRunner @Inject constructor(
                             outBitmap
                         } else {
                             Bitmap.createScaledBitmap(outBitmap, inputBitmap.width, inputBitmap.height, true).also {
-                                if (it !== outBitmap) outBitmap.recycle()
+                                if (it !== outBitmap && outBitmap !== inputBitmap) outBitmap.recycle()
                             }
                         }
                     } else {
                         outBitmap
                     }
-                    if (resized !== inputBitmap) resized.recycle()
+                    if (resized !== inputBitmap && resized !== finalBmp) resized.recycle()
                     Pair(
                         finalBmp,
                         NeuralExecutionMeta(
@@ -337,10 +337,10 @@ class AiNeuralRuntimeRunner @Inject constructor(
             )
             val finalBmp = if (outBitmap.width != inputBitmap.width || outBitmap.height != inputBitmap.height) {
                 Bitmap.createScaledBitmap(outBitmap, inputBitmap.width, inputBitmap.height, true).also {
-                    outBitmap.recycle()
+                    if (it !== outBitmap && outBitmap !== inputBitmap) outBitmap.recycle()
                 }
             } else outBitmap
-            if (resized !== inputBitmap) resized.recycle()
+            if (resized !== inputBitmap && resized !== finalBmp) resized.recycle()
 
             Pair(
                 finalBmp,

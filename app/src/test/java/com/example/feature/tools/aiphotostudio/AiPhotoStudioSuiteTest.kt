@@ -9,6 +9,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.feature.dashboard.ToolRegistry
 import java.io.File
 import java.io.FileOutputStream
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -378,6 +379,40 @@ class AiPhotoStudioSuiteTest {
         runtimeRunner.markModelTimedOut(AiModelId.REAL_ESRGAN)
         assertTrue(runtimeRunner.isModelCoolingDown(AiModelId.REAL_ESRGAN))
         assertTrue(runtimeRunner.runOnnxImageModel(AiModelId.REAL_ESRGAN, createSamplePhoto(32, 32)).isFailure)
+    }
+
+    @Test
+    fun resizeAndExtend_neverRecycleSourceBitmapOnMatchingDimensions() {
+        val src = createSamplePhoto(100, 80)
+        val resizedSame = AiImageKernels.resizeBitmap(src, 3f / 7f, 1.0f)
+        assertFalse("Source bitmap must not be recycled by resizeBitmap", src.isRecycled)
+        assertFalse("Resized bitmap must not be recycled", resizedSame.isRecycled)
+
+        val extendedZero = AiImageKernels.extendOrExpandCanvas(src, 0.0f, 0.0f, mirrorTexture = true)
+        assertFalse("Source bitmap must not be recycled by extendOrExpandCanvas", src.isRecycled)
+        assertFalse("Extended bitmap must not be recycled", extendedZero.isRecycled)
+
+        val shadowsSame = AiImageKernels.removeShadows(src, maskBitmap = src, intensity = 0.6f, highlightGuard = 0.5f)
+        assertFalse("Source bitmap must not be recycled by removeShadows", src.isRecycled)
+        assertFalse("Shadow-removed bitmap must not be recycled", shadowsSame.isRecycled)
+
+        src.recycle()
+    }
+
+    @Test(expected = CancellationException::class)
+    fun tiledProcessor_throwsCancellationExceptionImmediatelyWhenCancelled() {
+        val src = createSamplePhoto(160, 160)
+        try {
+            TiledBitmapProcessor.processTiled(
+                source = src,
+                tileSize = 64,
+                overlap = 8,
+                scaleFactor = 1,
+                isCancelled = { true }
+            ) { tile -> tile }
+        } finally {
+            src.recycle()
+        }
     }
 
     private fun createSamplePhoto(w: Int, h: Int): Bitmap {
