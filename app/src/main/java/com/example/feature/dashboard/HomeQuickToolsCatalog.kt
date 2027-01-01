@@ -356,22 +356,21 @@ object HomeQuickToolsCatalog {
     }
 
     /**
-     * Resolves the active Useful Tools list (up to 9), filtering out basic tools and
-     * ensuring the user always sees flagship tools when empty or reset.
+     * Resolves the active Useful Tools list (up to 9), filtering out basic tools.
+     * Returns an empty list when the user has not added any tools so Home stays clean.
      */
     fun resolveActiveUsefulTools(
         savedIds: List<String>,
         candidates: List<QuickAccessCandidate>
     ): List<QuickAccessCandidate> {
+        if (savedIds.isEmpty()) return emptyList()
         val byId = candidates.associateBy { it.id }
-        val filtered = savedIds
+        return savedIds
             .asSequence()
             .filter { isAllowedInUsefulTools(it) }
             .mapNotNull { byId[it] }
             .distinctBy { it.id }
             .take(MAX_USEFUL_TOOLS)
             .toList()
-        if (filtered.isNotEmpty()) return filtered
-        return DEFAULT_TOP_9_IDS.mapNotNull { byId[it] }.take(MAX_USEFUL_TOOLS)
     }
 }

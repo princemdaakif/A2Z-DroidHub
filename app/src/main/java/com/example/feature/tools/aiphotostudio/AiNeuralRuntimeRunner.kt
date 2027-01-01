@@ -62,8 +62,34 @@ class AiNeuralRuntimeRunner @Inject constructor(
 
     private val onnxCache = ConcurrentHashMap<String, CachedOnnx>()
     private val tfliteCache = ConcurrentHashMap<String, CachedTflite>()
-    private val mlKitTimeoutMs = 2500L
+    private val inFlightModels = ConcurrentHashMap.newKeySet<AiModelId>()
+    private val modelCooldownUntilMs = ConcurrentHashMap<AiModelId, Long>()
+    private val modelCooldownDurationMs = 60_000L
+    private val mlKitTimeoutMs = 2000L
     private val mlKitMaxDimPx = 640
+
+    fun isModelCoolingDown(modelId: AiModelId): Boolean {
+        val until = modelCooldownUntilMs[modelId] ?: return false
+        return android.os.SystemClock.elapsedRealtime() < until
+    }
+
+    fun markModelTimedOut(modelId: AiModelId) {
+        modelCooldownUntilMs[modelId] = android.os.SystemClock.elapsedRealtime() + modelCooldownDurationMs
+    }
+
+    fun isModelWarm(modelId: AiModelId, accelerationMode: AccelerationMode): Boolean {
+        val caps = modelRepository.inspectHardwareCapabilities()
+        return when (modelId.runtime) {
+            AiModelRuntime.ONNX -> {
+                val useNnapi = accelerationMode == AccelerationMode.GPU_PREFERRED && caps.nnapiAvailable && !caps.isLowRamDevice
+                onnxCache.containsKey("${modelId.name}_${if (useNnapi) "nnapi" else "cpu"}")
+            }
+            AiModelRuntime.TFLITE -> {
+                val tryGpu = accelerationMode == AccelerationMode.GPU_PREFERRED && modelId.supportsGpuDelegate && !caps.isLowRamDevice
+                tfliteCache.containsKey("${modelId.name}_${if (tryGpu) "gpu" else "cpu"}")
+            }
+        }
+    }
 
     /**
      * Releases any cached ONNX/TFLite sessions to reclaim native memory when leaving Studio.
@@ -91,6 +117,16 @@ class AiNeuralRuntimeRunner @Inject constructor(
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
             throw IllegalStateException("ONNX Runtime requires Android 7.0+")
         }
+        if (inputBitmap.isRecycled) {
+            throw IllegalStateException("Source image unavailable")
+        }
+        if (isModelCoolingDown(modelId)) {
+            throw IllegalStateException("${modelId.displayName} cooling down after slow run")
+        }
+        if (!inFlightModels.add(modelId)) {
+            throw IllegalStateException("${modelId.displayName} is already busy")
+        }
+        try {
         val modelFile = modelRepository.installedModelFile(modelId)
             ?: throw IllegalStateException("${modelId.displayName} is not downloaded")
         val caps = modelRepository.inspectHardwareCapabilities()
@@ -177,7 +213,10 @@ class AiNeuralRuntimeRunner @Inject constructor(
         } finally {
             feed.values.forEach { runCatching { it.close() } }
         }
-    }
+        } finally {
+            inFlightModels.remove(modelId)
+        }
+    }.onFailure { markModelTimedOut(modelId) }
 
     private fun getOrCreateOnnxSession(
         env: OrtEnvironment,
@@ -221,6 +260,16 @@ class AiNeuralRuntimeRunner @Inject constructor(
         maskBitmap: Bitmap? = null,
         accelerationMode: AccelerationMode = AccelerationMode.AUTO
     ): Result<Pair<Bitmap, NeuralExecutionMeta>> = runCatching {
+        if (inputBitmap.isRecycled) {
+            throw IllegalStateException("Source image unavailable")
+        }
+        if (isModelCoolingDown(modelId)) {
+            throw IllegalStateException("${modelId.displayName} cooling down after slow run")
+        }
+        if (!inFlightModels.add(modelId)) {
+            throw IllegalStateException("${modelId.displayName} is already busy")
+        }
+        try {
         val modelFile = modelRepository.installedModelFile(modelId)
             ?: throw IllegalStateException("${modelId.displayName} is not downloaded")
         val caps = modelRepository.inspectHardwareCapabilities()
@@ -301,7 +350,10 @@ class AiNeuralRuntimeRunner @Inject constructor(
                 )
             )
         }
-    }
+        } finally {
+            inFlightModels.remove(modelId)
+        }
+    }.onFailure { markModelTimedOut(modelId) }
 
     private fun getOrCreateTfliteInterpreter(
         cacheKey: String,

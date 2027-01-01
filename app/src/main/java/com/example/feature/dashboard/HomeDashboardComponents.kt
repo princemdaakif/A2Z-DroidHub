@@ -553,16 +553,147 @@ fun UsefulToolsSectionHeader(
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Edit,
-                    contentDescription = "Edit useful tools",
+                    imageVector = if (count == 0) Icons.Rounded.Add else Icons.Rounded.Edit,
+                    contentDescription = if (count == 0) "Add useful tools" else "Edit useful tools",
                     tint = Color(0xFF10B981),
                     modifier = Modifier.size(14.dp)
                 )
                 Text(
-                    text = "Edit",
+                    text = if (count == 0) "Add" else "Edit",
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = ObsidianPalette.TextPrimary
                 )
+            }
+        }
+    }
+}
+
+/**
+ * Large editable card displayed when the user has not added any tools to Home yet.
+ * Keeps the Home screen minimal while making customization immediately discoverable.
+ */
+@Composable
+fun EmptyUsefulToolsCard(
+    reduceAnimations: Boolean,
+    onAddClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isDark = com.example.ui.theme.LocalDroidHubColors.current.isDark
+    val (interactionSource, scale) = rememberSpringPressInteraction(
+        reduceAnimations = reduceAnimations,
+        pressedScale = 0.98f
+    )
+    val shape = RoundedCornerShape(24.dp)
+    val emerald = Color(0xFF10B981)
+    val cyan = Color(0xFF38BDF8)
+    val cardBrush = remember(isDark) {
+        if (isDark) {
+            Brush.linearGradient(
+                colors = listOf(
+                    Color(0xFF131929),
+                    Color(0xFF0F202F),
+                    Color(0xFF131929)
+                )
+            )
+        } else {
+            Brush.linearGradient(
+                colors = listOf(
+                    emerald.copy(alpha = 0.08f),
+                    cyan.copy(alpha = 0.06f)
+                )
+            )
+        }
+    }
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .scale(scale)
+            .clip(shape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(color = emerald),
+                role = Role.Button,
+                onClick = onAddClick
+            )
+            .testTag("empty_useful_tools_card"),
+        shape = shape,
+        color = Color.Transparent,
+        border = BorderStroke(
+            width = 1.dp,
+            color = emerald.copy(alpha = if (isDark) 0.36f else 0.4f)
+        ),
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 204.dp)
+                .background(cardBrush)
+                .padding(horizontal = 24.dp, vertical = 28.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                HomeFlagshipIconBadge(
+                    icon = Icons.Rounded.Add,
+                    accent = emerald,
+                    accentSecondary = cyan,
+                    containerSize = 62.dp,
+                    iconSize = 30.dp,
+                    cornerRadius = 20.dp
+                )
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "Add your tools here",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp,
+                            letterSpacing = (-0.2).sp
+                        ),
+                        color = ObsidianPalette.TextPrimary,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = "Nothing is shown unless you add it. Pick AI Photo Studio, Game Controller, VPN, PC Input, or any tool you use.",
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontSize = 12.8.sp,
+                            lineHeight = 18.sp
+                        ),
+                        color = ObsidianPalette.TextSecondary,
+                        textAlign = TextAlign.Center
+                    )
+                }
+                Spacer(Modifier.height(2.dp))
+                Button(
+                    onClick = onAddClick,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = emerald,
+                        contentColor = Color(0xFF042218)
+                    ),
+                    contentPadding = PaddingValues(horizontal = 22.dp, vertical = 12.dp),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("empty_useful_tools_edit_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Edit,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Edit & Add Tools",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                    )
+                }
             }
         }
     }
@@ -634,16 +765,25 @@ fun EditTopUsefulToolsSheet(
                         color = ObsidianPalette.TextPrimary
                     )
                     Text(
-                        text = "Pick & reorder your top flagship tools — basic utilities stay in All Tools.",
+                        text = if (selectedIds.isEmpty()) {
+                            "Tap any tool below to pin it to your Home screen."
+                        } else {
+                            "Pick, reorder, or remove tools anytime — Home shows only what you add."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = ObsidianPalette.TextSecondary
                     )
                 }
-                TextButton(
-                    onClick = onReset,
-                    modifier = Modifier.testTag("edit_tools_reset_btn")
-                ) {
-                    Text("Reset", color = emerald, fontWeight = FontWeight.SemiBold)
+                if (selectedIds.isNotEmpty()) {
+                    TextButton(
+                        onClick = {
+                            selectedIds.clear()
+                            onReset()
+                        },
+                        modifier = Modifier.testTag("edit_tools_reset_btn")
+                    ) {
+                        Text("Clear all", color = emerald, fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
 
@@ -713,9 +853,7 @@ fun EditTopUsefulToolsSheet(
                                     }
                                 }
                                 IconButton(
-                                    onClick = {
-                                        if (selectedIds.size > 1) selectedIds.remove(id)
-                                    },
+                                    onClick = { selectedIds.remove(id) },
                                     modifier = Modifier.minimumInteractiveComponentSize()
                                 ) {
                                     Icon(
@@ -794,7 +932,7 @@ fun EditTopUsefulToolsSheet(
                     Surface(
                         onClick = {
                             if (isPinned) {
-                                if (selectedIds.size > 1) selectedIds.remove(item.id)
+                                selectedIds.remove(item.id)
                             } else if (canAdd) {
                                 selectedIds.add(item.id)
                             }
@@ -891,7 +1029,10 @@ fun EditTopUsefulToolsSheet(
                         .heightIn(min = 48.dp)
                         .testTag("edit_tools_save_btn")
                 ) {
-                    Text("Save Top ${selectedIds.size}", fontWeight = FontWeight.Bold)
+                    Text(
+                        text = if (selectedIds.isEmpty()) "Save" else "Save (${selectedIds.size})",
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }

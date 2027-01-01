@@ -70,18 +70,22 @@ fun BeforeAfterComparisonSlider(
     imageModifier: Modifier = Modifier
 ) {
     val colors = LocalAiStudioColors.current
-    val previewImg = remember(editedBitmap) { editedBitmap.asImageBitmap() }
-    val originalImg = remember(originalBitmap) { originalBitmap?.asImageBitmap() }
+    val safeEdited = editedBitmap.takeUnless { it.isRecycled } ?: return
+    val safeOriginal = originalBitmap?.takeUnless { it.isRecycled }
+    val previewImg = remember(safeEdited) { safeEdited.asImageBitmap() }
+    val originalImg = remember(safeOriginal) { safeOriginal?.asImageBitmap() }
 
-    if (!compareEnabled || originalImg == null) {
-        Image(
-            bitmap = previewImg,
-            contentDescription = "Edited photo preview",
-            contentScale = ContentScale.Fit,
-            modifier = modifier
-                .fillMaxSize()
-                .then(imageModifier)
-        )
+    if (!compareEnabled || originalImg == null || safeOriginal == null) {
+        if (!safeEdited.isRecycled) {
+            Image(
+                bitmap = previewImg,
+                contentDescription = "Edited photo preview",
+                contentScale = ContentScale.Fit,
+                modifier = modifier
+                    .fillMaxSize()
+                    .then(imageModifier)
+            )
+        }
         return
     }
 
@@ -140,24 +144,28 @@ fun BeforeAfterComparisonSlider(
             val dstSize = IntSize(drawW.roundToInt(), drawH.roundToInt())
 
             // Draw full "AFTER" edited bitmap inside fitted frame
-            drawImage(
-                image = previewImg,
-                dstOffset = dstOffset,
-                dstSize = dstSize
-            )
-
-            // Clip and draw "BEFORE" original bitmap on the left side of splitX
-            clipRect(
-                left = imgLeft,
-                top = imgTop,
-                right = splitX,
-                bottom = imgTop + drawH
-            ) {
+            if (!safeEdited.isRecycled) {
                 drawImage(
-                    image = originalImg,
+                    image = previewImg,
                     dstOffset = dstOffset,
                     dstSize = dstSize
                 )
+            }
+
+            // Clip and draw "BEFORE" original bitmap on the left side of splitX
+            if (!safeOriginal.isRecycled) {
+                clipRect(
+                    left = imgLeft,
+                    top = imgTop,
+                    right = splitX,
+                    bottom = imgTop + drawH
+                ) {
+                    drawImage(
+                        image = originalImg,
+                        dstOffset = dstOffset,
+                        dstSize = dstSize
+                    )
+                }
             }
 
             // Soft glow along the divider

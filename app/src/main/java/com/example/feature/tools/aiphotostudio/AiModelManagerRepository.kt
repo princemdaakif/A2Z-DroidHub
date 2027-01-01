@@ -72,6 +72,16 @@ class AiModelManagerRepository @Inject constructor(
     private val _accelerationMode = MutableStateFlow(readSavedAccelMode())
     val accelerationMode: StateFlow<AccelerationMode> = _accelerationMode.asStateFlow()
 
+    private val staticAbis: List<String> by lazy { Build.SUPPORTED_ABIS?.toList().orEmpty() }
+    private val staticNnapiOk: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+    private val staticOnnxOk: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
+    private val staticGpuOk: Boolean by lazy {
+        runCatching { CompatibilityList().isDelegateSupportedOnThisDevice }.getOrDefault(false)
+    }
+
+    @Volatile
+    private var lastCapsTimestampMs: Long = 0L
+
     private val _hardwareCapabilities = MutableStateFlow(buildHardwareCapabilities())
     val hardwareCapabilities: StateFlow<HardwareCapabilities> = _hardwareCapabilities.asStateFlow()
 
@@ -110,8 +120,13 @@ class AiModelManagerRepository @Inject constructor(
         _accelerationMode.value = mode
     }
 
-    fun inspectHardwareCapabilities(): HardwareCapabilities {
+    fun inspectHardwareCapabilities(forceRefresh: Boolean = false): HardwareCapabilities {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!forceRefresh && lastCapsTimestampMs > 0L && (now - lastCapsTimestampMs) < 5_000L) {
+            return _hardwareCapabilities.value
+        }
         val caps = buildHardwareCapabilities()
+        lastCapsTimestampMs = now
         _hardwareCapabilities.value = caps
         return caps
     }
@@ -123,11 +138,6 @@ class AiModelManagerRepository @Inject constructor(
         val totalMb = (memInfo.totalMem / (1024L * 1024L)).coerceAtLeast(1024L)
         val availMb = (memInfo.availMem / (1024L * 1024L)).coerceAtLeast(256L)
         val isLowRam = (am?.isLowRamDevice == true) || totalMb <= 6400L
-
-        val abis = Build.SUPPORTED_ABIS?.toList().orEmpty()
-        val nnapiOk = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
-        val gpuOk = runCatching { CompatibilityList().isDelegateSupportedOnThisDevice }.getOrDefault(false)
-        val onnxOk = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
 
         val st = runCatching { StatFs(modelsDir.absolutePath) }.getOrNull()
         val availStorageMb = ((st?.availableBytes ?: 0L) / (1024L * 1024L)).coerceAtLeast(0L)
@@ -149,10 +159,10 @@ class AiModelManagerRepository @Inject constructor(
             availStorageMb = availStorageMb,
             totalStorageMb = totalStorageMb,
             isLowRamDevice = isLowRam,
-            supportedAbis = abis,
-            nnapiAvailable = nnapiOk,
-            tfliteGpuAvailable = gpuOk,
-            onnxAvailable = onnxOk,
+            supportedAbis = staticAbis,
+            nnapiAvailable = staticNnapiOk,
+            tfliteGpuAvailable = staticGpuOk,
+            onnxAvailable = staticOnnxOk,
             recommendedMaxPreviewPx = recommendedPreview,
             recommendedTileSize = recommendedTile
         )

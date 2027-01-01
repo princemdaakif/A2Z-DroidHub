@@ -71,4 +71,39 @@ class HomeUsefulToolsComposeTest {
         composeTestRule.onNodeWithTag("test_tile_price_tracker").assertIsDisplayed().performClick()
         assertTrue(tileClicked)
     }
+
+    @Test
+    fun emptyUsefulToolsCard_rendersEditableCardAndHandlesClick() {
+        var addHeaderClicked = false
+        var cardClicked = false
+        var editButtonClicked = false
+
+        composeTestRule.setContent {
+            DroidHubTheme {
+                Column {
+                    UsefulToolsSectionHeader(
+                        count = 0,
+                        maxCount = 9,
+                        onEditClick = { addHeaderClicked = true }
+                    )
+                    EmptyUsefulToolsCard(
+                        reduceAnimations = true,
+                        onAddClick = {
+                            cardClicked = true
+                            editButtonClicked = true
+                        }
+                    )
+                }
+            }
+        }
+
+        composeTestRule.onNodeWithTag("dashboard_edit_quick_access_btn").assertIsDisplayed().performClick()
+        assertTrue(addHeaderClicked)
+
+        composeTestRule.onNodeWithTag("empty_useful_tools_card").assertIsDisplayed().performClick()
+        assertTrue(cardClicked)
+
+        composeTestRule.onNodeWithTag("empty_useful_tools_edit_btn").assertIsDisplayed().performClick()
+        assertTrue(editButtonClicked)
+    }
 }

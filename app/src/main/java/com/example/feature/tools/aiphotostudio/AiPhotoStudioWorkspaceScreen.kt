@@ -327,8 +327,8 @@ fun AiPhotoStudioWorkspaceScreen(
                         .clipToBounds(),
                     contentAlignment = Alignment.Center
                 ) {
-                    val previewBmp = state.previewBitmap
-                    val originalBmp = state.originalBitmap
+                    val previewBmp = state.previewBitmap?.takeUnless { it.isRecycled }
+                    val originalBmp = state.originalBitmap?.takeUnless { it.isRecycled }
 
                     if (previewBmp == null) {
                         Column(
@@ -643,8 +643,8 @@ fun AiPhotoStudioWorkspaceScreen(
 
                     // Async Progress Overlay with Live % Readout & Cancel
                     val animatedProgress by animateFloatAsState(
-                        targetValue = state.processingProgress.coerceIn(0.02f, 1f),
-                        animationSpec = tween(durationMillis = 120),
+                        targetValue = state.processingProgress.coerceIn(0.01f, 1f),
+                        animationSpec = tween(durationMillis = 80),
                         label = "ai_tool_progress"
                     )
                     val progressPercent = (animatedProgress * 100f).roundToInt().coerceIn(0, 100)

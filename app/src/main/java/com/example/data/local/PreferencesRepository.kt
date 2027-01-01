@@ -57,7 +57,7 @@ data class UserSettings(
     val lastExpandedToolCategory: String = "",
     val recentToolIds: List<String> = emptyList(),
     val favoriteToolIds: Set<String> = emptySet(),
-    val quickAccessIds: List<String> = DEFAULT_QUICK_ACCESS_IDS,
+    val quickAccessIds: List<String> = emptyList(),
     val toolUsageCounts: Map<String, Int> = emptyMap(),
     // Cached dashboard summary for instant first-frame render
     val cachedDashboardSummaryJson: String = "",
@@ -319,8 +319,7 @@ class PreferencesRepository @Inject constructor(
                 ?.split(",")
                 ?.map { it.trim() }
                 ?.filter { it.isNotEmpty() }
-                ?.takeIf { it.isNotEmpty() }
-                ?: UserSettings.DEFAULT_QUICK_ACCESS_IDS,
+                ?: emptyList(),
             toolUsageCounts = if (prefs[Keys.SAVE_RECENT_HISTORY] == true) {
                 parseUsageMap(prefs[Keys.TOOL_USAGE_JSON])
             } else emptyMap(),
@@ -413,7 +412,7 @@ class PreferencesRepository @Inject constructor(
     suspend fun setQuickAccessIds(ids: List<String>) {
         val cleaned = ids.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(com.example.feature.dashboard.HomeQuickToolsCatalog.MAX_USEFUL_TOOLS)
         context.settingsDataStore.edit {
-            it[Keys.QUICK_ACCESS_CSV] = (cleaned.ifEmpty { UserSettings.DEFAULT_QUICK_ACCESS_IDS }).joinToString(",")
+            it[Keys.QUICK_ACCESS_CSV] = cleaned.joinToString(",")
         }
     }
     suspend fun setLanguage(code: String) { context.settingsDataStore.edit { it[Keys.LANGUAGE] = code } }

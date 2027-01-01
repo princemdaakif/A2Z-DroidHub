@@ -67,11 +67,14 @@ class HomeQuickToolsCatalogTest {
         assertFalse(resolved.any { it.id == "quick_notes" })
         assertEquals("price_tracker", resolved.first().id)
 
-        // When saved list only has excluded basic tools, fall back to Top 9 defaults
-        val fallback = HomeQuickToolsCatalog.resolveActiveUsefulTools(
+        // When saved list is empty or only has excluded basic tools, stay empty (no un-added defaults)
+        val emptyResolved = HomeQuickToolsCatalog.resolveActiveUsefulTools(emptyList(), candidates)
+        assertTrue(emptyResolved.isEmpty())
+
+        val onlyBasicResolved = HomeQuickToolsCatalog.resolveActiveUsefulTools(
             listOf("flashlight", "clock_tools", "unit_converter"),
             candidates
         )
-        assertEquals(HomeQuickToolsCatalog.DEFAULT_TOP_9_IDS, fallback.map { it.id })
+        assertTrue(onlyBasicResolved.isEmpty())
     }
 }

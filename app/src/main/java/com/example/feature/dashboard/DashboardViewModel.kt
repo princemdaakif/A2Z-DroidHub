@@ -160,15 +160,6 @@ class DashboardViewModel @Inject constructor(
         SettingSearchItem("about_community", "About & Community", "Check for App Updates, licenses and developer profile", route = "settings?category=ABOUT_COMMUNITY")
     )
 
-    private val liveStatusBundleFlow = combine(
-        vpnController.stage,
-        vpnController.activeServer,
-        vpnController.traffic,
-        PcLinkController.state
-    ) { vStage, vServer, vTraffic, pcState ->
-        LiveConnectionStatusBundle(vStage, vServer, vTraffic, pcState)
-    }
-
     val uiState: StateFlow<DashboardUiState> = combine(
         combine(snapshotFlow, loadedFlow, liveRefreshFlow) { snap, loaded, refresh ->
             Triple(snap, loaded, refresh)
@@ -184,9 +175,8 @@ class DashboardViewModel @Inject constructor(
             ) { cat, saved, products -> Triple(cat, saved, products) },
             wallpaperDao.observeAllWallpapers()
         ) { tri, wallpapers -> Pair(tri, wallpapers) },
-        preferencesRepository.settingsFlow,
-        liveStatusBundleFlow
-    ) { telemetryTriple, queryAndOptFav, dataPair, settings, liveBundle ->
+        preferencesRepository.settingsFlow
+    ) { telemetryTriple, queryAndOptFav, dataPair, settings ->
         val (snap, loaded, liveRefresh) = telemetryTriple
         val (query, q, optimisticFavs) = queryAndOptFav
         val (catalogSavedAndPrices, wallpapers) = dataPair
@@ -306,11 +296,7 @@ class DashboardViewModel @Inject constructor(
             favoriteToolIds = resolvedFavorites,
             matchedTools = matchedTools,
             matchedApps = matchedApps,
-            matchedSettings = matchedSettings,
-            vpnStage = liveBundle.vpnStage,
-            vpnServer = liveBundle.vpnServer,
-            vpnTraffic = liveBundle.vpnTraffic,
-            pcLinkState = liveBundle.pcState
+            matchedSettings = matchedSettings
         )
     }.flowOn(Dispatchers.Default)
         .catch { emit(DashboardUiState()) }
@@ -320,13 +306,6 @@ class DashboardViewModel @Inject constructor(
             initialValue = DashboardUiState()
         )
 
-    private data class LiveConnectionStatusBundle(
-        val vpnStage: VpnConnectionStage,
-        val vpnServer: VpnServer?,
-        val vpnTraffic: VpnTrafficStats,
-        val pcState: PcLinkState
-    )
-
     val userSettings: StateFlow<UserSettings> = preferencesRepository.settingsFlow
         .catch { emit(UserSettings()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UserSettings())
@@ -334,10 +313,7 @@ class DashboardViewModel @Inject constructor(
     init {
         // Defer non-critical catalog seeding & telemetry polling past first frame for instant open
         viewModelScope.launch(Dispatchers.IO + bgExceptionHandler) {
-            delay(400L)
-            runCatching { PcLinkController.ensureLoaded(context) }
-            runCatching { vpnController.bindIfServiceRunning() }
-            delay(400L)
+            delay(500L)
             runCatching { storeRepository.ensureCatalogSeeded() }
         }
         viewModelScope.launch(Dispatchers.IO + bgExceptionHandler) {
@@ -438,15 +414,11 @@ class DashboardViewModel @Inject constructor(
                 "apps_store" -> "apps"
                 else -> toolId
             }
-            val current = userSettings.value.quickAccessIds
-                .ifEmpty { UserSettings.DEFAULT_QUICK_ACCESS_IDS }
-                .toMutableList()
+            val current = userSettings.value.quickAccessIds.toMutableList()
             val existingIdx = current.indexOfFirst { it == toolId || it == normalizedId }
             if (existingIdx >= 0) {
-                if (current.size > 1) {
-                    current.removeAt(existingIdx)
-                    preferencesRepository.setQuickAccessIds(current)
-                }
+                current.removeAt(existingIdx)
+                preferencesRepository.setQuickAccessIds(current)
             } else {
                 val updated = (listOf(normalizedId) + current).distinct().take(HomeQuickToolsCatalog.MAX_USEFUL_TOOLS)
                 preferencesRepository.setQuickAccessIds(updated)

@@ -28,7 +28,7 @@ class AiPhotoInferenceCoordinator @Inject constructor(
     private val modelRepository: AiModelManagerRepository,
     private val runtimeRunner: AiNeuralRuntimeRunner
 ) {
-    private val singlePassNeuralTimeoutMs = 4500L
+    private val singlePassNeuralTimeoutMs = 2200L
 
     suspend fun executeTool(
         tool: AiToolId,
@@ -84,8 +84,13 @@ class AiPhotoInferenceCoordinator @Inject constructor(
             }
 
             AiToolId.AI_PHOTO_ENHANCE -> {
-                val neural = if (installedModel != null) {
-                    report(0.14f, "Loading ${installedModel.displayName}...")
+                val neural = if (installedModel != null && !runtimeRunner.isModelCoolingDown(installedModel)) {
+                    val stage = if (runtimeRunner.isModelWarm(installedModel, accelMode)) {
+                        "Enhancing with ${installedModel.displayName}..."
+                    } else {
+                        "Warming ${installedModel.displayName}..."
+                    }
+                    report(0.14f, stage)
                     runNeuralSinglePassTimed(installedModel, source, null, accelMode)
                 } else null
                 coroutineContext.ensureActive()
@@ -134,8 +139,8 @@ class AiPhotoInferenceCoordinator @Inject constructor(
             }
 
             AiToolId.AI_IMAGE_RESTORATION -> {
-                val neural = if (installedModel != null) {
-                    report(0.14f, "Loading ${installedModel.displayName}...")
+                val neural = if (installedModel != null && !runtimeRunner.isModelCoolingDown(installedModel)) {
+                    report(0.14f, "Restoring with ${installedModel.displayName}...")
                     runNeuralSinglePassTimed(installedModel, source, null, accelMode)
                 } else null
                 coroutineContext.ensureActive()
@@ -533,10 +538,20 @@ class AiPhotoInferenceCoordinator @Inject constructor(
         source: Bitmap,
         mask: Bitmap?,
         accelMode: AccelerationMode
-    ): Pair<Bitmap, NeuralExecutionMeta>? = withTimeoutOrNull(singlePassNeuralTimeoutMs) {
-        withContext(Dispatchers.Default) {
-            runNeuralSinglePass(modelId, source, mask, accelMode)
+    ): Pair<Bitmap, NeuralExecutionMeta>? {
+        if (source.isRecycled || runtimeRunner.isModelCoolingDown(modelId)) return null
+        var completed = false
+        val result = withTimeoutOrNull(singlePassNeuralTimeoutMs) {
+            withContext(Dispatchers.Default) {
+                runNeuralSinglePass(modelId, source, mask, accelMode).also {
+                    completed = true
+                }
+            }
         }
+        if (!completed) {
+            runtimeRunner.markModelTimedOut(modelId)
+        }
+        return result
     }
 
     private fun runNeuralSinglePass(
@@ -624,7 +639,7 @@ class AiPhotoInferenceCoordinator @Inject constructor(
                 only.scale == 1f && only.rotationDeg == 0f &&
                 bmp.width == canvasWidth && bmp.height == canvasHeight
             ) {
-                return bmp.copy(Bitmap.Config.ARGB_8888, false)
+                return bmp
             }
         }
 

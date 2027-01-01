@@ -28,16 +28,69 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.atomic.AtomicInteger
+
 /**
  * Ultra-fast, 100% offline Android pixel & canvas kernels powering all 33 tools.
- * Uses downscaled blurs, precomputed LUTs, frontier-only inpainting, separable 1D dilation,
- * integer math, and live progress callbacks so every tool runs smoothly without lag.
+ * Uses multi-core row striping, downscaled blurs, precomputed LUTs, frontier-only inpainting,
+ * separable 1D dilation, integer math, and live progress callbacks so every tool runs smoothly without lag.
  */
 object AiImageKernels {
 
     // Precomputed exp(-x) lookup table for fast bilateral denoising (avoids millions of exp() calls).
     private val bilateralExpLut: FloatArray by lazy {
         FloatArray(768) { idx -> exp(-(idx / 256f)) }
+    }
+
+    private val kernelWorkers: Int by lazy {
+        (Runtime.getRuntime().availableProcessors() - 1).coerceIn(1, 3)
+    }
+
+    private val kernelPool by lazy {
+        val counter = AtomicInteger(1)
+        Executors.newFixedThreadPool(kernelWorkers) { runnable ->
+            Thread(runnable, "aips-kernel-${counter.getAndIncrement()}").apply {
+                isDaemon = true
+                priority = Thread.NORM_PRIORITY
+            }
+        }
+    }
+
+    private fun forEachRowBand(
+        height: Int,
+        totalPixels: Int,
+        progressStart: Float,
+        progressSpan: Float,
+        onProgress: (Float) -> Unit,
+        processBand: (yStart: Int, yEnd: Int) -> Unit
+    ) {
+        if (height < 64 || totalPixels < 180_000 || kernelWorkers <= 1) {
+            processBand(0, height)
+            onProgress(progressStart + progressSpan)
+            return
+        }
+        val bands = (kernelWorkers * 2).coerceAtMost(height)
+        val bandH = (height + bands - 1) / bands
+        val doneBands = AtomicInteger(0)
+        val futures = ArrayList<Future<*>>(bands)
+        var y = 0
+        while (y < height) {
+            val start = y
+            val end = min(height, start + bandH)
+            futures.add(
+                kernelPool.submit {
+                    processBand(start, end)
+                    val done = doneBands.incrementAndGet()
+                    onProgress(progressStart + (done.toFloat() / bands.toFloat()) * progressSpan)
+                }
+            )
+            y = end
+        }
+        for (f in futures) {
+            f.get()
+        }
     }
 
     /**
@@ -199,42 +252,49 @@ object AiImageKernels {
         val clarity = strength * 0.65f
         val satDelta = vib * 0.42f
         val total = pix.size
-        val stepReport = max(1, total / 8)
+        forEachRowBand(
+            height = h,
+            totalPixels = total,
+            progressStart = 0.42f,
+            progressSpan = 0.55f,
+            onProgress = onProgress
+        ) { yStart, yEnd ->
+            for (y in yStart until yEnd) {
+                val rowOff = y * w
+                for (x in 0 until w) {
+                    val i = rowOff + x
+                    val c = pix[i]
+                    val b = blurPix[i]
+                    val a = c and 0xFF000000.toInt()
+                    var r = ((c ushr 16) and 0xFF).toFloat()
+                    var g = ((c ushr 8) and 0xFF).toFloat()
+                    var bl = (c and 0xFF).toFloat()
 
-        for (i in 0 until total) {
-            val c = pix[i]
-            val b = blurPix[i]
-            val a = c and 0xFF000000.toInt()
-            var r = ((c ushr 16) and 0xFF).toFloat()
-            var g = ((c ushr 8) and 0xFF).toFloat()
-            var bl = (c and 0xFF).toFloat()
+                    val br = ((b ushr 16) and 0xFF).toFloat()
+                    val bg = ((b ushr 8) and 0xFF).toFloat()
+                    val bb = (b and 0xFF).toFloat()
+                    r += (r - br) * clarity
+                    g += (g - bg) * clarity
+                    bl += (bl - bb) * clarity
 
-            val br = ((b ushr 16) and 0xFF).toFloat()
-            val bg = ((b ushr 8) and 0xFF).toFloat()
-            val bb = (b and 0xFF).toFloat()
-            r += (r - br) * clarity
-            g += (g - bg) * clarity
-            bl += (bl - bb) * clarity
+                    r = (r - 128f) * contrast + 128f
+                    g = (g - 128f) * contrast + 128f
+                    bl = (bl - 128f) * contrast + 128f
 
-            r = (r - 128f) * contrast + 128f
-            g = (g - 128f) * contrast + 128f
-            bl = (bl - 128f) * contrast + 128f
+                    val lum = 0.299f * r + 0.587f * g + 0.114f * bl
+                    val maxCh = max(r, max(g, bl))
+                    val minCh = min(r, min(g, bl))
+                    val curSat = if (maxCh > 1f) (maxCh - minCh) / maxCh else 0f
+                    val localSat = 1f + satDelta * (1f - curSat * 0.6f)
+                    r = lum + (r - lum) * localSat
+                    g = lum + (g - lum) * localSat
+                    bl = lum + (bl - lum) * localSat
 
-            val lum = 0.299f * r + 0.587f * g + 0.114f * bl
-            val maxCh = max(r, max(g, bl))
-            val minCh = min(r, min(g, bl))
-            val curSat = if (maxCh > 1f) (maxCh - minCh) / maxCh else 0f
-            val localSat = 1f + satDelta * (1f - curSat * 0.6f)
-            r = lum + (r - lum) * localSat
-            g = lum + (g - lum) * localSat
-            bl = lum + (bl - lum) * localSat
-
-            val ri = r.toInt().coerceIn(0, 255)
-            val gi = g.toInt().coerceIn(0, 255)
-            val bi = bl.toInt().coerceIn(0, 255)
-            pix[i] = a or (ri shl 16) or (gi shl 8) or bi
-            if ((i and 0xFFFF) == 0 && i % stepReport < 65536) {
-                onProgress(0.42f + (i.toFloat() / total) * 0.55f)
+                    val ri = r.toInt().coerceIn(0, 255)
+                    val gi = g.toInt().coerceIn(0, 255)
+                    val bi = bl.toInt().coerceIn(0, 255)
+                    pix[i] = a or (ri shl 16) or (gi shl 8) or bi
+                }
             }
         }
         onProgress(0.98f)
@@ -280,21 +340,28 @@ object AiImageKernels {
         onProgress(0.50f)
 
         val gainQ8 = ((0.6f + intensity.coerceIn(0f, 1f) * 1.45f) * 256f).toInt()
-        val total = pix.size
-        val reportStride = max(1, total / 6)
-        for (i in 0 until total) {
-            val c = pix[i]
-            val b = blurPix[i]
-            val a = c and 0xFF000000.toInt()
-            val cr = (c ushr 16) and 0xFF
-            val cg = (c ushr 8) and 0xFF
-            val cb = c and 0xFF
-            val nr = (cr + (((cr - ((b ushr 16) and 0xFF)) * gainQ8) shr 8)).coerceIn(0, 255)
-            val ng = (cg + (((cg - ((b ushr 8) and 0xFF)) * gainQ8) shr 8)).coerceIn(0, 255)
-            val nb = (cb + (((cb - (b and 0xFF)) * gainQ8) shr 8)).coerceIn(0, 255)
-            pix[i] = a or (nr shl 16) or (ng shl 8) or nb
-            if (i % reportStride == 0) {
-                onProgress(0.50f + (i.toFloat() / total) * 0.46f)
+        forEachRowBand(
+            height = h,
+            totalPixels = pix.size,
+            progressStart = 0.50f,
+            progressSpan = 0.46f,
+            onProgress = onProgress
+        ) { yStart, yEnd ->
+            for (y in yStart until yEnd) {
+                val rowOff = y * w
+                for (x in 0 until w) {
+                    val i = rowOff + x
+                    val c = pix[i]
+                    val b = blurPix[i]
+                    val a = c and 0xFF000000.toInt()
+                    val cr = (c ushr 16) and 0xFF
+                    val cg = (c ushr 8) and 0xFF
+                    val cb = c and 0xFF
+                    val nr = (cr + (((cr - ((b ushr 16) and 0xFF)) * gainQ8) shr 8)).coerceIn(0, 255)
+                    val ng = (cg + (((cg - ((b ushr 8) and 0xFF)) * gainQ8) shr 8)).coerceIn(0, 255)
+                    val nb = (cb + (((cb - (b and 0xFF)) * gainQ8) shr 8)).coerceIn(0, 255)
+                    pix[i] = a or (nr shl 16) or (ng shl 8) or nb
+                }
             }
         }
         onProgress(0.98f)
@@ -323,30 +390,33 @@ object AiImageKernels {
         val lut = bilateralExpLut
         val contrast = 1f + intensity.coerceIn(0f, 1f) * 0.16f
         val satBoost = 1f + intensity.coerceIn(0f, 1f) * 0.18f
-        val reportRows = max(1, h / 10)
+        forEachRowBand(
+            height = h,
+            totalPixels = pix.size,
+            progressStart = 0.12f,
+            progressSpan = 0.84f,
+            onProgress = onProgress
+        ) { yStart, yEnd ->
+            for (y in yStart until yEnd) {
+                val rowOff = y * w
+                val yUp = max(0, y - 1) * w
+                val yDn = min(h - 1, y + 1) * w
+                for (x in 0 until w) {
+                    val center = pix[rowOff + x]
+                    val a = center and 0xFF000000.toInt()
+                    val cr = (center ushr 16) and 0xFF
+                    val cg = (center ushr 8) and 0xFF
+                    val cb = center and 0xFF
 
-        for (y in 0 until h) {
-            val rowOff = y * w
-            val yUp = max(0, y - 1) * w
-            val yDn = min(h - 1, y + 1) * w
-            for (x in 0 until w) {
-                val center = pix[rowOff + x]
-                val a = center and 0xFF000000.toInt()
-                val cr = (center ushr 16) and 0xFF
-                val cg = (center ushr 8) and 0xFF
-                val cb = center and 0xFF
+                    val xLf = max(0, x - 1)
+                    val xRt = min(w - 1, x + 1)
+                    var sumR = cr.toFloat(); var sumG = cg.toFloat(); var sumB = cb.toFloat(); var sumW = 1f
 
-                val xLf = max(0, x - 1)
-                val xRt = min(w - 1, x + 1)
-                // Cross + center 5-tap edge-preserving bilateral kernel (nearly 2x faster than 9-tap, cleaner detail)
-                var sumR = cr.toFloat(); var sumG = cg.toFloat(); var sumB = cb.toFloat(); var sumW = 1f
+                    val n0 = pix[yUp + x]
+                    val n1 = pix[yDn + x]
+                    val n2 = pix[rowOff + xLf]
+                    val n3 = pix[rowOff + xRt]
 
-                val n0 = pix[yUp + x]
-                val n1 = pix[yDn + x]
-                val n2 = pix[rowOff + xLf]
-                val n3 = pix[rowOff + xRt]
-
-                run {
                     val r0 = (n0 ushr 16) and 0xFF; val g0 = (n0 ushr 8) and 0xFF; val b0 = n0 and 0xFF
                     val d0 = ((abs(r0 - cr) + abs(g0 - cg) + abs(b0 - cb)) * rangeScale).toInt().coerceIn(0, 767)
                     val w0 = lut[d0]; sumR += r0 * w0; sumG += g0 * w0; sumB += b0 * w0; sumW += w0
@@ -362,25 +432,21 @@ object AiImageKernels {
                     val r3 = (n3 ushr 16) and 0xFF; val g3 = (n3 ushr 8) and 0xFF; val b3 = n3 and 0xFF
                     val d3 = ((abs(r3 - cr) + abs(g3 - cg) + abs(b3 - cb)) * rangeScale).toInt().coerceIn(0, 767)
                     val w3 = lut[d3]; sumR += r3 * w3; sumG += g3 * w3; sumB += b3 * w3; sumW += w3
+
+                    val invW = 1f / sumW
+                    var mr = cr + (sumR * invW - cr) * smoothBlend
+                    var mg = cg + (sumG * invW - cg) * smoothBlend
+                    var mb = cb + (sumB * invW - cb) * smoothBlend
+
+                    mr = (mr - 128f) * contrast + 128f
+                    mg = (mg - 128f) * contrast + 128f
+                    mb = (mb - 128f) * contrast + 128f
+                    val lum = 0.299f * mr + 0.587f * mg + 0.114f * mb
+                    val ri = (lum + (mr - lum) * satBoost).toInt().coerceIn(0, 255)
+                    val gi = (lum + (mg - lum) * satBoost).toInt().coerceIn(0, 255)
+                    val bi = (lum + (mb - lum) * satBoost).toInt().coerceIn(0, 255)
+                    out[rowOff + x] = a or (ri shl 16) or (gi shl 8) or bi
                 }
-
-                val invW = 1f / sumW
-                var mr = cr + (sumR * invW - cr) * smoothBlend
-                var mg = cg + (sumG * invW - cg) * smoothBlend
-                var mb = cb + (sumB * invW - cb) * smoothBlend
-
-                // Inline contrast & subtle vibrance restoration (avoids second full blur pass!)
-                mr = (mr - 128f) * contrast + 128f
-                mg = (mg - 128f) * contrast + 128f
-                mb = (mb - 128f) * contrast + 128f
-                val lum = 0.299f * mr + 0.587f * mg + 0.114f * mb
-                val ri = (lum + (mr - lum) * satBoost).toInt().coerceIn(0, 255)
-                val gi = (lum + (mg - lum) * satBoost).toInt().coerceIn(0, 255)
-                val bi = (lum + (mb - lum) * satBoost).toInt().coerceIn(0, 255)
-                out[rowOff + x] = a or (ri shl 16) or (gi shl 8) or bi
-            }
-            if (y % reportRows == 0) {
-                onProgress(0.12f + (y.toFloat() / max(1, h)) * 0.84f)
             }
         }
         onProgress(0.98f)
@@ -408,27 +474,30 @@ object AiImageKernels {
         val keyY = h * 0.32f
         val invMaxDist = 1f / sqrt((w * w + h * h).toFloat()).coerceAtLeast(1f)
         val dxSq = FloatArray(w) { x -> val d = x - keyX; d * d }
-        val reportRows = max(1, h / 8)
-
-        for (y in 0 until h) {
-            val dy = y - keyY
-            val dySq = dy * dy
-            val rowOff = y * w
-            for (x in 0 until w) {
-                val idx = rowOff + x
-                val c = pix[idx]
-                val a = c and 0xFF000000.toInt()
-                val d = (sqrt(dxSq[x] + dySq) * invMaxDist).coerceIn(0f, 1f)
-                val oneMinusD = 1f - d
-                val falloff = oneMinusD * sqrt(oneMinusD)
-                val lightGain = 1f + strength * (0.48f * falloff - 0.14f * d)
-                val r = (((c ushr 16) and 0xFF) * lightGain + rWarm).toInt().coerceIn(0, 255)
-                val g = (((c ushr 8) and 0xFF) * lightGain + gWarm).toInt().coerceIn(0, 255)
-                val b = ((c and 0xFF) * lightGain + bWarm).toInt().coerceIn(0, 255)
-                pix[idx] = a or (r shl 16) or (g shl 8) or b
-            }
-            if (y % reportRows == 0) {
-                onProgress(0.15f + (y.toFloat() / max(1, h)) * 0.80f)
+        forEachRowBand(
+            height = h,
+            totalPixels = pix.size,
+            progressStart = 0.15f,
+            progressSpan = 0.80f,
+            onProgress = onProgress
+        ) { yStart, yEnd ->
+            for (y in yStart until yEnd) {
+                val dy = y - keyY
+                val dySq = dy * dy
+                val rowOff = y * w
+                for (x in 0 until w) {
+                    val idx = rowOff + x
+                    val c = pix[idx]
+                    val a = c and 0xFF000000.toInt()
+                    val d = (sqrt(dxSq[x] + dySq) * invMaxDist).coerceIn(0f, 1f)
+                    val oneMinusD = 1f - d
+                    val falloff = oneMinusD * sqrt(oneMinusD)
+                    val lightGain = 1f + strength * (0.48f * falloff - 0.14f * d)
+                    val r = (((c ushr 16) and 0xFF) * lightGain + rWarm).toInt().coerceIn(0, 255)
+                    val g = (((c ushr 8) and 0xFF) * lightGain + gWarm).toInt().coerceIn(0, 255)
+                    val b = ((c and 0xFF) * lightGain + bWarm).toInt().coerceIn(0, 255)
+                    pix[idx] = a or (r shl 16) or (g shl 8) or b
+                }
             }
         }
         onProgress(0.98f)
@@ -451,14 +520,16 @@ object AiImageKernels {
             floatArrayOf(1.24f, -0.08f, 0.14f, 0f, 6f, -0.04f, 0.96f, 0.12f, 0f, 0f, 0.14f, 0.08f, 1.28f, 0f, 14f, 0f, 0f, 0f, 1f, 0f)
         )
         val idx = presetIndex.coerceIn(0, matrices.lastIndex)
-        val filtered = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(filtered)
+        val t = intensity.coerceIn(0f, 1f)
+        val invT = 1f - t
+        val target = matrices[idx]
+        val identity = floatArrayOf(1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f)
+        val blendedMatrix = FloatArray(20) { i -> identity[i] * invT + target[i] * t }
+        val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        paint.colorFilter = ColorMatrixColorFilter(ColorMatrix(matrices[idx]))
+        paint.colorFilter = ColorMatrixColorFilter(ColorMatrix(blendedMatrix))
         canvas.drawBitmap(src, 0f, 0f, paint)
-        onProgress(0.75f)
-        val out = blendBitmaps(src, filtered, intensity)
-        if (out !== filtered) filtered.recycle()
         onProgress(0.98f)
         return out
     }

@@ -346,6 +346,40 @@ class AiPhotoStudioSuiteTest {
         }
     }
 
+    @Test
+    fun resetAndReload_neverRecycleDisplayedOriginalOrPreviewBitmaps() {
+        val vm = AiPhotoStudioViewModel(context, modelRepo, coordinator)
+        val firstPhoto = createSamplePhoto(160, 120)
+        vm.loadBitmapIntoStudio(firstPhoto, AiToolId.AI_PHOTO_ENHANCE)
+
+        val shownOriginal = vm.uiState.value.originalBitmap!!
+        val shownPreview = vm.uiState.value.previewBitmap!!
+        assertFalse(shownOriginal.isRecycled)
+        assertFalse(shownPreview.isRecycled)
+
+        // Resetting or loading a new photo must never recycle bitmaps that Compose might still draw
+        vm.resetToOriginal()
+        assertFalse("Original bitmap must not be recycled on reset", shownOriginal.isRecycled)
+        assertFalse("Preview bitmap must not be recycled on reset", shownPreview.isRecycled)
+
+        val secondPhoto = createSamplePhoto(128, 128)
+        vm.loadBitmapIntoStudio(secondPhoto, AiToolId.AI_PHOTO_FILTERS)
+        assertFalse("Previous preview bitmap must not be recycled on reload", shownPreview.isRecycled)
+        assertFalse("New preview bitmap must be valid", vm.uiState.value.previewBitmap!!.isRecycled)
+    }
+
+    @Test
+    fun modelRunnerCooldown_andCapabilityCache_preventRepeatedStalls() {
+        val caps1 = modelRepo.inspectHardwareCapabilities()
+        val caps2 = modelRepo.inspectHardwareCapabilities()
+        assertEquals(caps1, caps2)
+
+        assertFalse(runtimeRunner.isModelCoolingDown(AiModelId.REAL_ESRGAN))
+        runtimeRunner.markModelTimedOut(AiModelId.REAL_ESRGAN)
+        assertTrue(runtimeRunner.isModelCoolingDown(AiModelId.REAL_ESRGAN))
+        assertTrue(runtimeRunner.runOnnxImageModel(AiModelId.REAL_ESRGAN, createSamplePhoto(32, 32)).isFailure)
+    }
+
     private fun createSamplePhoto(w: Int, h: Int): Bitmap {
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
@@ -355,3 +389,4 @@ class AiPhotoStudioSuiteTest {
         return bmp
     }
 }
+

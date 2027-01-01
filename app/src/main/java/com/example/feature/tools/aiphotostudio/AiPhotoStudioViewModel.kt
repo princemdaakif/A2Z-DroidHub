@@ -94,6 +94,8 @@ class AiPhotoStudioViewModel @Inject constructor(
     private val maxHistoryDepth = 12
 
     private var activeJob: Job? = null
+    private var recompositeJob: Job? = null
+    private var estimateJob: Job? = null
 
     fun toggleTheme() {
         modelRepository.toggleThemeMode()
@@ -108,8 +110,10 @@ class AiPhotoStudioViewModel @Inject constructor(
     }
 
     fun openModelManager() {
-        modelRepository.refreshInstalledModels()
         _uiState.update { it.copy(destination = StudioDestination.MODEL_MANAGER) }
+        viewModelScope.launch(Dispatchers.IO) {
+            modelRepository.refreshInstalledModels()
+        }
     }
 
     fun openToolFromHub(tool: AiToolId) {
@@ -208,25 +212,42 @@ class AiPhotoStudioViewModel @Inject constructor(
 
     fun loadImageUri(uri: Uri, targetTool: AiToolId? = null) {
         activeJob?.cancel()
+        recompositeJob?.cancel()
         activeJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     isProcessing = true,
-                    processingProgress = 0.25f,
-                    processingStatus = "Decoding photo safely...",
+                    processingProgress = 0.12f,
+                    processingStatus = "Opening photo...",
                     errorMessage = null
                 )
             }
-            val caps = modelRepository.inspectHardwareCapabilities()
             val decodedRes = withContext(Dispatchers.IO) {
+                val caps = modelRepository.inspectHardwareCapabilities()
+                withContext(Dispatchers.Main.immediate) {
+                    _uiState.update {
+                        it.copy(
+                            processingProgress = 0.45f,
+                            processingStatus = "Decoding & optimizing size..."
+                        )
+                    }
+                }
                 TiledBitmapProcessor.decodeBoundedBitmap(context, uri, caps.recommendedMaxPreviewPx)
             }
             decodedRes.onSuccess { bmp ->
+                _uiState.update {
+                    it.copy(
+                        processingProgress = 0.85f,
+                        processingStatus = "Preparing studio canvas..."
+                    )
+                }
                 loadBitmapIntoStudio(bmp, targetTool)
             }.onFailure { err ->
                 _uiState.update {
                     it.copy(
                         isProcessing = false,
+                        processingProgress = 0f,
+                        processingStatus = "",
                         errorMessage = err.message ?: "Unable to open selected image"
                     )
                 }
@@ -235,17 +256,22 @@ class AiPhotoStudioViewModel @Inject constructor(
     }
 
     fun loadBitmapIntoStudio(bitmap: Bitmap, targetTool: AiToolId? = null) {
+        if (bitmap.isRecycled) return
+        activeJob?.cancel()
+        recompositeJob?.cancel()
+        estimateJob?.cancel()
         clearAllStoredBitmaps()
         undoStack.clear()
         redoStack.clear()
 
+        // Ensure original and base layer are immutable ARGB_8888 bitmaps never recycled while referenced by Compose.
         val origCopy = if (bitmap.config == Bitmap.Config.ARGB_8888 && !bitmap.isMutable) {
             bitmap
         } else {
             bitmap.copy(Bitmap.Config.ARGB_8888, false)
         }
         val baseKey = newKey()
-        bitmapStore[baseKey] = origCopy.copy(Bitmap.Config.ARGB_8888, false)
+        bitmapStore[baseKey] = origCopy
 
         val baseLayer = StudioLayer(
             name = "Photo Base",
@@ -310,20 +336,39 @@ class AiPhotoStudioViewModel @Inject constructor(
 
     fun loadCollageUris(uris: List<Uri>) {
         if (uris.isEmpty()) return
-        viewModelScope.launch {
+        activeJob?.cancel()
+        recompositeJob?.cancel()
+        activeJob = viewModelScope.launch {
             _uiState.update {
-                it.copy(isProcessing = true, processingProgress = 0.2f, processingStatus = "Loading collage photos...")
+                it.copy(isProcessing = true, processingProgress = 0.15f, processingStatus = "Loading collage photos...")
             }
+            val limited = uris.take(4)
             val loaded = withContext(Dispatchers.IO) {
-                uris.take(4).mapNotNull { u ->
-                    TiledBitmapProcessor.decodeBoundedBitmap(context, u, 960).getOrNull()
+                limited.mapIndexedNotNull { idx, u ->
+                    val bmp = TiledBitmapProcessor.decodeBoundedBitmap(context, u, 960).getOrNull()
+                    val pct = 0.20f + ((idx + 1).toFloat() / limited.size.toFloat()) * 0.60f
+                    withContext(Dispatchers.Main.immediate) {
+                        _uiState.update { s ->
+                            s.copy(
+                                processingProgress = pct,
+                                processingStatus = "Decoded ${idx + 1}/${limited.size} photos..."
+                            )
+                        }
+                    }
+                    bmp
                 }
             }
             if (loaded.isEmpty()) {
-                _uiState.update { it.copy(isProcessing = false, errorMessage = "Failed to decode collage images") }
+                _uiState.update {
+                    it.copy(
+                        isProcessing = false,
+                        processingProgress = 0f,
+                        processingStatus = "",
+                        errorMessage = "Failed to decode collage images"
+                    )
+                }
                 return@launch
             }
-            extraCollageBitmaps.forEach { it.recycle() }
             extraCollageBitmaps.clear()
             if (loaded.size > 1) extraCollageBitmaps.addAll(loaded.drop(1))
             loadBitmapIntoStudio(loaded.first(), AiToolId.AI_PHOTO_COLLAGE)
@@ -341,7 +386,6 @@ class AiPhotoStudioViewModel @Inject constructor(
                 _uiState.update { it.copy(errorMessage = "Could not load custom background image") }
                 return@launch
             }
-            customBgBitmap?.recycle()
             customBgBitmap = bmp
             applyActiveTool()
         }
@@ -350,14 +394,18 @@ class AiPhotoStudioViewModel @Inject constructor(
     fun applyActiveTool() {
         val state = _uiState.value
         val tool = state.activeTool
-        val baseInput = state.previewBitmap ?: state.originalBitmap
+        val baseInput = (state.previewBitmap ?: state.originalBitmap)?.takeUnless { it.isRecycled }
 
         if (baseInput == null && tool != AiToolId.AI_TEXT_TO_IMAGE) {
             _uiState.update { it.copy(errorMessage = "Pick a photo first or use AI Text to Image") }
             return
         }
 
+        val collageSnapshot = extraCollageBitmaps.filterNot { it.isRecycled }
+        val customBgSnapshot = customBgBitmap?.takeUnless { it.isRecycled }
+
         activeJob?.cancel()
+        recompositeJob?.cancel()
         activeJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -369,6 +417,7 @@ class AiPhotoStudioViewModel @Inject constructor(
             }
             try {
                 val safeInput = baseInput ?: Bitmap.createBitmap(1024, 1024, Bitmap.Config.ARGB_8888)
+                val progressLock = Any()
                 var lastReportedPct = -1
                 var lastReportedMsg = ""
                 val result = coordinator.executeTool(
@@ -378,17 +427,22 @@ class AiPhotoStudioViewModel @Inject constructor(
                     secondaryParam = state.secondaryParam,
                     maskStrokes = state.maskStrokes,
                     prompt = state.promptText,
-                    extraBitmaps = extraCollageBitmaps,
-                    customBackground = customBgBitmap,
+                    extraBitmaps = collageSnapshot,
+                    customBackground = customBgSnapshot,
                     exportFormat = state.exportFormat,
                     onProgress = { prog, msg ->
                         val clamped = prog.coerceIn(0f, 1f)
                         val pct = (clamped * 100f).roundToInt()
-                        if (pct >= lastReportedPct + 2 || pct == 100 || msg != lastReportedMsg) {
-                            lastReportedPct = pct
-                            lastReportedMsg = msg
+                        val shouldEmit = synchronized(progressLock) {
+                            if (pct >= lastReportedPct + 2 || pct == 100 || msg != lastReportedMsg) {
+                                lastReportedPct = maxOf(lastReportedPct, pct)
+                                lastReportedMsg = msg
+                                true
+                            } else false
+                        }
+                        if (shouldEmit) {
                             _uiState.update { s ->
-                                s.copy(processingProgress = clamped, processingStatus = msg)
+                                s.copy(processingProgress = maxOf(s.processingProgress, clamped), processingStatus = msg)
                             }
                         }
                     }
@@ -424,18 +478,34 @@ class AiPhotoStudioViewModel @Inject constructor(
                     }
                 }
 
-                val composite = withContext(Dispatchers.Default) {
-                    coordinator.compositeLayers(
-                        layers = newLayers,
-                        layerBitmaps = bitmapStore,
-                        canvasWidth = result.bitmap.width,
-                        canvasHeight = result.bitmap.height
-                    )
+                val singleDirectLayer = newLayers.size == 1 &&
+                    newLayers[0].visible &&
+                    newLayers[0].type == LayerType.IMAGE &&
+                    newLayers[0].opacity >= 0.995f &&
+                    newLayers[0].blendMode == LayerBlendMode.NORMAL &&
+                    newLayers[0].offsetX == 0f && newLayers[0].offsetY == 0f &&
+                    newLayers[0].scale == 1f && newLayers[0].rotationDeg == 0f &&
+                    newLayers[0].bitmapKey == newKey
+
+                val composite = if (singleDirectLayer) {
+                    result.bitmap
+                } else {
+                    val storeSnapshot = HashMap(bitmapStore)
+                    withContext(Dispatchers.Default) {
+                        coordinator.compositeLayers(
+                            layers = newLayers,
+                            layerBitmaps = storeSnapshot,
+                            canvasWidth = result.bitmap.width,
+                            canvasHeight = result.bitmap.height
+                        )
+                    }
                 }
+
+                pruneUnreferencedBitmaps(newLayers)
 
                 _uiState.update {
                     it.copy(
-                        originalBitmap = it.originalBitmap ?: result.bitmap.copy(Bitmap.Config.ARGB_8888, false),
+                        originalBitmap = it.originalBitmap?.takeUnless { b -> b.isRecycled } ?: result.bitmap,
                         previewBitmap = composite,
                         layers = newLayers,
                         activeLayerId = newLayers.lastOrNull()?.id,
@@ -536,8 +606,10 @@ class AiPhotoStudioViewModel @Inject constructor(
 
     fun commitCropTransform() {
         val cur = _uiState.value
-        val src = cur.previewBitmap ?: return
-        viewModelScope.launch {
+        val src = cur.previewBitmap?.takeUnless { it.isRecycled } ?: return
+        activeJob?.cancel()
+        recompositeJob?.cancel()
+        activeJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     isProcessing = true,
@@ -552,6 +624,7 @@ class AiPhotoStudioViewModel @Inject constructor(
             val newKey = newKey()
             bitmapStore[newKey] = cropped
             val nextLayers = listOf(StudioLayer(name = "Cropped Canvas", type = LayerType.IMAGE, bitmapKey = newKey))
+            pruneUnreferencedBitmaps(nextLayers)
             _uiState.update {
                 it.copy(
                     previewBitmap = cropped,
@@ -650,9 +723,11 @@ class AiPhotoStudioViewModel @Inject constructor(
                 canRedo = redoStack.isNotEmpty()
             )
         }
-        viewModelScope.launch {
+        val storeSnapshot = HashMap(bitmapStore)
+        recompositeJob?.cancel()
+        recompositeJob = viewModelScope.launch {
             val composite = withContext(Dispatchers.Default) {
-                coordinator.compositeLayers(nextLayers, bitmapStore, baseW, baseH)
+                coordinator.compositeLayers(nextLayers, storeSnapshot, baseW, baseH)
             }
             _uiState.update { it.copy(previewBitmap = composite) }
         }
@@ -692,9 +767,11 @@ class AiPhotoStudioViewModel @Inject constructor(
                 lastResultNote = "Undid ${snap.label}"
             )
         }
-        viewModelScope.launch {
+        val storeSnapshot = HashMap(bitmapStore)
+        recompositeJob?.cancel()
+        recompositeJob = viewModelScope.launch {
             val composite = withContext(Dispatchers.Default) {
-                coordinator.compositeLayers(snap.layers, bitmapStore, w, h)
+                coordinator.compositeLayers(snap.layers, storeSnapshot, w, h)
             }
             _uiState.update { it.copy(previewBitmap = composite) }
         }
@@ -719,16 +796,18 @@ class AiPhotoStudioViewModel @Inject constructor(
                 lastResultNote = "Redid edit"
             )
         }
-        viewModelScope.launch {
+        val storeSnapshot = HashMap(bitmapStore)
+        recompositeJob?.cancel()
+        recompositeJob = viewModelScope.launch {
             val composite = withContext(Dispatchers.Default) {
-                coordinator.compositeLayers(snap.layers, bitmapStore, w, h)
+                coordinator.compositeLayers(snap.layers, storeSnapshot, w, h)
             }
             _uiState.update { it.copy(previewBitmap = composite) }
         }
     }
 
     fun resetToOriginal() {
-        val orig = _uiState.value.originalBitmap ?: return
+        val orig = _uiState.value.originalBitmap?.takeUnless { it.isRecycled } ?: return
         loadBitmapIntoStudio(orig, _uiState.value.activeTool)
     }
 
@@ -745,19 +824,23 @@ class AiPhotoStudioViewModel @Inject constructor(
     }
 
     fun refreshExportSizeEstimate() {
-        val bmp = _uiState.value.previewBitmap ?: return
+        val bmp = _uiState.value.previewBitmap?.takeUnless { it.isRecycled } ?: return
         val fmt = _uiState.value.exportFormat
         val q = _uiState.value.exportQuality
-        viewModelScope.launch(Dispatchers.Default) {
-            val baos = ByteArrayOutputStream()
-            bmp.compress(toCompressFormat(fmt), q, baos)
-            _uiState.update { it.copy(estimatedExportKb = (baos.size() / 1024L).coerceAtLeast(1L)) }
+        estimateJob?.cancel()
+        estimateJob = viewModelScope.launch(Dispatchers.Default) {
+            val sizeKb = runCatching {
+                val baos = ByteArrayOutputStream()
+                bmp.compress(toCompressFormat(fmt), q, baos)
+                (baos.size() / 1024L).coerceAtLeast(1L)
+            }.getOrNull() ?: return@launch
+            _uiState.update { it.copy(estimatedExportKb = sizeKb) }
         }
     }
 
     fun exportToGallery() {
         val cur = _uiState.value
-        val src = cur.previewBitmap ?: return
+        val src = cur.previewBitmap?.takeUnless { it.isRecycled } ?: return
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -870,17 +953,31 @@ class AiPhotoStudioViewModel @Inject constructor(
 
     private fun newKey(): String = UUID.randomUUID().toString()
 
+    private fun pruneUnreferencedBitmaps(currentLayers: List<StudioLayer>) {
+        val keep = HashSet<String>()
+        currentLayers.forEach { l -> l.bitmapKey?.let(keep::add) }
+        undoStack.forEach { snap -> snap.layers.forEach { l -> l.bitmapKey?.let(keep::add) } }
+        redoStack.forEach { snap -> snap.layers.forEach { l -> l.bitmapKey?.let(keep::add) } }
+        bitmapStore.keys.toList().forEach { key ->
+            if (key !in keep) {
+                bitmapStore.remove(key)
+            }
+        }
+    }
+
     private fun clearAllStoredBitmaps() {
-        bitmapStore.values.forEach { if (!it.isRecycled) runCatching { it.recycle() } }
+        // Drop references without calling recycle(): Android 8+ native GC frees pixel buffers safely
+        // with zero risk of "Canvas: trying to use a recycled bitmap" during Compose transitions.
         bitmapStore.clear()
     }
 
     override fun onCleared() {
         activeJob?.cancel()
+        recompositeJob?.cancel()
+        estimateJob?.cancel()
         clearAllStoredBitmaps()
-        extraCollageBitmaps.forEach { if (!it.isRecycled) runCatching { it.recycle() } }
         extraCollageBitmaps.clear()
-        customBgBitmap?.let { if (!it.isRecycled) runCatching { it.recycle() } }
+        customBgBitmap = null
         super.onCleared()
     }
 }
