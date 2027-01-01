@@ -509,4 +509,107 @@ class GameControllerSuiteTest {
         val longName = GameHidGamepadDescriptor.buildUniqueSdpName("Samsung Galaxy S25 Ultra International Edition")
         assertTrue(longName.length <= 32)
     }
+
+    @Test
+    fun split1v1_isolatesPlayer1AndPlayer2KeysWithZeroOverlapAcrossAllBrowserModes() {
+        val actionState = GamepadInputState(
+            buttonsMask = GamepadInputState.BTN_A or GamepadInputState.BTN_B or GamepadInputState.BTN_X or GamepadInputState.BTN_Y,
+            leftX = 0.9f,
+            leftY = -0.9f,
+            rt = 1.0f
+        )
+
+        // Racing P1 vs P2
+        val raceP1 = GameHidGamepadDescriptor.buildRacingKeyboardReport(actionState, 0.10f, splitPlayerSlot = 1)
+        val raceP2 = GameHidGamepadDescriptor.buildRacingKeyboardReport(actionState, 0.10f, splitPlayerSlot = 2)
+        val raceP1Keys = raceP1.drop(2).map { it.toInt() and 0xFF }.filter { it != 0 }.toSet()
+        val raceP2Keys = raceP2.drop(2).map { it.toInt() and 0xFF }.filter { it != 0 }.toSet()
+        assertTrue(raceP1Keys.contains(0x1A)) // W
+        assertTrue(raceP1Keys.contains(0x07)) // D
+        assertFalse(raceP1Keys.contains(0x52)) // NO Up Arrow
+        assertFalse(raceP1Keys.contains(0x4F)) // NO Right Arrow
+        assertTrue(raceP2Keys.contains(0x52)) // Up Arrow
+        assertTrue(raceP2Keys.contains(0x4F)) // Right Arrow
+        assertFalse(raceP2Keys.contains(0x1A)) // NO W
+        assertFalse(raceP2Keys.contains(0x07)) // NO D
+        assertTrue(raceP1Keys.intersect(raceP2Keys).isEmpty())
+        assertEquals(0x02, raceP1[0].toInt() and 0xFF) // Left Shift (P1 Nitro)
+        assertEquals(0x30, raceP2[0].toInt() and 0xFF) // Right Shift (0x20) | Right Ctrl (0x10)
+
+        // Fighting P1 vs P2
+        val fightP1 = GameHidGamepadDescriptor.buildFightingKeyboardReport(actionState, 0.10f, splitPlayerSlot = 1)
+        val fightP2 = GameHidGamepadDescriptor.buildFightingKeyboardReport(actionState, 0.10f, splitPlayerSlot = 2)
+        val fightP1Keys = fightP1.drop(2).map { it.toInt() and 0xFF }.filter { it != 0 }.toSet()
+        val fightP2Keys = fightP2.drop(2).map { it.toInt() and 0xFF }.filter { it != 0 }.toSet()
+        assertTrue(fightP1Keys.intersect(fightP2Keys).isEmpty())
+        assertTrue(fightP1Keys.contains(0x1A)) // W
+        assertTrue(fightP2Keys.contains(0x52)) // Up Arrow
+
+        // Universal Browser P1 vs P2
+        val webP1 = GameHidGamepadDescriptor.buildUniversalBrowserKeyboardReport(
+            actionState, 0.10f, KeyMapConfig(), splitPlayerSlot = 1
+        )
+        val webP2 = GameHidGamepadDescriptor.buildUniversalBrowserKeyboardReport(
+            actionState, 0.10f, KeyMapConfig(), splitPlayerSlot = 2
+        )
+        val webP1Keys = webP1.drop(2).map { it.toInt() and 0xFF }.filter { it != 0 }.toSet()
+        val webP2Keys = webP2.drop(2).map { it.toInt() and 0xFF }.filter { it != 0 }.toSet()
+        assertTrue(webP1Keys.intersect(webP2Keys).isEmpty())
+    }
+
+    @Test
+    fun mergedSplit1v1_preservesBothPlayersSimultaneouslyIn6Kro() {
+        val p1 = GamepadInputState(
+            buttonsMask = GamepadInputState.BTN_A or GamepadInputState.BTN_Y,
+            leftX = -0.9f,
+            rt = 1.0f,
+            playerSlot = 1
+        )
+        val p2 = GamepadInputState(
+            buttonsMask = GamepadInputState.BTN_A or GamepadInputState.BTN_Y,
+            leftX = 0.9f,
+            rt = 1.0f,
+            playerSlot = 2
+        )
+        val merged = GameHidGamepadDescriptor.buildMergedSplit1v1KeyboardReport(
+            players = listOf(p1, p2),
+            splitBindings = Split1v1BindingsConfig(),
+            triggerThreshold = 0.10f,
+            profile = GameInputProfile.BROWSER_RACING
+        )
+        val keys = merged.drop(2).map { it.toInt() and 0xFF }.filter { it != 0 }.toSet()
+        // Modifiers carry both P1 Left Shift (0x02) and P2 Right Shift (0x20)
+        assertEquals(0x22, merged[0].toInt() and 0xFF)
+        // P1: W (0x1A), A (0x04), Space (0x2C) AND P2: Up (0x52), Right (0x4F), Enter (0x28)
+        assertTrue(keys.contains(0x1A))
+        assertTrue(keys.contains(0x04))
+        assertTrue(keys.contains(0x2C))
+        assertTrue(keys.contains(0x52))
+        assertTrue(keys.contains(0x4F))
+        assertTrue(keys.contains(0x28))
+    }
+
+    @Test
+    fun pythonReceiverAndViewModel_keepMultiplePlayersIndependent() {
+        val script = GamePcCompanionScript.buildPythonReceiverScript()
+        assertTrue(script.contains("slot_keys = {}"))
+        assertTrue(script.contains("addr_to_slot = {}"))
+        assertTrue(script.contains("def resolve_player_slot("))
+        assertTrue(script.contains("def apply_slot_keys("))
+        assertTrue(script.contains("def build_player_keys("))
+        assertTrue(script.contains("multi_player = len(slot_last_seen) >= 2"))
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = GameControllerPreferencesRepository(context)
+        repo.resetAllControllerSettings()
+        val vm = GameControllerViewModel(context, repo)
+
+        vm.selectGameInputProfile(GameInputProfile.BROWSER_RACING)
+        assertEquals(1, vm.uiState.value.activePlayerSlot)
+        vm.switchLocalPlayerSlot()
+        assertEquals(2, vm.uiState.value.activePlayerSlot)
+        assertTrue(vm.uiState.value.settings.local1v1InputSplit)
+        assertTrue(vm.uiState.value.infoMessage.orEmpty().contains("P2"))
+    }
 }
+

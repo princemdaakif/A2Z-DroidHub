@@ -435,12 +435,16 @@ object GameHidGamepadDescriptor {
     }
 
     /**
-     * Builds a composite 6KRO keyboard report for CrazyGames & browser racing games,
-     * emitting BOTH WASD and Arrow keys simultaneously for Gas/Brake/Steer so any HTML5 racer responds.
+     * Builds a composite 6KRO keyboard report for CrazyGames & browser racing games.
+     * In solo mode (`splitPlayerSlot == null`), emits BOTH WASD and Arrow keys so any HTML5 racer responds.
+     * When `splitPlayerSlot != null` (1v1 multiplayer), isolates each player to non-overlapping keys:
+     *   P1 -> WASD + Space / Left Shift / R / E
+     *   P2 -> Arrow Keys + Enter / Right Shift / Right Ctrl / M
      */
     fun buildRacingKeyboardReport(
         state: GamepadInputState,
-        triggerThreshold: Float
+        triggerThreshold: Float,
+        splitPlayerSlot: Int? = null
     ): ByteArray {
         val keys = mutableListOf<Int>()
         var mod = 0
@@ -458,6 +462,17 @@ object GameHidGamepadDescriptor {
             (state.buttonsMask and GamepadInputState.BTN_DPAD_LEFT) != 0
         val steerRight = state.leftX > steerDeadzone ||
             (state.buttonsMask and GamepadInputState.BTN_DPAD_RIGHT) != 0
+
+        if (splitPlayerSlot != null) {
+            val (upKey, downKey, leftKey, rightKey) = splitDirKeysForSlot(splitPlayerSlot)
+            if (gas && brake) addUsage(downKey)
+            else if (gas) addUsage(upKey)
+            else if (brake) addUsage(downKey)
+            if (steerLeft && !steerRight) addUsage(leftKey)
+            else if (steerRight && !steerLeft) addUsage(rightKey)
+            appendSlotActionKeys(splitPlayerSlot, state, racingMode = true, fightingMode = false, ::addUsage)
+            return buildKeyboardReport(mod, keys.toIntArray())
+        }
 
         if (gas && brake) {
             // Brake override avoids wasting 2 HID slots when thumbs briefly overlap pedals
@@ -493,11 +508,13 @@ object GameHidGamepadDescriptor {
 
     /**
      * Builds a composite 6KRO keyboard report for Arcade & Browser Fighting games.
-     * Movement emits both WASD and Arrow keys; 6 fight buttons emit J/K/L/U/I/O.
+     * In solo mode (`splitPlayerSlot == null`), emits both WASD and Arrow keys; 6 fight buttons emit J/K/L/U/I/O.
+     * When `splitPlayerSlot != null` (1v1 multiplayer), isolates each player to non-overlapping keys.
      */
     fun buildFightingKeyboardReport(
         state: GamepadInputState,
-        triggerThreshold: Float
+        triggerThreshold: Float,
+        splitPlayerSlot: Int? = null
     ): ByteArray {
         val keys = mutableListOf<Int>()
         var mod = 0
@@ -511,6 +528,16 @@ object GameHidGamepadDescriptor {
         val down = state.leftY > moveDeadzone || (state.buttonsMask and GamepadInputState.BTN_DPAD_DOWN) != 0
         val left = state.leftX < -moveDeadzone || (state.buttonsMask and GamepadInputState.BTN_DPAD_LEFT) != 0
         val right = state.leftX > moveDeadzone || (state.buttonsMask and GamepadInputState.BTN_DPAD_RIGHT) != 0
+
+        if (splitPlayerSlot != null) {
+            val (upKey, downKey, leftKey, rightKey) = splitDirKeysForSlot(splitPlayerSlot)
+            if (up) addUsage(upKey)
+            if (down) addUsage(downKey)
+            if (left) addUsage(leftKey)
+            if (right) addUsage(rightKey)
+            appendSlotActionKeys(splitPlayerSlot, state, racingMode = false, fightingMode = true, ::addUsage)
+            return buildKeyboardReport(mod, keys.toIntArray())
+        }
 
         if (up) { addUsage("W"); addUsage("Up Arrow") }
         if (down) { addUsage("S"); addUsage("Down Arrow") }
@@ -534,12 +561,14 @@ object GameHidGamepadDescriptor {
 
     /**
      * Universal browser keyboard report for CrazyGames/Poki when Mouse Look toggle is OFF.
-     * Emits WASD + Arrows simultaneously so racing, platformer, and action games all respond immediately.
+     * In solo mode (`splitPlayerSlot == null`), emits WASD + Arrows simultaneously.
+     * When `splitPlayerSlot != null`, isolates each player to non-overlapping keys.
      */
     fun buildUniversalBrowserKeyboardReport(
         state: GamepadInputState,
         triggerThreshold: Float,
-        keyMapConfig: KeyMapConfig
+        keyMapConfig: KeyMapConfig,
+        splitPlayerSlot: Int? = null
     ): ByteArray {
         val keys = mutableListOf<Int>()
         var mod = 0
@@ -559,6 +588,27 @@ object GameHidGamepadDescriptor {
         val right = state.leftX > moveDeadzone ||
             (state.buttonsMask and GamepadInputState.BTN_DPAD_RIGHT) != 0
 
+        if (splitPlayerSlot != null) {
+            val (upKey, downKey, leftKey, rightKey) = splitDirKeysForSlot(splitPlayerSlot)
+            if (up) addUsage(upKey)
+            if (down) addUsage(downKey)
+            if (left) addUsage(leftKey)
+            if (right) addUsage(rightKey)
+            if (splitPlayerSlot == 1) {
+                if ((state.buttonsMask and GamepadInputState.BTN_A) != 0) addUsage(keyMapConfig.aKey)
+                if ((state.buttonsMask and GamepadInputState.BTN_B) != 0) addUsage(keyMapConfig.bKey)
+                if ((state.buttonsMask and GamepadInputState.BTN_X) != 0) addUsage(keyMapConfig.xKey)
+                if ((state.buttonsMask and GamepadInputState.BTN_Y) != 0) addUsage(keyMapConfig.yKey)
+                if ((state.buttonsMask and GamepadInputState.BTN_LB) != 0) addUsage(keyMapConfig.lbKey)
+                if ((state.buttonsMask and GamepadInputState.BTN_RB) != 0) addUsage(keyMapConfig.rbKey)
+            } else {
+                appendSlotActionKeys(splitPlayerSlot, state, racingMode = false, fightingMode = false, ::addUsage)
+            }
+            if ((state.buttonsMask and GamepadInputState.BTN_VIEW) != 0) addUsage("Tab")
+            if ((state.buttonsMask and GamepadInputState.BTN_MENU) != 0) addUsage("Esc")
+            return buildKeyboardReport(mod, keys.toIntArray())
+        }
+
         if (up) { addUsage("W"); addUsage("Up Arrow") }
         if (down) { addUsage("S"); addUsage("Down Arrow") }
         if (left) { addUsage("A"); addUsage("Left Arrow") }
@@ -573,6 +623,183 @@ object GameHidGamepadDescriptor {
         if ((state.buttonsMask and GamepadInputState.BTN_MENU) != 0) addUsage("Esc")
 
         return buildKeyboardReport(mod, keys.toIntArray())
+    }
+
+    /**
+     * Collects non-overlapping key labels for a single player slot in 1v1 / 4P split keyboard mode.
+     */
+    fun collectSplitPlayerKeys(
+        state: GamepadInputState,
+        bindings: SplitPlayerBindings,
+        triggerThreshold: Float,
+        profile: GameInputProfile = GameInputProfile.BROWSER_1V1_SPLIT,
+        includeTriggersAsDir: Boolean = true
+    ): List<String> {
+        val out = mutableListOf<String>()
+        val deadzone = 0.24f
+        val slot = state.playerSlot.coerceIn(1, 4)
+        val useDir = when (slot) {
+            1, 2 -> listOf(bindings.up, bindings.down, bindings.left, bindings.right)
+            3 -> listOf("I", "K", "J", "L")
+            else -> listOf("T", "G", "F", "H")
+        }
+        val isRacing = profile == GameInputProfile.BROWSER_RACING
+        val isFighting = profile == GameInputProfile.BROWSER_FIGHTING
+        val rtAsGas = includeTriggersAsDir && (isRacing || profile == GameInputProfile.BROWSER_1V1_SPLIT || profile == GameInputProfile.BROWSER_WASD_MOUSE)
+        val up = (rtAsGas && state.rt >= triggerThreshold) || state.leftY < -deadzone ||
+            (state.buttonsMask and GamepadInputState.BTN_DPAD_UP) != 0
+        val down = (rtAsGas && state.lt >= triggerThreshold) || state.leftY > deadzone ||
+            (state.buttonsMask and GamepadInputState.BTN_DPAD_DOWN) != 0
+        val left = state.leftX < -deadzone || (state.buttonsMask and GamepadInputState.BTN_DPAD_LEFT) != 0
+        val right = state.leftX > deadzone || (state.buttonsMask and GamepadInputState.BTN_DPAD_RIGHT) != 0
+
+        if (up) out += useDir[0]
+        if (down) out += useDir[1]
+        if (left) out += useDir[2]
+        if (right) out += useDir[3]
+
+        if (isFighting || isRacing) {
+            appendSlotActionKeys(slot, state, racingMode = isRacing, fightingMode = isFighting) { label ->
+                out += label
+            }
+        } else if (slot == 1 || slot == 2) {
+            if ((state.buttonsMask and GamepadInputState.BTN_A) != 0) out += bindings.aKey
+            if ((state.buttonsMask and GamepadInputState.BTN_B) != 0) out += bindings.bKey
+            if ((state.buttonsMask and GamepadInputState.BTN_X) != 0) out += bindings.xKey
+            if ((state.buttonsMask and GamepadInputState.BTN_Y) != 0) out += bindings.yKey
+            if (state.rt >= triggerThreshold && !rtAsGas) out += bindings.rtKey
+        } else {
+            appendSlotActionKeys(slot, state, racingMode = false, fightingMode = false) { label ->
+                out += label
+            }
+        }
+        return out
+    }
+
+    /**
+     * Merges up to 4 players into a single Bluetooth HID 6KRO keyboard report with fair per-player
+     * allocation so Player 1 holding multiple buttons never locks out Player 2's steering or actions.
+     */
+    fun buildMergedSplit1v1KeyboardReport(
+        players: List<GamepadInputState>,
+        splitBindings: Split1v1BindingsConfig,
+        triggerThreshold: Float,
+        profile: GameInputProfile = GameInputProfile.BROWSER_1V1_SPLIT
+    ): ByteArray {
+        val activePlayers = players.sortedBy { it.playerSlot }
+        val perPlayerLists = activePlayers.map { p ->
+            val b = if (p.playerSlot == 2) splitBindings.p2 else splitBindings.p1
+            collectSplitPlayerKeys(p, b, triggerThreshold, profile)
+        }
+        var mod = 0
+        val keys = mutableListOf<Int>()
+        fun addLabel(label: String) {
+            if (mouseButtonMaskForLabel(label) != 0) return
+            val (m, k) = keyLabelToHidUsage(label)
+            mod = mod or m
+            if (k != 0 && keys.size < 6 && !keys.contains(k)) keys += k
+        }
+        // First pass: apply all zero-slot modifiers (Shift/Ctrl/Alt) across every player
+        perPlayerLists.forEach { list ->
+            list.forEach { label ->
+                val (m, k) = keyLabelToHidUsage(label)
+                if (m != 0 && k == 0) mod = mod or m
+            }
+        }
+        // Second pass: round-robin non-modifier keys so P1 and P2 share the 6KRO slots fairly
+        val maxLen = perPlayerLists.maxOfOrNull { it.size } ?: 0
+        for (idx in 0 until maxLen) {
+            for (list in perPlayerLists) {
+                if (idx < list.size) {
+                    val label = list[idx]
+                    val (m, k) = keyLabelToHidUsage(label)
+                    if (k != 0) addLabel(label) else mod = mod or m
+                }
+            }
+            if (keys.size >= 6) break
+        }
+        return buildKeyboardReport(mod, keys.toIntArray())
+    }
+
+    private data class DirKeys(val up: String, val down: String, val left: String, val right: String)
+
+    private fun splitDirKeysForSlot(slot: Int): DirKeys = when (slot) {
+        2 -> DirKeys("Up Arrow", "Down Arrow", "Left Arrow", "Right Arrow")
+        3 -> DirKeys("I", "K", "J", "L")
+        4 -> DirKeys("T", "G", "F", "H")
+        else -> DirKeys("W", "S", "A", "D")
+    }
+
+    private fun appendSlotActionKeys(
+        slot: Int,
+        state: GamepadInputState,
+        racingMode: Boolean,
+        fightingMode: Boolean,
+        add: (String) -> Unit
+    ) {
+        val m = state.buttonsMask
+        when (slot) {
+            2 -> {
+                if (fightingMode) {
+                    if ((m and GamepadInputState.BTN_X) != 0) add("1")
+                    if ((m and GamepadInputState.BTN_Y) != 0) add("2")
+                    if ((m and GamepadInputState.BTN_RB) != 0) add("3")
+                    if ((m and GamepadInputState.BTN_A) != 0) add("4")
+                    if ((m and GamepadInputState.BTN_B) != 0) add("5")
+                    if ((m and GamepadInputState.BTN_LB) != 0) add("6")
+                } else if (racingMode) {
+                    if ((m and GamepadInputState.BTN_A) != 0) add("Enter")
+                    if ((m and GamepadInputState.BTN_Y) != 0) add("Right Shift")
+                    if ((m and GamepadInputState.BTN_B) != 0) add("M")
+                    if ((m and GamepadInputState.BTN_X) != 0) add("Right Ctrl")
+                    if ((m and GamepadInputState.BTN_LB) != 0) add(",")
+                    if ((m and GamepadInputState.BTN_RB) != 0) add(".")
+                } else {
+                    if ((m and GamepadInputState.BTN_A) != 0) add("Enter")
+                    if ((m and GamepadInputState.BTN_B) != 0) add("Right Shift")
+                    if ((m and GamepadInputState.BTN_X) != 0) add("Right Ctrl")
+                    if ((m and GamepadInputState.BTN_Y) != 0) add("M")
+                    if ((m and GamepadInputState.BTN_LB) != 0) add(",")
+                    if ((m and GamepadInputState.BTN_RB) != 0) add(".")
+                }
+            }
+            3 -> {
+                if ((m and GamepadInputState.BTN_A) != 0) add("7")
+                if ((m and GamepadInputState.BTN_B) != 0) add("8")
+                if ((m and GamepadInputState.BTN_X) != 0) add("9")
+                if ((m and GamepadInputState.BTN_Y) != 0) add("0")
+            }
+            4 -> {
+                if ((m and GamepadInputState.BTN_A) != 0) add("Z")
+                if ((m and GamepadInputState.BTN_B) != 0) add("X")
+                if ((m and GamepadInputState.BTN_X) != 0) add("C")
+                if ((m and GamepadInputState.BTN_Y) != 0) add("V")
+            }
+            else -> {
+                if (fightingMode) {
+                    if ((m and GamepadInputState.BTN_X) != 0) add("J")
+                    if ((m and GamepadInputState.BTN_Y) != 0) add("K")
+                    if ((m and GamepadInputState.BTN_RB) != 0) add("L")
+                    if ((m and GamepadInputState.BTN_A) != 0) add("U")
+                    if ((m and GamepadInputState.BTN_B) != 0) add("I")
+                    if ((m and GamepadInputState.BTN_LB) != 0) add("O")
+                } else if (racingMode) {
+                    if ((m and GamepadInputState.BTN_A) != 0) add("Space")
+                    if ((m and GamepadInputState.BTN_Y) != 0) add("Left Shift")
+                    if ((m and GamepadInputState.BTN_B) != 0) add("R")
+                    if ((m and GamepadInputState.BTN_X) != 0) add("E")
+                    if ((m and GamepadInputState.BTN_LB) != 0) add("Q")
+                    if ((m and GamepadInputState.BTN_RB) != 0) add("C")
+                } else {
+                    if ((m and GamepadInputState.BTN_A) != 0) add("Space")
+                    if ((m and GamepadInputState.BTN_B) != 0) add("F")
+                    if ((m and GamepadInputState.BTN_X) != 0) add("G")
+                    if ((m and GamepadInputState.BTN_Y) != 0) add("E")
+                    if ((m and GamepadInputState.BTN_LB) != 0) add("Q")
+                    if ((m and GamepadInputState.BTN_RB) != 0) add("Left Shift")
+                }
+            }
+        }
     }
 
     fun keyLabelToHidUsage(label: String): Pair<Int, Int> {

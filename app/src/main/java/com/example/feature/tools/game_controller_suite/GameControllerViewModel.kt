@@ -110,22 +110,44 @@ class GameControllerViewModel @Inject constructor(
             _uiState.update { it.copy(discoveredHosts = hosts, isScanning = false) }
         },
         onRoomPlayersUpdated = { remotePeers ->
+            val hadPeers = _uiState.value.connectedPlayers.any { !it.isSelf }
+            var newlyAutoSplit = false
             _uiState.update { state ->
-                state.copy(
-                    connectedPlayers = buildPlayerRoster(
-                        selfSlot = state.activePlayerSlot,
-                        selfPing = state.latencyMs,
-                        protocolLabel = state.protocol.label,
-                        isHost = state.isHostingRoom,
-                        remotePeers = remotePeers
-                    )
+                val shouldAutoSplit = remotePeers.isNotEmpty() && !state.settings.local1v1InputSplit
+                val nextSettings = if (shouldAutoSplit) {
+                    newlyAutoSplit = true
+                    state.settings.copy(local1v1InputSplit = true).also { prefsRepo.saveSettings(it) }
+                } else {
+                    state.settings
+                }
+                val roster = buildPlayerRoster(
+                    selfSlot = state.activePlayerSlot,
+                    selfPing = state.latencyMs,
+                    protocolLabel = state.protocol.label,
+                    isHost = state.isHostingRoom,
+                    remotePeers = remotePeers
                 )
+                state.copy(
+                    settings = nextSettings,
+                    connectedPlayers = roster,
+                    infoMessage = if (!hadPeers && remotePeers.isNotEmpty()) {
+                        if (shouldAutoSplit) {
+                            "Player ${remotePeers.first().slot} joined! Split controls ON (P1 WASD • P2 Arrows)."
+                        } else {
+                            "Player ${remotePeers.first().slot} joined 1v1 room!"
+                        }
+                    } else state.infoMessage
+                )
+            }
+            if (newlyAutoSplit) {
+                transport.updateRoomSplitMode(true)
             }
         },
         onJoinedAsGuestSlot = { slot, hostName, pcHost, pcPort, splitMode ->
             _uiState.update { state ->
-                val updatedSettings = if (splitMode != state.settings.local1v1InputSplit) {
-                    state.settings.copy(local1v1InputSplit = splitMode).also { prefsRepo.saveSettings(it) }
+                val effectiveSplit = splitMode || state.settings.local1v1InputSplit
+                val updatedSettings = if (effectiveSplit != state.settings.local1v1InputSplit) {
+                    state.settings.copy(local1v1InputSplit = effectiveSplit).also { prefsRepo.saveSettings(it) }
                 } else state.settings
                 val selfPlayer = ConnectedPlayerInfo(
                     slot = slot,
@@ -154,9 +176,10 @@ class GameControllerViewModel @Inject constructor(
                     manualPortInput = pcPort.toString(),
                     settings = updatedSettings,
                     connectedPlayers = listOf(hostPlayer, selfPlayer),
-                    infoMessage = "Joined 1v1 Room as Player $slot!"
+                    infoMessage = "Joined as Player $slot (Arrows + Enter/RShift • independent of P1!)"
                 )
             }
+            transport.updateRoomSplitMode(true)
         },
         onBluetoothStateChanged = { supported, registered, discoverable ->
             _uiState.update {
@@ -186,6 +209,7 @@ class GameControllerViewModel @Inject constructor(
     init {
         val initial = _uiState.value
         transport.initEngine(initial.roomPin)
+        transport.updateRoomSplitMode(initial.settings.local1v1InputSplit)
         gyroEngine.setActive(initial.settings.gyroAimingEnabled, initial.settings.gyroSensitivity)
         startTelemetryLoop()
         scanHosts()
@@ -411,16 +435,17 @@ class GameControllerViewModel @Inject constructor(
 
     fun selectGameInputProfile(profile: GameInputProfile) {
         val s = _uiState.value
+        val keepSplitForMultiplayer = s.connectedPlayers.size >= 2
         val updatedSettings = when (profile) {
             GameInputProfile.GAMEPAD_STANDARD -> s.settings.copy(
                 gameInputProfile = profile,
                 unsupportedGameKeyMap = false,
-                local1v1InputSplit = false
+                local1v1InputSplit = keepSplitForMultiplayer
             )
             GameInputProfile.BROWSER_WASD_MOUSE -> s.settings.copy(
                 gameInputProfile = profile,
                 unsupportedGameKeyMap = true,
-                local1v1InputSplit = false
+                local1v1InputSplit = keepSplitForMultiplayer
             )
             GameInputProfile.BROWSER_1V1_SPLIT -> s.settings.copy(
                 gameInputProfile = profile,
@@ -430,27 +455,28 @@ class GameControllerViewModel @Inject constructor(
             GameInputProfile.TV_TABLET_NAV -> s.settings.copy(
                 gameInputProfile = profile,
                 unsupportedGameKeyMap = false,
-                local1v1InputSplit = false
+                local1v1InputSplit = keepSplitForMultiplayer
             )
             GameInputProfile.FPS_GYRO_AIM -> s.settings.copy(
                 gameInputProfile = profile,
                 unsupportedGameKeyMap = false,
-                local1v1InputSplit = false,
+                local1v1InputSplit = keepSplitForMultiplayer,
                 gyroAimingEnabled = true,
                 triggerThreshold = 0.08f
             )
             GameInputProfile.BROWSER_RACING -> s.settings.copy(
                 gameInputProfile = profile,
                 unsupportedGameKeyMap = true,
-                local1v1InputSplit = false
+                local1v1InputSplit = keepSplitForMultiplayer
             )
             GameInputProfile.BROWSER_FIGHTING -> s.settings.copy(
                 gameInputProfile = profile,
                 unsupportedGameKeyMap = true,
-                local1v1InputSplit = false
+                local1v1InputSplit = keepSplitForMultiplayer
             )
         }
         prefsRepo.saveSettings(updatedSettings)
+        transport.updateRoomSplitMode(updatedSettings.local1v1InputSplit)
         gyroEngine.setActive(updatedSettings.gyroAimingEnabled, updatedSettings.gyroSensitivity)
         // Never hijack LT/RT as Mouse Clicks automatically — user enables Mouse explicitly when needed!
         val mouseOn = false
@@ -665,10 +691,30 @@ class GameControllerViewModel @Inject constructor(
             val updatedPlayers = state.connectedPlayers.map { p ->
                 if (p.isSelf) p.copy(slot = next) else p
             }
+            val keyHint = when (next) {
+                2 -> "P2 • Arrows + Enter / RShift / RCtrl (separate from P1!)"
+                3 -> "P3 • IJKL + 7 / 8 / 9 / 0"
+                4 -> "P4 • TFGH + Z / X / C / V"
+                else -> if (state.settings.local1v1InputSplit) {
+                    "P1 • WASD + Space / F / G / E"
+                } else {
+                    "Switched active slot to P1"
+                }
+            }
+            val nextSettings = if (next >= 2 &&
+                !state.settings.local1v1InputSplit &&
+                state.settings.gameInputProfile != GameInputProfile.GAMEPAD_STANDARD
+            ) {
+                state.settings.copy(local1v1InputSplit = true).also { prefsRepo.saveSettings(it) }
+            } else {
+                state.settings
+            }
+            transport.updateRoomSplitMode(nextSettings.local1v1InputSplit)
             state.copy(
                 activePlayerSlot = next,
+                settings = nextSettings,
                 connectedPlayers = updatedPlayers,
-                infoMessage = "Switched active slot to P$next"
+                infoMessage = keyHint
             )
         }
         dispatchCurrentInput()
@@ -942,6 +988,7 @@ class GameControllerViewModel @Inject constructor(
         _uiState.update { state ->
             val updated = transform(state.settings)
             prefsRepo.saveSettings(updated)
+            transport.updateRoomSplitMode(updated.local1v1InputSplit)
             gyroEngine.setActive(updated.gyroAimingEnabled, updated.gyroSensitivity)
             state.copy(
                 settings = updated,

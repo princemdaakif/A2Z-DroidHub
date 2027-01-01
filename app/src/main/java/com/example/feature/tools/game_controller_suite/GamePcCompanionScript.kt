@@ -115,6 +115,10 @@ object GamePcCompanionScript {
         |pads = {}
         |held_keys = set()
         |held_mouse = set()
+        |slot_keys = {}
+        |slot_mouse = {}
+        |slot_last_seen = {}
+        |addr_to_slot = {}
         |
         |def sync_key(name, active):
         |    vk = VK.get(name)
@@ -134,11 +138,69 @@ object GamePcCompanionScript {
         |        held_mouse.discard(btn)
         |        send_mouse_btn(btn, False)
         |
+        |def prune_stale_slots(now):
+        |    stale = [s for s, ts in list(slot_last_seen.items()) if now - ts > 8.0]
+        |    for s in stale:
+        |        slot_last_seen.pop(s, None)
+        |        slot_keys.pop(s, None)
+        |        slot_mouse.pop(s, None)
+        |        for ip, mapped in list(addr_to_slot.items()):
+        |            if mapped == s:
+        |                addr_to_slot.pop(ip, None)
+        |
+        |def resolve_player_slot(sender_ip, requested_slot, now):
+        |    prune_stale_slots(now)
+        |    if requested_slot >= 2:
+        |        addr_to_slot[sender_ip] = requested_slot
+        |        slot_last_seen[requested_slot] = now
+        |        return requested_slot
+        |    existing = addr_to_slot.get(sender_ip)
+        |    if existing is not None:
+        |        slot_last_seen[existing] = now
+        |        return existing
+        |    used = set(slot_last_seen.keys())
+        |    assigned = 1 if 1 not in used else next((c for c in (2, 3, 4) if c not in used), 2)
+        |    addr_to_slot[sender_ip] = assigned
+        |    slot_last_seen[assigned] = now
+        |    if assigned != requested_slot:
+        |        print(f"[MULTI] Auto-assigned {sender_ip} -> Player {assigned} (preventing P1 collision)")
+        |    return assigned
+        |
+        |def apply_slot_keys(slot, desired, now):
+        |    slot_keys[slot] = set(desired)
+        |    slot_last_seen[slot] = now
+        |    union_keys = set()
+        |    for s, ks in list(slot_keys.items()):
+        |        if now - slot_last_seen.get(s, now) > 8.0 and s != slot:
+        |            slot_keys.pop(s, None)
+        |            continue
+        |        union_keys.update(ks)
+        |    for k in list(held_keys - union_keys):
+        |        sync_key(k, False)
+        |    for k in list(union_keys - held_keys):
+        |        sync_key(k, True)
+        |
+        |def apply_slot_mouse(slot, desired, now):
+        |    slot_mouse[slot] = set(desired)
+        |    slot_last_seen[slot] = now
+        |    union_m = set()
+        |    for s, ms in list(slot_mouse.items()):
+        |        if now - slot_last_seen.get(s, now) > 8.0 and s != slot:
+        |            slot_mouse.pop(s, None)
+        |            continue
+        |        union_m.update(ms)
+        |    for b in list(held_mouse - union_m):
+        |        sync_mouse(b, False)
+        |    for b in list(union_m - held_mouse):
+        |        sync_mouse(b, True)
+        |
         |def release_all_mouse():
+        |    slot_mouse.clear()
         |    for b in list(held_mouse):
         |        sync_mouse(b, False)
         |
         |def release_all_keys():
+        |    slot_keys.clear()
         |    for k in list(held_keys):
         |        sync_key(k, False)
         |
@@ -187,17 +249,78 @@ object GamePcCompanionScript {
         |except Exception:
         |    print("Tip: Tap Scan in Wi-Fi UDP or run 'pip install qrcode' to show a scannable QR here.")
         |
-        |BTN_MAP = [
-        |    (1<<0, "A"), (1<<1, "B"), (1<<2, "X"), (1<<3, "Y"),
-        |    (1<<4, "LB"), (1<<5, "RB"), (1<<6, "BACK"), (1<<7, "GUIDE"),
-        |    (1<<8, "START"), (1<<9, "L3"), (1<<10, "R3"),
-        |    (1<<11, "UP"), (1<<12, "DOWN"), (1<<13, "LEFT"), (1<<14, "RIGHT"),
-        |]
+        |def build_player_keys(slot, mask, lx, ly, lt, rt, genre, solo_dual_bind):
+        |    out = set()
+        |    def add(cond, name):
+        |        if cond: out.add(name)
+        |    if genre == "FIGHT":
+        |        up = ly < -7500 or (mask & (1<<11)) != 0
+        |        down = ly > 7500 or (mask & (1<<12)) != 0
+        |        left = lx < -7500 or (mask & (1<<13)) != 0
+        |        right = lx > 7500 or (mask & (1<<14)) != 0
+        |        if slot == 2:
+        |            add(up, "UP"); add(down, "DOWN"); add(left, "LEFT"); add(right, "RIGHT")
+        |            add((mask & (1<<0)) != 0, "ENTER")
+        |            add((mask & (1<<1)) != 0, "RSHIFT")
+        |            add((mask & (1<<2)) != 0, "RCTRL")
+        |            add((mask & (1<<3)) != 0, "M")
+        |            add(rt > 35, "SLASH")
+        |        elif slot == 3:
+        |            add(up, "Q"); add(down, "E"); add(left, "R"); add(right, "F")
+        |            add((mask & (1<<0)) != 0, "Z"); add((mask & (1<<1)) != 0, "X")
+        |        elif slot == 4:
+        |            add(up, "G"); add(down, "C"); add(left, "Z"); add(right, "X")
+        |        else:
+        |            add(up, "W"); add(down, "S"); add(left, "A"); add(right, "D")
+        |            if solo_dual_bind:
+        |                add(up, "UP"); add(down, "DOWN"); add(left, "LEFT"); add(right, "RIGHT")
+        |            add((mask & (1<<2)) != 0, "J")
+        |            add((mask & (1<<3)) != 0, "K")
+        |            add((mask & (1<<5)) != 0, "L")
+        |            add((mask & (1<<0)) != 0, "U")
+        |            add((mask & (1<<1)) != 0, "I")
+        |            add((mask & (1<<4)) != 0, "O")
+        |            add(rt > 35, "SPACE")
+        |            add(lt > 35, "LSHIFT")
+        |            add((mask & (1<<6)) != 0, "TAB")
+        |            add((mask & (1<<8)) != 0, "ESC")
+        |        return out
+        |
+        |    gas = rt > 30 or ly < -7500 or (mask & (1<<11)) != 0
+        |    brake = lt > 30 or ly > 7500 or (mask & (1<<12)) != 0
+        |    steer_l = lx < -6500 or (mask & (1<<13)) != 0
+        |    steer_r = lx > 6500 or (mask & (1<<14)) != 0
+        |    if slot == 2:
+        |        add(gas, "UP"); add(brake, "DOWN"); add(steer_l, "LEFT"); add(steer_r, "RIGHT")
+        |        add((mask & (1<<0)) != 0, "ENTER")
+        |        add((mask & (1<<1)) != 0, "RSHIFT")
+        |        add((mask & (1<<2)) != 0, "RCTRL")
+        |        add((mask & (1<<3)) != 0, "M")
+        |        add((mask & (1<<5)) != 0, "SLASH")
+        |    elif slot == 3:
+        |        add(gas, "I"); add(brake, "K"); add(steer_l, "J"); add(steer_r, "L")
+        |        add((mask & (1<<0)) != 0, "Z"); add((mask & (1<<1)) != 0, "X")
+        |    elif slot == 4:
+        |        add(gas, "U"); add(brake, "O"); add(steer_l, "C"); add(steer_r, "Q")
+        |    else:
+        |        add(gas, "W"); add(brake, "S"); add(steer_l, "A"); add(steer_r, "D")
+        |        if solo_dual_bind:
+        |            add(gas, "UP"); add(brake, "DOWN"); add(steer_l, "LEFT"); add(steer_r, "RIGHT")
+        |        add((mask & (1<<0)) != 0, "SPACE")
+        |        add((mask & (1<<1)) != 0, "R" if genre == "RACE" else "F")
+        |        add((mask & (1<<2)) != 0, "E" if genre == "RACE" else "G")
+        |        add((mask & (1<<3)) != 0, "LSHIFT" if genre == "RACE" else "E")
+        |        add((mask & (1<<4)) != 0, "Q")
+        |        add((mask & (1<<5)) != 0, "C" if genre == "RACE" else "LSHIFT")
+        |        add((mask & (1<<6)) != 0, "TAB")
+        |        add((mask & (1<<8)) != 0, "ESC")
+        |    return out
         |
         |active_genre = "WEB"
         |
         |while True:
         |    data, addr = sock.recvfrom(1024)
+        |    now = time.monotonic()
         |    if data.startswith(b"A2Z_PING|"):
         |        sock.sendto(b"A2Z_PONG|" + data[9:], addr)
         |        continue
@@ -220,100 +343,48 @@ object GamePcCompanionScript {
         |        continue
         |
         |    flags_slot = data[2]
-        |    slot = max(1, min(4, flags_slot & 0x0F))
+        |    requested_slot = max(1, min(4, flags_slot & 0x0F))
+        |    slot = resolve_player_slot(addr[0], requested_slot, now)
         |    split_mode = (flags_slot & 0x10) != 0
         |    mouse_mode = (flags_slot & 0x20) != 0
         |    keymap_mode = (flags_slot & 0x40) != 0
         |    mask, lx, ly, rx, ry, lt, rt = struct.unpack("<HhhhhBB", data[4:16])
+        |    multi_player = len(slot_last_seen) >= 2
+        |    solo_dual_bind = (not split_mode) and (not multi_player) and slot == 1
         |
         |    if split_mode:
-        |        release_all_mouse()
-        |        if slot == 2:
-        |            sync_key("UP", ly < -8500 or rt > 40 or (mask & (1<<11)) != 0)
-        |            sync_key("DOWN", ly > 8500 or lt > 40 or (mask & (1<<12)) != 0)
-        |            sync_key("LEFT", lx < -8500 or (mask & (1<<13)) != 0)
-        |            sync_key("RIGHT", lx > 8500 or (mask & (1<<14)) != 0)
-        |            sync_key("ENTER", (mask & (1<<0)) != 0)
-        |            sync_key("RSHIFT", (mask & (1<<1)) != 0)
-        |            sync_key("RCTRL", (mask & (1<<2)) != 0)
-        |            sync_key("M", (mask & (1<<3)) != 0)
-        |        else:
-        |            sync_key("W", ly < -8500 or rt > 40 or (mask & (1<<11)) != 0)
-        |            sync_key("S", ly > 8500 or lt > 40 or (mask & (1<<12)) != 0)
-        |            sync_key("A", lx < -8500 or (mask & (1<<13)) != 0)
-        |            sync_key("D", lx > 8500 or (mask & (1<<14)) != 0)
-        |            sync_key("SPACE", (mask & (1<<0)) != 0)
-        |            sync_key("F", (mask & (1<<1)) != 0)
-        |            sync_key("G", (mask & (1<<2)) != 0)
-        |            sync_key("E", (mask & (1<<3)) != 0)
-        |            sync_key("LSHIFT", (mask & (1<<5)) != 0)
+        |        apply_slot_mouse(slot, set(), now)
+        |        desired = build_player_keys(slot, mask, lx, ly, lt, rt, active_genre, solo_dual_bind=False)
+        |        apply_slot_keys(slot, desired, now)
         |        continue
         |
         |    if keymap_mode or mouse_mode:
         |        if mouse_mode:
         |            send_mouse_move(int(rx / 1800), int(ry / 1800))
-        |            sync_mouse(1, rt > 40)
-        |            sync_mouse(2, lt > 40)
+        |            m_set = set()
+        |            if rt > 40: m_set.add(1)
+        |            if lt > 40: m_set.add(2)
+        |            apply_slot_mouse(slot, m_set, now)
         |        else:
-        |            release_all_mouse()
+        |            apply_slot_mouse(slot, set(), now)
         |
         |        if keymap_mode:
         |            if mouse_mode:
-        |                # Explicit FPS / Mouse Look browser mode
-        |                sync_key("W", ly < -8500 or (mask & (1<<11)) != 0)
-        |                sync_key("S", ly > 8500 or (mask & (1<<12)) != 0)
-        |                sync_key("A", lx < -8500 or (mask & (1<<13)) != 0)
-        |                sync_key("D", lx > 8500 or (mask & (1<<14)) != 0)
-        |                sync_key("SPACE", (mask & (1<<0)) != 0)
-        |                sync_key("Q", (mask & (1<<1)) != 0)
-        |                sync_key("E", (mask & (1<<2)) != 0)
-        |                sync_key("LSHIFT", (mask & (1<<3)) != 0)
-        |                sync_key("R", (mask & (1<<4)) != 0)
-        |                sync_key("F", (mask & (1<<5)) != 0)
+        |                desired = build_player_keys(slot, mask, lx, ly, lt, rt, "FPS", solo_dual_bind=False)
+        |                apply_slot_keys(slot, desired, now)
         |            elif active_genre == "FIGHT":
-        |                # Arcade Fighting Browser Mode (WASD + Arrows + J/K/L/U/I/O)
-        |                up = ly < -7500 or (mask & (1<<11)) != 0
-        |                down = ly > 7500 or (mask & (1<<12)) != 0
-        |                left = lx < -7500 or (mask & (1<<13)) != 0
-        |                right = lx > 7500 or (mask & (1<<14)) != 0
-        |                sync_key("W", up); sync_key("UP", up)
-        |                sync_key("S", down); sync_key("DOWN", down)
-        |                sync_key("A", left); sync_key("LEFT", left)
-        |                sync_key("D", right); sync_key("RIGHT", right)
-        |                sync_key("J", (mask & (1<<2)) != 0)   # LP (X)
-        |                sync_key("K", (mask & (1<<3)) != 0)   # HP (Y)
-        |                sync_key("L", (mask & (1<<5)) != 0)   # SP (RB)
-        |                sync_key("U", (mask & (1<<0)) != 0)   # LK (A)
-        |                sync_key("I", (mask & (1<<1)) != 0)   # HK (B)
-        |                sync_key("O", (mask & (1<<4)) != 0)   # BLK (LB)
-        |                sync_key("SPACE", rt > 35)
-        |                sync_key("LSHIFT", lt > 35)
-        |                sync_key("TAB", (mask & (1<<6)) != 0)
-        |                sync_key("ESC", (mask & (1<<8)) != 0)
+        |                desired = build_player_keys(slot, mask, lx, ly, lt, rt, "FIGHT", solo_dual_bind=solo_dual_bind)
+        |                apply_slot_keys(slot, desired, now)
         |            else:
-        |                # CrazyGames Racing / Universal Browser Driving (WASD + Arrows simultaneously!)
-        |                gas = rt > 30 or ly < -7500 or (mask & (1<<11)) != 0
-        |                brake = lt > 30 or ly > 7500 or (mask & (1<<12)) != 0
-        |                steer_l = lx < -6500 or (mask & (1<<13)) != 0
-        |                steer_r = lx > 6500 or (mask & (1<<14)) != 0
-        |                sync_key("W", gas); sync_key("UP", gas)
-        |                sync_key("S", brake); sync_key("DOWN", brake)
-        |                sync_key("A", steer_l); sync_key("LEFT", steer_l)
-        |                sync_key("D", steer_r); sync_key("RIGHT", steer_r)
-        |                sync_key("SPACE", (mask & (1<<0)) != 0)
-        |                sync_key("R", (mask & (1<<1)) != 0)
-        |                sync_key("E", (mask & (1<<2)) != 0)
-        |                sync_key("LSHIFT", (mask & (1<<3)) != 0)
-        |                sync_key("Q", (mask & (1<<4)) != 0)
-        |                sync_key("C", (mask & (1<<5)) != 0)
-        |                sync_key("TAB", (mask & (1<<6)) != 0)
-        |                sync_key("ESC", (mask & (1<<8)) != 0)
+        |                desired = build_player_keys(slot, mask, lx, ly, lt, rt, active_genre, solo_dual_bind=solo_dual_bind)
+        |                apply_slot_keys(slot, desired, now)
         |        continue
         |
-        |    release_all_mouse()
+        |    apply_slot_mouse(slot, set(), now)
         |    pad = get_pad(slot)
         |    if pad is not None:
-        |        release_all_keys()
+        |        if slot in slot_keys:
+        |            apply_slot_keys(slot, set(), now)
         |        vg_btns = {
         |            1<<0: vgamepad_mod.XUSB_BUTTON.XUSB_GAMEPAD_A,
         |            1<<1: vgamepad_mod.XUSB_BUTTON.XUSB_GAMEPAD_B,
@@ -339,18 +410,24 @@ object GamePcCompanionScript {
         |        pad.right_trigger(value=rt)
         |        pad.update()
         |    else:
-        |        # Fallback keyboard mode if vgamepad not installed (WASD + Arrows + RT Gas / LT Brake)
+        |        # Fallback keyboard mode if vgamepad not installed (auto-splits P1 WASD + P2 Arrows)
         |        gas = rt > 35 or ly < -8500 or (mask & (1<<11)) != 0
         |        brake = lt > 35 or ly > 8500 or (mask & (1<<12)) != 0
         |        steer_l = lx < -7500 or (mask & (1<<13)) != 0
         |        steer_r = lx > 7500 or (mask & (1<<14)) != 0
-        |        sync_key("W", gas); sync_key("UP", gas)
-        |        sync_key("S", brake); sync_key("DOWN", brake)
-        |        sync_key("A", steer_l); sync_key("LEFT", steer_l)
-        |        sync_key("D", steer_r); sync_key("RIGHT", steer_r)
-        |        sync_key("SPACE", (mask & (1<<0)) != 0)
-        |        sync_key("R", (mask & (1<<1)) != 0)
-        |        sync_key("E", (mask & (1<<2)) != 0)
-        |        sync_key("LSHIFT", (mask & (1<<3)) != 0)
+        |        if solo_dual_bind:
+        |            sync_key("W", gas); sync_key("UP", gas)
+        |            sync_key("S", brake); sync_key("DOWN", brake)
+        |            sync_key("A", steer_l); sync_key("LEFT", steer_l)
+        |            sync_key("D", steer_r); sync_key("RIGHT", steer_r)
+        |            sync_key("SPACE", (mask & (1<<0)) != 0)
+        |            sync_key("R", (mask & (1<<1)) != 0)
+        |            sync_key("E", (mask & (1<<2)) != 0)
+        |            sync_key("LSHIFT", (mask & (1<<3)) != 0)
+        |            slot_keys[1] = {k for k in ("W", "S", "A", "D", "SPACE", "R", "E", "LSHIFT") if k in held_keys}
+        |            slot_last_seen[1] = now
+        |        else:
+        |            desired = build_player_keys(slot, mask, lx, ly, lt, rt, active_genre, solo_dual_bind=False)
+        |            apply_slot_keys(slot, desired, now)
         |""".trimMargin()
 }
