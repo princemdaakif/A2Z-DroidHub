@@ -724,7 +724,7 @@ private fun BluetoothConnectSection(
                     )
                     Text(
                         text = "1. Remove \"$phoneLabel\" in Windows Settings → Bluetooth & devices, and unpair the PC on this phone.\n" +
-                            "2. Tap Make visible below first (stay on this screen).\n" +
+                            "2. Tap \"Pair new PC\" above first (stay on this screen).\n" +
                             "3. On Windows, click Add device → Bluetooth and select \"$phoneLabel\".\n" +
                             "Do NOT initiate pairing from Android Bluetooth settings — Windows pairs phones for calls/contacts instead of keyboard & mouse.",
                         style = MaterialTheme.typography.bodySmall,

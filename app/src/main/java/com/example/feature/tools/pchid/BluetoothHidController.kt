@@ -82,6 +82,8 @@ class BluetoothHidController(
     private var pollRunnable: Runnable? = null
     private var autoRetriedAddress: String? = null
     private var reregisterFallbackRunnable: Runnable? = null
+    private var reregisterTimeoutRunnable: Runnable? = null
+    private var lastAttemptedCompatForAddress: String? = null
 
     private fun log(category: String, message: String) {
         mainHandler.post {
@@ -421,6 +423,8 @@ class BluetoothHidController(
                 val retryAddr = pendingReconnectAddress
                 if (!retryAddr.isNullOrBlank() && hid != null && hasConnectPermission()) {
                     pendingReconnectAddress = null
+                    reregisterTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+                    reregisterTimeoutRunnable = null
                     mainHandler.postDelayed({
                         if (currentConnected == null && appRegistered) {
                             val target = runCatching {
@@ -428,22 +432,44 @@ class BluetoothHidController(
                             }.getOrNull()
                             if (target != null) {
                                 runCatching { bluetoothAdapter?.cancelDiscovery() }
+                                val stateNow = runCatching { hid.getConnectionState(target) }
+                                    .getOrDefault(BluetoothProfile.STATE_DISCONNECTED)
+                                if (stateNow == BluetoothProfile.STATE_CONNECTED) {
+                                    cancelConnectTimeout()
+                                    currentConnected = target
+                                    connectingAddress = null
+                                    emit(HidSupportStatus.SUPPORTED, "Connected")
+                                    return@postDelayed
+                                }
                                 connectingAddress = target.address
                                 scheduleConnectTimeout(target)
-                                emit(HidSupportStatus.SUPPORTED, "Retrying (Windows compat mode)...")
+                                val modeLabel = if (usingCompatDescriptor) "Windows compat" else "standard"
+                                log("CONNECT", "Retry ($modeLabel) calling hid.connect(${target.address})")
+                                emit(HidSupportStatus.SUPPORTED, "Retrying ($modeLabel mode)...")
                                 val ok = runCatching { hid.connect(target) }.getOrDefault(false)
+                                log("CONNECT", "Retry ($modeLabel) hid.connect -> $ok")
                                 if (!ok) {
                                     cancelConnectTimeout()
                                     connectingAddress = null
+                                    val pcName = target.name?.takeIf { it.isNotBlank() } ?: "PC"
                                     emit(
                                         HidSupportStatus.SUPPORTED,
-                                        "Pair from Windows Add device while phone is visible, or use Wi-Fi Ultra.",
+                                        "$pcName rejected Bluetooth input. Tap Fix & re-pair to remove the old bond, or switch to Wi-Fi Ultra.",
                                         suggestRepairHelp = true
                                     )
                                 }
+                            } else {
+                                cancelConnectTimeout()
+                                connectingAddress = null
+                                log("CONNECT", "Retry target $retryAddr no longer bonded")
+                                emit(
+                                    HidSupportStatus.SUPPORTED,
+                                    "PC is no longer paired. Tap Pair new PC.",
+                                    suggestRepairHelp = true
+                                )
                             }
                         }
-                    }, 350L)
+                    }, 380L)
                     return
                 }
                 syncAlreadyConnectedFromProxy(hid)
@@ -697,26 +723,52 @@ class BluetoothHidController(
         pollRunnable = null
         reregisterFallbackRunnable?.let { mainHandler.removeCallbacks(it) }
         reregisterFallbackRunnable = null
+        reregisterTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+        reregisterTimeoutRunnable = null
     }
 
     @SuppressLint("MissingPermission")
-    private fun triggerCompatDescriptorReconnect(hid: BluetoothHidDevice, device: BluetoothDevice) {
+    private fun triggerCompatDescriptorReconnect(
+        hid: BluetoothHidDevice,
+        device: BluetoothDevice,
+        compatMode: Boolean = true
+    ) {
         cancelConnectTimeout()
-        usingCompatDescriptor = true
+        usingCompatDescriptor = compatMode
         intentionalReregister = true
         pendingReconnectAddress = device.address
         connectingAddress = device.address
-        emit(HidSupportStatus.SUPPORTED, "Retrying (Windows compat mode)...")
+        val modeLabel = if (compatMode) "Windows compat" else "standard"
+        log("CONNECT", "Re-registering HID app ($modeLabel mode) for ${device.address}")
+        emit(HidSupportStatus.SUPPORTED, "Retrying ($modeLabel mode)...")
         runCatching { bluetoothAdapter?.cancelDiscovery() }
         runCatching { hid.disconnect(device) }
+        runCatching { device.fetchUuidsWithSdp() }
         runCatching { hid.unregisterApp() }
         val r = Runnable {
             if (pendingReconnectAddress == device.address && currentConnected == null) {
-                registerHidApp(hid, compatMode = true)
+                registerHidApp(hid, compatMode = compatMode)
             }
         }
         reregisterFallbackRunnable = r
-        mainHandler.postDelayed(r, 400L)
+        mainHandler.postDelayed(r, 420L)
+
+        // Safety watchdog so re-registration can never leave the UI stuck on Retrying.
+        val watchdog = Runnable {
+            if (pendingReconnectAddress == device.address && currentConnected == null) {
+                pendingReconnectAddress = null
+                connectingAddress = null
+                intentionalReregister = false
+                log("ERROR", "HID re-register timed out for ${device.address}")
+                emit(
+                    HidSupportStatus.SUPPORTED,
+                    "Bluetooth reset timed out. Toggle Bluetooth off/on or use Wi-Fi Ultra.",
+                    suggestRepairHelp = true
+                )
+            }
+        }
+        reregisterTimeoutRunnable = watchdog
+        mainHandler.postDelayed(watchdog, 4_500L)
     }
 
     private fun ensureReceiverRegistered() {
@@ -939,29 +991,83 @@ class BluetoothHidController(
 
     @SuppressLint("MissingPermission")
     fun connect(address: String): Boolean {
-        val hid = hidDevice ?: return false
-        val adapter = bluetoothAdapter ?: return false
-        if (!hasConnectPermission() || !appRegistered) return false
+        val hid = hidDevice ?: run {
+            log("CONNECT", "hidDevice proxy is null for $address")
+            emit(HidSupportStatus.SUPPORTED, "Bluetooth keyboard service not ready. Tap refresh or toggle Bluetooth.")
+            return false
+        }
+        val adapter = bluetoothAdapter ?: run {
+            log("CONNECT", "bluetoothAdapter is null for $address")
+            return false
+        }
+        if (!hasConnectPermission()) {
+            log("CONNECT", "Missing BLUETOOTH_CONNECT permission")
+            emit(HidSupportStatus.PERMISSION_REQUIRED, "Allow Bluetooth permission to connect.")
+            return false
+        }
+        if (!appRegistered) {
+            log("CONNECT", "HID app not registered yet; attempting register for $address")
+            pendingReconnectAddress = address
+            connectingAddress = address
+            emit(HidSupportStatus.SUPPORTED, "Starting keyboard service...")
+            registerHidApp(hid, compatMode = usingCompatDescriptor)
+            return true
+        }
         return try {
-            val device = adapter.bondedDevices?.firstOrNull { it.address == address } ?: return false
+            val device = adapter.bondedDevices?.firstOrNull { it.address == address } ?: run {
+                log("CONNECT", "Device $address not found in bondedDevices")
+                emit(HidSupportStatus.SUPPORTED, "PC is not paired on this phone. Tap Pair new PC.")
+                return false
+            }
 
             // Tapping an already-connecting device cancels the stuck handshake cleanly
             if (connectingAddress == address) {
                 cancelConnectTimeout()
                 connectingAddress = null
+                pendingReconnectAddress = null
+                autoRetriedAddress = null
                 runCatching { hid.disconnect(device) }
+                log("CONNECT", "User stopped connecting to ${device.address}")
                 emit(HidSupportStatus.SUPPORTED, "Stopped connecting.")
                 return true
             }
 
-            // If Android already holds an active HID link to this PC, open controls immediately
             val proxyState = runCatching { hid.getConnectionState(device) }
                 .getOrDefault(BluetoothProfile.STATE_DISCONNECTED)
+            val isDiscovering = runCatching { adapter.isDiscovering }.getOrDefault(false)
+            val pcName = device.name?.takeIf { it.isNotBlank() } ?: "PC"
+            log("CONNECT", "connect($pcName, $address) proxyState=$proxyState compat=$usingCompatDescriptor discovering=$isDiscovering")
+
+            // If Android already holds an active HID link to this PC, open controls immediately
             if (proxyState == BluetoothProfile.STATE_CONNECTED) {
                 cancelConnectTimeout()
                 currentConnected = device
                 connectingAddress = null
+                pendingReconnectAddress = null
                 emit(HidSupportStatus.SUPPORTED, "Connected")
+                return true
+            }
+
+            // If Android is already in the middle of connecting, attach our timeout/poller instead of failing.
+            if (proxyState == BluetoothProfile.STATE_CONNECTING) {
+                connectingAddress = address
+                scheduleConnectTimeout(device)
+                emit(HidSupportStatus.SUPPORTED, "Connecting...")
+                return true
+            }
+
+            // If link is still tearing down from a recent Disconnect, wait briefly then reconnect.
+            if (proxyState == BluetoothProfile.STATE_DISCONNECTING) {
+                connectingAddress = address
+                emit(HidSupportStatus.SUPPORTED, "Resetting link...")
+                val delayedRetry = Runnable {
+                    if (connectingAddress == address && currentConnected == null) {
+                        connectingAddress = null
+                        connect(address)
+                    }
+                }
+                retryActionRunnable = delayedRetry
+                mainHandler.postDelayed(delayedRetry, 650L)
                 return true
             }
 
@@ -976,31 +1082,45 @@ class BluetoothHidController(
 
             // Always stop active BT inquiry scan before opening L2CAP HID channels (fixes Vivo/MediaTek drops).
             runCatching {
-                if (adapter.isDiscovering) adapter.cancelDiscovery()
+                if (isDiscovering) adapter.cancelDiscovery()
             }
             autoRetriedAddress = null
             connectingAddress = address
             scheduleConnectTimeout(device)
             emit(HidSupportStatus.SUPPORTED, "Connecting...")
             val started = hid.connect(device)
+            log("CONNECT", "hid.connect($address) -> $started")
             if (!started) {
+                // Retry once automatically by cleanly re-registering the HID app (toggling compat mode).
+                if (lastAttemptedCompatForAddress != address) {
+                    lastAttemptedCompatForAddress = address
+                    autoRetriedAddress = address
+                    val nextCompat = !usingCompatDescriptor
+                    triggerCompatDescriptorReconnect(hid, device, compatMode = nextCompat)
+                    return true
+                }
+                lastAttemptedCompatForAddress = null
                 cancelConnectTimeout()
                 connectingAddress = null
                 emit(
                     HidSupportStatus.SUPPORTED,
-                    "Couldn't start connection. Tap Fix & re-pair.",
+                    "$pcName rejected Bluetooth input. Tap Fix & re-pair to remove the old bond, or switch to Wi-Fi Ultra.",
                     suggestRepairHelp = true
                 )
+            } else {
+                lastAttemptedCompatForAddress = null
             }
             started
         } catch (_: SecurityException) {
             cancelConnectTimeout()
             connectingAddress = null
+            log("ERROR", "SecurityException in connect($address)")
             emit(HidSupportStatus.PERMISSION_REQUIRED, "Bluetooth permission is required to connect.")
             false
-        } catch (_: Throwable) {
+        } catch (err: Throwable) {
             cancelConnectTimeout()
             connectingAddress = null
+            log("ERROR", "connect($address) threw ${err.javaClass.simpleName}: ${err.message}")
             false
         }
     }
@@ -1018,6 +1138,9 @@ class BluetoothHidController(
         }
         currentConnected = null
         connectingAddress = null
+        pendingReconnectAddress = null
+        autoRetriedAddress = null
+        lastAttemptedCompatForAddress = null
         onNumLockChanged(null)
         emit(HidSupportStatus.SUPPORTED, "Disconnected")
     }
@@ -1109,6 +1232,9 @@ class BluetoothHidController(
         proxyRequested = false
         currentConnected = null
         connectingAddress = null
+        pendingReconnectAddress = null
+        autoRetriedAddress = null
+        lastAttemptedCompatForAddress = null
     }
 
     @SuppressLint("MissingPermission")

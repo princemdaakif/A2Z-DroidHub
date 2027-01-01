@@ -594,11 +594,15 @@ class PcHidViewModel @Inject constructor(
         autoConnectAttempted = true
         val started = btController.connect(pc.address)
         if (!started) {
-            _uiState.update {
-                it.copy(
+            _uiState.update { prev ->
+                val specific = prev.statusDetail.takeIf {
+                    it.isNotBlank() && it != "Ready to connect" && it != "Connected"
+                }
+                prev.copy(
                     btLastFailed = true,
                     showRepairHelp = true,
-                    errorMessage = "Couldn't connect to ${pc.name}. Try Wi-Fi Ultra."
+                    errorMessage = specific
+                        ?: "Couldn't connect to ${pc.name}. Tap Fix & re-pair or use Wi-Fi Ultra."
                 )
             }
         }
